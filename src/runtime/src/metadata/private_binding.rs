@@ -1,6 +1,6 @@
 //! Declaration identity and slot selection. A caller's import authorizes a
 //! contract, not every method of the concrete object supplied by the host.
-use super::{Function, Module, declaration_owner_name, private_imports::SharedTarget};
+use super::{Function, Module, declaration_owner_name, private_imports::{PrivateImports, SharedTarget}};
 use crate::object::TypeDesc;
 use crate::zpkg::{ir, index::type_names::builtin_keyword};
 
@@ -22,12 +22,23 @@ impl Declaration<'_> {
 
 /// A generic definition can share its layout for closed scalar arguments.
 /// Generic statics would need storage keyed by the full instantiation.
-pub(crate) fn base_arguments<'a>(name: &'a str, td: &TypeDesc) -> Option<&'a str> {
+fn base_arguments<'a>(name: &'a str, td: &TypeDesc) -> Option<&'a str> {
     if td.type_params().is_empty() { return (name == td.name).then_some(""); }
     let args = name.strip_prefix(&td.name)?.strip_prefix('<')?.strip_suffix('>')?;
     (td.cctor_func().is_none() && td.static_fields().is_empty()
         && args.split(',').count() == td.type_params().len()
         && args.split(',').all(|t| super::private_dispatch::scalar(t.trim()))).then_some(args)
+}
+
+/// Layout linking and dispatch must follow the same explicitly imported edge.
+/// Callers check exact local declarations first. Never consult the host registry.
+pub(super) fn imported_base<'a>(imports: &'a PrivateImports, name: &'a str) -> Option<Declaration<'a>> {
+    let key = TypeDesc::erased_definition_name(name).unwrap_or(name);
+    let target = imports.type_target(key)?;
+    let module = &*target.module;
+    let td = module.type_registry.get(key)?;
+    let arguments = base_arguments(name, td)?;
+    Some(Declaration { td, module, arguments, import: Some(target) })
 }
 
 /// Local cycles are bounded by the local declaration count. Imports
@@ -43,12 +54,8 @@ pub(crate) fn lineage<'a>(module: &'a Module, td: &TypeDesc) -> impl Iterator<It
             return (*remaining > 1 && td.type_params().is_empty())
                 .then(|| (Declaration { td, arguments: "", ..*cur }, remaining - 1));
         }
-        let key = TypeDesc::erased_definition_name(name).unwrap_or(name);
-        let target = cur.module.private.as_ref()?.imports.type_target(key)?;
-        let module = &*target.module;
-        let td = module.type_registry.get(key)?;
-        let arguments = base_arguments(name, td)?;
-        Some((Declaration { td, module, arguments, import: Some(target) }, module.type_registry.len()))
+        let parent = imported_base(&cur.module.private.as_ref()?.imports, name)?;
+        Some((parent, parent.module.type_registry.len()))
     }).map(|(d, _)| d).take_while(|d| d.td.type_params().is_empty() || !d.arguments.is_empty())
 }
 

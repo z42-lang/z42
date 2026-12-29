@@ -167,19 +167,15 @@ fn build_registry(
             .collect();
 
         let base = desc.base_class.as_deref().and_then(|name| {
-            registry.get(name).or_else(|| {
-                let imports = imports?;
-                let key = TypeDesc::erased_definition_name(name).unwrap_or(name);
-                let td = imports.type_target(key)?.module.type_registry.get(key)?;
-                crate::metadata::private_binding::base_arguments(name, td)?;
-                Some(td)
+            registry.get(name).map(Arc::as_ref).or_else(|| {
+                crate::metadata::private_binding::imported_base(imports?, name).map(|base| base.td)
             })
         });
         // Private imports are fixed before publication. Host lazy packages
         // can still need try_fixup_inheritance when a dependency arrives.
         let (fields, field_index, vtable, vtable_index) =
             merge_with_base(&own_fields, &own_methods, &own_static, &own_iface_slots, class_name,
-                base.map(Arc::as_ref));
+                base);
 
         let type_id = crate::object::tokens::TypeId(next_type_id);
         next_type_id += 1;

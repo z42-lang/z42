@@ -36,6 +36,70 @@ fn class(name: &str, base: Option<&str>) -> ClassDesc {
 }
 
 #[test]
+fn private_base_layout_and_lineage_require_the_same_import_and_arguments() {
+    use crate::metadata::private_binding::lineage;
+    use crate::metadata::private_imports::{PrivateImports, SharedTarget};
+    use crate::object::{identity::AssemblyId, Value};
+
+    let mut base = class("Lib.Base", None);
+    base.type_params = Box::new(["T".into()]);
+    base.fields = Box::new([crate::zpkg::ir::FieldDesc {
+        name: "value".into(),
+        type_tag: "int".into(),
+        attributes: Box::new([]),
+        visibility: 0,
+    }]);
+    let mut stateful = class("Lib.Stateful", None);
+    stateful.type_params = base.type_params.clone();
+    stateful.static_fields = base.fields.clone();
+    let mut library = declarations(vec![base, stateful, class("Lib.Hidden", None)]);
+    build_package_type_registry(&mut library).unwrap();
+    let target = SharedTarget { assembly: AssemblyId(1), module: Arc::new(library) };
+    let mut imports = PrivateImports::default();
+    imports.bind("lib.zpkg".into(), target.clone(), Value::Null);
+    imports.fixture_symbol("lib.zpkg", "Lib.Base");
+    imports.fixture_symbol("lib.zpkg", "Lib.Stateful");
+
+    let mut caller = declarations(vec![
+        class("Good", Some("Lib.Base<int>")),
+        class("Local", Some("Lib.Base<bool>")),
+        class("Lib.Base<bool>", None),
+        class("Stateful", Some("Lib.Stateful<int>")),
+        class("Open", Some("Lib.Base")),
+        class("WrongArity", Some("Lib.Base<int,bool>")),
+        class("NonScalar", Some("Lib.Base<Lib.Hidden>")),
+        class("Unlisted", Some("Lib.Hidden")),
+    ]);
+    build_package_type_registry(&mut caller).unwrap();
+    assert!(caller.type_registry["Good"].base_unmerged());
+    link_private_bases(&mut caller, &imports).unwrap();
+    caller.prepare_private_statics(AssemblyId(2));
+    caller.private.as_mut().unwrap().imports = imports;
+
+    assert!(!caller.type_registry.contains_key("Lib.Base"));
+    let good = &caller.type_registry["Good"];
+    assert!(!good.base_unmerged());
+    assert_eq!(good.fields[0].name.as_ref(), "value");
+    let parent = lineage(&caller, good).nth(1).unwrap();
+    assert!(std::ptr::eq(parent.td, target.module.type_registry["Lib.Base"].as_ref()));
+    assert_eq!(parent.substitute("T"), "int");
+
+    let local = &caller.type_registry["Local"];
+    assert!(!local.base_unmerged());
+    assert!(local.fields.is_empty());
+    let parent = lineage(&caller, local).nth(1).unwrap();
+    assert!(std::ptr::eq(parent.td, caller.type_registry["Lib.Base<bool>"].as_ref()));
+    assert!(parent.import.is_none());
+
+    for name in ["Open", "WrongArity", "NonScalar", "Stateful", "Unlisted"] {
+        let child = &caller.type_registry[name];
+        assert!(child.base_unmerged(), "{name}");
+        assert!(child.fields.is_empty(), "{name}");
+        assert_eq!(lineage(&caller, child).count(), 1, "{name}");
+    }
+}
+
+#[test]
 fn shared_and_external_bases_keep_first_visit_order() {
     let order = ordered(vec![
         class("Leaf", Some("Base")),
