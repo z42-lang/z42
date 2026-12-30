@@ -172,4 +172,17 @@ pub(crate) mod typed {
 
     #[builtin(name = "__math_atan2", pure)]
     pub(crate) fn atan2(y: f64, x: f64) -> f64 { super::math_atan2(y, x) }
+
+    #[builtin(name = "__math_fma", pure)]
+    pub(crate) fn fma(x: f64, y: f64, z: f64) -> f64 { x.mul_add(y, z) }
+
+    #[builtin(name = "__math_umulh", pure)]
+    pub(crate) fn umulh(a: i64, b: i64) -> i64 {
+        (((a as u64 as u128) * (b as u64 as u128)) >> 64) as u64 as i64
+    }
+
+    #[builtin(name = "__math_smulh", pure)]
+    pub(crate) fn smulh(a: i64, b: i64) -> i64 {
+        (((a as i128) * (b as i128)) >> 64) as i64
+    }
 }

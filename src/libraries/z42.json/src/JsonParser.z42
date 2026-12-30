@@ -1,4 +1,6 @@
 namespace Std.Json;
+using Std.Buffers;
+using Std.Numerics;
 
 internal sealed class JsonParseShape {
     internal string[] _keys;
@@ -117,7 +119,20 @@ public sealed class JsonParser {
         bool relaxed = this._relaxed;
         while (p < n) {
             byte b = bs[p];
-            if (b == 32 || b == 10 || b == 13 || b == 9) {
+            if (b == 32) {
+                p++;
+                while (p + 8 <= n) {
+                    long diff = BinaryPrimitives.ReadInt64LittleEndian(bs, p) ^ 0x2020202020202020L;
+                    if (diff == 0L) {
+                        p = p + 8;
+                        continue;
+                    }
+                    p = p + (BitOperations.TrailingZeroCount(diff) >> 3);
+                    break;
+                }
+                continue;
+            }
+            if (b == 10 || b == 13 || b == 9) {
                 p++;
                 continue;
             }
@@ -283,10 +298,30 @@ public sealed class JsonParser {
         return this.ParseEscapedString(start, p);
     }
 
+    private static int _scanPlainString(byte[] bs, int p, int n) {
+        if (p + 8 <= n) {
+            long m80 = (0x80808080L << 32) | 0x80808080L;
+            while (p + 8 <= n) {
+                long w = BinaryPrimitives.ReadInt64LittleEndian(bs, p);
+                long q = w ^ 0x2222222222222222L;
+                long sl = w ^ 0x5C5C5C5C5C5C5C5CL;
+                long hits = (((w - 0x2020202020202020L) & ~w)
+                    | ((q - 0x0101010101010101L) & ~q)
+                    | ((sl - 0x0101010101010101L) & ~sl)) & m80;
+                if (hits == 0L) {
+                    p = p + 8;
+                    continue;
+                }
+                return p + (BitOperations.TrailingZeroCount(hits) >> 3);
+            }
+        }
+        return p;
+    }
+
     private void SkipStringValue(int p) {
         byte[] bs = this._bytes;
         int n = this._len;
-        p = p + 1;
+        p = JsonParser._scanPlainString(bs, p + 1, n);
         while (p < n) {
             byte b = bs[p];
             if (b == 34) { this._pos = p + 1; return; }
@@ -300,7 +335,7 @@ public sealed class JsonParser {
         byte[] bs = this._bytes;
         int n = this._len;
         int start = p + 1;
-        p = start;
+        p = JsonParser._scanPlainString(bs, start, n);
         while (p < n) {
             byte b = bs[p];
             if (b == 34) {
@@ -326,7 +361,7 @@ public sealed class JsonParser {
         int p = this._pos;
         if (p >= n || bs[p] != 34) { throw this.Err("expected '\"'"); }
         int start = p + 1;
-        p = start;
+        p = JsonParser._scanPlainString(bs, start, n);
         while (p < n) {
             byte b = bs[p];
             if (b == 34) {

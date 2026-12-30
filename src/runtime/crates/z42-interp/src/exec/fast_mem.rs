@@ -423,7 +423,7 @@ pub(crate) unsafe fn try_field_set_reg(
 /// Validate a verified `ARRAY` handle payload (live generation) and return `(header_ptr, mode, payload_size)`.
 #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
-unsafe fn guard_array_payload(layout: &VmLayout, handle: u64) -> Option<(*const u8, u64, u32)> {
+pub(super) unsafe fn guard_array_payload(layout: &VmLayout, handle: u64) -> Option<(*const u8, u64, u32)> {
     let hdr = (handle & layout.arr_handle_addr_mask) as *const u8;
     let expected_gen = (handle >> layout.arr_handle_gen_shift) as u16;
     let actual_gen = unsafe { *(hdr.offset(layout.arr_gen_offset as isize).cast::<u16>()) };
@@ -1257,6 +1257,5 @@ pub(crate) unsafe fn try_inline_static_set(
     }
 }
 
+pub(crate) use super::fast_binprim::{try_binprim_read_reg, try_binprim_write_reg};
 pub(crate) use super::fast_str::{try_inline_str_intrinsic, try_str_eq};
-
-

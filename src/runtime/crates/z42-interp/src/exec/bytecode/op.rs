@@ -110,6 +110,13 @@ pub(crate) enum BinKind {
     CmpEqU,
     CmpNe,
     CmpNeU,
+    Rotl32,
+    Rotl64,
+    Rotr32,
+    Rotr64,
+    Umulh,
+    Smulh,
+    BigMulI32,
 }
 
 impl BinKind {
@@ -167,6 +174,19 @@ pub(crate) enum UnaryKind {
     Neg,
     Not,
     BitNot,
+    Lzcnt32,
+    Lzcnt64,
+    Tzcnt32,
+    Tzcnt64,
+    Popcnt32,
+    Popcnt64,
+    Bswap8s,
+    Bswap8u,
+    Bswap16s,
+    Bswap16u,
+    Bswap32s,
+    Bswap32u,
+    Bswap64,
 }
 
 /// 16-byte fixed-width predecoded interpreter instruction.
@@ -435,6 +455,18 @@ pub(crate) enum BcOp {
     ArrayLen {
         dst: u16,
         arr: u16,
+    },
+    BinPrimRead {
+        kind: u8,
+        dst: u16,
+        arr: u16,
+        off: u16,
+    },
+    BinPrimWrite {
+        kind: u8,
+        arr: u16,
+        off: u16,
+        val: u16,
     },
     FieldGet {
         is_len_name: u8,

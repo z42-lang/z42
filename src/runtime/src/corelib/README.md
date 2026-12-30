@@ -32,7 +32,8 @@ GC 堆本身（在 `gc`）。终端脚本适配属于 `crates/z42-repl`，压缩
 | 值转换 / 解析（`Parse` / `TryParse`）/ to-string / Murmur3 | `core/convert.rs`（`typed` 模块，ABI v2）；纯值格式化从 object/value 直接再导出；编译器发射的装箱/接口投影/值等值/异步桥接内建归 `exec/ops/semantic_builtins.rs` |
 | 控制台 IO（print / readline：`typed` 模块，ABI v2；有宿主 sink 就交付它，否则写进程 stdout / stderr，读 stdin 与写进程流都 park）/ TestIO 捕获（sink 栈）；sink 本身归 `pal::console`，经 VM 取得 | `io/mod.rs` |
 | 字符串操作 / 字符（含 UTF-8 存储探测 `__str_index_of_any_ascii` 与 bulk 原语 `__str_copy_utf8` / `__str_from_utf8` / `__str_to_chars` / `__str_substring` / `__str_concat_parts` / `__str_concat_parts_utf8` / `__str_split` / `__str_join`：Substring / StringBuilder.ToString / Join / Concat / Split 的底座，一次拷贝取代逐字符 builtin 派发）| `core/string.rs` / `str_meta.rs` / `core/char.rs` |
-| 数学 | `core/math.rs` |
+| 数学（含 `FusedMultiplyAdd` 与 64×64→128 高位乘 `BigMulHigh`） | `core/math.rs` |
+| 硬件位运算 / 显式字节序非对齐读写 / 128 位 SIMD 原语（`BitOperations` / `BinaryPrimitives` / `Vector128`） | `core/bitops.rs` / `core/simd128.rs` |
 | 文件系统 / FileStream 句柄 / env / 时间（`typed` 模块，ABI v2：.NET 口径的 IO 异常 `fs_error`、文件 I/O 一律 park、句柄表锁外做系统调用；路径型操作走本 VM 的 `pal::fs::Vfs` 句柄 `VmContext::vfs`，返回 `io::Error`） | `io/fs.rs` |
 | 文件、子进程管道、TCP/UDP、TLS 共用的 byte[] 参数检查与拷贝 | `io/buffer.rs` |
 | 对象内建（GetType / RefEq / HashCode） | `core/object.rs` |
@@ -139,6 +140,6 @@ xtask test stdlib
 | `core/reflection/accessors.rs` | 反射读写字段/属性值（含内联/装箱 struct 的 byte-region 读写 + 写屏障）|
 | `core/reflection/methodof.rs` | `methodof(Type.Member(sig))` 运行期支持（编译期已绑定重载，运行期按签名取 `MethodInfo`） |
 | `core/reflection/module_load.rs` | 运行期加载模块/字节码（REPL、test 宿主）+ `__run_goldens_isolated` |
-| `core/convert.rs` / `io/mod.rs` / `io/fs.rs` / `core/string.rs` / `core/math.rs` | 各类别 builtin 实现（见「功能索引」）|
+| `core/convert.rs` / `io/mod.rs` / `io/fs.rs` / `core/string.rs` / `core/math.rs` / `core/bitops.rs` / `core/simd128.rs` | 各类别 builtin 实现（见「功能索引」）|
 | `object/types/named_struct_layout.rs` | 值类型 struct 字段布局复现（供 `core/reflection/accessors.rs` 读写内联/装箱 struct）|
 | `<mod>_tests.rs` | 各模块 Rust 单元测试（`reflection` 的在 `core/reflection/reflection_tests.rs`）|

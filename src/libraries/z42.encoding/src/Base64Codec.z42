@@ -42,10 +42,10 @@ internal static class Base64Codec {
         int i = 0;
         int end = offset + count;
         while (offset <= end - 3) {
-            int a = (int)digits[(int)s.CharAt(i)];
-            int b = (int)digits[(int)s.CharAt(i + 1)];
-            int c = (int)digits[(int)s.CharAt(i + 2)];
-            int d = (int)digits[(int)s.CharAt(i + 3)];
+            int a = (int)digits[(int)s.ByteAt(i)];
+            int b = (int)digits[(int)s.ByteAt(i + 1)];
+            int c = (int)digits[(int)s.ByteAt(i + 2)];
+            int d = (int)digits[(int)s.ByteAt(i + 3)];
             destination[offset] = (byte)((a << 2) | (b >> 4));
             destination[offset + 1] = (byte)(((b & 15) << 4) | (c >> 2));
             destination[offset + 2] = (byte)(((c & 3) << 6) | d);
@@ -53,11 +53,11 @@ internal static class Base64Codec {
             i += 4;
         }
         if (offset == end) return;
-        int a = (int)digits[(int)s.CharAt(i)];
-        int b = (int)digits[(int)s.CharAt(i + 1)];
+        int a = (int)digits[(int)s.ByteAt(i)];
+        int b = (int)digits[(int)s.ByteAt(i + 1)];
         destination[offset] = (byte)((a << 2) | (b >> 4));
         if (end - offset == 2) {
-            int c = (int)digits[(int)s.CharAt(i + 2)];
+            int c = (int)digits[(int)s.ByteAt(i + 2)];
             destination[offset + 1] = (byte)(((b & 15) << 4) | (c >> 2));
         }
     }

@@ -57,7 +57,7 @@ public sealed partial class MemberResolver {
                 // （E0601）/ 本包遮蔽（E0606）。此前只有「静态**调用**」那条被覆盖 ⇒ 实测
                 // `Cfg.N` 与 `Demo.Ns.Cfg.N` 都零诊断，而它们读到的是**哪个包**的那份 N 完全是撞出来的。
                 this._tc._chkStaticOwnerQualified(env.Symbols, sct, tid.Name, m.Span);
-                BoundExpr sm = this.BindStaticMember(sct, sct.Name(), m.Name, m.Span, env, writing);
+                BoundExpr sm = this.BindStaticMember(sct, sct.IrName(), m.Name, m.Span, env, writing);
                 // P5-b/P3：所有者是闭合泛型 ⇒ 记下解析后的实例化类型，发射端据此拼**按实例化**
                 // 的静态字段键（`Demo.GBox<int>.Count`）。解析不出实例化 → 保持 null ⇒ 回落擦除键。
                 if (sm != null && (tid.TypeArgCount > 0 || env.Symbols.IsTypeAlias(tid.Name)) && (sm is BoundStaticGet)) {

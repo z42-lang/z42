@@ -253,9 +253,6 @@ union 按自身尺寸和对齐内嵌在结构体中，后续字段按自己的�
 > 而**真实编译负载（编一个 30 文件的 stdlib 包）量不出差异**（+0.26%，stdev 1.7%）——
 > 因为 **z42c 自己热路径上几乎不用多字段值 struct**。**别把这条引用成「编译器提速」**：
 > 它提速的是用了值类型的**用户代码**。
->
-> 📜 待办：`new S(...)` 仍是 3 次堆分配 + 1 锁 + 1 RwLock + 1 哈希，
-> 「值 struct 目前比堆对象更贵」这个与值类型存在理由相反的事实尚未消除。
 
 ### GC：arena 是根，无写屏障
 
@@ -915,11 +912,7 @@ z42c.semantics 依赖它作跨包 API。给它加新 `IsStruct` 字段并在 z42
   措辞红；撤 JIT 臂 → **JIT 措辞红**（证明热循环真的进了 `jit_field_get`，而不是全程解释执行）。
 - ⚠️ 验这类改动必须 `xtask build runtime` **再** `package dev-sdk`：`package dev-sdk` 只装配、**不重编 Rust**，
   只跑后者会拿到上一轮的 `z42vm`，得到一字未变的假阴性。
-- 📉 **已知代价**：`struct_reflect::compute` + `validate_against`
-  **每次访问都重算**（反射那条是冷路径，从来没人给它加缓存）。实测 interp 下 500 万次
-  `id(v).X` = 2.29s，同规模普通对象字段读 = 0.78s ⇒ 每次访问约 300ns 的布局重算。
-  待办：按类型名缓存 `ComputedLayout`（布局按类型不变、缓存天然安全，
-  反射侧同样受益）；缓存要挂在 `VmContext` 或 `TypeDesc` 上，属独立取舍。
+- **布局缓存**：经 `validate_against` 校验通过后的 `ComputedLayout` 缓存在 `TypeDescCold::named_struct_layout`（`OnceLock`，瞬时失败不写入以免污染状态），装箱字段读取、值相等比较与反射读写共用同一份只读布局。
 
 ### 对象内联 struct 字段反射（`class C { Point pt; }`）
 

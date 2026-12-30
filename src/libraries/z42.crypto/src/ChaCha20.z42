@@ -1,5 +1,7 @@
 namespace Std.Crypto;
 
+using Std.Buffers;
+using Std.Numerics;
 
 /// ChaCha20 流密码（RFC 8439）——key 32 字节、nonce 12 字节、counter 32 位的 Salsa20 改进。
 ///
@@ -32,6 +34,12 @@ public static class ChaCha20 {
             int blockLen = data.Length - off;
             if (blockLen > 64) { blockLen = 64; }
             int j = 0;
+            while (j + 16 <= blockLen) {
+                Vector128<byte> vd = Vector128.Load(data, off + j);
+                Vector128<byte> vk = Vector128.Load(ks, j);
+                Vector128.Store(Vector128.Xor(vd, vk), out_, off + j);
+                j = j + 16;
+            }
             while (j < blockLen) {
                 out_[off + j] = (byte)((int)data[off + j] ^ (int)ks[j]);
                 j = j + 1;
@@ -89,26 +97,17 @@ public static class ChaCha20 {
         return out_;
     }
 
-    // ChaCha20 quarter-round（RFC 8439 §2.1）：
-    //   a += b; d ^= a; d <<<= 16
-    //   c += d; b ^= c; b <<<= 12
-    //   a += b; d ^= a; d <<<=  8
-    //   c += d; b ^= c; b <<<=  7
     static void _qround(int[] s, int ai, int bi, int ci, int di) {
-        int a = s[ai]; int b = s[bi]; int c = s[ci]; int d = s[di];
-        a = a + b;        d = d ^ a;   d = ChaCha20._rotl32(d, 16);
-        c = c + d;        b = b ^ c;   b = ChaCha20._rotl32(b, 12);
-        a = a + b;        d = d ^ a;   d = ChaCha20._rotl32(d,  8);
-        c = c + d;        b = b ^ c;   b = ChaCha20._rotl32(b,  7);
-        s[ai] = a; s[bi] = b; s[ci] = c; s[di] = d;
+        uint a = (uint)s[ai]; uint b = (uint)s[bi]; uint c = (uint)s[ci]; uint d = (uint)s[di];
+        a = (uint)(a + b); d = BitOperations.RotateLeft((uint)(d ^ a), 16);
+        c = (uint)(c + d); b = BitOperations.RotateLeft((uint)(b ^ c), 12);
+        a = (uint)(a + b); d = BitOperations.RotateLeft((uint)(d ^ a),  8);
+        c = (uint)(c + d); b = BitOperations.RotateLeft((uint)(b ^ c),  7);
+        s[ai] = (int)a; s[bi] = (int)b; s[ci] = (int)c; s[di] = (int)d;
     }
 
-    // 32 位循环左移。z42 的 `int` 是有符号 i32，算术 `>>` 会符号扩展，所以经 long 转换后
-    // 用 `& 0xFFFFFFFF` 掩码。输入 / 输出按无符号位模式处理。
     static int _rotl32(int x, int n) {
-        long lx = ((long)x) & 0xFFFFFFFFL;
-        long shifted = ((lx << n) | (lx >> (32 - n))) & 0xFFFFFFFFL;
-        return (int)shifted;
+        return (int)BitOperations.RotateLeft((uint)x, n);
     }
 
     // 由 key（32 字节）+ counter + nonce（12 字节）构建 16 字初始状态，全部小端（RFC 8439 §2.3）。
@@ -137,17 +136,10 @@ public static class ChaCha20 {
     // ── LE byte I/O ──────────────────────────────────────────────────────────
 
     static int _readLE32(byte[] b, int o) {
-        int b0 = (int)b[o]     & 0xFF;
-        int b1 = (int)b[o + 1] & 0xFF;
-        int b2 = (int)b[o + 2] & 0xFF;
-        int b3 = (int)b[o + 3] & 0xFF;
-        return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+        return BinaryPrimitives.ReadInt32LittleEndian(b, o);
     }
 
     static void _writeLE32(byte[] b, int o, int v) {
-        b[o]     = (byte)(v & 0xFF);
-        b[o + 1] = (byte)((v >> 8)  & 0xFF);
-        b[o + 2] = (byte)((v >> 16) & 0xFF);
-        b[o + 3] = (byte)((v >> 24) & 0xFF);
+        BinaryPrimitives.WriteInt32LittleEndian(b, o, v);
     }
 }

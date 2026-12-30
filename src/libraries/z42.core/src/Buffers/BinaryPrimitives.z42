@@ -1,0 +1,471 @@
+namespace Std.Buffers;
+using Std.Numerics;
+
+/// 按显式小端或大端字节序在字节数组或字节视图上读写定宽整数的原语。
+public static class BinaryPrimitives {
+    [Native("__binprim_read_u16_le")]
+    private static extern ushort _readU16Le(byte[] source, int offset);
+
+    [Native("__binprim_read_u32_le")]
+    private static extern uint _readU32Le(byte[] source, int offset);
+
+    [Native("__binprim_read_u64_le")]
+    private static extern ulong _readU64Le(byte[] source, int offset);
+
+    [Native("__binprim_write_u16_le")]
+    private static extern void _writeU16Le(byte[] destination, int offset, ushort value);
+
+    [Native("__binprim_write_u32_le")]
+    private static extern void _writeU32Le(byte[] destination, int offset, uint value);
+
+    [Native("__binprim_write_u64_le")]
+    private static extern void _writeU64Le(byte[] destination, int offset, ulong value);
+
+    [Native("__binprim_read_utf8_u64_le")]
+    internal static extern ulong _readUtf8U64Le(string source, int byteOffset);
+
+    // ── Byte[] + offset fast overloads ───────────────────────────────────────
+
+    /// 从 `source[offset..offset+2)` 读取小端 16 位无符号整数。
+    public static ushort ReadUInt16LittleEndian(byte[] source, int offset) {
+        return BinaryPrimitives._readU16Le(source, offset);
+    }
+
+    /// 从 `source[offset..offset+2)` 读取小端 16 位有符号整数。
+    public static short ReadInt16LittleEndian(byte[] source, int offset) {
+        return (short)BinaryPrimitives._readU16Le(source, offset);
+    }
+
+    /// 从 `source[offset..offset+2)` 读取大端 16 位无符号整数。
+    public static ushort ReadUInt16BigEndian(byte[] source, int offset) {
+        return BitOperations.ReverseEndianness(BinaryPrimitives._readU16Le(source, offset));
+    }
+
+    /// 从 `source[offset..offset+2)` 读取大端 16 位有符号整数。
+    public static short ReadInt16BigEndian(byte[] source, int offset) {
+        return (short)BitOperations.ReverseEndianness(BinaryPrimitives._readU16Le(source, offset));
+    }
+
+    /// 从 `source[offset..offset+4)` 读取小端 32 位无符号整数。
+    public static uint ReadUInt32LittleEndian(byte[] source, int offset) {
+        return BinaryPrimitives._readU32Le(source, offset);
+    }
+
+    /// 从 `source[offset..offset+4)` 读取小端 32 位有符号整数。
+    public static int ReadInt32LittleEndian(byte[] source, int offset) {
+        return (int)BinaryPrimitives._readU32Le(source, offset);
+    }
+
+    /// 从 `source[offset..offset+4)` 读取大端 32 位无符号整数。
+    public static uint ReadUInt32BigEndian(byte[] source, int offset) {
+        return BitOperations.ReverseEndianness(BinaryPrimitives._readU32Le(source, offset));
+    }
+
+    /// 从 `source[offset..offset+4)` 读取大端 32 位有符号整数。
+    public static int ReadInt32BigEndian(byte[] source, int offset) {
+        return (int)BitOperations.ReverseEndianness(BinaryPrimitives._readU32Le(source, offset));
+    }
+
+    /// 从 `source[offset..offset+8)` 读取小端 64 位无符号整数。
+    public static ulong ReadUInt64LittleEndian(byte[] source, int offset) {
+        return BinaryPrimitives._readU64Le(source, offset);
+    }
+
+    /// 从 `source[offset..offset+8)` 读取小端 64 位有符号整数。
+    public static long ReadInt64LittleEndian(byte[] source, int offset) {
+        return (long)BinaryPrimitives._readU64Le(source, offset);
+    }
+
+    /// 从 `source[offset..offset+8)` 读取大端 64 位无符号整数。
+    public static ulong ReadUInt64BigEndian(byte[] source, int offset) {
+        return BitOperations.ReverseEndianness(BinaryPrimitives._readU64Le(source, offset));
+    }
+
+    /// 从 `source[offset..offset+8)` 读取大端 64 位有符号整数。
+    public static long ReadInt64BigEndian(byte[] source, int offset) {
+        return (long)BitOperations.ReverseEndianness(BinaryPrimitives._readU64Le(source, offset));
+    }
+
+    /// 向 `destination[offset..offset+2)` 写入小端 16 位无符号整数。
+    public static void WriteUInt16LittleEndian(byte[] destination, int offset, ushort value) {
+        BinaryPrimitives._writeU16Le(destination, offset, value);
+    }
+
+    /// 向 `destination[offset..offset+2)` 写入小端 16 位有符号整数。
+    public static void WriteInt16LittleEndian(byte[] destination, int offset, short value) {
+        BinaryPrimitives._writeU16Le(destination, offset, (ushort)value);
+    }
+
+    /// 向 `destination[offset..offset+2)` 写入大端 16 位无符号整数。
+    public static void WriteUInt16BigEndian(byte[] destination, int offset, ushort value) {
+        BinaryPrimitives._writeU16Le(destination, offset, BitOperations.ReverseEndianness(value));
+    }
+
+    /// 向 `destination[offset..offset+2)` 写入大端 16 位有符号整数。
+    public static void WriteInt16BigEndian(byte[] destination, int offset, short value) {
+        BinaryPrimitives._writeU16Le(destination, offset, BitOperations.ReverseEndianness((ushort)value));
+    }
+
+    /// 向 `destination[offset..offset+4)` 写入小端 32 位无符号整数。
+    public static void WriteUInt32LittleEndian(byte[] destination, int offset, uint value) {
+        BinaryPrimitives._writeU32Le(destination, offset, value);
+    }
+
+    /// 向 `destination[offset..offset+4)` 写入小端 32 位有符号整数。
+    public static void WriteInt32LittleEndian(byte[] destination, int offset, int value) {
+        BinaryPrimitives._writeU32Le(destination, offset, (uint)value);
+    }
+
+    /// 向 `destination[offset..offset+4)` 写入大端 32 位无符号整数。
+    public static void WriteUInt32BigEndian(byte[] destination, int offset, uint value) {
+        BinaryPrimitives._writeU32Le(destination, offset, BitOperations.ReverseEndianness(value));
+    }
+
+    /// 向 `destination[offset..offset+4)` 写入大端 32 位有符号整数。
+    public static void WriteInt32BigEndian(byte[] destination, int offset, int value) {
+        BinaryPrimitives._writeU32Le(destination, offset, BitOperations.ReverseEndianness((uint)value));
+    }
+
+    /// 向 `destination[offset..offset+8)` 写入小端 64 位无符号整数。
+    public static void WriteUInt64LittleEndian(byte[] destination, int offset, ulong value) {
+        BinaryPrimitives._writeU64Le(destination, offset, value);
+    }
+
+    /// 向 `destination[offset..offset+8)` 写入小端 64 位有符号整数。
+    public static void WriteInt64LittleEndian(byte[] destination, int offset, long value) {
+        BinaryPrimitives._writeU64Le(destination, offset, (ulong)value);
+    }
+
+    /// 向 `destination[offset..offset+8)` 写入大端 64 位无符号整数。
+    public static void WriteUInt64BigEndian(byte[] destination, int offset, ulong value) {
+        BinaryPrimitives._writeU64Le(destination, offset, BitOperations.ReverseEndianness(value));
+    }
+
+    /// 向 `destination[offset..offset+8)` 写入大端 64 位有符号整数。
+    public static void WriteInt64BigEndian(byte[] destination, int offset, long value) {
+        BinaryPrimitives._writeU64Le(destination, offset, BitOperations.ReverseEndianness((ulong)value));
+    }
+
+    // ── ReadOnlySpan<byte> / Span<byte> overloads ────────────────────────────
+
+    /// 从只读字节视图首部读取小端 16 位无符号整数（长度不足 2 抛 `ArgumentOutOfRangeException`）。
+    public static ushort ReadUInt16LittleEndian(ReadOnlySpan<byte> source) {
+        if (source.Length < 2) throw new ArgumentOutOfRangeException("source");
+        byte[] arr = source.RawArray;
+        if (arr != null) return BinaryPrimitives._readU16Le(arr, source.RawStart);
+        return (ushort)((int)source[0] | ((int)source[1] << 8));
+    }
+
+    /// 从只读字节视图首部读取小端 16 位有符号整数。
+    public static short ReadInt16LittleEndian(ReadOnlySpan<byte> source) {
+        return (short)BinaryPrimitives.ReadUInt16LittleEndian(source);
+    }
+
+    /// 从只读字节视图首部读取大端 16 位无符号整数。
+    public static ushort ReadUInt16BigEndian(ReadOnlySpan<byte> source) {
+        return BitOperations.ReverseEndianness(BinaryPrimitives.ReadUInt16LittleEndian(source));
+    }
+
+    /// 从只读字节视图首部读取大端 16 位有符号整数。
+    public static short ReadInt16BigEndian(ReadOnlySpan<byte> source) {
+        return (short)BitOperations.ReverseEndianness(BinaryPrimitives.ReadUInt16LittleEndian(source));
+    }
+
+    /// 从只读字节视图首部读取小端 32 位无符号整数（长度不足 4 抛 `ArgumentOutOfRangeException`）。
+    public static uint ReadUInt32LittleEndian(ReadOnlySpan<byte> source) {
+        if (source.Length < 4) throw new ArgumentOutOfRangeException("source");
+        byte[] arr = source.RawArray;
+        if (arr != null) return BinaryPrimitives._readU32Le(arr, source.RawStart);
+        uint b0 = (uint)source[0];
+        uint b1 = (uint)source[1];
+        uint b2 = (uint)source[2];
+        uint b3 = (uint)source[3];
+        return (uint)(b0 | (b1 << 8) | (b2 << 16) | (b3 << 24));
+    }
+
+    /// 从只读字节视图首部读取小端 32 位有符号整数。
+    public static int ReadInt32LittleEndian(ReadOnlySpan<byte> source) {
+        return (int)BinaryPrimitives.ReadUInt32LittleEndian(source);
+    }
+
+    /// 从只读字节视图首部读取大端 32 位无符号整数。
+    public static uint ReadUInt32BigEndian(ReadOnlySpan<byte> source) {
+        return BitOperations.ReverseEndianness(BinaryPrimitives.ReadUInt32LittleEndian(source));
+    }
+
+    /// 从只读字节视图首部读取大端 32 位有符号整数。
+    public static int ReadInt32BigEndian(ReadOnlySpan<byte> source) {
+        return (int)BitOperations.ReverseEndianness(BinaryPrimitives.ReadUInt32LittleEndian(source));
+    }
+
+    /// 从只读字节视图首部读取小端 64 位无符号整数（长度不足 8 抛 `ArgumentOutOfRangeException`）。
+    public static ulong ReadUInt64LittleEndian(ReadOnlySpan<byte> source) {
+        if (source.Length < 8) throw new ArgumentOutOfRangeException("source");
+        byte[] arr = source.RawArray;
+        if (arr != null) return BinaryPrimitives._readU64Le(arr, source.RawStart);
+        string? utf8 = source.RawUtf8;
+        if (utf8 != null) return BinaryPrimitives._readUtf8U64Le(utf8, source.RawStart);
+        uint lo = BinaryPrimitives.ReadUInt32LittleEndian(source);
+        uint hi = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(4));
+        return (ulong)((ulong)lo | ((ulong)hi << 32));
+    }
+
+    /// 从只读字节视图首部读取小端 64 位有符号整数。
+    public static long ReadInt64LittleEndian(ReadOnlySpan<byte> source) {
+        return (long)BinaryPrimitives.ReadUInt64LittleEndian(source);
+    }
+
+    /// 从只读字节视图首部读取大端 64 位无符号整数。
+    public static ulong ReadUInt64BigEndian(ReadOnlySpan<byte> source) {
+        return BitOperations.ReverseEndianness(BinaryPrimitives.ReadUInt64LittleEndian(source));
+    }
+
+    /// 从只读字节视图首部读取大端 64 位有符号整数。
+    public static long ReadInt64BigEndian(ReadOnlySpan<byte> source) {
+        return (long)BitOperations.ReverseEndianness(BinaryPrimitives.ReadUInt64LittleEndian(source));
+    }
+
+    /// 向可写字节视图首部写入小端 16 位无符号整数（长度不足 2 抛 `ArgumentOutOfRangeException`）。
+    public static void WriteUInt16LittleEndian(Span<byte> destination, ushort value) {
+        if (destination.Length < 2) throw new ArgumentOutOfRangeException("destination");
+        byte[] arr = destination.RawArray;
+        if (arr != null) { BinaryPrimitives._writeU16Le(arr, destination.RawStart, value); return; }
+        destination[0] = (byte)(value & (ushort)0xFF);
+        destination[1] = (byte)((value >> 8) & (ushort)0xFF);
+    }
+
+    /// 向可写字节视图首部写入小端 16 位有符号整数。
+    public static void WriteInt16LittleEndian(Span<byte> destination, short value) {
+        BinaryPrimitives.WriteUInt16LittleEndian(destination, (ushort)value);
+    }
+
+    /// 向可写字节视图首部写入大端 16 位无符号整数。
+    public static void WriteUInt16BigEndian(Span<byte> destination, ushort value) {
+        BinaryPrimitives.WriteUInt16LittleEndian(destination, BitOperations.ReverseEndianness(value));
+    }
+
+    /// 向可写字节视图首部写入大端 16 位有符号整数。
+    public static void WriteInt16BigEndian(Span<byte> destination, short value) {
+        BinaryPrimitives.WriteUInt16LittleEndian(destination, BitOperations.ReverseEndianness((ushort)value));
+    }
+
+    /// 向可写字节视图首部写入小端 32 位无符号整数（长度不足 4 抛 `ArgumentOutOfRangeException`）。
+    public static void WriteUInt32LittleEndian(Span<byte> destination, uint value) {
+        if (destination.Length < 4) throw new ArgumentOutOfRangeException("destination");
+        byte[] arr = destination.RawArray;
+        if (arr != null) { BinaryPrimitives._writeU32Le(arr, destination.RawStart, value); return; }
+        destination[0] = (byte)(value & (uint)0xFF);
+        destination[1] = (byte)((value >> 8) & (uint)0xFF);
+        destination[2] = (byte)((value >> 16) & (uint)0xFF);
+        destination[3] = (byte)((value >> 24) & (uint)0xFF);
+    }
+
+    /// 向可写字节视图首部写入小端 32 位有符号整数。
+    public static void WriteInt32LittleEndian(Span<byte> destination, int value) {
+        BinaryPrimitives.WriteUInt32LittleEndian(destination, (uint)value);
+    }
+
+    /// 向可写字节视图首部写入大端 32 位无符号整数。
+    public static void WriteUInt32BigEndian(Span<byte> destination, uint value) {
+        BinaryPrimitives.WriteUInt32LittleEndian(destination, BitOperations.ReverseEndianness(value));
+    }
+
+    /// 向可写字节视图首部写入大端 32 位有符号整数。
+    public static void WriteInt32BigEndian(Span<byte> destination, int value) {
+        BinaryPrimitives.WriteUInt32LittleEndian(destination, BitOperations.ReverseEndianness((uint)value));
+    }
+
+    /// 向可写字节视图首部写入小端 64 位无符号整数（长度不足 8 抛 `ArgumentOutOfRangeException`）。
+    public static void WriteUInt64LittleEndian(Span<byte> destination, ulong value) {
+        if (destination.Length < 8) throw new ArgumentOutOfRangeException("destination");
+        byte[] arr = destination.RawArray;
+        if (arr != null) { BinaryPrimitives._writeU64Le(arr, destination.RawStart, value); return; }
+        BinaryPrimitives.WriteUInt32LittleEndian(destination, (uint)value);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination.Slice(4), (uint)(value >> 32));
+    }
+
+    /// 向可写字节视图首部写入小端 64 位有符号整数。
+    public static void WriteInt64LittleEndian(Span<byte> destination, long value) {
+        BinaryPrimitives.WriteUInt64LittleEndian(destination, (ulong)value);
+    }
+
+    /// 向可写字节视图首部写入大端 64 位无符号整数。
+    public static void WriteUInt64BigEndian(Span<byte> destination, ulong value) {
+        BinaryPrimitives.WriteUInt64LittleEndian(destination, BitOperations.ReverseEndianness(value));
+    }
+
+    /// 向可写字节视图首部写入大端 64 位有符号整数。
+    public static void WriteInt64BigEndian(Span<byte> destination, long value) {
+        BinaryPrimitives.WriteUInt64LittleEndian(destination, BitOperations.ReverseEndianness((ulong)value));
+    }
+
+    // ── Non-throwing TryRead* / TryWrite* ────────────────────────────────────
+
+    /// 尝试从只读字节视图读取小端 16 位有符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadInt16LittleEndian(ReadOnlySpan<byte> source, ref short value) {
+        if (source.Length < 2) { value = (short)0; return false; }
+        value = BinaryPrimitives.ReadInt16LittleEndian(source);
+        return true;
+    }
+
+    /// 尝试从只读字节视图读取大端 16 位有符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadInt16BigEndian(ReadOnlySpan<byte> source, ref short value) {
+        if (source.Length < 2) { value = (short)0; return false; }
+        value = BinaryPrimitives.ReadInt16BigEndian(source);
+        return true;
+    }
+
+    /// 尝试从只读字节视图读取小端 16 位无符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadUInt16LittleEndian(ReadOnlySpan<byte> source, ref ushort value) {
+        if (source.Length < 2) { value = (ushort)0; return false; }
+        value = BinaryPrimitives.ReadUInt16LittleEndian(source);
+        return true;
+    }
+
+    /// 尝试从只读字节视图读取大端 16 位无符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadUInt16BigEndian(ReadOnlySpan<byte> source, ref ushort value) {
+        if (source.Length < 2) { value = (ushort)0; return false; }
+        value = BinaryPrimitives.ReadUInt16BigEndian(source);
+        return true;
+    }
+
+    /// 尝试从只读字节视图读取小端 32 位有符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadInt32LittleEndian(ReadOnlySpan<byte> source, ref int value) {
+        if (source.Length < 4) { value = 0; return false; }
+        value = BinaryPrimitives.ReadInt32LittleEndian(source);
+        return true;
+    }
+
+    /// 尝试从只读字节视图读取大端 32 位有符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadInt32BigEndian(ReadOnlySpan<byte> source, ref int value) {
+        if (source.Length < 4) { value = 0; return false; }
+        value = BinaryPrimitives.ReadInt32BigEndian(source);
+        return true;
+    }
+
+    /// 尝试从只读字节视图读取小端 32 位无符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadUInt32LittleEndian(ReadOnlySpan<byte> source, ref uint value) {
+        if (source.Length < 4) { value = (uint)0; return false; }
+        value = BinaryPrimitives.ReadUInt32LittleEndian(source);
+        return true;
+    }
+
+    /// 尝试从只读字节视图读取大端 32 位无符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadUInt32BigEndian(ReadOnlySpan<byte> source, ref uint value) {
+        if (source.Length < 4) { value = (uint)0; return false; }
+        value = BinaryPrimitives.ReadUInt32BigEndian(source);
+        return true;
+    }
+
+    /// 尝试从只读字节视图读取小端 64 位有符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadInt64LittleEndian(ReadOnlySpan<byte> source, ref long value) {
+        if (source.Length < 8) { value = 0L; return false; }
+        value = BinaryPrimitives.ReadInt64LittleEndian(source);
+        return true;
+    }
+
+    /// 尝试从只读字节视图读取大端 64 位有符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadInt64BigEndian(ReadOnlySpan<byte> source, ref long value) {
+        if (source.Length < 8) { value = 0L; return false; }
+        value = BinaryPrimitives.ReadInt64BigEndian(source);
+        return true;
+    }
+
+    /// 尝试从只读字节视图读取小端 64 位无符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadUInt64LittleEndian(ReadOnlySpan<byte> source, ref ulong value) {
+        if (source.Length < 8) { value = (ulong)0; return false; }
+        value = BinaryPrimitives.ReadUInt64LittleEndian(source);
+        return true;
+    }
+
+    /// 尝试从只读字节视图读取大端 64 位无符号整数；长度不足时 `value` 置 `0` 并返回 `false`。
+    public static bool TryReadUInt64BigEndian(ReadOnlySpan<byte> source, ref ulong value) {
+        if (source.Length < 8) { value = (ulong)0; return false; }
+        value = BinaryPrimitives.ReadUInt64BigEndian(source);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入小端 16 位有符号整数；长度不足时返回 `false`。
+    public static bool TryWriteInt16LittleEndian(Span<byte> destination, short value) {
+        if (destination.Length < 2) return false;
+        BinaryPrimitives.WriteInt16LittleEndian(destination, value);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入大端 16 位有符号整数；长度不足时返回 `false`。
+    public static bool TryWriteInt16BigEndian(Span<byte> destination, short value) {
+        if (destination.Length < 2) return false;
+        BinaryPrimitives.WriteInt16BigEndian(destination, value);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入小端 16 位无符号整数；长度不足时返回 `false`。
+    public static bool TryWriteUInt16LittleEndian(Span<byte> destination, ushort value) {
+        if (destination.Length < 2) return false;
+        BinaryPrimitives.WriteUInt16LittleEndian(destination, value);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入大端 16 位无符号整数；长度不足时返回 `false`。
+    public static bool TryWriteUInt16BigEndian(Span<byte> destination, ushort value) {
+        if (destination.Length < 2) return false;
+        BinaryPrimitives.WriteUInt16BigEndian(destination, value);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入小端 32 位有符号整数；长度不足时返回 `false`。
+    public static bool TryWriteInt32LittleEndian(Span<byte> destination, int value) {
+        if (destination.Length < 4) return false;
+        BinaryPrimitives.WriteInt32LittleEndian(destination, value);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入大端 32 位有符号整数；长度不足时返回 `false`。
+    public static bool TryWriteInt32BigEndian(Span<byte> destination, int value) {
+        if (destination.Length < 4) return false;
+        BinaryPrimitives.WriteInt32BigEndian(destination, value);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入小端 32 位无符号整数；长度不足时返回 `false`。
+    public static bool TryWriteUInt32LittleEndian(Span<byte> destination, uint value) {
+        if (destination.Length < 4) return false;
+        BinaryPrimitives.WriteUInt32LittleEndian(destination, value);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入大端 32 位无符号整数；长度不足时返回 `false`。
+    public static bool TryWriteUInt32BigEndian(Span<byte> destination, uint value) {
+        if (destination.Length < 4) return false;
+        BinaryPrimitives.WriteUInt32BigEndian(destination, value);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入小端 64 位有符号整数；长度不足时返回 `false`。
+    public static bool TryWriteInt64LittleEndian(Span<byte> destination, long value) {
+        if (destination.Length < 8) return false;
+        BinaryPrimitives.WriteInt64LittleEndian(destination, value);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入大端 64 位有符号整数；长度不足时返回 `false`。
+    public static bool TryWriteInt64BigEndian(Span<byte> destination, long value) {
+        if (destination.Length < 8) return false;
+        BinaryPrimitives.WriteInt64BigEndian(destination, value);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入小端 64 位无符号整数；长度不足时返回 `false`。
+    public static bool TryWriteUInt64LittleEndian(Span<byte> destination, ulong value) {
+        if (destination.Length < 8) return false;
+        BinaryPrimitives.WriteUInt64LittleEndian(destination, value);
+        return true;
+    }
+
+    /// 尝试向可写字节视图写入大端 64 位无符号整数；长度不足时返回 `false`。
+    public static bool TryWriteUInt64BigEndian(Span<byte> destination, ulong value) {
+        if (destination.Length < 8) return false;
+        BinaryPrimitives.WriteUInt64BigEndian(destination, value);
+        return true;
+    }
+}

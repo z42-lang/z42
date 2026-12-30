@@ -40,6 +40,14 @@ pub struct StructService {
         size: u32,
         site_ptr: *const c_void,
     ),
+    /// Fast 4-register `StructAlloc` on a [`NativeFrame`] when `site_ptr` already caches a
+    /// resolved `TypeDesc` (`0` = hit & allocated, `1` = cold fallback).
+    pub struct_alloc_cached_frame: unsafe extern "C" fn(
+        frame: *mut NativeFrame,
+        thread: ThreadHandle,
+        dst: u32,
+        site_ptr: *const c_void,
+    ) -> u8,
     pub method_struct_alloc: unsafe extern "C" fn(
         thread: ThreadHandle,
         module: ModuleHandle,
@@ -77,6 +85,16 @@ pub struct StructService {
         cache_ptr: *const c_void,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
+    /// Fast 6-register `StructFieldGetPrim` on a [`NativeFrame`] when `cache_ptr` holds a
+    /// resolved offset (`0` = hit & written, `1` = cold miss / error fallback).
+    pub struct_field_get_cached_frame: unsafe extern "C" fn(
+        frame: *mut NativeFrame,
+        thread: ThreadHandle,
+        dst: u32,
+        base: u32,
+        kind: u8,
+        cache_ptr: *const c_void,
+    ) -> u8,
     pub struct_field_set_prim: unsafe extern "C" fn(
         thread: ThreadHandle,
         base: AbiValue,
@@ -86,6 +104,16 @@ pub struct StructService {
         cache_ptr: *const c_void,
         val: AbiValue,
     ) -> ComponentStatus,
+    /// Fast 6-register `StructFieldSetPrim` on a [`NativeFrame`] when `cache_ptr` holds a
+    /// resolved offset (`0` = hit & written, `1` = cold miss / error fallback).
+    pub struct_field_set_cached_frame: unsafe extern "C" fn(
+        frame: *mut NativeFrame,
+        thread: ThreadHandle,
+        base: u32,
+        val: u32,
+        kind: u8,
+        cache_ptr: *const c_void,
+    ) -> u8,
     pub box_struct_slot: unsafe extern "C" fn(
         thread: ThreadHandle,
         slot_idx: u32,
@@ -106,6 +134,6 @@ pub struct StructService {
 }
 unsafe impl ComponentInterface for StructService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.struc.v1");
-    const VERSION: u32 = 4;
+    const VERSION: u32 = 5;
 }
 

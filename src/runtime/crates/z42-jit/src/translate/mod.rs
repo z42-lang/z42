@@ -37,7 +37,7 @@ mod object;
 mod structs;
 mod term;
 mod str_intrinsics;
-mod native_mem;
+mod native_mem; mod num_intrinsics;
 mod barrier;
 mod field_ic;
 mod ic_append;
@@ -90,7 +90,7 @@ fn is_resume_site(instr: &IrInsn, next: Option<&IrInsn>, aux_sites: &[IrAuxSite]
                 if s == "__async_suspend" || s == "__await_task" {
                     return true;
                 }
-                if s == "__sync_await" || native_mem::is_inline_native_mem_builtin(s) {
+                if s == "__sync_await" || native_mem::is_inline_native_mem_builtin(s) || num_intrinsics::is_inline_num_builtin(s) {
                     return false;
                 }
             }
@@ -596,10 +596,13 @@ pub(crate) fn translate_function(
     let hr_static_get = imp_if!(F_STATIC_GET, helper_ids.static_get);
     let hr_static_set = imp_if!(F_STATIC_SET, helper_ids.static_set);
     let hr_struct_alloc = imp_if!(F_STRUCT_ALLOC, helper_ids.struct_alloc);
+    let hr_struct_alloc_fast = imp_if!(F_STRUCT_ALLOC, helper_ids.struct_alloc_fast);
     let hr_struct_copy = imp_if!(F_STRUCT_COPY, helper_ids.struct_copy);
     let hr_struct_copy_dynamic = imp_if!(F_STRUCT_COPY_DYN, helper_ids.struct_copy_dynamic);
     let hr_struct_field_get_prim = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_prim);
+    let hr_struct_field_get_fast = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_fast);
     let hr_struct_field_set_prim = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_prim);
+    let hr_struct_field_set_fast = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_fast);
     let hr_load_local_addr = imp_if!(F_LOAD_LOCAL_ADDR, helper_ids.load_local_addr);
     let hr_load_elem_addr = imp_if!(F_LOAD_ELEM_ADDR, helper_ids.load_elem_addr);
     let hr_load_field_addr = imp_if!(F_LOAD_FIELD_ADDR, helper_ids.load_field_addr);
@@ -1013,10 +1016,13 @@ pub(crate) fn translate_function(
                 hr_static_get,
                 hr_static_set,
                 hr_struct_alloc,
+                hr_struct_alloc_fast,
                 hr_struct_copy,
                 hr_struct_copy_dynamic,
                 hr_struct_field_get_prim,
+                hr_struct_field_get_fast,
                 hr_struct_field_set_prim,
+                hr_struct_field_set_fast,
                 hr_load_local_addr,
                 hr_load_elem_addr,
                 hr_load_field_addr,

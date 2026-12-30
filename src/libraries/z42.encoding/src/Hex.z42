@@ -94,8 +94,8 @@ public static class Hex {
     private static void _decode(string hex, byte[] destination, int offset, int count) {
         byte[] digits = Hex._digits;
         for (int i = 0; i < count; i++) {
-            int hi = (int)digits[(int)hex.CharAt(2 * i)];
-            int lo = (int)digits[(int)hex.CharAt(2 * i + 1)];
+            int hi = (int)digits[(int)hex.ByteAt(2 * i)];
+            int lo = (int)digits[(int)hex.ByteAt(2 * i + 1)];
             destination[offset + i] = (byte)((hi << 4) | lo);
         }
     }
