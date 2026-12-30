@@ -1028,3 +1028,73 @@ fn vm_cost_interface_slots() {
         println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 2_000.0);
     }
 }
+
+fn projected_receiver(ctx: &VmContext, obj: Value, source: &str, legacy: &str) -> Value {
+    let heap = ctx.heap();
+    Value::InterfaceRef(crate::object::InterfaceRef::project(
+        heap, obj, heap.alloc_str(source), heap.alloc_str(legacy), heap.alloc_str("Demo.IFoo<@object>"),
+    ).unwrap())
+}
+
+#[test]
+fn projected_slot_keeps_the_original_legacy_owner_after_reprojection() {
+    let ctx = VmContext::with_module(w_module());
+    let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+    let entry = ctx.module().unwrap();
+    let obj = w_object(&ctx, &[("Demo.IFoo<string>#Get", 1), ("Demo.IFoo<@object>#Get", 0)]);
+    let first = projected_receiver(&ctx, obj, "Demo.IFoo<@string>", "Demo.IFoo<string>");
+    let heap = ctx.heap();
+    let view = crate::object::InterfaceRef::project(
+        heap, first, heap.alloc_str("Demo.IFoo<@object>"), heap.alloc_str("Demo.IFoo<object>"),
+        heap.alloc_str("Demo.IFoo<@dynamic>"),
+    ).unwrap();
+    assert!(view.matches_target("Demo.IFoo<@object>"));
+    let second = Value::InterfaceRef(view);
+    for key in ["Demo.IFoo<@string>#Get", "Demo.IFoo<string>#Get", "Demo.IFoo<@object>#Get"] {
+        let result = resolve_vcall(&ctx, entry, &second, key, 1, None).unwrap();
+        assert_eq!(target_name(&result), "Demo.W.Get$1$string");
+        assert!(is_receiver_itself(&result.this, &obj));
+    }
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_projected_slots() {
+    use std::hint::black_box;
+    let ctx = VmContext::with_module(w_module());
+    let entry = ctx.module().unwrap();
+    let obj = w_object(&ctx, &[("Demo.IFoo<@string>#Get", 1), ("Demo.IFoo<@object>#Get", 0)]);
+    let source = projected_receiver(&ctx, obj, "Demo.IFoo<@string>", "Demo.IFoo<string>");
+    let old = w_object(&ctx, &[("Demo.IFoo<string>#Get", 1), ("Demo.IFoo<@object>#Get", 0)]);
+    let legacy = projected_receiver(&ctx, old, "Demo.IFoo<@string>", "Demo.IFoo<string>");
+    for (label, view, key, expected) in [
+        ("same", source, "Demo.IFoo<@string>#Get", "Demo.W.Get$1$string"),
+        ("different", source, "Demo.IFoo<@object>#Get", "Demo.W.Get$1$string"),
+        ("legacy", legacy, "Demo.IFoo<@object>#Get", "Demo.W.Get$1$string"),
+        ("legacy_same", legacy, "Demo.IFoo<string>#Get", "Demo.W.Get$1$string"),
+        ("unrelated", source, "Demo.IBar<int>#Get", "Demo.W.Get"),
+        ("bare", source, "Get", "Demo.W.Get"),
+    ] {
+        let probe = || resolve_vcall(&ctx, entry, black_box(&view), black_box(key), 1, None).unwrap();
+        assert_eq!(target_name(&probe()), expected);
+        let start = std::time::Instant::now();
+        for _ in 0..200_000 {
+            black_box(probe());
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 5_000.0);
+    }
+}
+
+#[test]
+fn projected_slot_borrows_identical_keys_and_preserves_the_member_suffix() {
+    let method = "例.容器<@甲>#取值$1$string";
+    let (interface, _) = method.rsplit_once('#').unwrap();
+    let mut scratch = String::new();
+    let key = projected_slot_key(method, interface, interface, &mut scratch);
+    assert!(std::ptr::eq(key, method));
+    assert_eq!(scratch.capacity(), 0);
+    assert_eq!(projected_slot_key(method, interface, "例.容器<@乙>", &mut scratch), "例.容器<@乙>#取值$1$string");
+    let capacity = scratch.capacity();
+    assert_eq!(projected_slot_key(method, interface, "例.容器", &mut scratch), "例.容器#取值$1$string");
+    assert_eq!(scratch.capacity(), capacity);
+}
