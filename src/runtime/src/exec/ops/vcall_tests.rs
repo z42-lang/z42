@@ -735,6 +735,60 @@ fn template_slot_memory_is_bounded() {
     assert_eq!(ic.template_hit(7, "a1"), Some(9), "a binding seen again is replaced in place");
 }
 
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_template_bindings() {
+    use std::hint::black_box;
+    const N: usize = 200_000;
+    for (label, count, width, spread) in [
+        ("mono", 1, 8, 0), ("full", 8, 8, 0), ("rotate", 9, 8, 0),
+        ("mixed", 9, 8, 7), ("long", 9, 128, 0), ("skew", 9, 4, 512),
+    ] {
+        let keys: Vec<_> = (0..count).map(|i| {
+            let extra = if i == 0 { spread } else { 0 };
+            format!("{}{}", "T".repeat(width + extra), i)
+        }).collect();
+        let ic = VCallIc::for_template_site();
+        let probe = |i: usize| {
+            let key = black_box(keys[i].as_str());
+            ic.template_hit(7, key).unwrap_or_else(|| {
+                ic.template_install(7, key, i);
+                i
+            })
+        };
+        for i in 0..count {
+            assert_eq!(probe(i), i);
+        }
+        let start = std::time::Instant::now();
+        for i in 0..N {
+            black_box(probe(i % count));
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 1e9 / N as f64);
+    }
+}
+
+#[test]
+fn template_eviction_replaces_receiver_bytes_and_target_across_wraps() {
+    let ic = VCallIc::for_template_site();
+    let keys = ["甲", "乙", "long.name<甲>", "", "xyz"];
+    for (round, &key) in keys.iter().enumerate() {
+        let receiver = 7 + round as u32;
+        let id = round * 8;
+        ic.template_install(receiver, key, id);
+        assert_eq!(ic.template_hit(receiver, key), Some(id));
+        if round > 0 {
+            let previous = keys[round - 1];
+            assert_eq!(ic.template_hit(receiver - 1, previous), None);
+            assert_eq!(ic.template_hit(receiver - 1, key), None);
+            assert_eq!(ic.template_hit(receiver, previous), None);
+        }
+        for i in 1..8 {
+            ic.template_install(receiver, &format!("arg{i}"), id + i);
+        }
+        assert_eq!(ic.template_hit(receiver, key), Some(id));
+    }
+}
+
 /// `Demo.W` carrying interned type arguments, as `ObjNew` fills them in.
 fn w_object_with(ctx: &VmContext, aliases: &[(&str, usize)], targs: &[&str]) -> Value {
     let mut vtable_index = NameIndex::new();
