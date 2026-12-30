@@ -41,6 +41,7 @@ void _generateIosProject(string outputDir, string name, string bundleId,
         var selected = new List<string>();
         if (Directory.Exists(Path.Join(native, "z42_interp.framework"))) { selected.Add("z42_interp"); }
         if (Directory.Exists(Path.Join(native, "z42_jit.framework"))) { selected.Add("z42_jit"); }
+        if (Directory.Exists(Path.Join(native, "z42_aot.framework"))) { selected.Add("z42_aot"); }
         if (profiler) { selected.Add("z42_profiler"); }
         if (debugger) { selected.Add("z42_debugger"); }
         selected.Add("z42_compression");

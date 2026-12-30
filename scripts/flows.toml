@@ -381,7 +381,7 @@ publish = false
 [[inputs]]
 id = "multi-package-fixture-tools"
 include = ["scripts/src/common/harness/fixture_build.z42"]
-select = ["xtask", "cross-zpkg", "multi-exe"]
+select = ["xtask", "cross-zpkg", "multi-exe", "runtime", "vm"]
 publish = false
 
 [[inputs]]

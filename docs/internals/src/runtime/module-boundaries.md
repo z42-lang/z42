@@ -188,9 +188,8 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 线程指针仍手写 Send/Sync | mutator 注册与挂接已收口为 `threads::{attach_context, detach_context}`；`threads/state.rs` 的 `VmContextPtr` 仍手写 `Send` / `Sync` | 目标：进一步收窄指针封装并审视 RAII 守卫 |
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
 | 测试门面进入生产代码 | `components/backends.rs` 的 `cfg(test)` 来源选项与 `components::api::engine_registry` 测试预注册 | 单测仍保留测试专用装配钩子；后续按需收敛至与生产一致的组件注册入口 |
-| AOT 只广告 | AOT 在 CLI、C ABI、平台能力上报可用但未实现（`components/backends.rs`、`exec/engine.rs`） | 目标：AOT 停止广告 |
 | 泛型在运行期按名字识别 | 导入的泛型实例化没有 TypeId，`is` / `as` 首次判定仍走字符串比较与名字链遍历，之后经 `ThreadMetadataState` 封装缓存（`metadata/state.rs`）记忆；类型实参是 `String`（`object/types/type_args.rs`）；标记靠字符串替换（`exec/call/type_param_env.rs`）；泛型祖先是属性里的字符串模板（`object/types/type_desc.rs`） | 目标：实例化惰性物化身份，类型实参改成驻留的结构化句柄 |
-| 核心动态库纯 `cdylib` 化（已达成） | TLS/密码学迁出至 `z42-crypto`、CLI 生产重依赖清零、桌面动态解释器独立装载、全部 Tier 2 组件（`z42-interp`、`z42-jit` / `z42-profiler` / `z42-debugger`）迁至纯 C ABI 后，`libz42` 已切换为纯 `cdylib`（原生仅导出 `z42_*`、零 `.rustc`、零共享 `libstd-*`） | 已达成终态；后续按需继续收缩可选组件体积与非必需公开面 |
+| 核心动态库纯 `cdylib` 化（已达成） | TLS/密码学迁出至 `z42-crypto`、CLI 生产重依赖清零、桌面动态解释器独立装载、全部 Tier 2 组件（`z42-interp`、`z42-jit` / `z42-aot` / `z42-profiler` / `z42-debugger`）迁至纯 C ABI 后，`libz42` 已切换为纯 `cdylib`（原生仅导出 `z42_*`、零 `.rustc`、零共享 `libstd-*`） | 已达成终态；后续按需继续收缩可选组件体积与非必需公开面 |
 
 这些是源码中的具体依赖，不是 Cargo 生产依赖环的证明。生产 core 不依赖具体后端，测试 dev-dependency 和
 测试门面的内联路径另行统计。根目录布局、分层禁止边、领域路径与 C ABI 导出由 `tests/architecture.rs` 守住；
@@ -206,7 +205,7 @@ flowchart TD
     A --> M[组件管理：能力绑定与实例]
     M --> L[loader：代码来源/依赖/符号/保活]
     M --> P[最小同构建协议与适配器]
-    P --> I[interp / JIT / profiler 实现]
+    P --> I[interp / JIT / AOT / profiler 实现]
     V --> N[interop：描述符/编组/原生实例]
     N --> L
     V --> C[Core 与子系统状态]

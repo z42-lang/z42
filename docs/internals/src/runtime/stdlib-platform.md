@@ -106,9 +106,8 @@ wasm 上「`IsWasm()` 恒假」不会报错，只会安静地少跳过一批测�
 | `threads` | `cfg(not(target_arch = "wasm32"))`——真 OS 线程随 `std::thread` 存在，**不是** feature |
 | `socket` | 同上：真 OS 网络（TCP/UDP/HTTP/WS）随 `std::net` 存在 |
 
-`ExecModes()` 恒含 `interp`，`jit` / `aot` 按 feature 追加。注意 **`aot` 出现在列表里只说明
-「编进来了」，不说明「跑得动」**——AOT 后端仍是桩；「能不能真跑」由 exec-profile 支持矩阵的
-策略层另判。数组顺序稳定（按声明序），所以探针输出可直接比对。
+`ExecModes()` 按实际已登记或可发现的执行组件返回 `interp`、`jit`、`aot`（与 `z42vm --info` 的 `exec modes:` 一致）。
+`aot` 表示当前运行时可派发 AOT 原生镜像执行组件（`z42-aot`）；具体包是否走 AOT 仍取决于显式请求 `mode = "aot"` 以及是否存在匹配的旁挂或静态登记 AOT 镜像。数组顺序稳定（按声明序），所以探针输出可直接比对。
 
 两个消费者：
 
@@ -118,8 +117,7 @@ wasm 上「`IsWasm()` 恒假」不会报错，只会安静地少跳过一批测�
 - exec-profile 的 bench / 测试编排：探测**目标** VM 二进制，让每条测量结果带上它自己报告的
   能力，而不是按平台猜。
 
-本机实测（macOS / aarch64 / 默认 feature 集）：`Capabilities() = [jit, native-interop,
-threads, socket]`、`ExecModes() = [interp, jit]`。
+桌面默认构建下：`Capabilities()` 包含 `jit`、`native-interop`、`threads`、`socket` 等，`ExecModes()` 返回 `[interp, jit, aot]`。
 
 ## 6. 各 API 的平台退化
 

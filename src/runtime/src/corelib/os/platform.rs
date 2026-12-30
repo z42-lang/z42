@@ -17,6 +17,10 @@ fn jit_available(ctx: &VmContext) -> bool {
     crate::corelib::application::state(ctx).is_ok_and(|services| (services.jit_available)(ctx))
 }
 
+fn aot_available(ctx: &VmContext) -> bool {
+    crate::corelib::application::state(ctx).is_ok_and(|services| (services.aot_available)(ctx))
+}
+
 /// 宿主 OS 名。wasm32 报 `"wasm"` 而不是 `consts::OS`（见 [`crate::pal::system::os_name`]），
 /// 否则 `OSKind.Wasm`、`IsWasm()`、`[Skip(platform: "wasm")]` 在 wasm 上都不生效。
 pub(crate) fn platform_os() -> &'static str { crate::pal::system::os_name() }
@@ -111,17 +115,13 @@ pub(crate) fn platform_caps(ctx: &VmContext) -> Value {
 }
 
 /// `__platform_exec_modes() -> string[]` — execution backends this binary can
-/// dispatch. `interp` is always present; `jit` / `aot` are cfg-gated. Mirrors
-/// the `exec modes:` line of `main.rs::print_build_info`.
-///
-/// NOTE: an `aot`-feature build lists `"aot"` here even though AOT execution is a
-/// stub — this reports "compiled in", not "executable". The exec-profile support
-/// matrix's *policy overlay* is what marks any `aot_pkgs ≠ []` composition as
-/// `skipped-not-yet` (M9), independent of this list.
+/// dispatch (`interp`, `jit`, `aot`). Mirrors the `exec modes:` line of
+/// `cli.rs::print_build_info`.
 pub(crate) fn platform_exec_modes(ctx: &VmContext) -> Value {
     let mut modes: Vec<&str> = Vec::new();
     if interp_available(ctx) { modes.push("interp"); }
     if jit_available(ctx) { modes.push("jit"); }
+    if aot_available(ctx) { modes.push("aot"); }
     let list: Vec<Value> = modes.into_iter().map(|s| Value::Str(s.to_string().into())).collect();
     ctx.heap().alloc_array(list)
 }

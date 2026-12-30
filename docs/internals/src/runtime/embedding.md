@@ -74,7 +74,7 @@ owned pin buffer 在非 native 平台也保留，native 库句柄则活到其他
    解码失败后后续调用可重试。多 VM 句柄化仍按
    docs/design/runtime/embedding.md §12 Deferred 跟踪。
 2. **统一宿主 C ABI** —— 平台适配使用同一套宿主契约。Rust 宿主经独立类型化接口调用共享会话服务。
-3. **AOT 友好** —— 入口按 FQN 字符串查找，运行时不依赖反射元数据生成器。iOS 禁 JIT 的场景下走 interp。
+3. **AOT 友好** —— 入口按 FQN 字符串查找，运行时不依赖反射元数据生成器。iOS 禁 JIT 的真机场景可直接装载静态登记的 AOT 镜像或走 interp。
 4. **零拷贝优先** —— 标量值通过 `Z42Value` 直接传递，不做自动编组。
 5. **panic 隔离** —— 任何 z42 异常 / Rust panic 都不跨 FFI 线，统一翻译成 `Z42HostStatus` + `Z42Error`。
 

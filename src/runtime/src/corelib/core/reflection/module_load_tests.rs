@@ -35,6 +35,7 @@ fn application_service_preserves_capture_arguments_error_and_outer_sink() {
         report_on_exit: |_| {},
         interp_available: |_| false,
         jit_available: |_| false,
+        aot_available: |_| false,
     };
     crate::corelib::io::push_stdout_sink();
     let captured = run_one_golden_isolated(services, "/case.zbc", Some("Case.Main"), Some("/libs".into()), &vfs);
