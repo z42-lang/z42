@@ -560,7 +560,8 @@ fn local_null_and_gc_masks_distinguish_dead_def_prim_temp_and_gc_live_slots() {
         linear_offset: 0,
         has_forwarded_mta: 0,
         str_intrinsic: IrStrIntrinsic::None,
-        _pad: [0; 6],
+        guarded_exclude: 0,
+        _pad: [0; 5],
     }];
     // b0 (try): r1=Call, r4=FieldGet(r0), r10=ArrayLen(r4), r5=FieldGet(r0), r1=Call(r0),
     //           r10=ArrayLen(r5), r8=ConstI32(1), r9=ConstBool(true), BrCond r9 -> b1, b2

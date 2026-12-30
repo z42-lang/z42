@@ -11,7 +11,8 @@ fn dummy_call_site() -> IrCallSite {
         linear_offset: 0,
         has_forwarded_mta: 0,
         str_intrinsic: IrStrIntrinsic::None,
-        _pad: [0; 6],
+        guarded_exclude: 0,
+        _pad: [0; 5],
         direct_reader: z42_rs::engine::ir::IrDirectFieldReader::NONE,
     }
 }

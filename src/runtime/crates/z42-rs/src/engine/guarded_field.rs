@@ -82,7 +82,8 @@ impl GuardedFieldGet {
 
     /// Recognize a 1-arg (`this`) tag predicate or tag-guarded field getter from flat IR.
     pub fn from_ir(ir: &IrFunction, reg_count: u32) -> Option<Self> {
-        if ir.param_count != 1 || ir.exceptions_len != 0 || ir.method_flags != 0 || ir.blocks_len == 0
+        let disallowed_flags = ir.method_flags & !crate::engine::ir::IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE;
+        if ir.param_count != 1 || ir.exceptions_len != 0 || disallowed_flags != 0 || ir.blocks_len == 0
         {
             return None;
         }
