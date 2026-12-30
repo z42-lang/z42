@@ -80,7 +80,9 @@ internal sealed class JsonWriteBuffer {
         int cap = 1024;
         if (v != null) {
             int k = v._kind;
-            if (k == 5 && v._count > 8) {
+            if (k == 4 && v._str != null) {
+                cap = v._str.ByteLength + 64;
+            } else if (k == 5 && v._count > 8) {
                 cap = v._count * (pretty ? 128 : 80);
             } else if (k == 6 && v._count > 8) {
                 cap = v._count * (pretty ? 48 : 32);
@@ -703,13 +705,13 @@ internal sealed class JsonWriteBuffer {
             pos = pos + firstEscape;
         }
         long m80 = (0x80808080L << 32) | 0x80808080L;
-        int i = 0;
-        while (i < rem) {
+        for (int i = 0; i < rem; i++) {
             byte b = tmp[i];
             if (b >= 32 && b != 34 && b != 92) {
-                buf[pos] = b; pos = pos + 1; i = i + 1;
-                while (i + 8 <= rem) {
-                    long w = BinaryPrimitives.ReadInt64LittleEndian(tmp, i);
+                buf[pos] = b;
+                pos = pos + 1;
+                while (i + 9 <= rem) {
+                    long w = BinaryPrimitives.ReadInt64LittleEndian(tmp, i + 1);
                     long q = w ^ 0x2222222222222222L;
                     long sl = w ^ 0x5C5C5C5C5C5C5C5CL;
                     long hits = (((w - 0x2020202020202020L) & ~w)
@@ -717,19 +719,20 @@ internal sealed class JsonWriteBuffer {
                         | ((sl - 0x0101010101010101L) & ~sl)) & m80;
                     if (hits != 0L) { break; }
                     BinaryPrimitives.WriteInt64LittleEndian(buf, pos, w);
-                    pos = pos + 8; i = i + 8;
+                    pos = pos + 8;
+                    i = i + 8;
                 }
-            } else if (b == 34) { buf[pos] = 92; buf[pos + 1] = 34; pos = pos + 2; i = i + 1; }
-            else if (b == 92) { buf[pos] = 92; buf[pos + 1] = 92; pos = pos + 2; i = i + 1; }
-            else if (b == 10) { buf[pos] = 92; buf[pos + 1] = 110; pos = pos + 2; i = i + 1; }
-            else if (b == 13) { buf[pos] = 92; buf[pos + 1] = 114; pos = pos + 2; i = i + 1; }
-            else if (b == 9)  { buf[pos] = 92; buf[pos + 1] = 116; pos = pos + 2; i = i + 1; }
-            else if (b == 8)  { buf[pos] = 92; buf[pos + 1] = 98; pos = pos + 2; i = i + 1; }
-            else if (b == 12) { buf[pos] = 92; buf[pos + 1] = 102; pos = pos + 2; i = i + 1; }
+            } else if (b == 34) { buf[pos] = 92; buf[pos + 1] = 34; pos = pos + 2; }
+            else if (b == 92) { buf[pos] = 92; buf[pos + 1] = 92; pos = pos + 2; }
+            else if (b == 10) { buf[pos] = 92; buf[pos + 1] = 110; pos = pos + 2; }
+            else if (b == 13) { buf[pos] = 92; buf[pos + 1] = 114; pos = pos + 2; }
+            else if (b == 9)  { buf[pos] = 92; buf[pos + 1] = 116; pos = pos + 2; }
+            else if (b == 8)  { buf[pos] = 92; buf[pos + 1] = 98; pos = pos + 2; }
+            else if (b == 12) { buf[pos] = 92; buf[pos + 1] = 102; pos = pos + 2; }
             else {
                 buf[pos] = 92; buf[pos + 1] = 117; buf[pos + 2] = 48; buf[pos + 3] = 48;
                 buf[pos + 4] = hex[b >> 4]; buf[pos + 5] = hex[b & 15];
-                pos = pos + 6; i = i + 1;
+                pos = pos + 6;
             }
         }
         buf[pos] = 34;
