@@ -46,7 +46,7 @@ unsafe fn publish_vcall_direct_ic(
     expected_tid: u32,
 ) {
     if direct_ic_ptr.is_null()
-        || entry.ptr.is_null()
+        || entry.code_ptr().is_null()
         || entry.call_init_ready_ptr.is_null()
         || entry.barrier_epoch_ptr.is_null()
     {
@@ -68,7 +68,7 @@ unsafe fn publish_vcall_direct_ic(
             Ordering::Relaxed,
         );
         slot.frame_len.store(frame_len, Ordering::Relaxed);
-        slot.code_ptr.store(entry.ptr.cast_mut(), Ordering::Release);
+        entry.code.bind_ic_code_ptr(&slot.code_ptr);
     }
     if let Some(slab) = unsafe { svc.reg_slab(ctx) } {
         let hdr = unsafe { &*slab.slab_ptr };
@@ -416,7 +416,7 @@ unsafe fn vcall_impl<R: NativeEngineRuntime>(
                             argc,
                         );
                         let outcome =
-                            unsafe { call_with_args(svc, ctx, entry, &args, AbiOpaqueSpan::EMPTY) };
+                            unsafe { call_with_args(rt, ctx, entry, &args, AbiOpaqueSpan::EMPTY) };
                         let rc = outcome.store_into(unsafe { frame_regs_mut(frame) }, dst);
                         if rc == 0 && !field_expr_pic_ptr.is_null() {
                             if let Some(tid) = unsafe { object_type_id(&svc.layout, receiver) } {
@@ -603,7 +603,9 @@ pub unsafe extern "C" fn jit_obj_new_direct<R: NativeEngineRuntime>(
         };
         if ok == 0 && !ready_ptr.is_null() && !epoch_ptr.is_null() {
             if let Some(entry) = rt.peek_fn_by_id(ctor_id as usize) {
-                if !entry.ptr.is_null() && argc + 1 == entry.param_count {
+                if !entry.code_ptr().is_null() && argc + 1 == entry.param_count {
+                    // +1 trailing slot keeps the newly allocated instance rooted even if the
+                    // constructor body overwrites register 0 or stops using `this` before GC.
                     let needed = (entry.max_reg + 1).max(entry.param_count).max(1) + 1;
                     if let Ok(frame_len) = u32::try_from(needed) {
                         ic.func.store(entry.func.cast_mut(), Ordering::Relaxed);
@@ -611,7 +613,7 @@ pub unsafe extern "C" fn jit_obj_new_direct<R: NativeEngineRuntime>(
                         ic.epoch_ptr.store(epoch_ptr.cast_mut(), Ordering::Relaxed);
                         ic.frame_len.store(frame_len, Ordering::Relaxed);
                         ic.expected_tid.store(0, Ordering::Relaxed);
-                        ic.code_ptr.store(entry.ptr.cast_mut(), Ordering::Release);
+                        entry.code.bind_ic_code_ptr(&ic.code_ptr);
                         req_len = needed;
                     }
                 }

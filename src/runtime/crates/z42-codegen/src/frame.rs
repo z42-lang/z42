@@ -26,14 +26,10 @@ pub const INLINE_JIT_REG_CAP: usize = 24;
 #[cfg(all(debug_assertions, not(test)))]
 pub const INLINE_JIT_REG_CAP: usize = 0;
 
-/// Borrowed handle to the current thread's Core-owned contiguous virtual register slab.
-#[derive(Clone, Copy)]
-pub struct RegSlabAccess {
-    pub slab_ptr: *mut AbiRegBuffer,
-    pub thread: ThreadHandle,
-    pub push_chunk: unsafe extern "C" fn(ThreadHandle, usize) -> u8,
-    pub pop_chunk: unsafe extern "C" fn(ThreadHandle),
-}
+pub use z42_rs::engine::reg_slab::RegSlabAccess;
+use z42_rs::engine::reg_slab::RegSlabLease;
+
+use crate::engine::NativeEngineRuntime;
 
 /// Helper return code indicating an async frame captured its continuation and
 /// must unwind out of compiled machine code past managed `catch` handlers.
@@ -51,125 +47,12 @@ pub type JitResumeFn =
 
 // ── JitFrame ────────────────────────────────────────────────────────────────
 
-struct SlabGuard {
-    slab_ptr: *mut AbiRegBuffer,
-    slab_start: usize,
-    slab_thread: ThreadHandle,
-    pop_chunk: Option<unsafe extern "C" fn(ThreadHandle)>,
-    #[allow(dead_code)]
-    heap_regs: Vec<AbiValue>,
-}
-
-impl Drop for SlabGuard {
-    #[inline(always)]
-    fn drop(&mut self) {
-        if !self.slab_ptr.is_null() {
-            if self.pop_chunk.is_none() {
-                unsafe { (*self.slab_ptr).len = self.slab_start };
-            } else {
-                self.drop_pushed_chunk_cold();
-            }
-        }
-    }
-}
-
-impl SlabGuard {
-    #[cold]
-    #[inline(never)]
-    fn drop_pushed_chunk_cold(&mut self) {
-        if let Some(pop_fn) = self.pop_chunk.take() {
-            unsafe { pop_fn(self.slab_thread) };
-        }
-    }
-
-    #[inline(always)]
-    fn acquire(slab: Option<RegSlabAccess>, len: usize) -> (AbiRegBuffer, Self) {
-        if let Some(s) = slab {
-            let hdr = unsafe { &mut *s.slab_ptr };
-            let start = hdr.len;
-            let end = start.saturating_add(len);
-            if end <= hdr.cap && (!hdr.ptr.is_null() || len == 0) {
-                hdr.len = end;
-                let ptr = if len == 0 {
-                    core::ptr::null_mut()
-                } else {
-                    unsafe { hdr.ptr.add(start) }
-                };
-                return (
-                    AbiRegBuffer {
-                        ptr,
-                        len,
-                        cap: len,
-                    },
-                    Self {
-                        slab_ptr: s.slab_ptr,
-                        slab_start: start,
-                        slab_thread: s.thread,
-                        pop_chunk: None,
-                        heap_regs: Vec::new(),
-                    },
-                );
-            }
-            if let Some(res) = Self::acquire_cold(s, len) {
-                return res;
-            }
-        }
-        Self::alloc_heap_fallback(len)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn acquire_cold(s: RegSlabAccess, len: usize) -> Option<(AbiRegBuffer, Self)> {
-        let rc = unsafe { (s.push_chunk)(s.thread, len) };
-        if rc > 1 {
-            return None;
-        }
-        let hdr = unsafe { &mut *s.slab_ptr };
-        debug_assert!(hdr.cap >= len && !hdr.ptr.is_null());
-        hdr.len = len;
-        Some((
-            AbiRegBuffer {
-                ptr: hdr.ptr,
-                len,
-                cap: len,
-            },
-            Self {
-                slab_ptr: s.slab_ptr,
-                slab_start: 0,
-                slab_thread: s.thread,
-                pop_chunk: if rc == 1 { Some(s.pop_chunk) } else { None },
-                heap_regs: Vec::new(),
-            },
-        ))
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn alloc_heap_fallback(len: usize) -> (AbiRegBuffer, Self) {
-        let mut regs = vec![AbiValue::NULL; len];
-        let buf = AbiRegBuffer {
-            ptr: if len == 0 {
-                core::ptr::null_mut()
-            } else {
-                regs.as_mut_ptr()
-            },
-            len: regs.len(),
-            cap: regs.capacity(),
-        };
-        (
-            buf,
-            Self {
-                slab_ptr: core::ptr::null_mut(),
-                slab_start: 0,
-                slab_thread: core::ptr::null(),
-                pop_chunk: None,
-                heap_regs: regs,
-            },
-        )
-    }
-}
-
 /// Native activation-frame constructor namespace.
+///
+/// Small-to-medium frames (`<= INLINE_JIT_REG_CAP` registers) construct a zero-`Drop` stack-local
+/// [`NativeFrame`] with zero slab-cursor traffic, zero `Vec` fields, and zero unwind landing pad.
+/// Wider frames (`> INLINE_JIT_REG_CAP` registers) lazily query the thread's Core-owned contiguous
+/// `RegSlab` (`VmLayout::vm_reg_slab_offset`) and release it via [`RegSlabLease`].
 pub struct JitFrame;
 
 impl JitFrame {
@@ -220,7 +103,7 @@ impl JitFrame {
         mta: AbiOpaqueSpan,
         run: impl FnOnce(&mut NativeFrame) -> T,
     ) -> T {
-        let (regs, _guard) = SlabGuard::acquire(slab, len);
+        let (regs, _guard) = RegSlabLease::acquire(slab, len);
         let dst = regs.ptr;
         unsafe {
             if copy_len > 0 {
@@ -342,7 +225,7 @@ impl JitFrame {
         mta: AbiOpaqueSpan,
         run: impl FnOnce(&mut NativeFrame) -> T,
     ) -> Result<T, String> {
-        let (regs, _guard) = SlabGuard::acquire(slab, len);
+        let (regs, _guard) = RegSlabLease::acquire(slab, len);
         let dst = regs.ptr;
         let filled = match args.kind {
             AbiCallArgsKind::Values => {
@@ -452,12 +335,84 @@ pub unsafe fn frame_recv0(frame: *const NativeFrame) -> *const AbiValue {
     }
 }
 
-// ── FnEntry & ResumeEntry ───────────────────────────────────────────────────
+// ── FnEntry, FnCodeSlot & ResumeEntry ───────────────────────────────────────
+
+/// Shared atomic code-pointer cell and live direct-call IC patch list for a compiled [`FnEntry`].
+pub struct FnCodeSlot {
+    ptr: core::sync::atomic::AtomicPtr<u8>,
+    tier: core::sync::atomic::AtomicU8,
+    ic_patch: std::sync::Mutex<(u8, Vec<usize>)>,
+}
+
+impl FnCodeSlot {
+    pub fn new(ptr: *const u8, initial_tier: u8) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            ptr: core::sync::atomic::AtomicPtr::new(ptr.cast_mut()),
+            tier: core::sync::atomic::AtomicU8::new(initial_tier),
+            ic_patch: std::sync::Mutex::new((initial_tier, Vec::new())),
+        })
+    }
+
+    #[inline(always)]
+    pub fn code_ptr(&self) -> *const u8 {
+        self.ptr.load(core::sync::atomic::Ordering::Acquire)
+    }
+
+    #[inline(always)]
+    pub fn tier(&self) -> u8 {
+        self.tier.load(core::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Publish `self`'s current code pointer into an inline IC slot (`JitDirectCallIc` /
+    /// `JitVCallDirectIc`) and register `target` for live atomic patching if still at Tier 1.
+    pub fn bind_ic_code_ptr(&self, target: &core::sync::atomic::AtomicPtr<u8>) {
+        use core::sync::atomic::Ordering;
+        if self.tier() >= 2 {
+            target.store(self.code_ptr().cast_mut(), Ordering::Release);
+            return;
+        }
+        let mut guard = match self.ic_patch.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        let cur = self.ptr.load(Ordering::Relaxed);
+        target.store(cur, Ordering::Release);
+        if guard.0 < 2 {
+            let addr = core::ptr::from_ref(target) as usize;
+            if !guard.1.contains(&addr) {
+                guard.1.push(addr);
+            }
+        }
+    }
+
+    /// Atomically replace Tier-1 code with Tier-2 `opt_level = "speed"` code and patch all
+    /// registered inline direct-call IC slots.
+    ///
+    /// # Safety
+    /// `new_ptr` must be a finalized executable `JitFn` entry with identical ABI and lifetime >= `self`.
+    pub unsafe fn upgrade_tier2(&self, new_ptr: *const u8) {
+        use core::sync::atomic::{AtomicPtr, Ordering};
+        let mut guard = match self.ic_patch.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        let patched = new_ptr.cast_mut();
+        self.ptr.store(patched, Ordering::Release);
+        self.tier.store(2, Ordering::Release);
+        guard.0 = 2;
+        for addr in guard.1.drain(..) {
+            let slot = unsafe { &*(addr as *const AtomicPtr<u8>) };
+            slot.store(patched, Ordering::Release);
+        }
+        guard.1 = Vec::new();
+    }
+}
 
 /// One compiled native function entry owned by `JitRuntime` or `AotRuntime`.
 #[derive(Clone)]
 pub struct FnEntry {
-    pub ptr: *const u8,
+    pub code: std::sync::Arc<FnCodeSlot>,
+    pub fn_id: u32,
     pub max_reg: usize,
     pub param_count: usize,
     pub func: FuncHandle,
@@ -480,7 +435,8 @@ unsafe impl Sync for FnEntry {}
 impl FnEntry {
     pub fn rejected() -> Self {
         Self {
-            ptr: core::ptr::null(),
+            code: FnCodeSlot::new(core::ptr::null(), 0),
+            fn_id: u32::MAX,
             max_reg: 0,
             param_count: 0,
             func: core::ptr::null(),
@@ -498,9 +454,19 @@ impl FnEntry {
         }
     }
 
+    #[inline(always)]
+    pub fn code_ptr(&self) -> *const u8 {
+        self.code.code_ptr()
+    }
+
+    #[inline(always)]
+    pub fn tier(&self) -> u8 {
+        self.code.tier()
+    }
+
     #[inline]
     pub fn is_rejected(&self) -> bool {
-        self.ptr.is_null()
+        self.code_ptr().is_null()
     }
 }
 
@@ -688,7 +654,9 @@ unsafe fn inline_pop_frame(services: &ServiceBundle, ctx: ThreadHandle) {
     unsafe { (services.frame.pop_frame)(ctx) };
 }
 
-/// Push an activation frame onto `ctx`, invoke `code`, and pop the activation frame.
+/// The single native activation sequence:
+/// inline `FrameStack` push → invoke compiled machine code → inline `FrameStack` pop.
+/// `frame.regs` must already point at live contiguous register storage.
 ///
 /// # Safety
 /// `code` must be a valid compiled `JitFn` matching `func`, and `frame` must remain pinned for the call.
@@ -777,13 +745,16 @@ pub unsafe fn enter_compiled_resume(
 /// # Safety
 /// `entry` must be a valid non-rejected [`FnEntry`] on `ctx`.
 #[inline(always)]
-pub unsafe fn call_entry(
-    services: &ServiceBundle,
+pub unsafe fn call_entry<R: NativeEngineRuntime>(
+    rt: &R,
     ctx: ThreadHandle,
     entry: &FnEntry,
     frame: &mut NativeFrame,
 ) -> NativeOutcome {
-    unsafe { enter_compiled(services, ctx, entry.ptr, entry.func, frame, true) }
+    if entry.tier() == 1 && entry.fn_id != u32::MAX {
+        rt.note_tier2_hotness(ctx, entry.fn_id as usize, 1);
+    }
+    unsafe { enter_compiled(rt.services(), ctx, entry.code_ptr(), entry.func, frame, true) }
 }
 
 #[cfg(test)]

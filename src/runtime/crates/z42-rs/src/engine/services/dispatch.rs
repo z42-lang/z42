@@ -44,6 +44,38 @@ pub struct AbiLoweredIr {
     pub ir: IrFunction,
 }
 
+/// Request descriptor for [`DispatchService::call_forward`], fitting the `extern "C"` call into 4 registers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiCallForwardReq {
+    pub wrapper_func: FuncHandle,
+    pub forward_token: u32,
+    pub has_this: u8,
+    pub _pad: [u8; 3],
+    pub this_val: AbiValue,
+    pub regs_ptr: *const AbiValue,
+    pub regs_len: usize,
+    pub arg_indices_ptr: *const u32,
+    pub arg_indices_len: usize,
+}
+
+/// Request descriptor for [`DispatchService::try_indirect_boxed`], fitting the `extern "C"` call into 5 registers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiIndirectBoxedReq {
+    pub fn_id: u32,
+    pub has_env: u8,
+    pub _pad: [u8; 3],
+    pub caller_offset: u32,
+    pub _pad2: u32,
+    pub frame_id_ptr: *mut u32,
+    pub env_val: AbiValue,
+    pub regs_ptr: *const AbiValue,
+    pub regs_len: usize,
+    pub arg_indices_ptr: *const u32,
+    pub arg_indices_len: usize,
+}
+
 /// Core-side function IR lowering/preparation, call/vcall resolution, barriers,
 /// forwarder folding, builtins, native FFI, tier handoff, and baseline fallback.
 #[repr(C)]
@@ -127,14 +159,7 @@ pub struct DispatchService {
     pub call_forward: unsafe extern "C" fn(
         thread: ThreadHandle,
         module: ModuleHandle,
-        wrapper_func: FuncHandle,
-        forward_token: u32,
-        has_this: u8,
-        this_val: AbiValue,
-        regs_ptr: *const AbiValue,
-        regs_len: usize,
-        arg_indices_ptr: *const u32,
-        arg_indices_len: usize,
+        req: *const AbiCallForwardReq,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
     /// Zero-spill fast path for 0-argument receiver `[Native]` forwarders
@@ -222,15 +247,7 @@ pub struct DispatchService {
     pub try_indirect_boxed: unsafe extern "C" fn(
         thread: ThreadHandle,
         module: ModuleHandle,
-        fn_id: u32,
-        frame_id_ptr: *mut u32,
-        has_env: u8,
-        env_val: AbiValue,
-        regs_ptr: *const AbiValue,
-        regs_len: usize,
-        arg_indices_ptr: *const u32,
-        arg_indices_len: usize,
-        caller_offset: u32,
+        req: *const AbiIndirectBoxedReq,
         out_handled: *mut u8,
         out_outcome: *mut AbiExecOutcome,
     ) -> ComponentStatus,
@@ -321,6 +338,6 @@ pub struct DispatchService {
 }
 unsafe impl ComponentInterface for DispatchService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.disp.v1");
-    const VERSION: u32 = 4;
+    const VERSION: u32 = 5;
 }
 

@@ -4,7 +4,6 @@
 //! in `exec::ir_lower` constructs [`LoweredFunction`] and publishes it into [`CachedIrFunction`].
 
 use core::ffi::c_void;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use z42_rs::engine::ir::{
     AbiStr, IrAuxSite, IrBlock, IrCallSite, IrException, IrFunction, IrInsn, IrType as AbiIrType,
@@ -22,14 +21,14 @@ pub(crate) struct LoweredFunction {
     pub(crate) has_direct_field_reader: u8,
     pub(crate) jit_valid: bool,
     pub(crate) has_unresolved_jit_sites: bool,
-    pub(crate) reg_types: Vec<AbiIrType>,
-    pub(crate) blocks: Vec<IrBlock>,
-    pub(crate) insns: Vec<IrInsn>,
-    pub(crate) exceptions: Vec<IrException>,
-    pub(crate) call_sites: Vec<IrCallSite>,
-    pub(crate) vcall_sites: Vec<IrVCallSite>,
-    pub(crate) aux_sites: Vec<IrAuxSite>,
-    pub(crate) strs: Vec<AbiStr>,
+    pub(crate) reg_types: Box<[AbiIrType]>,
+    pub(crate) blocks: Box<[IrBlock]>,
+    pub(crate) insns: Box<[IrInsn]>,
+    pub(crate) exceptions: Box<[IrException]>,
+    pub(crate) call_sites: Box<[IrCallSite]>,
+    pub(crate) vcall_sites: Box<[IrVCallSite]>,
+    pub(crate) aux_sites: Box<[IrAuxSite]>,
+    pub(crate) strs: Box<[AbiStr]>,
     pub(crate) call_init_ready_ptr: *const c_void,
     pub(crate) barrier_epoch_ptr: *const c_void,
     pub(crate) symbol_ambiguity_ptr: *const c_void,
@@ -101,12 +100,10 @@ impl core::fmt::Debug for CachedIrFunction {
     }
 }
 
-static NEXT_IR_ID: AtomicU64 = AtomicU64::new(1);
-
 impl CachedIrFunction {
-    pub(crate) fn new(owner_core_id: u64, backing: LoweredFunction) -> Box<Self> {
+    pub(crate) fn new(owner_core_id: u64, ir_id: u64, backing: LoweredFunction) -> Box<Self> {
         let mut ir = backing.as_ir();
-        ir.ir_id = NEXT_IR_ID.fetch_add(1, Ordering::Relaxed);
+        ir.ir_id = ir_id;
         Box::new(Self {
             owner_core_id,
             backing,

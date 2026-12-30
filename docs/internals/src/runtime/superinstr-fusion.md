@@ -10,12 +10,12 @@
 硬约束：
 - 预解码仅在 `z42-interp` 进程内生成，不改变 `.zbc` / `.zpkg` 线格式，也不改变异常行号、除零、溢出、类型错误、OSR 与异步挂起/恢复语义。
 - 优化规则只依赖单条或相邻指令语义与静态 `IrType`，不绑定特定函数名或完整循环模板，对直线代码、分支和任意循环一致生效。
-- 调试器激活、从块中途异步恢复、`Z42_NO_FUSION=1` 或 `Z42_NO_TYPED_FUSION=1` 时无缝走 `execute_blocks` 通用路径。
+- 调试器激活、从块中途异步恢复、计划已回收或超大规模函数（寄存器数或块数超出 `u16` 编码范围）时无缝走 `execute_blocks` 冷回退路径。
 
 ## 全函数扁平预解码字节码（`exec/bytecode/`）
 
-启用类型化融合（默认）时，`PreparedPlan::prepare` 将整张 `IrFunction` 一次性预解码为定宽 16 字节的
-`BcOp` 扁平序列（`Program`），执行期由 `Program::execute` 通过单层 `*pc` 指针循环分发：
+`PreparedPlan::prepare` 通过 `Program::prepare_with` 将整张合法 `IrFunction` 一次性预解码为定宽 16 字节的
+`BcOp` 扁平序列（`Program`），执行期统一由 `Program::execute` 通过单层 `*pc` 指针循环分发（`Z42_NO_FUSION=1` 与 `Z42_NO_TYPED_FUSION=1` 直接在预解码阶段裁剪超指令与类型特化，同时保留 `i32` 回绕与 `u64` 无符号算术所需的静态 `IrType` 语义）：
 
 - **寄存器定义和使用分析**：每个寄存器各用一个字节记录定义次数和使用次数，达到 255 后饱和。融合只区分零次、一次和多次，不能用这些计数推断高频寄存器的精确读写次数。
 - **寄存器预校验与双 64 位对齐读写**：准备阶段校验全函数所有源/目标寄存器索引 `< ir.max_reg` 且
@@ -45,14 +45,13 @@
 
 执行时，`probes` 只统计符合条件的字节码虚调用，`hits` 只计直接从该缓存得到结果的次数。字段读取缓存或后续慢路径的成功不计入。其余不符合条件的虚调用记入 `bypassed`。准备与执行可以发生在不同线程，计算整体命中率时先分别求和，再用总命中数除以总探测数（须非零）。
 
-## 通用路径的块尾融合（`fusion.rs` / `exec/mod.rs`）
+## 块尾融合规划与旋钮控制（`fusion.rs` / `exec/bytecode/prepare.rs`）
 
-解释器准备函数时，`plan_ir_tails_with` 按块识别 `CmpBr` 和 `AddBr`。预解码、通用执行循环与标量返回分析共用这份计划；若所有块都未命中，准备完成后释放空表。
-
-调试模式、从块内非零指令恢复或关闭类型化融合时，解释器通过 `execute_blocks` 执行：
-- **`CmpBr`**：基本块以比较结束且 `BrCond` 直接读取比较结果时，计算布尔值写回目标寄存器并直接选择后继块；`U64` 操作数按无符号域比较。
-- **整型 `AddBr`**：块尾整型 `Add` 后接已解析 `Br` 时，在两个源值均为 `I64` 时以 `wrapping_add` 写回并直接跳转，结果写回后执行回边安全点与 OSR 检查。
-- **旋钮**：`Z42_FUSION_DEBUG=1` 输出每函数融合块计数；`Z42_NO_TYPED_FUSION=1` 禁用类型化预解码与 `AddBr`（仅保留非类型化 `CmpBr`）；`Z42_NO_FUSION=1` 关闭全部预解码与融合。
+解释器准备函数时，`plan_ir_tails_with` 按块识别 `CmpBr` 和 `AddBr`，供 `Program::prepare_with` 与标量返回分析共用：
+- **`Z42_FUSION_DEBUG=1`**：输出每函数识别到的融合块计数。
+- **`Z42_NO_TYPED_FUSION=1`**：在 `Program::prepare_with` 中禁用类型化超指令（如 `CmpJumpI64`、`ArrayGetI32AddI64`、`AddImm*` 及支配块常量传播），保留非类型化结构融合（如 `CmpJumpAny`）与 `i32`/`u64` 基础算术标志。
+- **`Z42_NO_FUSION=1`**：在 `Program::prepare_with` 中关闭全部跨指令超指令融合，每条 IR 指令与终结子一一下降为独立 `BcOp`，仍复用同一单层 `Program::execute` 分发器。
+- **冷回退 `execute_blocks`**：仅服务于调试器探针激活、异步续体从块中途恢复、已被分层回收的基线计划或超出 16 位编码上限的函数，逐条执行原始 `IrInsn` 与 `IrTerm`。
 
 ## 相关机制：寄存器文件预分配
 

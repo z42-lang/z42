@@ -185,3 +185,92 @@ impl ForwardLookup for CompileLookup<'_> {
         self.vm.statics().jit_cell(id)
     }
 }
+
+pub(super) const INLINE_LAYOUT_SUPPORTED: bool =
+    cfg!(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")));
+
+#[inline]
+fn idx_int_ok(func: &Function, reg: u32) -> bool {
+    matches!(
+        func.reg_types.get(reg as usize).copied(),
+        Some(crate::zpkg::IrType::I64 | crate::zpkg::IrType::I32)
+    )
+}
+
+#[inline]
+fn to_jit_str_intrinsic(k: StrIntrinsic) -> z42_rs::engine::ir::IrStrIntrinsic {
+    use z42_rs::engine::ir::IrStrIntrinsic;
+    match k {
+        StrIntrinsic::Length => IrStrIntrinsic::Length,
+        StrIntrinsic::CharAt => IrStrIntrinsic::CharAt,
+        StrIntrinsic::ByteLength => IrStrIntrinsic::ByteLength,
+        StrIntrinsic::IndexOf => IrStrIntrinsic::IndexOf,
+        StrIntrinsic::ByteAt => IrStrIntrinsic::ByteAt,
+        StrIntrinsic::FromUtf8 => IrStrIntrinsic::FromUtf8,
+    }
+}
+
+pub(super) fn str_intrinsic_of_call(
+    func: &Function,
+    callees: &dyn ForwardLookup,
+    mid: u32,
+    insn: &crate::zpkg::CallInsn,
+) -> z42_rs::engine::ir::IrStrIntrinsic {
+    use z42_rs::engine::ir::IrStrIntrinsic;
+    if !INLINE_LAYOUT_SUPPORTED || !insn.method_type_args.is_empty() {
+        return IrStrIntrinsic::None;
+    }
+    let fwd = if mid != crate::object::tokens::UNRESOLVED {
+        callees.forward_of_id(mid)
+    } else {
+        callees.forward_of_name(&insn.func)
+    };
+    let Some(fwd) = fwd else {
+        return IrStrIntrinsic::None;
+    };
+    let Some(k) = StrIntrinsic::of_builtin(fwd, callees.builtins()) else {
+        return IrStrIntrinsic::None;
+    };
+    let operands_ok = insn.args.len() == k.argc()
+        && (k != StrIntrinsic::CharAt || idx_int_ok(func, insn.args[1]))
+        && (k != StrIntrinsic::FromUtf8
+            || (idx_int_ok(func, insn.args[1]) && idx_int_ok(func, insn.args[2])));
+    if operands_ok {
+        to_jit_str_intrinsic(k)
+    } else {
+        IrStrIntrinsic::None
+    }
+}
+
+pub(super) fn str_intrinsic_of_vcall(
+    func: &Function,
+    callees: &dyn ForwardLookup,
+    insn: &crate::zpkg::VCallInsn,
+) -> z42_rs::engine::ir::IrStrIntrinsic {
+    use z42_rs::engine::ir::IrStrIntrinsic;
+    if !INLINE_LAYOUT_SUPPORTED
+        || !insn.method_type_args.is_empty()
+        || func.reg_types.get(insn.obj as usize).copied() != Some(crate::zpkg::IrType::Str)
+    {
+        return IrStrIntrinsic::None;
+    }
+    let target = format!(
+        "{}.{}",
+        crate::zpkg::index::well_known_names::STD_STRING,
+        insn.method
+    );
+    let Some(fwd) = callees.forward_of_name(&target) else {
+        return IrStrIntrinsic::None;
+    };
+    let Some(k) = StrIntrinsic::of_builtin(fwd, callees.builtins()) else {
+        return IrStrIntrinsic::None;
+    };
+    let ok = k != StrIntrinsic::FromUtf8
+        && insn.args.len() + 1 == k.argc()
+        && (k != StrIntrinsic::CharAt || insn.args.first().is_none_or(|&i| idx_int_ok(func, i)));
+    if ok {
+        to_jit_str_intrinsic(k)
+    } else {
+        IrStrIntrinsic::None
+    }
+}

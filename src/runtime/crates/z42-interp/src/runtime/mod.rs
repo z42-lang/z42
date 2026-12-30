@@ -15,8 +15,6 @@ use z42_rs::engine::services::{
 };
 use z42_abi::types::{FuncHandle, ModuleHandle, ThreadHandle, VmHandle};
 
-use crate::fusion::SuperInsn;
-
 /// Bundle of Core's 6 stateless `'static` domain service vtables plus [`VmLayout`].
 #[derive(Clone, Copy)]
 pub(crate) struct ServiceBundle {
@@ -99,21 +97,17 @@ impl ServiceBundle {
 
     #[inline(always)]
     pub(crate) unsafe fn reg_slab(&self, thread: ThreadHandle) -> Option<frame::RegSlabAccess> {
-        if thread.is_null() || self.layout.vm_reg_slab_offset < 0 {
-            return None;
+        unsafe {
+            z42_rs::engine::reg_slab::RegSlabAccess::from_thread(&self.layout, &self.frame, thread)
         }
-        Some(frame::RegSlabAccess {
-            slab_ptr: unsafe {
-                thread
-                    .cast::<u8>()
-                    .offset(self.layout.vm_reg_slab_offset as isize)
-                    .cast::<z42_rs::engine::services::AbiRegBuffer>()
-                    .cast_mut()
-            },
-            thread,
-            push_chunk: self.frame.push_reg_slab_chunk,
-            pop_chunk: self.frame.pop_reg_slab_chunk,
-        })
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn reg_slab_ptr(
+        &self,
+        thread: ThreadHandle,
+    ) -> *mut z42_rs::engine::services::AbiRegBuffer {
+        unsafe { self.layout.reg_slab_ptr(thread) }
     }
 
     #[inline(always)]
@@ -121,16 +115,7 @@ impl ServiceBundle {
         &self,
         thread: ThreadHandle,
     ) -> *mut z42_rs::engine::services::AbiFrameStack {
-        if thread.is_null() || self.layout.vm_frame_stack_offset < 0 {
-            return core::ptr::null_mut();
-        }
-        unsafe {
-            thread
-                .cast::<u8>()
-                .offset(self.layout.vm_frame_stack_offset as isize)
-                .cast::<z42_rs::engine::services::AbiFrameStack>()
-                .cast_mut()
-        }
+        unsafe { self.layout.frame_stack_ptr(thread) }
     }
 }
 
@@ -158,12 +143,11 @@ pub(crate) struct PreparedPlan {
     /// Prepared flat bytecode program, reclaimable to null during a GC pause once
     /// the function has been JIT-compiled and has zero active interpreter frames.
     program: AtomicPtr<crate::exec::bytecode::Program>,
-    pub(crate) fused_tails: Box<[Option<SuperInsn>]>,
 }
 
 // SAFETY: `ir` points into Core's immutable `Function::lowered_ir` (`OnceLock`);
 // `program` is freed only during a stop-the-world GC pause when no active interpreter
-// frame borrows it, or on `Drop` when the engine shuts down; `fused_tails` is immutable.
+// frame borrows it, or on `Drop` when the engine shuts down.
 unsafe impl Send for PreparedPlan {}
 unsafe impl Sync for PreparedPlan {}
 
@@ -288,8 +272,8 @@ impl BaselineEngine {
 
     /// Resolve or lazily build the [`PreparedPlan`] for `func`.
     ///
-    /// Queries Core's cached `IrFunction` (`OnceLock::get`) and keys by its process-unique
-    /// monotonic `ir_id` through a lock-free segmented table (zero TLS, zero `RwLock` on hit).
+    /// Queries Core's cached `IrFunction` (`OnceLock::get` / per-VM `shared_ir`) and keys by its
+    /// VM-unique dense `ir_id` through a lock-free segmented table (zero TLS, zero `RwLock` on hit).
     #[inline]
     pub(crate) unsafe fn plan_of(
         &self,
@@ -328,12 +312,8 @@ impl BaselineEngine {
         }
         let ir_ref = unsafe { &*ir_ptr };
         let fused_tails = crate::fusion::plan_ir_tails_with(ir_ref, self.fusion);
-        let program_box = if self.fusion.typing_enabled && !self.fusion.no_fusion {
-            crate::exec::bytecode::Program::prepare(ir_ref, &fused_tails)
-        } else {
-            None
-        };
-        let has_program = program_box.is_some();
+        let program_box =
+            crate::exec::bytecode::Program::prepare_with(ir_ref, &fused_tails, self.fusion);
         let program_ptr = match program_box {
             Some(p) => Box::into_raw(p),
             None => core::ptr::null_mut(),
@@ -365,13 +345,6 @@ impl BaselineEngine {
             append,
             index_get,
             program: AtomicPtr::new(program_ptr),
-            // When `Program` is built, fused block tails are already compiled into `BcOp`.
-            // Only retain `fused_tails` for the untyped `execute_blocks` path when no `Program` exists.
-            fused_tails: if !has_program && fused_tails.iter().any(Option::is_some) {
-                fused_tails
-            } else {
-                Box::default()
-            },
         });
         let ptr = match self.plans.write() {
             Ok(mut guard) => {

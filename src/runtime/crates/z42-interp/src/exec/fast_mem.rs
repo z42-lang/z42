@@ -89,22 +89,11 @@ pub(crate) unsafe fn copy_reg_raw(regs: *mut AbiValue, dst: u16, src: u16) {
     }
 }
 
-/// Extract the resolved `TypeId` from a heap `Object` payload on 64-bit hosts,
-/// returning `None` on 32-bit targets or when the type carries `unresolved_token`.
+/// Extract the resolved `TypeId` from a heap `Object` payload, returning `None` when the
+/// type carries `unresolved_token` (delegates to shared `z42_rs::engine::layout` primitive).
 #[inline(always)]
 pub(crate) unsafe fn object_type_id(layout: &VmLayout, payload: u64) -> Option<u32> {
-    #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
-    {
-        let _ = (layout, payload);
-        None
-    }
-    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
-    {
-        let hdr = (payload & layout.obj_handle_addr_mask) as *const u8;
-        let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
-        let tid = unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) };
-        (tid != layout.unresolved_token).then_some(tid)
-    }
+    unsafe { z42_rs::engine::layout::object_type_id_payload(layout, payload) }
 }
 
 /// Decode a single `FieldIcEntry` monomorphic hit on a heap `Object` receiver
@@ -125,9 +114,7 @@ unsafe fn guard_field_ic_mono(
         if obj.tag != value_tag::OBJECT || entry_ptr.is_null() {
             return None;
         }
-        let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
-        let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
-        let tid = unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) };
+        let (hdr, tid) = unsafe { object_header_and_tid_payload(layout, obj.payload) }?;
         let entry_word = unsafe { (&*entry_ptr.cast::<AtomicU64>()).load(Ordering::Relaxed) };
         if (entry_word >> 32) != tid as u64 {
             return None;
@@ -984,8 +971,15 @@ unsafe fn try_array_set_ref_hdr(
     if idx_u64 >= (size >> 3) as u64 {
         return false;
     }
+    // Small ref arrays (`<= 2048` bytes, matching Core's `CARD_THRESHOLD_BYTES`)
+    // are uncarded and use the object-level `REMEMBERED_BIT` directly, so once
+    // remembered they can elide repeated old->young write-barrier slow calls.
     let Some(word) = (unsafe {
-        try_pack_ref_word_for_store::<false>(layout, ir, hdr, val_tag, val_payload)
+        if size <= 2048 {
+            try_pack_ref_word_for_store::<true>(layout, ir, hdr, val_tag, val_payload)
+        } else {
+            try_pack_ref_word_for_store::<false>(layout, ir, hdr, val_tag, val_payload)
+        }
     }) else {
         return false;
     };

@@ -122,20 +122,19 @@ pub unsafe extern "C" fn jit_call_direct<R: NativeEngineRuntime>(
                 let _pc = unsafe { TopPcGuard::new(svc, ctx, caller_offset) };
                 let regs = unsafe { frame_regs(frame) };
                 let mut out = AbiValue::NULL;
+                let req = z42_rs::engine::services::AbiCallForwardReq {
+                    wrapper_func: ic.func.load(Ordering::Relaxed),
+                    forward_token: fwd,
+                    has_this: 0,
+                    _pad: [0; 3],
+                    this_val: AbiValue::NULL,
+                    regs_ptr: regs.as_ptr(),
+                    regs_len: regs.len(),
+                    arg_indices_ptr: args_ptr,
+                    arg_indices_len: argc,
+                };
                 let st = unsafe {
-                    (svc.dispatch.call_forward)(
-                        ctx,
-                        rt.module(),
-                        ic.func.load(Ordering::Relaxed),
-                        fwd,
-                        0,
-                        AbiValue::NULL,
-                        regs.as_ptr(),
-                        regs.len(),
-                        args_ptr,
-                        argc,
-                        &mut out,
-                    )
+                    (svc.dispatch.call_forward)(ctx, rt.module(), &req, &mut out)
                 };
                 if st == ComponentStatus::OK {
                     unsafe { frame_regs_mut(frame)[dst as usize] = out };
@@ -329,8 +328,7 @@ unsafe fn call_impl<R: NativeEngineRuntime>(
         if let Some(entry) = rt.resolve_fn_by_id_tiered(ctx, token as usize) {
             return unsafe {
                 call_compiled(
-                    svc,
-                    module,
+                    rt,
                     frame,
                     ctx,
                     dst,
@@ -394,8 +392,7 @@ unsafe fn call_impl<R: NativeEngineRuntime>(
         if let Some(entry) = rt.resolve_fn_by_id_tiered(ctx, bound_id as usize) {
             return unsafe {
                 call_compiled(
-                    svc,
-                    module,
+                    rt,
                     frame,
                     ctx,
                     dst,
@@ -478,9 +475,8 @@ unsafe fn try_call_jit_fallback(
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn call_compiled(
-    svc: &ServiceBundle,
-    module: z42_abi::types::ModuleHandle,
+pub(super) unsafe fn call_compiled<R: NativeEngineRuntime>(
+    rt: &R,
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -492,6 +488,8 @@ pub(super) unsafe fn call_compiled(
     append_ic_ptr: *const JitAppendIc,
     direct_ic_ptr: *const JitDirectCallIc,
 ) -> u8 {
+    let svc = rt.services();
+    let module = rt.module();
     let _pc = unsafe { TopPcGuard::new(svc, ctx, caller_offset) };
     let barrier_ready = !entry.call_init_ready_ptr.is_null()
         && !entry.barrier_epoch_ptr.is_null()
@@ -630,21 +628,18 @@ pub(super) unsafe fn call_compiled(
             }
             let regs = unsafe { frame_regs(frame) };
             let mut out = AbiValue::NULL;
-            let st = unsafe {
-                (svc.dispatch.call_forward)(
-                    ctx,
-                    module,
-                    entry.func,
-                    forward_id,
-                    0,
-                    AbiValue::NULL,
-                    regs.as_ptr(),
-                    regs.len(),
-                    args_ptr,
-                    argc,
-                    &mut out,
-                )
+            let req = z42_rs::engine::services::AbiCallForwardReq {
+                wrapper_func: entry.func,
+                forward_token: forward_id,
+                has_this: 0,
+                _pad: [0; 3],
+                this_val: AbiValue::NULL,
+                regs_ptr: regs.as_ptr(),
+                regs_len: regs.len(),
+                arg_indices_ptr: args_ptr,
+                arg_indices_len: argc,
             };
+            let st = unsafe { (svc.dispatch.call_forward)(ctx, module, &req, &mut out) };
             if st == ComponentStatus::OK {
                 unsafe { frame_regs_mut(frame)[dst as usize] = out };
                 return 0;
@@ -692,7 +687,7 @@ pub(super) unsafe fn call_compiled(
 
     let regs = unsafe { frame_regs(frame) };
     let call_args = AbiCallArgs::registers(regs.as_ptr(), regs.len(), args_ptr, argc);
-    let outcome = unsafe { call_with_args(svc, ctx, entry, &call_args, mta) };
+    let outcome = unsafe { call_with_args(rt, ctx, entry, &call_args, mta) };
     let status = outcome.store_into(unsafe { frame_regs_mut(frame) }, dst);
     if status == 0
         && mta.len == 0
@@ -878,7 +873,7 @@ pub(super) unsafe fn publish_direct_call_ic(
     direct_ic_ptr: *const JitDirectCallIc,
 ) {
     if direct_ic_ptr.is_null()
-        || entry.ptr.is_null()
+        || entry.code_ptr().is_null()
         || entry.call_init_ready_ptr.is_null()
         || entry.barrier_epoch_ptr.is_null()
     {
@@ -898,7 +893,7 @@ pub(super) unsafe fn publish_direct_call_ic(
                 Ordering::Relaxed,
             );
             ic.frame_len.store(frame_len, Ordering::Relaxed);
-            ic.code_ptr.store(entry.ptr.cast_mut(), Ordering::Release);
+            entry.code.bind_ic_code_ptr(&ic.code_ptr);
         }
     }
     if let Some(slab) = unsafe { svc.reg_slab(ctx) } {

@@ -16,13 +16,13 @@ use z42_abi::types::{
 };
 use z42_codegen::engine::NativeEngineRuntime;
 use z42_codegen::frame::{
-    call_entry, enter_compiled, enter_compiled_resume, FnEntry, JitFrame, ResumeEntry,
+    call_entry, enter_compiled, enter_compiled_resume, FnCodeSlot, FnEntry, JitFrame, ResumeEntry,
 };
 use z42_codegen::helpers::{helper_table, HELPER_COUNT};
 use z42_codegen::services::ServiceBundle;
 use z42_rs::engine::layout::VM_LAYOUT_VERSION;
 use z42_rs::engine::seg_table::SparseSegTable;
-use z42_rs::engine::services::AbiJitFuncInfo;
+use z42_rs::engine::services::{AbiCallForwardReq, AbiJitFuncInfo};
 
 static VM_AOT_ENGINE_OFFSET: AtomicIsize = AtomicIsize::new(-1);
 
@@ -372,7 +372,8 @@ impl AotRuntime {
                 || forward.is_some()
                 || has_direct_field_reader;
             let entry = FnEntry {
-                ptr: fe.code_ptr,
+                code: FnCodeSlot::new(fe.code_ptr, 2),
+                fn_id: bf.fn_id,
                 max_reg: fe.max_reg as usize,
                 param_count: fe.param_count as usize,
                 func: bf.func,
@@ -441,7 +442,7 @@ impl AotRuntime {
                 entry.max_reg,
                 args,
                 AbiOpaqueSpan::EMPTY,
-                |frame| call_entry(&self.services, ctx, entry, frame),
+                |frame| call_entry(self, ctx, entry, frame),
             )
         } {
             Ok(o) => o,
@@ -486,20 +487,19 @@ impl AotRuntime {
                 && args.indices_len + 1 == entry.param_count
             {
                 let mut val = AbiValue::NULL;
+                let req = AbiCallForwardReq {
+                    wrapper_func: entry.func,
+                    forward_token: fwd_id,
+                    has_this: 1,
+                    _pad: [0; 3],
+                    this_val: args.receiver,
+                    regs_ptr: args.values_ptr,
+                    regs_len: args.values_len,
+                    arg_indices_ptr: args.indices_ptr,
+                    arg_indices_len: args.indices_len,
+                };
                 let st = unsafe {
-                    (self.services.dispatch.call_forward)(
-                        ctx,
-                        self.module,
-                        entry.func,
-                        fwd_id,
-                        1,
-                        args.receiver,
-                        args.values_ptr,
-                        args.values_len,
-                        args.indices_ptr,
-                        args.indices_len,
-                        &mut val,
-                    )
+                    (self.services.dispatch.call_forward)(ctx, self.module, &req, &mut val)
                 };
                 *out_outcome = if st == ComponentStatus::OK {
                     AbiExecOutcome::returned(val)
@@ -521,7 +521,7 @@ impl AotRuntime {
                 entry.max_reg,
                 args,
                 mta,
-                |callee| enter_compiled(&self.services, ctx, entry.ptr, entry.func, callee, true),
+                |callee| enter_compiled(&self.services, ctx, entry.code_ptr(), entry.func, callee, true),
             )
         } {
             Ok(o) => o,

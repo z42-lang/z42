@@ -8,9 +8,7 @@ use z42_rs::engine::scalar::{
     sub_numeric, CmpOp, ScalarError,
 };
 use z42_rs::engine::services::TypeOpKind;
-use z42_abi::types::{
-    value_tag, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
-};
+use z42_abi::types::{value_tag, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
 use crate::exec::{eval_cmp_val, locate_error, raise_scalar_error, take_exception_or_fatal};
 use crate::runtime::frame::InterpFrame;
@@ -363,23 +361,16 @@ pub(super) unsafe fn exec_leaf_scalar(
                     // managed exception types (`InvalidCastException`, `NullReferenceException`,
                     // `OverflowException`) and boxed-primitive unboxing match Core 1-to-1.
                     let arg_u32 = u32::from(to_tag) | (u32::from(u64_src) << 8);
+                    let mut req =
+                        z42_rs::engine::services::AbiTypeOpReq::new(TypeOpKind::ConvertFallback);
+                    req.val = v;
+                    req.mta = frame.native.method_type_args;
+                    req.recv0 = frame.recv0_ptr();
+                    req.frame_id_ptr = &mut frame.native.frame_id;
+                    req.arg_u32 = arg_u32;
                     let mut out = AbiValue::NULL;
                     let st = unsafe {
-                        (engine.services.object.type_op)(
-                            thread,
-                            module,
-                            TypeOpKind::ConvertFallback,
-                            core::ptr::null(),
-                            v,
-                            AbiValue::NULL,
-                            AbiStr::EMPTY,
-                            AbiOpaqueSpan::EMPTY,
-                            frame.native.method_type_args,
-                            frame.recv0_ptr(),
-                            &mut frame.native.frame_id,
-                            arg_u32,
-                            &mut out,
-                        )
+                        (engine.services.object.type_op)(thread, module, &req, &mut out)
                     };
                     if st == ComponentStatus::OK {
                         frame.set(dst, out);

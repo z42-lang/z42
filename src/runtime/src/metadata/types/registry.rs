@@ -148,8 +148,8 @@ fn build_registry(
         // so the lazy-loader fixup pass can rebuild merged `fields` once
         // the cross-zpkg base resolves.
         let own_fields: Vec<FieldSlot> = desc.fields.iter().map(|f| FieldSlot {
-            name: f.name.clone().into(),
-            type_tag: f.type_tag.clone().into(),
+            name: crate::zpkg::index::intern_symbol(&f.name),
+            type_tag: crate::zpkg::index::intern_symbol(&f.type_tag),
             visibility: f.visibility,
         }).collect();
 
@@ -191,6 +191,7 @@ fn build_registry(
         let cold_inner = crate::object::TypeDescCold {
             // unify-static-init-into-cctor（7.3）：初始为 0（未知）；慢路确认 Done 后置 1。
             init_gen:               Default::default(),
+            top_float_field_ranges: Default::default(),
             shared_name:            std::sync::OnceLock::new(),
             own_fields:             own_fields.into(),
             inherited_generic_zeros: imports.and_then(|_| {

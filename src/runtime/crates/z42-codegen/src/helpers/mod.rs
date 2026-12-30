@@ -206,20 +206,21 @@ pub unsafe fn store_abi_outcome(
 }
 
 #[inline(always)]
-pub unsafe fn call_with_args(
-    services: &ServiceBundle,
+pub unsafe fn call_with_args<R: NativeEngineRuntime>(
+    rt: &R,
     ctx: ThreadHandle,
     entry: &FnEntry,
     args: &AbiCallArgs,
     mta: AbiOpaqueSpan,
 ) -> NativeOutcome {
+    let services = rt.services();
     match unsafe {
         JitFrame::with_prepared(
             || services.reg_slab(ctx),
             entry.max_reg,
             args,
             mta,
-            |frame| call_entry(services, ctx, entry, frame),
+            |frame| call_entry(rt, ctx, entry, frame),
         )
     } {
         Ok(outcome) => outcome,

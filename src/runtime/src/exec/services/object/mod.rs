@@ -133,24 +133,31 @@ unsafe extern "C" fn static_set(
 unsafe extern "C" fn type_op(
     thread: ThreadHandle,
     module: ModuleHandle,
-    op: TypeOpKind,
-    site_ptr: *const c_void,
-    val: AbiValue,
-    aux_val: AbiValue,
-    target_name: AbiStr,
-    type_args: AbiOpaqueSpan,
-    mta: AbiOpaqueSpan,
-    recv0: *const AbiValue,
-    frame_id_ptr: *mut u32,
-    arg_u32: u32,
+    req: *const z42_rs::engine::services::AbiTypeOpReq,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let z42_rs::engine::services::AbiTypeOpReq {
+        op,
+        _pad: _,
+        arg_u32,
+        site_ptr,
+        val,
+        aux_val,
+        target_name,
+        type_args,
+        mta,
+        recv0,
+        frame_id_ptr,
+    } = *req;
     let mta_slice = unsafe { opaque_mta(mta) };
     let recv_ref = unsafe { recv0.cast::<Value>().as_ref() };
     let module_opt = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
@@ -272,33 +279,18 @@ unsafe extern "C" fn bind_forwarded_mta(
         return ComponentStatus::INVALID_ARGUMENT;
     };
     let mta = unsafe { super::aot_sites::resolve_call_mta(ctx, site_mta) };
-    if !mta
-        .iter()
-        .any(|s| crate::zpkg::index::type_param_markers::has_markers(s))
-    {
-        *out_handle = core::ptr::null_mut();
-        *out_bound = super::opaque_mta_span(mta);
-        return ComponentStatus::OK;
-    }
     let caller_slice = unsafe { opaque_mta(caller_mta) };
     let recv_ref = unsafe { recv0.cast::<Value>().as_ref() };
-    let env = TypeParamEnv::new(caller_slice, recv_ref);
-    let bound: Vec<std::sync::Arc<str>> = mta
-        .iter()
-        .map(|s| std::sync::Arc::from(env.substitute(ctx, s)))
-        .collect();
-    let boxed = Box::new(bound);
-    *out_bound = AbiOpaqueSpan {
-        ptr: boxed.as_ptr().cast::<c_void>(),
-        len: boxed.len(),
-    };
-    *out_handle = Box::into_raw(boxed).cast::<c_void>();
+    let bound =
+        crate::exec::type_param_env::bind_forwarded_mta_slice(ctx, mta, caller_slice, recv_ref);
+    *out_handle = core::ptr::null_mut();
+    *out_bound = super::opaque_mta_span(bound);
     ComponentStatus::OK
 }
 
 unsafe extern "C" fn drop_bound_mta(handle: *mut c_void) {
     if !handle.is_null() {
-        // SAFETY: produced by `bind_forwarded_mta` via `Box::into_raw(Box<Vec<Arc<str>>>)`.
+        // SAFETY: retained for C ABI compatibility with legacy non-null handles.
         unsafe { drop(Box::from_raw(handle.cast::<Vec<std::sync::Arc<str>>>())) };
     }
 }

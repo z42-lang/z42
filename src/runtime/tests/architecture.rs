@@ -721,9 +721,7 @@ fn vm_state_fields_stay_private_outside_named_exceptions() {
     // exposing a different field or widening pub(crate) to pub unnoticed.
     let expected: BTreeSet<_> = [
         "VmContext.core",
-        "VmCore.components", "VmCore.vm_thread_stack_size",
-        "VmCore.object_protocol", "VmCore.heap", "VmCore.runtime", "VmCore.loader",
-        "VmCore.ext_state", "VmCore.host_sinks",
+        "VmCore.heap", "VmCore.runtime", "VmCore.loader",
     ].into_iter().map(|field| format!("pub(crate) {field}")).collect();
     let actual: BTreeSet<_> = production().into_iter()
         .flat_map(|(_, refs)| refs.exposed_state).collect();
@@ -1353,7 +1351,6 @@ const LEGACY_LARGE_FILES: &[(&str, usize)] = &[
     ("crates/z42-interp/src/exec/fast_mem.rs", 1370),
     ("crates/z42-interp/src/exec/instr/call.rs", 1080),
     ("crates/z42-rs/src/engine/scalar.rs", 1160),
-    ("src/exec/ir_lower/mod.rs", 1060),
 ];
 
 #[test]

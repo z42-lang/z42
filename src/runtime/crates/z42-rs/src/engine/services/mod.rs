@@ -26,11 +26,14 @@ mod structs;
 
 pub use array::ArrayService;
 pub use codegen::CodegenService;
-pub use dispatch::{AbiJitFuncInfo, AbiLoweredIr, DispatchService, PinOpKind};
+pub use dispatch::{
+    AbiCallForwardReq, AbiIndirectBoxedReq, AbiJitFuncInfo, AbiLoweredIr, DispatchService,
+    PinOpKind,
+};
 pub use frame::{
     AbiFrameStack, AbiRegBuffer, AbiVmFrame, FrameService, ABI_FRAME_NATIVE_TAG, ABI_FRAME_REGS_TAG,
 };
-pub use object::{ObjectService, TypeOpKind};
+pub use object::{AbiObjNewReq, AbiTypeOpReq, ObjectService, TypeOpKind};
 pub use structs::{RefOpKind, StructService};
 
 use z42_abi::component::{ComponentInterface, ComponentStatus};

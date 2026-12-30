@@ -21,7 +21,10 @@ use crate::metadata::Function;
 use crate::object::tokens::UNRESOLVED;
 use crate::zpkg::{BranchTargets, Instruction, IrType, Terminator};
 
-use self::lookup::{CompileLookup, ForwardLookup, StrIntrinsic};
+use self::lookup::{
+    str_intrinsic_of_call, str_intrinsic_of_vcall, CompileLookup, ForwardLookup,
+    INLINE_LAYOUT_SUPPORTED,
+};
 
 #[inline]
 pub(super) fn to_abi_ir_type(ty: IrType) -> AbiIrType {
@@ -42,26 +45,6 @@ pub(super) fn to_abi_ir_type(ty: IrType) -> AbiIrType {
         IrType::Str => AbiIrType::Str,
         IrType::Ref => AbiIrType::Ref,
         IrType::Void => AbiIrType::Void,
-    }
-}
-
-#[inline]
-fn idx_int_ok(func: &Function, reg: u32) -> bool {
-    matches!(
-        func.reg_types.get(reg as usize).copied(),
-        Some(IrType::I64 | IrType::I32)
-    )
-}
-
-#[inline]
-fn to_jit_str_intrinsic(k: StrIntrinsic) -> IrStrIntrinsic {
-    match k {
-        StrIntrinsic::Length => IrStrIntrinsic::Length,
-        StrIntrinsic::CharAt => IrStrIntrinsic::CharAt,
-        StrIntrinsic::ByteLength => IrStrIntrinsic::ByteLength,
-        StrIntrinsic::IndexOf => IrStrIntrinsic::IndexOf,
-        StrIntrinsic::ByteAt => IrStrIntrinsic::ByteAt,
-        StrIntrinsic::FromUtf8 => IrStrIntrinsic::FromUtf8,
     }
 }
 
@@ -146,70 +129,18 @@ fn static_field_token_at(
     r.static_field_tokens.get(site as usize)
 }
 
-const INLINE_LAYOUT_SUPPORTED: bool =
-    cfg!(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")));
-
-fn str_intrinsic_of_call(
-    func: &Function,
-    callees: &dyn ForwardLookup,
-    mid: u32,
-    insn: &crate::zpkg::CallInsn,
-) -> IrStrIntrinsic {
-    if !INLINE_LAYOUT_SUPPORTED || !insn.method_type_args.is_empty() {
-        return IrStrIntrinsic::None;
-    }
-    let fwd = if mid != UNRESOLVED {
-        callees.forward_of_id(mid)
-    } else {
-        callees.forward_of_name(&insn.func)
-    };
-    let Some(fwd) = fwd else {
-        return IrStrIntrinsic::None;
-    };
-    let Some(k) = StrIntrinsic::of_builtin(fwd, callees.builtins()) else {
-        return IrStrIntrinsic::None;
-    };
-    let operands_ok = insn.args.len() == k.argc()
-        && (k != StrIntrinsic::CharAt || idx_int_ok(func, insn.args[1]))
-        && (k != StrIntrinsic::FromUtf8
-            || (idx_int_ok(func, insn.args[1]) && idx_int_ok(func, insn.args[2])));
-    if operands_ok { to_jit_str_intrinsic(k) } else { IrStrIntrinsic::None }
-}
-
-fn str_intrinsic_of_vcall(
-    func: &Function,
-    callees: &dyn ForwardLookup,
-    insn: &crate::zpkg::VCallInsn,
-) -> IrStrIntrinsic {
-    if !INLINE_LAYOUT_SUPPORTED
-        || !insn.method_type_args.is_empty()
-        || func.reg_types.get(insn.obj as usize).copied() != Some(IrType::Str)
-    {
-        return IrStrIntrinsic::None;
-    }
-    let target = format!(
-        "{}.{}",
-        crate::zpkg::index::well_known_names::STD_STRING,
-        insn.method
-    );
-    let Some(fwd) = callees.forward_of_name(&target) else {
-        return IrStrIntrinsic::None;
-    };
-    let Some(k) = StrIntrinsic::of_builtin(fwd, callees.builtins()) else {
-        return IrStrIntrinsic::None;
-    };
-    let ok = k != StrIntrinsic::FromUtf8
-        && insn.args.len() + 1 == k.argc()
-        && (k != StrIntrinsic::CharAt || insn.args.first().is_none_or(|&i| idx_int_ok(func, i)));
-    if ok { to_jit_str_intrinsic(k) } else { IrStrIntrinsic::None }
-}
-
 #[inline]
 pub(super) fn has_forwarded_mta_flag(mta: &[std::sync::Arc<str>]) -> u8 {
     u8::from(
         mta.iter()
             .any(|s| crate::zpkg::index::type_param_markers::has_markers(s)),
     )
+}
+
+#[inline]
+fn lowered_mta_span(mta: &[std::sync::Arc<str>]) -> (z42_abi::types::AbiOpaqueSpan, u8) {
+    let ta = crate::object::TypeArgs::intern_strs(mta);
+    (crate::exec::services::opaque_mta_span(ta.as_arc_slice()), u8::from(ta.has_markers()))
 }
 
 pub(super) struct LowerTables {
@@ -296,7 +227,11 @@ pub(crate) fn lower_function_for_interp(
         false,
     )
     .unwrap_or_else(|_| unreachable!("interp IR lowering is infallible"));
-    CachedIrFunction::new(ctx.core().id(), lowered)
+    CachedIrFunction::new(
+        ctx.core().id(),
+        ctx.core().runtime().alloc_ir_id(),
+        lowered,
+    )
 }
 
 fn lower_function_inner(
@@ -423,14 +358,14 @@ fn lower_function_inner(
         has_direct_field_reader,
         jit_valid: tables.jit_valid,
         has_unresolved_jit_sites: tables.has_unresolved_jit_sites,
-        reg_types,
-        blocks,
-        insns,
-        exceptions,
-        call_sites: tables.call_sites,
-        vcall_sites: tables.vcall_sites,
-        aux_sites: tables.aux_sites,
-        strs: tables.strs,
+        reg_types: reg_types.into_boxed_slice(),
+        blocks: blocks.into_boxed_slice(),
+        insns: insns.into_boxed_slice(),
+        exceptions: exceptions.into_boxed_slice(),
+        call_sites: tables.call_sites.into_boxed_slice(),
+        vcall_sites: tables.vcall_sites.into_boxed_slice(),
+        aux_sites: tables.aux_sites.into_boxed_slice(),
+        strs: tables.strs.into_boxed_slice(),
         call_init_ready_ptr,
         barrier_epoch_ptr,
         symbol_ambiguity_ptr,
@@ -621,15 +556,16 @@ fn lower_insn(
                 IrDirectFieldReader::NONE
             };
             let args = srcs!(&insn.args);
+            let (mta, has_forwarded_mta) = lowered_mta_span(&insn.method_type_args);
             let site = tables.push_call(IrCallSite {
                 func: AbiStr::from_str(&insn.func),
                 args,
-                mta: crate::exec::services::opaque_mta_span(&insn.method_type_args),
+                mta,
                 token_ptr,
                 direct_reader,
                 method_id,
                 linear_offset: func.linear_offset(bi as u32, ii as u32),
-                has_forwarded_mta: has_forwarded_mta_flag(&insn.method_type_args),
+                has_forwarded_mta,
                 str_intrinsic,
                 _pad: [0; 6],
             });
@@ -814,14 +750,15 @@ fn lower_insn(
             let str_intrinsic = callees.map_or(IrStrIntrinsic::None, |c| {
                 str_intrinsic_of_vcall(func, c, insn)
             });
+            let (mta, has_forwarded_mta) = lowered_mta_span(&insn.method_type_args);
             let site = tables.push_vcall(IrVCallSite {
                 method: AbiStr::from_str(&insn.method),
                 args,
-                mta: crate::exec::services::opaque_mta_span(&insn.method_type_args),
+                mta,
                 ic_ptr,
                 field_reader_entry_ptr,
                 linear_offset: func.linear_offset(bi as u32, ii as u32),
-                has_forwarded_mta: has_forwarded_mta_flag(&insn.method_type_args),
+                has_forwarded_mta,
                 str_intrinsic,
                 _pad: [0; 2],
             });

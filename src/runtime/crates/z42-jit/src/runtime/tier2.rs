@@ -1,0 +1,332 @@
+//! Background Tier-2 optimizing compiler worker (`opt_level = "speed"`).
+//!
+//! Tier 1 compiles functions synchronously on demand with `opt_level = "none"` for minimal
+//! first-touch latency. Once a compiled function accumulates enough hotness samples, the
+//! mutator lowers a read-only [`AbiLoweredIr`] snapshot without holding any compiler lock and
+//! enqueues a [`Tier2Job`] onto a bounded non-blocking queue. A single per-VM background worker
+//! thread compiles the function with `opt_level = "speed"` and atomically upgrades its
+//! [`FnCodeSlot`] and bound direct-call IC slots.
+
+use core::ffi::c_void;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+
+use z42_rs::engine::ir::IrCompilerConfig;
+use z42_rs::engine::layout::{HelperSymbol, VmLayout};
+use z42_rs::engine::services::AbiLoweredIr;
+
+use crate::compiler::LazyCompiler;
+use z42_codegen::frame::FnCodeSlot;
+use z42_codegen::helpers;
+
+use super::services::ServiceBundle;
+use super::state::JitRuntime;
+
+const MAX_QUEUE_LEN: usize = 64;
+
+pub(crate) const TIER2_IDLE: u8 = 0;
+pub(crate) const TIER2_QUEUED: u8 = 1;
+pub(crate) const TIER2_DONE: u8 = 2;
+
+pub(crate) struct Tier2Job {
+    pub(crate) code_slot: Arc<FnCodeSlot>,
+    pub(crate) slot_state: *const AtomicU8,
+    pub(crate) lowered: AbiLoweredIr,
+}
+
+// SAFETY: `AbiLoweredIr` borrows immutable slices owned by `VmCore` (`Function::lowered_ir`) or
+// an owned `Box<LoweredFunction>` handle freed via `drop_lowered_ir`; `slot_state` points into
+// `JitRuntime::slots` which outlives the worker thread because `JitRuntime::drop` calls
+// `Tier2Worker::shutdown` (joining the worker thread) before any `JitRuntime` field drops.
+unsafe impl Send for Tier2Job {}
+
+struct SendSymbols(Vec<HelperSymbol>);
+// SAFETY: `HelperSymbol` carries static ASCII symbol names and `'static` function/service pointers.
+unsafe impl Send for SendSymbols {}
+
+struct SharedQueue {
+    state: Mutex<QueueState>,
+    cv: Condvar,
+    drop_lowered_ir: unsafe extern "C" fn(*mut c_void),
+    completed: AtomicUsize,
+}
+
+struct QueueState {
+    jobs: VecDeque<Tier2Job>,
+    closed: bool,
+}
+
+impl SharedQueue {
+    #[inline]
+    fn free_lowered(&self, handle: *mut c_void) {
+        if !handle.is_null() {
+            unsafe { (self.drop_lowered_ir)(handle) };
+        }
+    }
+}
+
+pub(crate) struct Tier2Worker {
+    queue: Arc<SharedQueue>,
+    handle: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Tier2Worker {
+    pub(crate) fn spawn(
+        services: &ServiceBundle,
+        layout: VmLayout,
+        config: IrCompilerConfig,
+    ) -> Option<Self> {
+        let symbols = SendSymbols(helpers::helper_symbols::<JitRuntime>(services));
+        let queue = Arc::new(SharedQueue {
+            state: Mutex::new(QueueState {
+                jobs: VecDeque::with_capacity(16),
+                closed: false,
+            }),
+            cv: Condvar::new(),
+            drop_lowered_ir: services.dispatch.drop_lowered_ir,
+            completed: AtomicUsize::new(0),
+        });
+        let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<bool>(1);
+        let worker_queue = Arc::clone(&queue);
+        let join_handle = std::thread::Builder::new()
+            .name("z42-jit-tier2".into())
+            .spawn(move || {
+                let symbols = symbols;
+                let Ok(mut compiler) =
+                    LazyCompiler::setup_with_opt_level(layout, &symbols.0, config, "speed")
+                else {
+                    let _ = init_tx.send(false);
+                    return;
+                };
+                let _ = init_tx.send(true);
+                worker_loop(&mut compiler, &worker_queue);
+            })
+            .ok()?;
+        match init_rx.recv() {
+            Ok(true) => Some(Self {
+                queue,
+                handle: Mutex::new(Some(join_handle)),
+            }),
+            _ => {
+                let _ = join_handle.join();
+                None
+            }
+        }
+    }
+
+    /// Non-blocking enqueue from a mutator thread. Returns `false` and frees `job.lowered`
+    /// immediately if the bounded queue is full or shutting down.
+    pub(crate) fn try_enqueue(&self, job: Tier2Job) -> bool {
+        let mut guard = match self.queue.state.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if guard.closed || guard.jobs.len() >= MAX_QUEUE_LEN {
+            let handle = job.lowered.handle;
+            drop(guard);
+            self.queue.free_lowered(handle);
+            return false;
+        }
+        guard.jobs.push_back(job);
+        drop(guard);
+        self.queue.cv.notify_one();
+        true
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn completed_count(&self) -> usize {
+        self.queue.completed.load(Ordering::Acquire)
+    }
+
+    /// Signal shutdown, drain uncompiled jobs, and join the background thread so its
+    /// `LazyCompiler` RX mappings are only released during `JitRuntime::drop` after all
+    /// VM execution has stopped.
+    pub(crate) fn shutdown(&self) {
+        let drained: Vec<Tier2Job> = {
+            let mut guard = match self.queue.state.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard.closed = true;
+            guard.jobs.drain(..).collect()
+        };
+        self.queue.cv.notify_all();
+        for job in drained {
+            self.queue.free_lowered(job.lowered.handle);
+        }
+        let join_opt = match self.handle.lock() {
+            Ok(mut g) => g.take(),
+            Err(p) => p.into_inner().take(),
+        };
+        if let Some(h) = join_opt {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for Tier2Worker {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn worker_loop(compiler: &mut LazyCompiler, queue: &SharedQueue) {
+    loop {
+        let job = {
+            let mut guard = match queue.state.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            loop {
+                if guard.closed {
+                    return;
+                }
+                if let Some(next) = guard.jobs.pop_front() {
+                    break next;
+                }
+                guard = match queue.cv.wait(guard) {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+            }
+        };
+        let res = compiler.compile_fn_with_mask(&job.lowered.ir, None);
+        queue.free_lowered(job.lowered.handle);
+        match res {
+            Ok((rx_ptr, _mask)) if !rx_ptr.is_null() => {
+                unsafe { job.code_slot.upgrade_tier2(rx_ptr) };
+                if !job.slot_state.is_null() {
+                    unsafe { (*job.slot_state).store(TIER2_DONE, Ordering::Release) };
+                }
+                queue.completed.fetch_add(1, Ordering::Release);
+            }
+            _ => {
+                if !job.slot_state.is_null() {
+                    unsafe { (*job.slot_state).store(TIER2_DONE, Ordering::Release) };
+                }
+            }
+        }
+    }
+}
+
+impl super::state::JitRuntime {
+    #[inline]
+    pub(crate) fn note_tier2_hotness(
+        &self,
+        ctx: z42_abi::types::ThreadHandle,
+        id: usize,
+        weight: u32,
+    ) {
+        let thr = self.tier2_threshold.load(Ordering::Relaxed);
+        if thr == 0 {
+            return;
+        }
+        let Some(slot) = self.slots.get(id) else {
+            return;
+        };
+        if slot.tier2_state.load(Ordering::Relaxed) != TIER2_IDLE {
+            return;
+        }
+        let Some(entry) = slot.entry.get() else {
+            return;
+        };
+        if entry.tier() != 1 || entry.is_rejected() {
+            return;
+        }
+        let hot = slot
+            .tier2_hotness
+            .fetch_add(weight, Ordering::Relaxed)
+            .saturating_add(weight);
+        if hot >= thr {
+            self.enqueue_tier2_slow(ctx, id);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn enqueue_tier2_slow(&self, ctx: z42_abi::types::ThreadHandle, id: usize) {
+        use z42_abi::component::ComponentStatus;
+        use z42_rs::engine::ir::IrFunction;
+
+        let Some(slot) = self.slots.get(id) else {
+            return;
+        };
+        let Some(entry) = slot.entry.get() else {
+            return;
+        };
+        if entry.tier() != 1 || entry.is_rejected() {
+            return;
+        }
+        if slot
+            .tier2_state
+            .compare_exchange(TIER2_IDLE, TIER2_QUEUED, Ordering::AcqRel, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let worker = self.tier2.get_or_init(|| {
+            Tier2Worker::spawn(&self.services, self.services.layout, self.compiler_cfg)
+        });
+        let Some(worker) = worker.as_ref() else {
+            slot.tier2_state.store(TIER2_DONE, Ordering::Release);
+            return;
+        };
+        let mut lowered = AbiLoweredIr {
+            handle: core::ptr::null_mut(),
+            ir: IrFunction::EMPTY,
+        };
+        let st = unsafe {
+            (self.services.dispatch.lower_for_jit)(ctx, self.module, entry.func, &mut lowered)
+        };
+        if st != ComponentStatus::OK {
+            if !lowered.handle.is_null() {
+                unsafe { (self.services.dispatch.drop_lowered_ir)(lowered.handle) };
+            }
+            slot.tier2_state.store(TIER2_DONE, Ordering::Release);
+            return;
+        }
+        let job = Tier2Job {
+            code_slot: Arc::clone(&entry.code),
+            slot_state: &slot.tier2_state as *const AtomicU8,
+            lowered,
+        };
+        if !worker.try_enqueue(job) {
+            slot.tier2_hotness.store(0, Ordering::Relaxed);
+            slot.tier2_state.store(TIER2_IDLE, Ordering::Release);
+        }
+    }
+
+    /// Sample top active activation frames on a safepoint slow path and credit Tier-2 hotness
+    /// without adding profiling instructions to generated machine code.
+    pub(crate) unsafe fn sample_tier2_at_safepoint(&self, ctx: z42_abi::types::ThreadHandle) {
+        if self.tier2_threshold.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let fs = unsafe { self.services.frame_stack_ptr(ctx) };
+        if fs.is_null() {
+            return;
+        }
+        let h = unsafe { &*fs };
+        let len = h.len;
+        if len == 0 || h.ptr.is_null() {
+            return;
+        }
+        let top_func = unsafe { (*h.ptr.add(len - 1)).func };
+        if !top_func.is_null() {
+            if let Some(id) = self.id_of_func(ctx, top_func) {
+                self.note_tier2_hotness(ctx, id, 16);
+            }
+        }
+        if len >= 2 {
+            let caller_func = unsafe { (*h.ptr.add(len - 2)).func };
+            if !caller_func.is_null() && caller_func != top_func {
+                if let Some(caller_id) = self.id_of_func(ctx, caller_func) {
+                    self.note_tier2_hotness(ctx, caller_id, 8);
+                }
+            }
+        }
+    }
+}
+

@@ -1,9 +1,7 @@
 //! Comparison fallback, exception unwinding (`catch_or_propagate`), and error formatting helpers.
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::types::{
-    value_tag, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
-};
+use z42_abi::types::{value_tag, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 use z42_rs::engine::scalar::{eval_cmp_primitive, CmpOp, ScalarError};
 
 use crate::exec::instr::StepResult;
@@ -53,24 +51,15 @@ unsafe fn eval_eq_fallback_cold(
             .unwrap_or_else(|| unsafe { (engine.services.object.str_eq)(a, b) } != 0);
         return Ok(if matches!(op, CmpOp::Ne) { !eq } else { eq });
     }
+    let mut req =
+        z42_rs::engine::services::AbiTypeOpReq::new(z42_rs::engine::services::TypeOpKind::ValueEqFallback);
+    req.val = a;
+    req.aux_val = b;
+    req.mta = frame.native.method_type_args;
+    req.recv0 = frame.recv0_ptr();
+    req.frame_id_ptr = &mut frame.native.frame_id;
     let mut out = AbiValue::NULL;
-    let st = unsafe {
-        (engine.services.object.type_op)(
-            thread,
-            module,
-            z42_rs::engine::services::TypeOpKind::ValueEqFallback,
-            core::ptr::null(),
-            a,
-            b,
-            AbiStr::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            frame.native.method_type_args,
-            frame.recv0_ptr(),
-            &mut frame.native.frame_id,
-            0,
-            &mut out,
-        )
-    };
+    let st = unsafe { (engine.services.object.type_op)(thread, module, &req, &mut out) };
     if st != ComponentStatus::OK {
         return Err("value equality fallback failed".to_owned());
     }

@@ -1,13 +1,12 @@
-//! Append-only, lock-free-read tables indexed by a dense `u32`-ish id.
+//! Append-only and sparse lock-free-read tables indexed by `u32` runtime ids.
 //!
-//! Two shapes share one segment layout:
-//!
-//! - [`SegVec<T>`] — append-only vector. Appends are serialized by a writer
+//! - [`SegVec<T>`] — dense append-only vector (`0..len`). Appends are serialized by a writer
 //!   mutex; `get(i)` never blocks and never takes a lock.
-//! - [`SparseSegTable<T>`] — fixed-index side table (`T: Default`). A segment
-//!   is allocated on first touch (CAS); untouched ranges cost nothing.
+//! - [`SparseSegTable<T>`] — sparse id-indexed side table (`T: Default`). Fixed 512-entry leaf
+//!   pages are allocated on first touch (CAS); untouched ranges cost nothing regardless of how
+//!   high process-global `TypeId`s grow across multiple VMs.
 //!
-//! # Segment layout
+//! # Segment layout (`SegVec`)
 //!
 //! Segment `k` holds `FIRST_SEG << k` entries (1024, 2048, 4096, …), so
 //! segment `k` covers indices `[FIRST_SEG·(2^k − 1), FIRST_SEG·(2^(k+1) − 1))`.
@@ -26,13 +25,12 @@
 //! touches indices below it — so the element write *and* the directory pointer
 //! store both happen-before the read, and the directory load can be `Relaxed`.
 //!
-//! # Memory ordering (`SparseSegTable`)
+//! # Page layout & memory ordering (`SparseSegTable`)
 //!
-//! A segment is fully initialized (every entry `T::default()`) before it is
-//! installed with a **Release** CAS (`AcqRel` on success); readers load the
-//! directory pointer with **Acquire**. A losing racer frees its own segment.
-//! Entries are typically atomics / `OnceLock`s, so all further mutation goes
-//! through `&T`.
+//! Low indices (`< 512`) resolve directly through `seg0`; higher sparse indices up to
+//! [`SEG_CAPACITY`] resolve through a lazily allocated 2-level radix directory (`2048 × 2048`)
+//! pointing to 512-entry leaf pages. Every directory node and leaf page is fully initialized
+//! before installation via **AcqRel** CAS, never moves until `Drop`, and is read with **Acquire**.
 
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
@@ -185,10 +183,25 @@ impl<T> Drop for SegVec<T> {
 
 // ── SparseSegTable ───────────────────────────────────────────────────────────
 
-/// Id-indexed side table whose segments are allocated on first touch.
-/// See the module doc.
+/// Fixed leaf page size for [`SparseSegTable`]: 512 entries per touched range (4 KiB for 8-byte
+/// slots) regardless of how high process-global `TypeId` has grown across VMs.
+const SPARSE_LEAF_BITS: usize = 9;
+const SPARSE_LEAF_LEN: usize = 1 << SPARSE_LEAF_BITS;
+const SPARSE_LEAF_MASK: usize = SPARSE_LEAF_LEN - 1;
+const SPARSE_MID_BITS: usize = 11;
+const SPARSE_MID_LEN: usize = 1 << SPARSE_MID_BITS;
+const SPARSE_MID_MASK: usize = SPARSE_MID_LEN - 1;
+const SPARSE_TOP_LEN: usize = 1 << 11; // 2048 * 2048 * 512 = 2^31 >= SEG_CAPACITY
+
+/// Id-indexed side table whose fixed-size leaf pages are allocated on first touch.
+///
+/// Low indices (`< 512`) resolve in a single `Acquire` load through `seg0`; higher sparse
+/// indices (such as process-global `TypeId`s in long-lived multi-VM hosts) traverse a lazily
+/// allocated 2-level radix directory (`top -> mid -> 512-slot leaf`) so a new VM touching high
+/// IDs allocates kilobytes rather than multi-megabyte or gigabyte exponential segments.
 pub struct SparseSegTable<T> {
-    segs: [AtomicPtr<T>; NSEG],
+    seg0: AtomicPtr<T>,
+    top: AtomicPtr<AtomicPtr<AtomicPtr<T>>>,
     _own: PhantomData<T>,
 }
 
@@ -203,50 +216,98 @@ impl<T: Default> Default for SparseSegTable<T> {
 
 impl<T: Default> SparseSegTable<T> {
     pub fn new() -> Self {
-        Self { segs: empty_dir(), _own: PhantomData }
+        Self {
+            seg0: AtomicPtr::new(ptr::null_mut()),
+            top: AtomicPtr::new(ptr::null_mut()),
+            _own: PhantomData,
+        }
     }
 
-    /// Lock-free read; `None` when the covering segment was never touched (or
-    /// `i` is past capacity). An untouched entry is semantically `T::default()`.
+    /// Lock-free read; `None` when the covering leaf page was never touched (or
+    /// `i` is past [`SEG_CAPACITY`]). An untouched entry is semantically `T::default()`.
     #[inline]
     pub fn get(&self, i: usize) -> Option<&T> {
-        let (k, off) = locate(i)?;
-        let seg = self.segs[k].load(Ordering::Acquire);
-        if seg.is_null() {
+        if i < SPARSE_LEAF_LEN {
+            let leaf = self.seg0.load(Ordering::Acquire);
+            if leaf.is_null() {
+                return None;
+            }
+            // SAFETY: installed leaf has `SPARSE_LEAF_LEN` initialized entries living until `Drop`.
+            return Some(unsafe { &*leaf.add(i) });
+        }
+        if i >= SEG_CAPACITY {
             return None;
         }
-        // SAFETY: an installed segment is fully initialized and never freed
-        // while `self` lives.
-        Some(unsafe { &*seg.add(off) })
+        let top = self.top.load(Ordering::Acquire);
+        if top.is_null() {
+            return None;
+        }
+        let top_idx = i >> (SPARSE_LEAF_BITS + SPARSE_MID_BITS);
+        // SAFETY: `i < SEG_CAPACITY < 2^31`, so `top_idx < SPARSE_TOP_LEN`.
+        let mid = unsafe { (*top.add(top_idx)).load(Ordering::Acquire) };
+        if mid.is_null() {
+            return None;
+        }
+        let mid_idx = (i >> SPARSE_LEAF_BITS) & SPARSE_MID_MASK;
+        // SAFETY: `mid_idx < SPARSE_MID_LEN`.
+        let leaf = unsafe { (*mid.add(mid_idx)).load(Ordering::Acquire) };
+        if leaf.is_null() {
+            return None;
+        }
+        // SAFETY: installed leaf has `SPARSE_LEAF_LEN` initialized entries living until `Drop`.
+        Some(unsafe { &*leaf.add(i & SPARSE_LEAF_MASK) })
     }
 
-    /// The entry at `i`, allocating its segment (filled with `T::default()`) on
-    /// first touch. `None` only past capacity.
+    /// The entry at `i`, allocating its 512-entry leaf page (filled with `T::default()`) on
+    /// first touch. `None` only past [`SEG_CAPACITY`].
     pub fn get_or_init(&self, i: usize) -> Option<&T> {
-        let (k, off) = locate(i)?;
-        let mut seg = self.segs[k].load(Ordering::Acquire);
-        if seg.is_null() {
-            seg = self.install(k);
+        if i < SPARSE_LEAF_LEN {
+            let mut leaf = self.seg0.load(Ordering::Acquire);
+            if leaf.is_null() {
+                leaf = Self::install_leaf(&self.seg0);
+            }
+            // SAFETY: installed leaf has `SPARSE_LEAF_LEN` initialized entries living until `Drop`.
+            return Some(unsafe { &*leaf.add(i) });
         }
-        // SAFETY: as in `get`.
-        Some(unsafe { &*seg.add(off) })
+        if i >= SEG_CAPACITY {
+            return None;
+        }
+        let mut top = self.top.load(Ordering::Acquire);
+        if top.is_null() {
+            top = install_dir(&self.top, SPARSE_TOP_LEN);
+        }
+        let top_idx = i >> (SPARSE_LEAF_BITS + SPARSE_MID_BITS);
+        // SAFETY: `top_idx < SPARSE_TOP_LEN`.
+        let mid_slot = unsafe { &*top.add(top_idx) };
+        let mut mid = mid_slot.load(Ordering::Acquire);
+        if mid.is_null() {
+            mid = install_dir(mid_slot, SPARSE_MID_LEN);
+        }
+        let mid_idx = (i >> SPARSE_LEAF_BITS) & SPARSE_MID_MASK;
+        // SAFETY: `mid_idx < SPARSE_MID_LEN`.
+        let leaf_slot = unsafe { &*mid.add(mid_idx) };
+        let mut leaf = leaf_slot.load(Ordering::Acquire);
+        if leaf.is_null() {
+            leaf = Self::install_leaf(leaf_slot);
+        }
+        // SAFETY: installed leaf has `SPARSE_LEAF_LEN` initialized entries living until `Drop`.
+        Some(unsafe { &*leaf.add(i & SPARSE_LEAF_MASK) })
     }
 
     #[cold]
-    fn install(&self, k: usize) -> *mut T {
-        let n = seg_len(k);
-        let fresh = alloc_uninit::<T>(n);
-        for off in 0..n {
-            // SAFETY: `off < n`; `fresh` is private to this thread.
+    fn install_leaf(slot: &AtomicPtr<T>) -> *mut T {
+        let fresh = alloc_uninit::<T>(SPARSE_LEAF_LEN);
+        for off in 0..SPARSE_LEAF_LEN {
+            // SAFETY: `off < SPARSE_LEAF_LEN`; `fresh` is private to this thread.
             unsafe { fresh.add(off).write(T::default()) };
         }
-        match self.segs[k].compare_exchange(ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire) {
+        match slot.compare_exchange(ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => fresh,
             Err(winner) => {
-                // SAFETY: lost the race — `fresh` was never shared; all `n` entries are initialized.
+                // SAFETY: lost the race — `fresh` was never shared; all entries are initialized.
                 unsafe {
-                    ptr::drop_in_place(ptr::slice_from_raw_parts_mut(fresh, n));
-                    free_uninit(fresh, n);
+                    ptr::drop_in_place(ptr::slice_from_raw_parts_mut(fresh, SPARSE_LEAF_LEN));
+                    free_uninit(fresh, SPARSE_LEAF_LEN);
                 }
                 winner
             }
@@ -254,18 +315,56 @@ impl<T: Default> SparseSegTable<T> {
     }
 }
 
+#[cold]
+fn install_dir<P>(slot: &AtomicPtr<AtomicPtr<P>>, len: usize) -> *mut AtomicPtr<P> {
+    let mut vec: Vec<AtomicPtr<P>> = Vec::with_capacity(len);
+    vec.resize_with(len, || AtomicPtr::new(ptr::null_mut()));
+    let fresh = Box::into_raw(vec.into_boxed_slice()) as *mut AtomicPtr<P>;
+    match slot.compare_exchange(ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => fresh,
+        Err(winner) => {
+            // SAFETY: `fresh` was allocated from a `Box<[AtomicPtr<P>]>` of length `len` and never shared.
+            unsafe { drop(Box::from_raw(ptr::slice_from_raw_parts_mut(fresh, len))) };
+            winner
+        }
+    }
+}
+
 impl<T> Drop for SparseSegTable<T> {
     fn drop(&mut self) {
-        for (k, slot) in self.segs.iter_mut().enumerate() {
-            let seg = *slot.get_mut();
-            if seg.is_null() {
-                continue;
-            }
-            // SAFETY: an installed segment has all `seg_len(k)` entries initialized.
+        let seg0 = *self.seg0.get_mut();
+        if !seg0.is_null() {
+            // SAFETY: an installed leaf has all `SPARSE_LEAF_LEN` entries initialized.
             unsafe {
-                ptr::drop_in_place(ptr::slice_from_raw_parts_mut(seg, seg_len(k)));
-                free_uninit(seg, seg_len(k));
+                ptr::drop_in_place(ptr::slice_from_raw_parts_mut(seg0, SPARSE_LEAF_LEN));
+                free_uninit(seg0, SPARSE_LEAF_LEN);
             }
+        }
+        let top = *self.top.get_mut();
+        if !top.is_null() {
+            for t_idx in 0..SPARSE_TOP_LEN {
+                // SAFETY: `top` has length `SPARSE_TOP_LEN` and we have `&mut self`.
+                let mid = unsafe { *(*top.add(t_idx)).get_mut() };
+                if mid.is_null() {
+                    continue;
+                }
+                for m_idx in 0..SPARSE_MID_LEN {
+                    // SAFETY: `mid` has length `SPARSE_MID_LEN` and we have `&mut self`.
+                    let leaf = unsafe { *(*mid.add(m_idx)).get_mut() };
+                    if leaf.is_null() {
+                        continue;
+                    }
+                    // SAFETY: an installed leaf has all `SPARSE_LEAF_LEN` entries initialized.
+                    unsafe {
+                        ptr::drop_in_place(ptr::slice_from_raw_parts_mut(leaf, SPARSE_LEAF_LEN));
+                        free_uninit(leaf, SPARSE_LEAF_LEN);
+                    }
+                }
+                // SAFETY: `mid` was allocated via `install_dir(_, SPARSE_MID_LEN)`.
+                unsafe { drop(Box::from_raw(ptr::slice_from_raw_parts_mut(mid, SPARSE_MID_LEN))) };
+            }
+            // SAFETY: `top` was allocated via `install_dir(_, SPARSE_TOP_LEN)`.
+            unsafe { drop(Box::from_raw(ptr::slice_from_raw_parts_mut(top, SPARSE_TOP_LEN))) };
         }
     }
 }

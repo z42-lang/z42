@@ -127,11 +127,17 @@ fn resolve_class_slow(
             // 站点 ② fix-silent-symbol-resolution：合成空描述符是**静默数据损坏**的温床（没有
             // 字段槽 ⇒ 构造器的 FieldSet 被丢弃、后续 FieldGet 全读 Null）。`missing_type_exception`
             // 判定确定不存在就抛；回落描述符只留给它的正当用途（合并模块带 ClassDesc / 编译器
-            // 合成的本地类）。回落描述符每次现建，不进缓存（与此前行为一致）。
+            // 合成的本地类）。入口模块复用回落描述符，但不占用站点的类缓存。
             if let Some(exc) = symbol_resolution::missing_type_exception(ctx, module, class_name) {
                 return Err(exc);
             }
-            (Arc::new(make_fallback_type_desc(module, class_name)), false)
+            let fallback = if ctx.funcs().is_entry(module) {
+                ctx.type_queries()
+                    .cached_entry_fallback(ctx.types(), module, class_name)
+            } else {
+                Arc::new(make_fallback_type_desc(module, class_name))
+            };
+            (fallback, false)
         }
     };
     // runtime-ambiguous-use-site：**用**一个被两个包各自声明的类型 → 报错。
@@ -142,8 +148,8 @@ fn resolve_class_slow(
     if let Some(exc) = symbol_resolution::missing_base_exception(ctx, module, &type_desc) {
         return Err(exc);
     }
-    // Only a complete descriptor the registries hold is cached: a fallback one is rebuilt
-    // per allocation as before, and an unmerged one may still be fixed up in place.
+    // A fallback must not hide a later declaration, and an unmerged descriptor
+    // may still be fixed up in place. Neither belongs in the site cache.
     if cacheable && !type_desc.base_unmerged() {
         if let Some(s) = site {
             s.class.get_or_init(|| {

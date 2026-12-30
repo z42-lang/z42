@@ -281,7 +281,7 @@ impl LoadedProgram {
     }
 
     pub(crate) fn thread_stack_size(&self) -> usize {
-        self.ctx.core.vm_thread_stack_size
+        self.ctx.core().vm_thread_stack_size()
     }
 
     pub(crate) fn configure_exit_report(&self, print_stats: bool, stats_json: bool) {

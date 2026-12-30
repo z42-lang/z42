@@ -179,7 +179,34 @@ pub unsafe fn id_of_func(engine: EngineHandle, ctx: ThreadHandle, func: FuncHand
 /// Verify the OSR negative-cache sentinel (`FnEntry::rejected`) has a null code pointer.
 pub fn rejected_entry_is_null() -> bool {
     let r = FnEntry::rejected();
-    r.is_rejected() && r.ptr.is_null()
+    r.is_rejected() && r.code_ptr().is_null()
+}
+
+/// Override the background Tier-2 promotion threshold on `engine` (`0` disables Tier 2).
+///
+/// # Safety
+/// `engine` must be a live `EngineHandle`.
+pub unsafe fn set_tier2_threshold(engine: EngineHandle, thr: u32) {
+    let rt = unsafe { &*engine.cast::<JitRuntime>() };
+    rt.set_tier2_threshold(thr);
+}
+
+/// Return the compiled tier (`1` = fast `opt_level="none"`, `2` = `opt_level="speed"`, `0` = uncompiled) of `fn_id`.
+///
+/// # Safety
+/// `engine` must be a live `EngineHandle`.
+pub unsafe fn entry_tier(engine: EngineHandle, fn_id: usize) -> u8 {
+    let rt = unsafe { &*engine.cast::<JitRuntime>() };
+    rt.entry_tier(fn_id)
+}
+
+/// Return how many functions the background Tier-2 worker has upgraded to `opt_level = "speed"`.
+///
+/// # Safety
+/// `engine` must be a live `EngineHandle`.
+pub unsafe fn tier2_compiled_count(engine: EngineHandle) -> usize {
+    let rt = unsafe { &*engine.cast::<JitRuntime>() };
+    rt.tier2_compiled_count()
 }
 
 /// Opt into non-blocking tiered deferral when the compiler lock is contended.
@@ -521,7 +548,7 @@ pub mod helpers {
         let Some(entry) = rt.peek_fn_by_id(fn_id) else {
             return 1;
         };
-        match unsafe { h::call_with_args(&rt.services, ctx, entry, args, AbiOpaqueSpan::EMPTY) } {
+        match unsafe { h::call_with_args(rt, ctx, entry, args, AbiOpaqueSpan::EMPTY) } {
             NativeOutcome::Returned(_) => 0,
             NativeOutcome::Threw => 1,
             NativeOutcome::Suspended => JIT_STATUS_SUSPEND,

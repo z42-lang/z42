@@ -92,7 +92,7 @@ fn decode_bytes(raw: &[u8], target: Target) -> Result<Registration> {
     if magic == ZBC_MAGIC {
         load_zbc_bytes(raw).map(Into::into)
     } else if magic == ZPKG_MAGIC {
-        load_zpkg_bytes_with_sidecar(raw, None, target)
+        load_zpkg_bytes_with_sidecar(std::borrow::Cow::Borrowed(raw), None, target, true)
     } else {
         bail!(
             "unrecognised program magic {:02x?}; expected ZBC ({:02x?}) or ZPKG ({:02x?})",
@@ -207,10 +207,20 @@ fn load_zpkg(fs: &dyn Vfs, path: &str, target: Target) -> Result<Registration> {
         None
     };
 
-    let mut decoded = load_zpkg_bytes_with_sidecar(&raw, sidecar, target)
-        .with_context(|| format!("cannot parse zpkg `{path}`"))?;
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(local) = fs.local_path(path) {
+    let local_path = fs.local_path(path).map(Path::to_path_buf);
+    #[cfg(target_arch = "wasm32")]
+    let local_path: Option<std::path::PathBuf> = None;
+
+    let mut decoded = load_zpkg_bytes_with_sidecar(
+        std::borrow::Cow::Owned(raw),
+        sidecar,
+        target,
+        local_path.is_none(),
+    )
+    .with_context(|| format!("cannot parse zpkg `{path}`"))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(local) = local_path.as_deref() {
         if let Ok(Some(mapped)) = crate::zpkg::reader::MmapZpkgMeta::from_path(local) {
             decoded.program.module.mmap_meta = Some(mapped);
         }
@@ -264,7 +274,8 @@ fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8]) -> Result<DecodedProg
     }
     let impl_pairs = package.impl_pairs().context("cannot read zpkg IMPL section")?;
     drop(package);
-    assemble_zpkg_program(raw, meta, module_pairs, impl_pairs, MemberPool::Local)
+    let content_id = crate::loader::content_id(raw);
+    assemble_zpkg_program(content_id, meta, module_pairs, impl_pairs, MemberPool::Local)
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -276,15 +287,16 @@ fn hex_lower(bytes: &[u8]) -> String {
 }
 
 fn load_zpkg_bytes_with_sidecar(
-    raw: &[u8],
+    raw: std::borrow::Cow<'_, [u8]>,
     pending_sidecar: Option<PendingSidecar>,
     target: Target,
+    load_mmap_from_bytes: bool,
 ) -> Result<Registration> {
     if raw.len() < 4 || &raw[0..4] != ZPKG_MAGIC {
         bail!("not a binary zpkg payload: expected ZPKG magic bytes");
     }
 
-    let mut package = ZpkgReader::new(raw).context("cannot read zpkg metadata")?;
+    let mut package = ZpkgReader::new(&raw).context("cannot read zpkg metadata")?;
     let meta = package.metadata().context("cannot read zpkg metadata")?;
     // modules_lazy takes the decoded strings. Read IMPL while the pool is cached,
     // but report any module error first as before.
@@ -311,13 +323,22 @@ fn load_zpkg_bytes_with_sidecar(
         .collect::<Vec<_>>();
 
     if let Some(pending) = pending_sidecar {
-        attach_zpkg_sidecar(&mut module_pairs, raw, pending);
+        attach_zpkg_sidecar(&mut module_pairs, &raw, pending);
     }
 
     let impl_pairs = impl_pairs.context("cannot read zpkg IMPL section")?;
     drop(package);
-    let mut program = assemble_zpkg_program(raw, meta, module_pairs, impl_pairs, member_pool)?;
-    if let Ok(Some(mapped)) = crate::zpkg::reader::MmapZpkgMeta::from_zpkg_bytes(raw) {
+    let content_id = crate::loader::content_id(&raw);
+    let mmap_meta = if load_mmap_from_bytes {
+        crate::zpkg::reader::MmapZpkgMeta::from_zpkg_bytes(&raw).ok().flatten()
+    } else {
+        None
+    };
+    // Release the raw `.zpkg` file buffer before merging/registry construction
+    // so the file bytes do not overlap with the peak metadata allocation.
+    drop(raw);
+    let mut program = assemble_zpkg_program(content_id, meta, module_pairs, impl_pairs, member_pool)?;
+    if let Some(mapped) = mmap_meta {
         program.module.mmap_meta = Some(mapped);
     }
     Ok(Registration { program, packed, source_path: None })
@@ -326,7 +347,7 @@ fn load_zpkg_bytes_with_sidecar(
 /// Packed indices are already package-relative even when the pool stays
 /// with the decoder. Only indexed members need their literals rebased.
 fn assemble_zpkg_program(
-    raw: &[u8],
+    content_id: String,
     meta: ZpkgInfo,
     module_pairs: Vec<(Module, String)>,
     impl_pairs: Vec<(String, String)>,
@@ -350,7 +371,7 @@ fn assemble_zpkg_program(
         impl_pairs,
         package_name: Some(meta.name),
         package_version: Some(meta.version),
-        content_id: Some(crate::loader::content_id(raw)),
+        content_id: Some(content_id),
     })
 }
 

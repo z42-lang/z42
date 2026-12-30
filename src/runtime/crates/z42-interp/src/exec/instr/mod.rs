@@ -20,8 +20,6 @@ use z42_abi::types::{
 use crate::runtime::frame::InterpFrame;
 use crate::runtime::{BaselineEngine, PreparedPlan};
 
-pub(super) use leaf_scalar::exec_add;
-
 use super::{exec_function_from_receiver_regs, fast_mem, take_exception_or_fatal};
 pub(in crate::exec) use call::apply_call_outcome;
 use call::{
@@ -239,18 +237,22 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
                                         )
                                     }
                                 } else {
+                                    let req = z42_rs::engine::services::AbiCallForwardReq {
+                                        wrapper_func: target_plan.func,
+                                        forward_token: target_plan.forward_token,
+                                        has_this: 1,
+                                        _pad: [0; 3],
+                                        this_val: ov,
+                                        regs_ptr: frame.regs().as_ptr(),
+                                        regs_len: frame.regs().len(),
+                                        arg_indices_ptr: vs.args.ptr,
+                                        arg_indices_len: vs.args.len,
+                                    };
                                     unsafe {
                                         (engine.services.dispatch.call_forward)(
                                             thread,
                                             module,
-                                            target_plan.func,
-                                            target_plan.forward_token,
-                                            1,
-                                            ov,
-                                            frame.regs().as_ptr(),
-                                            frame.regs().len(),
-                                            vs.args.ptr,
-                                            vs.args.len,
+                                            &req,
                                             &mut out,
                                         )
                                     }

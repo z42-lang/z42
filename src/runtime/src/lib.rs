@@ -16,12 +16,15 @@
 //! use z42::components::backend_library::resolve;
 //! ```
 //!
-//! Core library builtin adapters stay crate-private; external consumers never import `corelib`:
+//! Core library builtin adapters and async task runtime stay crate-private:
 //! ```compile_fail
 //! use z42::corelib;
 //! ```
 //! ```compile_fail
 //! use z42::corelib::net::tcp::TcpState;
+//! ```
+//! ```compile_fail
+//! use z42::tasks;
 //! ```
 extern crate self as z42;
 pub use z42_zpkg as zpkg;
@@ -84,8 +87,7 @@ mod cli;
 pub mod vm;
 #[doc(hidden)]
 pub mod exec;
-#[doc(hidden)]
-pub mod tasks;
+pub(crate) mod tasks;
 #[doc(hidden)]
 pub mod loader;
 #[doc(hidden)]

@@ -1,10 +1,10 @@
 //! Scalar arithmetic, comparison, logical, unary, and bitwise helpers parameterized over [`NativeEngineRuntime`].
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::types::{value_tag, AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
+use z42_abi::types::{value_tag, AbiValue, ThreadHandle};
 use z42_rs::engine::layout::NativeFrame;
 use z42_rs::engine::scalar::{self, CmpOp, ScalarError};
-use z42_rs::engine::services::TypeOpKind;
+use z42_rs::engine::services::{AbiTypeOpReq, TypeOpKind};
 
 use crate::engine::NativeEngineRuntime;
 use crate::frame::{frame_regs, frame_regs_mut};
@@ -273,24 +273,11 @@ unsafe fn eval_eq<R: NativeEngineRuntime>(ctx: ThreadHandle, a: AbiValue, b: Abi
         return eq;
     }
     let rt = unsafe { R::from_thread(ctx) };
+    let mut req = AbiTypeOpReq::new(TypeOpKind::ValueEqFallback);
+    req.val = a;
+    req.aux_val = b;
     let mut out = AbiValue::from_bool(false);
-    let _ = unsafe {
-        (rt.services().object.type_op)(
-            ctx,
-            rt.module(),
-            TypeOpKind::ValueEqFallback,
-            core::ptr::null(),
-            a,
-            b,
-            AbiStr::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            core::ptr::null(),
-            core::ptr::null_mut(),
-            0,
-            &mut out,
-        )
-    };
+    let _ = unsafe { (rt.services().object.type_op)(ctx, rt.module(), &req, &mut out) };
     out.as_bool().unwrap_or(false)
 }
 

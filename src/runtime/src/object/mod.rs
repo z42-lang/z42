@@ -94,7 +94,7 @@ pub use types::{
 pub(crate) use types::{
     empty_struct_matches, generic_field_zero_overrides, is_prim_tag, named_struct_layout,
     prim_cell_width, synthesize_object_layout, tag_from_type_name,
-    type_args_from_name,
+    type_args_from_name, MtaForwardShape, MtaForwardStep,
 };
 pub use header::{ArrRef, ObjRef, VarGcRef, WeakArrRef, WeakObjRef};
 pub use storage::{NativeData, ScriptObject};

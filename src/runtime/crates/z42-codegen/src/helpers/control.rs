@@ -79,6 +79,7 @@ pub unsafe extern "C" fn jit_check_safepoint_slow<R: NativeEngineRuntime>(
     let svc = rt.services();
     let _pc = unsafe { TopPcGuard::new(svc, ctx, pc) };
     unsafe { (svc.frame.check_safepoint_slow)(ctx) };
+    unsafe { rt.sample_tier2_at_safepoint(ctx) };
 }
 
 pub unsafe extern "C" fn jit_stack_overflow<R: NativeEngineRuntime>(

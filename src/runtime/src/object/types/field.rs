@@ -9,20 +9,17 @@ use crate::object::header::{BlockType, VarGcRef};
 
 /// A single field slot in a class layout (runtime representation).
 ///
-/// review.md E2.P2 Step 1 : `Box<str>` (16 B per field) instead
-/// of `String` (24 B; the `cap` word is dead weight — slot fields are
-/// immutable after `build_type_registry`). Saves 16 B per FieldSlot
-/// (48 B → 32 B). Full E2.P2 target (48 B → 16 B with `name_id: StringId`
-/// + `type_id: TypeId` + `offset` + `flags`) waits on StringId Phase B+
-/// migration and a zbc minor bump.
+/// Uses shared [`Arc<str>`] handles (16 B per field, same footprint as `Box<str>`) interned via
+/// [`crate::zpkg::index::intern_symbol`] during descriptor assembly so inherited field slots and
+/// [`crate::zpkg::NameIndex`] tables share string backing across subclasses without copying.
 #[derive(Debug, Clone)]
 pub struct FieldSlot {
-    pub name: Box<str>,
+    pub name: Arc<str>,
     /// Type tag from zbc (e.g. `"int"`, `"long"`, `"bool"`, `"f64"`, `"str"`,
     /// `"Demo.Box"`, …). Used by `ObjNew` to pick a per-type default `Value`
     /// for fields that have no explicit initializer.
     /// fix-class-field-default-init.
-    pub type_tag: Box<str>,
+    pub type_tag: Arc<str>,
     /// Member visibility (add-member-visibility, unify P1-b): 0=public /
     /// 1=private / 2=protected. Carried from the TYPE section's per-field
     /// `visibility:u8` so `FieldInfo.IsPublic` can report it via reflection.

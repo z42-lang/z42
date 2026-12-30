@@ -47,14 +47,19 @@ pub(crate) fn make_fallback_type_desc(module: &Module, class_name: &str) -> Type
         for f in &desc.fields {
             if !fields.iter().any(|s: &FieldSlot| &*s.name == f.name.as_str()) {
                 fields.push(FieldSlot {
-                    name: f.name.clone().into_boxed_str(),
-                    type_tag: f.type_tag.clone().into_boxed_str(),
+                    name: crate::zpkg::index::intern_symbol(&f.name),
+                    type_tag: crate::zpkg::index::intern_symbol(&f.type_tag),
                     visibility: f.visibility,
                 });
             }
         }
     }
-    let field_index = fields.iter().enumerate().map(|(i, f)| (f.name.to_string(), i)).collect();
+    let field_index = crate::zpkg::NameIndex::from_arc_iter(
+        fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (std::sync::Arc::clone(&f.name), i)),
+    );
     // Fallback type — there's no separate "own vs inherited" split because
     // `chain` walked the inheritance chain by-name within this module. Mark
     // all fields as own (cross-zpkg fixup won't re-process this entry since

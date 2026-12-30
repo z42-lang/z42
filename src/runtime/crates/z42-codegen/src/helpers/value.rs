@@ -152,7 +152,7 @@ pub unsafe extern "C" fn jit_to_str<R: NativeEngineRuntime>(
                     &[val],
                     0,
                     AbiOpaqueSpan::EMPTY,
-                    |callee| unsafe { call_entry(svc, ctx, entry, callee) },
+                    |callee| unsafe { call_entry(rt, ctx, entry, callee) },
                 );
                 let ret = match outcome {
                     NativeOutcome::Returned(r) => r,

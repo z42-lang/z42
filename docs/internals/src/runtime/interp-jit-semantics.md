@@ -63,8 +63,10 @@ z42 的算术 / 比较 / 数值转换语义，运行时有**三条执行路径**
 
 - **接收者**：`TypeDesc.id`。进程级发号、永不复用（见 [vm-architecture.md](vm-architecture.md)「TypeId 的作用域」），
   描述符被释放、地址被别的类型复用（可回收的 load context、REPL 轮次）也不会让键误命中。同一类型的几个描述符版本
-  （主模块里只含自身字段的那份、加载器 fixup 出的合并副本）同 id、同名、同基类链，判定相同。没有 id 的描述符
-  （`UNRESOLVED`：按对象现建的回落描述符、corelib 原生句柄单例）照常走遍历作答，**不进缓存**。
+  （主模块里只含自身字段的那份、加载器 fixup 出的合并副本）同 id、同名、同基类链，判定相同。
+  入口模块的回落类型只有 `TypeId` 槽位，没有名字绑定。类型判断从该槽位的当前完整描述符开始，
+  防止后加载的同名类型改变旧对象的继承关系。基类尚未合并时仍由加载器修补。
+  没有 id 的描述符（非入口模块的临时回落描述符、corelib 原生句柄单例）照常走遍历作答，**不进缓存**。
 - **目标键**：`metadata::Function` 侧表里的 `TypeKeyCell`（`type_key(block, instr)` / `catch_key(entry)`；
   `is_exception_subclass` 用一个 `static`）。首次判定时由 `exec::ops::cast::target_key` 按名解析一次：名字是已登记类型
   （主模块注册表，再查惰性加载器——只查不加载）→ 取它的 `TypeId`；否则（擦除名 `Demo.GBox`、arity 形 `GBox$1`、
@@ -111,7 +113,9 @@ JIT 侧不自带子类遍历：`jit_is_instance` / `jit_as_cast_checked` / `jit_
 站点属于哪一种也记在同一个 `TypeKeyCell` 里（`is_dynamic`）：首次执行读一次目标拼写，之后一次原子读，
 不带标记的站点不再扫描目标名。替换出来的目标尽量不复制（`TypeParamEnv::substituted`）：整个名字就是一个标记时，
 取的就是实参本身的拼写——类级实参借用 `object::TypeArgs` 的驻留条目，方法级实参借用帧的实参列表；只有需要拼接的
-名字才新建 `String`。
+名字才新建 `String`。泛型 `Call` / `VCall` 站点的 `method_type_args` 在 IR 降级时同样驻留进 `object::TypeArgs`
+（`as_arc_slice` 与预解析的转发形态）：`$mta:0..k` 直接借用调用方帧的实参切片，同属主的连续 `$cta` 直接借用接收者驻留的
+`Arc<str>` 切片，复合模板替换后驻留并返回 `'static` 切片，`bind_forwarded_mta` 与 `vcall_mta_frame` 全程不分配逐次调用的堆句柄。
 
 #### 缓存键必须是**全局**类型身份
 

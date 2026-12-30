@@ -21,12 +21,14 @@
 //! taken id is refused (first-wins, logged) — ids are unique per type, so that only
 //! happens if the allocator invariant is broken.
 //!
-//! Not registered: transient fallback descriptors (`make_fallback_type_desc`, built per
-//! allocation, `id == UNRESOLVED`), the corelib native-handle singletons (process
-//! statics with `UNRESOLVED` ids), and types of modules held only by a load context
-//! (`loader::contexts`). Published types are also indexed by FQ name (`id_of` /
-//! `get_by_name`, preferring entry-module types lock-free before lazily published ones;
-//! `reset_lazy_names` clears the lazy name index on loader swap, mirroring `FuncTable`).
+//! Entry-module fallback descriptors (`register_fallback`) assign a slot-backed `TypeId`
+//! without entering `entry_by_name` / `lazy_by_name`, so `isa_cache` and inline caches can
+//! key them while `id_of` / `get_by_name` still defer to declared types. Not registered:
+//! transient non-entry fallback descriptors (`make_fallback_type_desc`, `id == UNRESOLVED`),
+//! the corelib native-handle singletons (process statics with `UNRESOLVED` ids), and types
+//! of modules held only by an isolated load context (`loader::contexts`). Published types
+//! are indexed by FQ name (`id_of` / `get_by_name`, preferring entry-module types lock-free
+//! before lazily published ones; `reset_lazy_names` clears the lazy name index on loader swap).
 //!
 //! **Target name keys** ([`TypeTable::name_key`]): a type test whose target names no
 //! registered type (an erased generic `Demo.GBox`, an arity-mangled `GBox$1`, an
@@ -63,6 +65,9 @@ pub struct TypeTable {
     own:   Mutex<Vec<Arc<TypeDesc>>>,
     /// Number of registered ids.
     count: AtomicUsize,
+    /// Monotonic counter bumped on every type insertion or lazy-name reset so thread-local
+    /// negative/provisional target-key caches know when new declarations may have appeared.
+    reg_epoch: AtomicUsize,
     /// Entry-module FQ name → id (immutable after construction; lock-free reads).
     entry_by_name: FxHashMap<Box<str>, TypeId>,
     /// Lazily-published FQ name → id (first-wins; cleared by `reset_lazy_names`).
@@ -89,6 +94,18 @@ impl TypeTable {
     #[inline]
     pub(crate) fn len(&self) -> usize {
         self.count.load(Ordering::Relaxed)
+    }
+
+    /// Monotonic type-registration epoch (bumped whenever lazy types are inserted or published).
+    #[inline]
+    pub(crate) fn reg_epoch(&self) -> usize {
+        self.reg_epoch.load(Ordering::Relaxed)
+    }
+
+    /// Notify that a lazy loader inserted a type declaration prior to `publish`.
+    #[inline]
+    pub(crate) fn note_type_registration(&self) {
+        self.reg_epoch.fetch_add(1, Ordering::Relaxed);
     }
 
     #[inline]
@@ -144,6 +161,7 @@ impl TypeTable {
     /// (mirrors [`super::FuncTable::reset_lazy_names`]). Existing id slots stay valid.
     pub(crate) fn reset_lazy_names(&self) {
         self.lazy_by_name.write().clear();
+        self.note_type_registration();
     }
 
     /// Register `td` under its id, or repoint the slot at this newer version of the
@@ -189,7 +207,24 @@ impl TypeTable {
             let mut by_name = self.lazy_by_name.write();
             by_name.entry(td.name.as_str().into()).or_insert(td.id);
         }
+        self.note_type_registration();
         true
+    }
+
+    /// Assign a fresh resolved `TypeId` to an entry-module fallback descriptor and retain it
+    /// in `slots` / `own` without publishing into `entry_by_name` or `lazy_by_name`.
+    pub(crate) fn register_fallback(&self, mut desc: TypeDesc) -> Arc<TypeDesc> {
+        let id = TypeId(alloc_type_id_block(1));
+        desc.id = id;
+        let td = Arc::new(desc);
+        if let Some(slot) = self.slots.get_or_init(id.0 as usize) {
+            let new = Arc::as_ptr(&td) as *mut TypeDesc;
+            let mut own = self.own.lock();
+            own.push(Arc::clone(&td));
+            self.count.fetch_add(1, Ordering::Relaxed);
+            slot.desc.store(new, Ordering::Release);
+        }
+        td
     }
 
     /// The key reserved for type-test target `name` (allocated on first ask). Cold

@@ -189,7 +189,7 @@ fn length_defers_index_offsets_until_interior_range() {
     assert_eq!(char_at(&s, 3), Some('😀'));
     assert_eq!(byte_range(&s, 12, 1), None);
     with_meta(&s, |m| {
-        assert_eq!(m.offsets.as_deref(), Some(&[0, 1, 3, 6, 10, 11, 13, 16, 20, 21, 23, 26][..]));
+        assert_eq!(m.offsets.as_deref(), Some(&[0][..]));
     });
 }
 
@@ -216,8 +216,19 @@ fn edge_queries_do_not_materialize_a_full_index() {
     CACHE.with(|cache| assert!(cache.borrow()[0].offsets.is_none()));
 
     assert_eq!(char_at(&s, n / 2), Some('😀'));
-    CACHE.with(|cache| assert_eq!(cache.borrow()[0].offsets.as_ref().unwrap().len(), n));
-    for (i, (offset, ch)) in text.char_indices().enumerate() {
+    CACHE.with(|cache| {
+        assert_eq!(
+            cache.borrow()[0].offsets.as_ref().unwrap().len(),
+            n.div_ceil(CHECKPOINT_STRIDE)
+        );
+    });
+    // Verify forward sequential scan (cursor path) AND reverse scan (checkpoint random seek path).
+    let indexed: Vec<(usize, char)> = text.char_indices().collect();
+    for (i, &(offset, ch)) in indexed.iter().enumerate() {
+        assert_eq!(char_at(&s, i), Some(ch));
+        assert_eq!(byte_range(&s, i, 1), Some((offset, offset + ch.len_utf8())));
+    }
+    for (i, &(offset, ch)) in indexed.iter().enumerate().rev() {
         assert_eq!(char_at(&s, i), Some(ch));
         assert_eq!(byte_range(&s, i, 1), Some((offset, offset + ch.len_utf8())));
     }
@@ -235,3 +246,51 @@ fn interleaved_edges_keep_only_lengths_across_evictions() {
     }
     CACHE.with(|cache| assert!(cache.borrow().iter().all(|m| m.offsets.is_none())));
 }
+
+#[test]
+fn multibyte_scalars_straddling_64_byte_and_checkpoint_boundaries() {
+    for prefix_ascii in [60, 61, 62, 63, 64, 65] {
+        for sep in ["é", "中", "😀"] {
+            let mut raw = "a".repeat(prefix_ascii);
+            for k in 0..200 {
+                raw.push_str(sep);
+                if k % 3 == 0 {
+                    raw.push('z');
+                }
+            }
+            let s = Str::from(raw.as_str());
+            let expected: Vec<(usize, char)> = raw.char_indices().collect();
+            assert_eq!(char_len(&s), expected.len());
+            // Trigger checkpoint construction from an interior index, then probe random & reverse order.
+            let mid = expected.len() / 2;
+            assert_eq!(char_at(&s, mid), Some(expected[mid].1));
+            for (idx, &(byte_off, ch)) in expected.iter().enumerate().rev() {
+                assert_eq!(char_at(&s, idx), Some(ch), "prefix={prefix_ascii} sep={sep} idx={idx}");
+                assert_eq!(
+                    byte_range(&s, idx, 1),
+                    Some((byte_off, byte_off + ch.len_utf8())),
+                    "prefix={prefix_ascii} sep={sep} idx={idx}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sse2_and_swar_lead_masks_match_across_utf8_widths() {
+    let sample = "aé中😀0123456789αβγδεζηθικλμνξοπρστυφχψω漢字🚀🎉✨".repeat(8);
+    for (chunk, _) in std::iter::successors(Some(sample.as_bytes()), |s| s.get(7..))
+        .take_while(|s| s.len() >= 64)
+        .filter_map(|s| s.split_first_chunk::<64>())
+    {
+        let mut expected = 0u64;
+        for (i, &b) in chunk.iter().enumerate() {
+            if (b as i8) >= -0x40 {
+                expected |= 1u64 << i;
+            }
+        }
+        assert_eq!(utf8_lead_mask_64(chunk), expected);
+        assert_eq!(utf8_lead_mask_64_swar(chunk), expected);
+    }
+}
+

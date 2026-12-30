@@ -130,24 +130,11 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
     assert_eq!(unsafe { (obj_svc.str_concat)(thread, s0, s1, &mut joined) }, ComponentStatus::OK);
     let expected = val_to_abi(Value::Str(ctx.heap().alloc_str("hello world")));
     let mut eq_out = AbiValue::NULL;
+    let mut req = z42_rs::engine::services::AbiTypeOpReq::new(TypeOpKind::ValueEqFallback);
+    req.val = joined;
+    req.aux_val = expected;
     assert_eq!(
-        unsafe {
-            (obj_svc.type_op)(
-                thread,
-                mod_handle,
-                TypeOpKind::ValueEqFallback,
-                core::ptr::null(),
-                joined,
-                expected,
-                AbiStr::EMPTY,
-                AbiOpaqueSpan::EMPTY,
-                AbiOpaqueSpan::EMPTY,
-                core::ptr::null(),
-                core::ptr::null_mut(),
-                0,
-                &mut eq_out,
-            )
-        },
+        unsafe { (obj_svc.type_op)(thread, mod_handle, &req, &mut eq_out) },
         ComponentStatus::OK
     );
     assert_eq!(eq_out, AbiValue::from_bool(true));

@@ -90,21 +90,7 @@ impl ServiceBundle {
     /// `thread` must be null or a live Core `VmContext` matching `self.layout`.
     #[inline(always)]
     pub unsafe fn reg_slab(&self, thread: ThreadHandle) -> Option<RegSlabAccess> {
-        if thread.is_null() || self.layout.vm_reg_slab_offset < 0 {
-            return None;
-        }
-        Some(RegSlabAccess {
-            slab_ptr: unsafe {
-                thread
-                    .cast::<u8>()
-                    .offset(self.layout.vm_reg_slab_offset as isize)
-                    .cast::<AbiRegBuffer>()
-                    .cast_mut()
-            },
-            thread,
-            push_chunk: self.frame.push_reg_slab_chunk,
-            pop_chunk: self.frame.pop_reg_slab_chunk,
-        })
+        unsafe { RegSlabAccess::from_thread(&self.layout, &self.frame, thread) }
     }
 
     /// Borrow the current thread's call-frame stack header pointer.
@@ -113,16 +99,7 @@ impl ServiceBundle {
     /// `thread` must be null or a live Core `VmContext` matching `self.layout`.
     #[inline(always)]
     pub unsafe fn frame_stack_ptr(&self, thread: ThreadHandle) -> *mut AbiFrameStack {
-        if thread.is_null() || self.layout.vm_frame_stack_offset < 0 {
-            return core::ptr::null_mut();
-        }
-        unsafe {
-            thread
-                .cast::<u8>()
-                .offset(self.layout.vm_frame_stack_offset as isize)
-                .cast::<AbiFrameStack>()
-                .cast_mut()
-        }
+        unsafe { self.layout.frame_stack_ptr(thread) }
     }
 
     /// True iff an online optimizing engine (`z42-jit`) is installed on `thread`

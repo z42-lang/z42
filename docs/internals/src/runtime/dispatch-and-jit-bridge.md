@@ -62,7 +62,7 @@ ctor 挂起与 Core 路径一样按「构造器中不可挂起」报错。
 3 参 `obj_new_ctorless_fast`），有构造器的站点经 `obj_new_direct_probe` 记下站点屏障指针并缓存
 构造器的 `PreparedPlan` 指针；热路径只需校验 `init_ready == barrier_epoch` 后调 3 参
 `obj_new_plain_alloc_fast`，再直接走 `try_receiver_stores`（仅字段赋值 ctor 跳过帧推入）或
-`exec_ctor_from_regs`，省去 `exec_abs_ir_cold`、15 参 `obj_new_interp` 与每次 `plan_of` / `prepare_function`。
+`exec_ctor_from_regs`，省去 `exec_abs_ir_cold`、慢路径 `obj_new_interp` 与每次 `plan_of` / `prepare_function`。
 
 **Core 跑 ctor 时的保活**：`obj_new_frame` 与 `obj_new_interp` 的 Core 收尾分支用
 `ThreadExecState::scoped_root` 把新对象压进本线程的作用域根栈，ctor 返回、分支结束时守卫弹出。
@@ -96,8 +96,9 @@ JIT 生成代码复用 `JitDirectCallIc`（`translate/object.rs` `emit_obj_new_d
   ctor 只经 `FuncTable::get` 解引用，发布顺序同 VCall PIC，见下文「Polymorphic IC」）。JIT 的 `jit_obj_new` 拿
   烘焙进代码的站点指针（`translate/ic.rs` `obj_new_site_ptr_at`），命中时也不校验名字的 UTF-8。
 - **为什么类描述符只缓存完整的**：基类未合并（`base_unmerged`）的描述符还会被加载器的继承修补原地改
-  （`Arc::get_mut`）或换成修好的副本，攥着克隆会挡住修补；回落描述符每次现建，与之前一致。
-- **仍按名字**：回落描述符的类（编译器合成、不在注册表里的本地类）每次分配都重建描述符。
+  （`Arc::get_mut`）或换成修好的副本，攥着克隆会挡住修补。
+- **回落描述符**：分配时先查正式声明。入口模块未命中时按模块和类名复用已登记 `TypeId` 的回落描述符，
+  不写入名字索引或站点的 `class`。非入口模块仍按次构造。
   字段按基类在前的顺序合并，每个声明最多访问一次。`base_name` 保留直接父类，`interfaces` 保留直接声明的接口。
   类型判断从带有这些继承信息的回落描述符起步，后续祖先通过注册表或加载器解析。遇到基类环时，
   已匹配的路径仍然有效，未命中则无法定论，不能写入否定缓存。

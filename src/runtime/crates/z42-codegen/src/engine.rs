@@ -51,4 +51,14 @@ pub trait NativeEngineRuntime: Sync + Sized + 'static {
 
     #[inline(always)]
     fn on_type_check_helper() {}
+
+    #[inline(always)]
+    fn note_tier2_hotness(&self, _ctx: ThreadHandle, _id: usize, _weight: u32) {}
+
+    /// Optional safepoint top-frame hotness probe for background Tier-2 recompilation.
+    ///
+    /// # Safety
+    /// `ctx` must be a live Core `VmContext` on a VM where `Self` is installed.
+    #[inline(always)]
+    unsafe fn sample_tier2_at_safepoint(&self, _ctx: ThreadHandle) {}
 }
