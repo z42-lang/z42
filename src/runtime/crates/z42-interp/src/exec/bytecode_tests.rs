@@ -569,7 +569,8 @@ fn call_plans_slot_table_matches_call_sites() {
         mta: AbiOpaqueSpan::EMPTY,
         has_forwarded_mta: 0,
         str_intrinsic: IrStrIntrinsic::None,
-        _pad: [0; 6],
+        guarded_exclude: 0,
+        _pad: [0; 5],
         method_id: u32::MAX,
         token_ptr: core::ptr::null(),
         linear_offset: 0,
@@ -868,7 +869,8 @@ fn call_appends_slot_table_records_only_eligible_two_arg_sites() {
             mta: AbiOpaqueSpan::EMPTY,
             has_forwarded_mta: 0,
             str_intrinsic: IrStrIntrinsic::None,
-            _pad: [0; 6],
+            guarded_exclude: 0,
+        _pad: [0; 5],
             method_id: u32::MAX,
             token_ptr: core::ptr::null(),
             linear_offset: 0,
@@ -884,7 +886,8 @@ fn call_appends_slot_table_records_only_eligible_two_arg_sites() {
             mta: AbiOpaqueSpan::EMPTY,
             has_forwarded_mta: 0,
             str_intrinsic: IrStrIntrinsic::None,
-            _pad: [0; 6],
+            guarded_exclude: 0,
+        _pad: [0; 5],
             method_id: u32::MAX,
             token_ptr: core::ptr::null(),
             linear_offset: 0,
@@ -900,7 +903,8 @@ fn call_appends_slot_table_records_only_eligible_two_arg_sites() {
             mta: AbiOpaqueSpan::EMPTY,
             has_forwarded_mta: 0,
             str_intrinsic: IrStrIntrinsic::None,
-            _pad: [0; 6],
+            guarded_exclude: 0,
+        _pad: [0; 5],
             method_id: u32::MAX,
             token_ptr: core::ptr::null(),
             linear_offset: 0,
@@ -916,7 +920,8 @@ fn call_appends_slot_table_records_only_eligible_two_arg_sites() {
             mta: AbiOpaqueSpan::EMPTY,
             has_forwarded_mta: 0,
             str_intrinsic: IrStrIntrinsic::CharAt,
-            _pad: [0; 6],
+            guarded_exclude: 0,
+        _pad: [0; 5],
             method_id: u32::MAX,
             token_ptr: core::ptr::null(),
             linear_offset: 0,
@@ -1271,7 +1276,8 @@ fn call_convert_prim_fuses_eligible_two_arg_call_and_skips_multi_use() {
         linear_offset: 0,
         has_forwarded_mta: 0,
         str_intrinsic: IrStrIntrinsic::None,
-        _pad: [0; 6],
+        guarded_exclude: 0,
+        _pad: [0; 5],
     };
     let sites = [site];
     let insns = [
@@ -1359,7 +1365,8 @@ fn call_index_add_fuses_direct_and_converted_patterns_and_skips_multi_use() {
         linear_offset: 0,
         has_forwarded_mta: 0,
         str_intrinsic: IrStrIntrinsic::None,
-        _pad: [0; 6],
+        guarded_exclude: 0,
+        _pad: [0; 5],
     };
     let sites = [site];
 
@@ -1948,7 +1955,8 @@ fn array_get_call_fuses_dead_elem_arg_and_skips_multi_use_or_add_tail() {
         linear_offset: 0,
         has_forwarded_mta: 0,
         str_intrinsic: IrStrIntrinsic::None,
-        _pad: [0; 6],
+        guarded_exclude: 0,
+        _pad: [0; 5],
     };
     let sites = [site_fuse];
     let insns = [

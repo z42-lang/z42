@@ -1,6 +1,7 @@
 //! Lower a Core [`Function`] + compile-time [`ForwardLookup`] into a pure C ABI
 //! [`z42_rs::engine::ir::IrFunction`] shared by optimizing and baseline engines.
 
+mod guarded_filter;
 mod insn;
 pub(crate) mod lookup;
 pub(crate) mod unsupported;

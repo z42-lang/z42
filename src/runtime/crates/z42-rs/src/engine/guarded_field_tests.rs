@@ -134,4 +134,12 @@ fn recognizes_guarded_field_load_and_ne_zero() {
     let mut bad2 = ir_load;
     bad2.param_count = 2;
     assert!(GuardedFieldGet::from_ir(&bad2, 8).is_none());
+
+    let mut eligible_flag = ir_ne0;
+    eligible_flag.method_flags = crate::engine::ir::IR_METHOD_FLAG_FIELD_EXPR_ELIGIBLE;
+    assert!(GuardedFieldGet::from_ir(&eligible_flag, 8).is_some());
+
+    let mut no_inline = ir_ne0;
+    no_inline.method_flags = 1;
+    assert!(GuardedFieldGet::from_ir(&no_inline, 8).is_none());
 }
