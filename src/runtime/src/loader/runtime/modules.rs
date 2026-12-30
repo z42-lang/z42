@@ -3,6 +3,15 @@ use crate::metadata::statics::StaticFields;
 use super::*;
 use crate::loader::{eager, package::decode::Registration};
 impl RuntimeLoader<'_> {
+    /// Detach the VM-wide fallback bindings once alongside worker-local caches.
+    /// Callers release both after dropping the namespace write lock.
+    fn detach_lookups(&self) -> (
+        crate::metadata::ids::type_table::EntryFallbacks,
+        Vec<crate::metadata::RetiredLookups>,
+    ) {
+        (self.metadata.types.detach_entry_fallbacks(), self.hooks.invalidate_lookups(self.cache))
+    }
+
     /// Seed the entry package before registering dependencies, so dependency
     /// registration can find entry definitions and their package ownership.
     pub(crate) fn install_startup_packages(
@@ -94,7 +103,7 @@ impl RuntimeLoader<'_> {
         self.metadata.types.reset_lazy_names();
         self.state.context_registry.lock().reset_resident();
         *state = Some(loader);
-        let retired = self.hooks.invalidate_lookups(self.cache);
+        let retired = self.detach_lookups();
         drop(state);
         // cache-ctorless-objnew: a loader swap can make an absent ctor present.
         crate::metadata::dispatch::note_fn_registration();
@@ -149,7 +158,7 @@ impl RuntimeLoader<'_> {
         self.metadata.types.reset_lazy_names();
         self.state.context_registry.lock().reset_resident();
         *state = None;
-        let retired = self.hooks.invalidate_lookups(self.cache);
+        let retired = self.detach_lookups();
         drop(state);
         crate::metadata::dispatch::note_fn_registration();
         drop(retired);
@@ -238,7 +247,7 @@ impl RuntimeLoader<'_> {
         // Resolution may run host callbacks. Only take the namespace lock afterwards.
         StaticFields::new(&self.metadata.statics, &self.metadata.cctors).forget_owners();
         let mut state = self.state.lazy_loader.write();
-        let retired = self.hooks.invalidate_lookups(self.cache);
+        let retired = self.detach_lookups();
         let result = prepared.and_then(|(module, dependencies)| {
             let loader = state.as_mut().ok_or_else(|| {
                 anyhow::anyhow!("{operation}: no lazy loader installed (cannot register loaded module)")

@@ -926,24 +926,16 @@ fn lower_insn(
             param_index: *param_index,
         },
 
-        // ── Baseline-only opcodes ───────────────────────────────────────────
-        Instruction::LoadLocalAddr { dst, slot } if !strict_jit => {
-            tables.jit_valid = false;
-            IrInsn::LoadLocalAddr {
-                dst: *dst,
-                slot: *slot,
-            }
-        }
-        Instruction::LoadElemAddr { dst, arr, idx } if !strict_jit => {
-            tables.jit_valid = false;
-            IrInsn::LoadElemAddr {
-                dst: *dst,
-                arr: *arr,
-                idx: *idx,
-            }
-        }
-        Instruction::LoadFieldAddr(insn) if !strict_jit => {
-            tables.jit_valid = false;
+        Instruction::LoadLocalAddr { dst, slot } => IrInsn::LoadLocalAddr {
+            dst: *dst,
+            slot: *slot,
+        },
+        Instruction::LoadElemAddr { dst, arr, idx } => IrInsn::LoadElemAddr {
+            dst: *dst,
+            arr: *arr,
+            idx: *idx,
+        },
+        Instruction::LoadFieldAddr(insn) => {
             let name_idx = tables.push_str(AbiStr::from_str(&insn.field_name));
             IrInsn::LoadFieldAddr {
                 dst: insn.dst,
@@ -951,6 +943,13 @@ fn lower_insn(
                 name_idx,
             }
         }
+        Instruction::PinPtr { dst, src } => IrInsn::PinPtr {
+            dst: *dst,
+            src: *src,
+        },
+        Instruction::UnpinPtr { pinned } => IrInsn::UnpinPtr { view: *pinned },
+
+        // ── Baseline-only opcodes ───────────────────────────────────────────
         Instruction::CallNativeVtable {
             dst,
             recv,
@@ -968,17 +967,6 @@ fn lower_insn(
                 obj: *recv,
                 site,
             }
-        }
-        Instruction::PinPtr { dst, src } if !strict_jit => {
-            tables.jit_valid = false;
-            IrInsn::PinPtr {
-                dst: *dst,
-                src: *src,
-            }
-        }
-        Instruction::UnpinPtr { pinned } if !strict_jit => {
-            tables.jit_valid = false;
-            IrInsn::UnpinPtr { view: *pinned }
         }
 
         other => {

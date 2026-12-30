@@ -1,0 +1,105 @@
+namespace Z42cPipelinePkgCompileTests;
+
+using Z42.Pipeline;
+using Z42.IR;
+using Z42.Emission;
+using Z42.Optimization;
+using Z42.Zbc;
+using Std.Harness;
+
+CompileInputs _crossInlineInputs(string srcA, string srcB, IrModule[] cachedMods) {
+    string[] texts = new string[] { srcA, srcB };
+    string[] files = new string[] { "Helpers.z42", "Caller.z42" };
+    string[] hashes = new string[] { "HASH_HELPERS_1", "HASH_CALLER_1" };
+    CompileInputs cin = new CompileInputs();
+    cin.Texts = texts; cin.Files = files; cin.SrcHashes = hashes; cin.SrcCount = 2;
+    cin.Cus = IrDump.ParseAll(texts, files, 2);
+    cin.CachedMods = cachedMods;
+    cin.CachedMetas = null;
+    cin.Name = "demo.crossinline"; cin.Version = "0.1.0"; cin.Kind = "lib";
+    cin.HasEntry = false; cin.Entry = "";
+    cin.IsRelease = true;
+    cin.OptSet = Opt.All;
+    cin.LibsDirs = new string[0]; cin.LibsDirsN = 0;
+    cin.DeclaredDeps = new string[0]; cin.DepCount = 0;
+    return cin;
+}
+
+[Test]
+void test_cross_cu_cow_inlining_remaps_strings_and_preserves_pure_incremental_cache() {
+    string srcA = "namespace CrossPkg;\n"
+        + "public static class Helpers {\n"
+        + "    public static string Prefix(string s) { return \"tag:\" + s; }\n"
+        + "    public static void Bump(ref int x, int d) { x = x + d; }\n"
+        + "}\n";
+    string srcB = "namespace CrossPkg;\n"
+        + "public static class Caller {\n"
+        + "    public static string Run(string s, int v) {\n"
+        + "        Helpers.Bump(ref v, 9);\n"
+        + "        return Helpers.Prefix(s);\n"
+        + "    }\n"
+        + "}\n";
+
+    CompileArtifacts fresh = PackageCompile.Compile(_crossInlineInputs(srcA, srcB, null));
+    Assert.Equal(0, fresh.ErrorCount);
+
+    // 1. Packaged module (Mods[1]) has cross-CU calls and LoadLocalAddr inlined, and StringPool remapped.
+    IrModule packagedCaller = fresh.Mods[1].Module;
+    string packagedDump = packagedCaller.Dump();
+    Assert.False(packagedDump.Contains("call @CrossPkg.Helpers.Prefix"));
+    Assert.False(packagedDump.Contains("call @CrossPkg.Helpers.Bump"));
+    Assert.False(packagedDump.Contains("load_local_addr"));
+    bool hasRemappedStr = false;
+    for (int i = 1; i < packagedCaller.StringCount; i++) {
+        if (packagedCaller.StringPool[i] == "tag:") { hasRemappedStr = true; }
+    }
+    Assert.True(hasRemappedStr);
+
+    // 2. Per-CU CompiledModule (Cms[1]) stays completely pure (no embedded cross-CU bodies).
+    IrModule purePerCuCaller = fresh.Cms[1].Module;
+    string pureDump = purePerCuCaller.Dump();
+    Assert.Contains("call @CrossPkg.Helpers.Prefix", pureDump);
+    Assert.Contains("call @CrossPkg.Helpers.Bump", pureDump);
+
+    // 3. Incremental rebuild with cached Cms[1] produces byte-for-byte identical packaged Caller ZBC.
+    IrModule[] cachedSecond = new IrModule[] { null, purePerCuCaller };
+    CompileArtifacts incr = PackageCompile.Compile(_crossInlineInputs(srcA, srcB, cachedSecond));
+    Assert.Equal(0, incr.ErrorCount);
+
+    string freshHash = Std.Hashing.Murmur3.Hash128Hex(ZbcWriter.Write(fresh.Mods[1].Module).ToBytes());
+    string incrHash = Std.Hashing.Murmur3.Hash128Hex(ZbcWriter.Write(incr.Mods[1].Module).ToBytes());
+    Assert.Equal(freshHash, incrHash);
+}
+
+[Test]
+void test_cross_cu_multiblock_inlining_preserves_unique_block_labels() {
+    string srcA = "namespace CrossPkg;\n"
+        + "public static class Esc {\n"
+        + "    public static bool IsKnown(char e) {\n"
+        + "        return e == 'n' || e == 't' || e == 'r' || e == '\\\\';\n"
+        + "    }\n"
+        + "}\n";
+    string srcB = "namespace CrossPkg;\n"
+        + "public static class Lex {\n"
+        + "    private static char Ch(int len, int p) { return p < len ? 'n' : 'x'; }\n"
+        + "    public static bool Check(int len, int p) {\n"
+        + "        char c = Lex.Ch(len, p);\n"
+        + "        return Esc.IsKnown(c);\n"
+        + "    }\n"
+        + "}\n";
+
+    CompileArtifacts art = PackageCompile.Compile(_crossInlineInputs(srcA, srcB, null));
+    Assert.Equal(0, art.ErrorCount);
+    IrModule mod = art.Mods[1].Module;
+    IrFunction checkFn = null;
+    for (int i = 0; i < mod.FuncCount; i++) {
+        if (mod.Functions[i].Name.Contains("Lex.Check")) { checkFn = mod.Functions[i]; }
+    }
+    Assert.True(checkFn != null);
+    for (int i = 0; i < checkFn.BlockCount; i++) {
+        for (int j = i + 1; j < checkFn.BlockCount; j++) {
+            Assert.NotEqual(checkFn.Blocks[i].Label, checkFn.Blocks[j].Label);
+        }
+    }
+}
+

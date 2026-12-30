@@ -235,6 +235,9 @@ pub mod aot_os {
 pub const Z42_AOT_FUNC_FLAG_SRET: u32 = 1 << 0;
 /// Function requires Core virtual-call forwarding (`IR_METHOD_FLAG_VCALL_FORWARD`).
 pub const Z42_AOT_FUNC_FLAG_CORE_VCALL: u32 = 1 << 1;
+/// Function body directly invokes explicit async suspension builtins (`__async_suspend`,
+/// `__await_task`, or `__sync_await`).
+pub const Z42_AOT_FUNC_FLAG_HAS_ASYNC_BUILTIN: u32 = 1 << 2;
 
 /// One post-suspend continuation entry point in [`Z42AotFuncEntry::resume_sites_ptr`].
 #[repr(C)]

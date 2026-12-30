@@ -1,0 +1,132 @@
+namespace Wave1InlineOptTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.IR;
+using Z42.Optimization;
+
+string _dumpFuncOpt(string src, string name, int optSet) {
+    CompiledModule cm = IrDump.BuildModuleDOpt(src, "<input>", null, null, optSet);
+    Assert.Equal(0, cm.ErrorCount);
+    IrModule m = cm.Module;
+    for (int i = 0; i < m.FuncCount; i++) {
+        if (m.Functions[i].Name == name || m.Functions[i].Name.EndsWith("." + name)) {
+            return m.Functions[i].Dump();
+        }
+    }
+    Assert.Fail("missing function " + name);
+    return "";
+}
+
+[Test]
+void test_aggressive_inlining_unlocks_multi_site_callee_above_default_threshold() {
+    string body = "{ "
+        + "int x0 = (a + 3) ^ (b + 5); "
+        + "int x1 = (x0 * 7) + (a << 2) - (b >> 1); "
+        + "int x2 = (x1 ^ (a * 11)) + (b * 13); "
+        + "int x3 = (x2 + 17) ^ ((x0 + x1) * 3); "
+        + "int x4 = (x3 - a) + (x2 & 255) + (x1 & 63); "
+        + "return x4 + (x0 & 15); } ";
+    string plainSrc = "int Heavy(int a, int b) " + body
+        + "int Use(int x) { return Heavy(x, 1) + Heavy(x, 2); }";
+    string aggSrc = "[MethodImpl(MethodImplOptions.AggressiveInlining)] int Heavy(int a, int b) " + body
+        + "int Use(int x) { return Heavy(x, 1) + Heavy(x, 2); }";
+
+    string plainIr = _dumpFuncOpt(plainSrc, "Use", Opt.All);
+    Assert.Contains("call @Heavy", plainIr);
+
+    string aggIr = _dumpFuncOpt(aggSrc, "Use", Opt.All);
+    Assert.False(aggIr.Contains("call @Heavy"));
+}
+
+[Test]
+void test_inline_concrete_struct_and_sret_eliminates_calls() {
+    string src = "struct Pair { public int A; public int B; "
+        + "public Pair(int a, int b) { this.A = a; this.B = b; } "
+        + "public static Pair Add(Pair x, Pair y) { return new Pair(x.A + y.A, x.B + y.B); } "
+        + "public int Sum() { return this.A + this.B; } } "
+        + "int Compute(int k) { Pair p = Pair.Add(new Pair(k, 2), new Pair(3, 4)); return p.Sum(); }";
+    string ir = _dumpFuncOpt(src, "Compute", Opt.All);
+    Assert.False(ir.Contains("call @Pair.Add"));
+    Assert.False(ir.Contains("call @Pair.Sum"));
+}
+
+[Test]
+void test_inline_local_ref_eliminates_load_local_addr_and_guards_aliases() {
+    string src = "void Bump(ref int x, int d) { x = x + d; } "
+        + "int AddSelf(ref int a, int b) { a = a + 10; return a + b; } "
+        + "void Swap(ref int a, ref int b) { int t = a; a = b; b = t; } "
+        + "int CleanLocal(int x) { Bump(ref x, 5); return AddSelf(ref x, x); } "
+        + "int SelfAlias(int x) { Swap(ref x, ref x); return x; } "
+        + "void ElemRef(int[] arr) { Bump(ref arr[0], 3); }";
+
+    string cleanIr = _dumpFuncOpt(src, "CleanLocal", Opt.All);
+    Assert.False(cleanIr.Contains("load_local_addr"));
+    Assert.False(cleanIr.Contains("call @Bump"));
+    Assert.False(cleanIr.Contains("call @AddSelf"));
+
+    // Duplicate ref targets (Swap(ref x, ref x)) must remain a call to preserve CopyIn/WriteBack order.
+    string selfIr = _dumpFuncOpt(src, "SelfAlias", Opt.All);
+    Assert.Contains("load_local_addr", selfIr);
+    Assert.Contains("call @Swap", selfIr);
+
+    // Array element ref must remain a call.
+    string elemIr = _dumpFuncOpt(src, "ElemRef", Opt.All);
+    Assert.Contains("load_elem_addr", elemIr);
+    Assert.Contains("call @Bump", elemIr);
+}
+
+[Test]
+void test_array_scalars_fold_zeroed_eliminates_constant_size_primitive_arrays() {
+    string src = "int Use(int x) { "
+        + "int[] a = new int[4]; a[0] = x; a[2] = 9; "
+        + "byte[] b = new byte[3]; b[1] = (byte)7; "
+        + "bool[] f = new bool[2]; f[1] = true; "
+        + "int r = a[0] + a[1] + a[2] + a[3] + (int)b[0] + (int)b[1]; "
+        + "bool f0 = f[0]; bool f1 = f[1]; "
+        + "return f0 ? 0 : (f1 ? r : -1); }";
+    string ir = _dumpFuncOpt(src, "Use", Opt.All);
+    Assert.False(ir.Contains("array_new"));
+    Assert.False(ir.Contains("array_set"));
+    Assert.False(ir.Contains("array_get"));
+}
+
+[Test]
+void test_loop_alloc_reuse_hoists_array_new_lit_with_dynamic_read() {
+    string src = "int LoopLit(int n) { "
+        + "int sum = 0; "
+        + "for (int i = 0; i < n; i = i + 1) { "
+        + "    int[] pair = [i, i + 1, i + 2, 5]; "
+        + "    sum = sum + pair[i & 3]; "
+        + "} "
+        + "return sum; }";
+    string ir = _dumpFuncOpt(src, "LoopLit", Opt.All);
+    Assert.False(ir.Contains("array_new_lit"));
+    Assert.Contains("array_new ", ir);
+    Assert.Contains("array_set ", ir);
+}
+
+[Test]
+void test_licm_hoists_pure_invariant_inside_try_finally() {
+    string src = "int TryLoop(int n, int k) { "
+        + "int sum = 0; "
+        + "try { "
+        + "    for (int i = 0; i < n; i = i + 1) { sum = sum + (k * 17 + 5) + i; } "
+        + "} finally { sum = sum + 1; } "
+        + "return sum; }";
+    CompiledModule cm = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.CopyProp | Opt.Licm);
+    Assert.Equal(0, cm.ErrorCount);
+    IrFunction fn = cm.Module.Functions[0];
+    Assert.True(fn.ExcCount > 0);
+    // Pre-header (entry / try entry before loop header) must now hold the hoisted mul 17.
+    bool hoistedBeforeHeader = false;
+    for (int bi = 0; bi < fn.BlockCount; bi++) {
+        IrBlock blk = fn.Blocks[bi];
+        if (blk.HasTerm && blk.Term is BrTerm) {
+            for (int ii = 0; ii < blk.InstrCount; ii++) {
+                if (blk.Instrs[ii] is MulInstr) { hoistedBeforeHeader = true; }
+            }
+        }
+    }
+    Assert.True(hoistedBeforeHeader);
+}

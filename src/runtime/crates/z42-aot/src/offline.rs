@@ -16,8 +16,8 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use target_lexicon::{Architecture, BinaryFormat, Environment, OperatingSystem, Triple};
 use z42_abi::component::{
     aot_arch, aot_os, AbiAotCompileUnit, Z42AotFuncEntry, Z42AotImageDescriptor,
-    Z42AotSuspendSite, Z42_AOT_FUNC_FLAG_CORE_VCALL, Z42_AOT_FUNC_FLAG_SRET,
-    Z42_AOT_IMAGE_ABI_VERSION, Z42_AOT_IMAGE_MAGIC,
+    Z42AotSuspendSite, Z42_AOT_FUNC_FLAG_CORE_VCALL, Z42_AOT_FUNC_FLAG_HAS_ASYNC_BUILTIN,
+    Z42_AOT_FUNC_FLAG_SRET, Z42_AOT_IMAGE_ABI_VERSION, Z42_AOT_IMAGE_MAGIC,
 };
 use z42_codegen::helpers::HELPER_COUNT;
 use z42_codegen::ic::IcArena;
@@ -315,6 +315,9 @@ pub unsafe fn compile_object_bytes(
         }
         if (ir.method_flags & IR_METHOD_FLAG_VCALL_FORWARD) != 0 {
             flags |= Z42_AOT_FUNC_FLAG_CORE_VCALL;
+        }
+        if z42_codegen::ref_args::ir_has_async_builtin(ir) {
+            flags |= Z42_AOT_FUNC_FLAG_HAS_ASYNC_BUILTIN;
         }
 
         emitted.push(EmittedFunc {

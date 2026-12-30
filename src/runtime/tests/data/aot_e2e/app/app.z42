@@ -40,8 +40,7 @@ long Fib(long n) {
     return Fib(n - 1L) + Fib(n - 2L);
 }
 
-// Uses `ref` parameter (`LoadLocalAddr`) — intentionally excluded from AOT image so
-// AOT callers seamlessly fall back to the active fallback tier (`jit` or `interp`).
+// Exercises native `ref` parameter `CopyIn`/`WriteBack` (`LoadLocalAddr`) in AOT and fallback tiers.
 void BumpByRef(ref long slot, long delta) {
     slot = slot + delta;
 }

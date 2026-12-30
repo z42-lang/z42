@@ -5,10 +5,58 @@ use z42_rs::engine::ir::{
     IrAuxSite, IrBlock, IrCallSite, IrException, IrInsn, IrTerm, IrType, IrVCallSite,
 };
 
+/// Compute `(addr_taken_regs, may_hold_ref)`:
+/// - `addr_taken_regs[r]` is true iff `LoadLocalAddr { slot: r, .. }` appears anywhere in `insns`.
+/// - `may_hold_ref[r]` is true iff `r` is produced by `LoadLocalAddr`, `LoadElemAddr`, or
+///   `LoadFieldAddr` (or transitively copied via `Copy`) so inline direct-call ICs avoid
+///   bypassing `call_entry`'s `CopyIn`/`WriteBack` protocol.
+pub(super) fn compute_ref_and_addr_regs(max_reg: usize, insns: &[IrInsn]) -> (Vec<bool>, Vec<bool>) {
+    let n = max_reg + 1;
+    let mut addr_taken = vec![false; n];
+    let mut may_hold_ref = vec![false; n];
+    for instr in insns {
+        match *instr {
+            IrInsn::LoadLocalAddr { dst, slot } => {
+                if let Some(s) = addr_taken.get_mut(slot as usize) {
+                    *s = true;
+                }
+                if let Some(d) = may_hold_ref.get_mut(dst as usize) {
+                    *d = true;
+                }
+            }
+            IrInsn::LoadElemAddr { dst, .. } | IrInsn::LoadFieldAddr { dst, .. } => {
+                if let Some(d) = may_hold_ref.get_mut(dst as usize) {
+                    *d = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    if may_hold_ref.iter().any(|&b| b) {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for instr in insns {
+                if let IrInsn::Copy { dst, src } = *instr {
+                    if may_hold_ref.get(src as usize).copied().unwrap_or(false)
+                        && !may_hold_ref.get(dst as usize).copied().unwrap_or(true)
+                    {
+                        may_hold_ref[dst as usize] = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    (addr_taken, may_hold_ref)
+}
+
 /// Count per-register definitions and reads across the function (instructions, terminators,
-/// and exception catch registers).
+/// exception catch registers, and implicit exit writebacks of mutated parameter slots).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compute_reg_counts(
     max_reg: usize,
+    first_local: usize,
     blocks: &[IrBlock],
     insns: &[IrInsn],
     exceptions: &[IrException],
@@ -36,11 +84,15 @@ pub(super) fn compute_reg_counts(
                 if let Some(slot) = defs.get_mut(d as usize) {
                     *slot = slot.saturating_add(1);
                 }
+                if (d as usize) < first_local {
+                    mark_use(d);
+                }
             }
             if let IrInsn::LoadLocalAddr { slot, .. } = *instr {
                 if let Some(d) = defs.get_mut(slot as usize) {
                     *d = d.saturating_add(2);
                 }
+                mark_use(slot);
             }
             for_each_insn_read(instr, call_sites, vcall_sites, aux_sites, &mut mark_use);
         }
@@ -56,9 +108,11 @@ pub(super) fn compute_reg_counts(
     (defs, uses)
 }
 
-/// Mark every register that is read by at least one instruction or terminator.
+/// Mark every register read by an instruction/terminator or implicitly read back on exit
+/// (`ref` parameter writeback for mutated parameter slots `< first_local`).
 pub(super) fn compute_reg_reads(
     max_reg: usize,
+    first_local: usize,
     blocks: &[IrBlock],
     insns: &[IrInsn],
     call_sites: &[IrCallSite],
@@ -75,6 +129,11 @@ pub(super) fn compute_reg_reads(
         let start = block.insns_start as usize;
         let end = start.saturating_add(block.insns_len as usize).min(insns.len());
         for instr in &insns[start..end] {
+            if let Some(d) = instr.written_reg() {
+                if (d as usize) < first_local {
+                    mark(d);
+                }
+            }
             for_each_insn_read(instr, call_sites, vcall_sites, aux_sites, &mut mark);
         }
         match block.terminator {

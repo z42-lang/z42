@@ -16,11 +16,12 @@ use insn_dispatch::{
     F_ARRAY_SET, F_AS_CAST, F_BIT_AND, F_BIT_NOT, F_BIT_OR, F_BIT_XOR, F_BUILTIN, F_CALL,
     F_CALL_INDIRECT, F_CONST_BOOL, F_CONST_CHAR, F_CONST_F64, F_CONST_I32, F_CONST_I64,
     F_CONST_NULL, F_CONST_STR, F_CONVERT, F_COPY, F_DEFAULT_OF, F_DIV, F_EQ, F_EXCEPTIONS,
-    F_FIELD_GET, F_FIELD_SET, F_GE, F_GET_BOOL, F_GT, F_IS_INSTANCE, F_LE, F_LOAD_FN,
-    F_LOAD_WITNESS, F_LT, F_METHOD_DEFAULT, F_METHOD_STRUCT, F_METHOD_TYPE_ARG, F_MK_CLOS, F_MUL,
-    F_NATIVE_MODULE, F_NE, F_NEG, F_NOT, F_OBJ_NEW, F_OR, F_REM, F_SHL, F_SHR, F_STATIC_GET,
-    F_STATIC_SET, F_STRUCT_ALLOC, F_STRUCT_COPY, F_STRUCT_COPY_DYN, F_STRUCT_GET_PRIM,
-    F_STRUCT_SET_PRIM, F_STR_CONCAT, F_SUB, F_THROW, F_TO_STR, F_TYPEOF, F_VCALL,
+    F_FIELD_GET, F_FIELD_SET, F_GE, F_GET_BOOL, F_GT, F_IS_INSTANCE, F_LE, F_LOAD_ELEM_ADDR,
+    F_LOAD_FIELD_ADDR, F_LOAD_FN, F_LOAD_LOCAL_ADDR, F_LOAD_WITNESS, F_LT, F_METHOD_DEFAULT,
+    F_METHOD_STRUCT, F_METHOD_TYPE_ARG, F_MK_CLOS, F_MUL, F_NATIVE_MODULE, F_NE, F_NEG, F_NOT,
+    F_OBJ_NEW, F_OR, F_PIN_PTR, F_REM, F_SHL, F_SHR, F_STATIC_GET, F_STATIC_SET, F_STRUCT_ALLOC,
+    F_STRUCT_COPY, F_STRUCT_COPY_DYN, F_STRUCT_GET_PRIM, F_STRUCT_SET_PRIM, F_STR_CONCAT, F_SUB,
+    F_THROW, F_TO_STR, F_TYPEOF, F_UNPIN_PTR, F_VCALL,
 };
 use reg_access::{
     load_payload, load_payload_i64, load_tag, reg_addr, store_const_tag, store_tag_const,
@@ -307,6 +308,7 @@ pub fn translate_function<M: CraneliftModule>(
     );
     let reg_reads = compute_reg_reads(
         func.max_reg as usize,
+        first_local,
         blocks,
         insns,
         call_sites,
@@ -315,6 +317,7 @@ pub fn translate_function<M: CraneliftModule>(
     );
     let (reg_defs, reg_uses) = compute_reg_counts(
         func.max_reg as usize,
+        first_local,
         blocks,
         insns,
         exceptions,
@@ -322,6 +325,8 @@ pub fn translate_function<M: CraneliftModule>(
         vcall_sites,
         aux_sites,
     );
+    let (addr_taken_regs, may_hold_ref) =
+        compute_ref_and_addr_regs(func.max_reg as usize, insns);
     let allow_vcall_br_forward = !is_aot
         && entry_mode != EntryMode::AsyncResume
         && layout.vcall_prim_i64_id != 0
@@ -429,6 +434,11 @@ pub fn translate_function<M: CraneliftModule>(
     let hr_struct_copy_dynamic = imp_if!(F_STRUCT_COPY_DYN, helper_ids.struct_copy_dynamic);
     let hr_struct_field_get_prim = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_prim);
     let hr_struct_field_set_prim = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_prim);
+    let hr_load_local_addr = imp_if!(F_LOAD_LOCAL_ADDR, helper_ids.load_local_addr);
+    let hr_load_elem_addr = imp_if!(F_LOAD_ELEM_ADDR, helper_ids.load_elem_addr);
+    let hr_load_field_addr = imp_if!(F_LOAD_FIELD_ADDR, helper_ids.load_field_addr);
+    let hr_pin_ptr = imp_if!(F_PIN_PTR, helper_ids.pin_ptr);
+    let hr_unpin_ptr = imp_if!(F_UNPIN_PTR, helper_ids.unpin_ptr);
     let hr_get_bool = imp_if!(F_GET_BOOL, helper_ids.get_bool);
     let hr_throw = imp_if!(F_THROW, helper_ids.throw);
     let hr_install_catch = imp_if!(F_EXCEPTIONS, helper_ids.install_catch);
@@ -879,6 +889,11 @@ pub fn translate_function<M: CraneliftModule>(
                 hr_struct_copy_dynamic,
                 hr_struct_field_get_prim,
                 hr_struct_field_set_prim,
+                hr_load_local_addr,
+                hr_load_elem_addr,
+                hr_load_field_addr,
+                hr_pin_ptr,
+                hr_unpin_ptr,
                 hr_get_bool,
                 hr_throw,
                 hr_install_catch,
@@ -896,6 +911,8 @@ pub fn translate_function<M: CraneliftModule>(
                 hr_check_safepoint_slow,
                 hr_fatal_pending,
                 bool_mem_needed: &bool_mem_needed,
+                addr_taken_regs: &addr_taken_regs,
+                may_hold_ref: &may_hold_ref,
                 dom_int_consts: &dom_int_consts,
                 block_int_consts: &mut block_int_consts,
                 pending_br_cond: None,

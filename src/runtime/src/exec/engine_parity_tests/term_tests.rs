@@ -302,8 +302,17 @@ mod osr {
     fn osr_rejection_keeps_interpreting_and_never_counts_as_a_hit() {
         let mut f = br_cond_loop();
         f.ret_type = "long".to_string();
-        f.blocks[2].instructions.push(Instruction::LoadLocalAddr { dst: 3, slot: 0 });
         f.blocks[2].terminator = Terminator::Ret { reg: Some(0) };
+        f.blocks.push(crate::zpkg::ir::BasicBlock {
+            label: "dead_interp_only".into(),
+            instructions: vec![Instruction::CallNativeVtable {
+                dst: 3,
+                recv: 0,
+                vtable_slot: 0,
+                args: Box::new([]),
+            }],
+            terminator: Terminator::Ret { reg: Some(0) },
+        });
         let mut module = module(f);
         crate::loader::build_block_indices(&mut module);
         let vm = tiered(&module, 2);

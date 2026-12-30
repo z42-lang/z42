@@ -322,6 +322,7 @@ impl JitRuntime {
                 Ok((
                     code_ptr,
                     core_vcall,
+                    has_async_builtin,
                     scalar_leaf,
                     field_expr,
                     guarded_append,
@@ -347,6 +348,7 @@ impl JitRuntime {
                         guarded_field_get,
                         guarded_key_get,
                         core_vcall: core_vcall || forward.is_some() || info.has_direct_field_reader != 0,
+                        has_async_builtin,
                         call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
                     };
@@ -434,7 +436,7 @@ impl JitRuntime {
                 &mut guard,
                 Some(k),
             ) {
-                Ok((code_ptr, _, _, _, _, _, _, _)) => {
+                Ok((code_ptr, _, has_async_builtin, _, _, _, _, _, _)) => {
                     unsafe {
                         (self.services.frame.record_compile_stats)(
                             ctx,
@@ -457,6 +459,7 @@ impl JitRuntime {
                         guarded_field_get: None,
                         guarded_key_get: None,
                         core_vcall: true,
+                        has_async_builtin,
                         call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
                     }
@@ -492,24 +495,31 @@ impl JitRuntime {
     ) -> AbiExecOutcome {
         if let Some(id) = self.id_of_func(ctx, func) {
             if let Some(entry) = self.resolve_fn_by_id(ctx, id) {
-                let outcome = match unsafe {
-                    JitFrame::with_prepared(
-                        || self.services.reg_slab(ctx),
-                        entry.max_reg,
-                        args,
-                        AbiOpaqueSpan::EMPTY,
-                        |frame| call_entry(self, ctx, entry, frame),
-                    )
-                } {
-                    Ok(o) => o,
-                    Err(msg) => {
-                        unsafe {
-                            (self.services.frame.report_internal_error)(ctx, AbiStr::from_str(&msg));
+                if !entry.has_async_builtin
+                    || !unsafe { z42_codegen::ref_args::call_args_has_ref(args) }
+                {
+                    let outcome = match unsafe {
+                        JitFrame::with_prepared(
+                            || self.services.reg_slab(ctx),
+                            entry.max_reg,
+                            args,
+                            AbiOpaqueSpan::EMPTY,
+                            |frame| call_entry(self, ctx, entry, frame),
+                        )
+                    } {
+                        Ok(o) => o,
+                        Err(msg) => {
+                            unsafe {
+                                (self.services.frame.report_internal_error)(
+                                    ctx,
+                                    AbiStr::from_str(&msg),
+                                );
+                            }
+                            return AbiExecOutcome::INTERNAL_ERROR;
                         }
-                        return AbiExecOutcome::INTERNAL_ERROR;
-                    }
-                };
-                return unsafe { outcome.into_abi_outcome(&self.services, ctx) };
+                    };
+                    return unsafe { outcome.into_abi_outcome(&self.services, ctx) };
+                }
             }
         }
         // Fallback to baseline engine when entry function is untranslatable or has no FnId.
@@ -558,6 +568,9 @@ impl JitRuntime {
         let Some(entry) = entry else {
             return AbiTryStatus::Fallthrough;
         };
+        if entry.has_async_builtin && unsafe { z42_codegen::ref_args::call_args_has_ref(args) } {
+            return AbiTryStatus::Fallthrough;
+        }
         if let Some(fwd_id) = entry.forward {
             if mta.len == 0
                 && args.kind == z42_abi::types::AbiCallArgsKind::Receiver
@@ -592,16 +605,13 @@ impl JitRuntime {
                 return AbiTryStatus::Handled;
             }
         }
-        if entry.tier() == 1 && entry.fn_id != u32::MAX {
-            self.note_tier2_hotness(ctx, entry.fn_id as usize, 1);
-        }
         let outcome = match unsafe {
             JitFrame::with_prepared(
                 || self.services.reg_slab(ctx),
                 entry.max_reg,
                 args,
                 mta,
-                |callee| enter_compiled(&self.services, ctx, entry.code_ptr(), entry.func, callee, true),
+                |callee| call_entry(self, ctx, entry, callee),
             )
         } {
             Ok(o) => o,
@@ -790,6 +800,7 @@ fn compile_under_lock(
     (
         *const u8,
         bool,
+        bool,
         Option<z42_rs::engine::scalar::ScalarIntLeaf>,
         Option<z42_rs::engine::scalar::VCallFieldExpr>,
         Option<std::sync::Arc<z42_rs::engine::append::GuardedAppend>>,
@@ -808,6 +819,7 @@ fn compile_under_lock(
         return Err(format!("lower_for_jit failed: status {}", st.0));
     }
     let core_vcall = lowered.ir.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD != 0;
+    let has_async_builtin = z42_codegen::ref_args::ir_has_async_builtin(&lowered.ir);
     let scalar_leaf = if osr_entry.is_none() {
         z42_rs::engine::scalar::ScalarIntLeaf::from_vcall_ir(&lowered.ir)
     } else {
@@ -869,6 +881,7 @@ fn compile_under_lock(
         (
             ptr,
             core_vcall,
+            has_async_builtin,
             scalar_leaf,
             field_expr,
             guarded_append,

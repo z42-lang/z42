@@ -23,7 +23,7 @@ AOT（Ahead-of-Time）机制将 `.zpkg` 或 `.zbc` 包在离线阶段预编译�
 ```mermaid
 flowchart TB
     abi["z42-abi + z42-rs (engine)"]
-    cg["z42-codegen (Tier 0)\nNativeEngineRuntime · ServiceBundle · Frame\n93 monomorphized extern 'C' helpers · Cranelift translate/"]
+    cg["z42-codegen (Tier 0)\nNativeEngineRuntime · ServiceBundle · Frame\n98 monomorphized extern 'C' helpers · Cranelift translate/"]
     jit["z42-jit (Tier 2)\ncranelift-jit (JITModule)\nOptimizingEngineApi"]
     aot["z42-aot (Tier 2)\nfeature 'aot': AotEngineApi (零 Cranelift)\nfeature 'compiler': cranelift-object (AotCompilerApi)"]
     core["z42 Core (Tier 1)\nir_lower/offline · aot_sites · AotTier / CompositeTier"]
@@ -34,20 +34,20 @@ flowchart TB
     abi --> core
 ```
 
-- **`z42-codegen`**：提取 `NativeEngineRuntime` trait（包含 `const IS_AOT: bool` 编译期常量，以区分 `vm.jit_engine` 与 `vm.aot_engine` 槽位及跨包回退派发）、`ServiceBundle`、`JitFrame` 激活帧管理、全部 93 个按 `R: NativeEngineRuntime` 单态化的 `extern "C"` 运行时 helper，以及参数化在 `M: cranelift_module::Module` 上的 `translate_function`。
+- **`z42-codegen`**：提取 `NativeEngineRuntime` trait（包含 `const IS_AOT: bool` 编译期常量，以区分 `vm.jit_engine` 与 `vm.aot_engine` 槽位及跨包回退派发）、`ServiceBundle`、`JitFrame` 激活帧管理、`ref_args`（`ref` 实参 `CopyIn`/`WriteBack`）、全部 98 个按 `R: NativeEngineRuntime` 单态化的 `extern "C"` 运行时 helper，以及参数化在 `M: cranelift_module::Module` 上的 `translate_function`。
 - **`z42-aot` 双 feature 门控**：
   - `feature = "aot"`：仅编译 `AotEngineApi` 运行时镜像校验、helper 指针表一次性绑定、原生调用与异步续体恢复入口，**不引入任何 Cranelift 编译依赖**，供 iOS/Android 与静态嵌入归档保持极小体积。
   - `feature = "compiler"`（桌面宿主启用）：在 `aot` 基础上引入 `cranelift-object` 与跨架构 ISA（`x86_64` + `aarch64`），额外向 Core 暴露 `AotCompilerApi` 用于 `z42vm --compile-aot` 离线编译（支持本机及 `--target ios-arm64`、`linux-arm64`、`macos-arm64`、`windows-x64` 等交叉目标）。
 
 ### 2. 零外部未定义符号对象（PIC Helper 跳板表）
 
-离线编译出的 `.o` 若直接生成对 93 个运行时 helper 的未定义外部符号引用，在 Windows PE/COFF（无 `-undefined dynamic_lookup`）、Linux/Android 独立 `cdylib` 以及多宿主静态链接场景下会产生符号导出与重定位耦合。
+离线编译出的 `.o` 若直接生成对 98 个运行时 helper 的未定义外部符号引用，在 Windows PE/COFF（无 `-undefined dynamic_lookup`）、Linux/Android 独立 `cdylib` 以及多宿主静态链接场景下会产生符号导出与重定位耦合。
 
 `z42-codegen::imports::declare_aot_trampolines` 与 `z42-aot::offline` 采用**镜像内局部函数指针表 + 本地跳板**消除一切外部符号依赖：
 
-1. 每个 AOT 对象在 `.bss` / 可写数据段内定义私有的 `__z42_aot_helpers: [*const (); 93]` 与 `__z42_aot_helpers_state: AtomicU8`。
+1. 每个 AOT 对象在 `.bss` / 可写数据段内定义私有的 `__z42_aot_helpers: [*const (); 98]` 与 `__z42_aot_helpers_state: AtomicU8`。
 2. 对每个被调用的 helper 槽位 `i`，在对象内部发射 `Linkage::Local` 的短跳板函数，从 `__z42_aot_helpers[i]` 加载函数指针并尾调用（间接跳转）。
-3. 对象导出的只读 `Z42AotImageDescriptor` 将 `helpers_ptr` 与 `helpers_state_ptr` 指向上述私有表；运行时 `AotRuntime::attach_image` 通过原子状态机（`0 = 未初始化 → 1 = 写入中 → 2 = 就绪`）一次性填入 `z42_codegen::helpers::helper_table::<AotRuntime>()` 的 93 个真实函数地址。多台 VM 并发挂载同一镜像时幂等共享同一份已绑定代码页，每台 VM 的托管状态仍经参数传入的 `ThreadHandle`（`*mut VmContext`）完全隔离。
+3. 对象导出的只读 `Z42AotImageDescriptor` 将 `helpers_ptr` 与 `helpers_state_ptr` 指向上述私有表；运行时 `AotRuntime::attach_image` 通过原子状态机（`0 = 未初始化 → 1 = 写入中 → 2 = 就绪`）一次性填入 `z42_codegen::helpers::helper_table::<AotRuntime>()` 的 98 个真实函数地址。多台 VM 并发挂载同一镜像时幂等共享同一份已绑定代码页，每台 VM 的托管状态仍经参数传入的 `ThreadHandle`（`*mut VmContext`）完全隔离。
 
 ### 3. 离线 IR 降级与奇数标记站点 Cookie（`AOT_SITE_TAG_BIT`）
 
@@ -81,7 +81,7 @@ JIT 在线降级（`exec::ir_lower`）运行于活的 `VmContext` 内，可直�
 1. **模式隔离**：默认模式、`--mode interp` 与 `--mode jit` **绝不**扫描或打开磁盘上的 `.aot.{so,dylib,dll}` 侧车，也忽略静态登记的 AOT 镜像。
 2. **找到即严验，缺失才回退**：在 `--mode aot`（或 `Z42_MODE=aot`、`ExecMode::Aot`、`Z42_EXEC_MODE_AOT`）下，每当入口包或依赖包注册进 VM 时，`components::api` 先按包源路径查找同目录 `<stem>.aot.{so,dylib,dll}` 侧车，未命中再查进程静态 AOT 注册表：
    - **找到镜像**：在解引用 `funcs_ptr` 前先核对魔数、ABI 版本、`VM_LAYOUT_VERSION`、架构/OS 与 16 字节 BLAKE3 `pkg_hash`，随后逐函数核对 `local_fn_idx` 与函数名。任一字段失配或侧车损坏均立即返回明确错误，**禁止回退执行**。
-   - **未找到镜像，或包内个别函数未编入镜像**（如含 `ref` 地址传递 `LoadLocalAddr` / 原生 pin 等基线专属指令的函数，或含加载期 `available!(...)` 宏折叠剪枝的函数）：交由 `aot-fallback`（`Z42_AOT_FALLBACK = auto | jit | interp`）配置的回退层执行。`auto` 在当前构建与目标支持 JIT 时装配 `CompositeTier`（AOT 优先，未命中函数交由 `OptimizingTier` 即时编译执行，仍不支持的函数落回基线解释器）；在无 JIT 目标（如 iOS 真机）或显式 `aot-fallback=interp` 时仅装配 `AotTier` + 基线解释器。
+   - **未找到镜像，或包内个别函数未编入镜像**（如含 `CallNativeVtable` / 带类型 `CallNative` 等基线专属指令的函数、显式异步 `ref` 调用，或含加载期 `available!(...)` 宏折叠剪枝的函数）：交由 `aot-fallback`（`Z42_AOT_FALLBACK = auto | jit | interp`）配置的回退层执行。`auto` 在当前构建与目标支持 JIT 时装配 `CompositeTier`（AOT 优先，未命中函数交由 `OptimizingTier` 即时编译执行，仍不支持的函数落回基线解释器）；在无 JIT 目标（如 iOS 真机）或显式 `aot-fallback=interp` 时仅装配 `AotTier` + 基线解释器。
 
 ---
 

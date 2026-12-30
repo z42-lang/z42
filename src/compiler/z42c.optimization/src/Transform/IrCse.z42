@@ -54,7 +54,7 @@ internal sealed class IrCse {
             // 删重复计算指令（dst 在 remap = dup）
             IrCse._dropRemappedInstrs(f, remap);
         }
-        if (Opt.Has(optSet, Opt.Cse) && f.ExcCount == 0 && f.BlockCount > 0) {
+        if (Opt.Has(optSet, Opt.Cse) && f.BlockCount > 0) {
             // Layer 1 eliminated every mapped definition and its reads. No new
             // registers are allocated, so its scratch map can be reused.
             TypedReg[] replacements = Opt.Has(optSet, Opt.CopyProp) ? remap : null;
@@ -214,6 +214,15 @@ internal sealed class IrCse {
                 }
             }
             bi = bi + 1;
+        }
+        int ei = 0;
+        while (ei < f.ExcCount) {
+            IrExcEntry ex = f.ExcTable[ei];
+            if (ex != null) {
+                int h = IrCse._blockIndex(f, ex.CatchLabel);
+                if (h >= 0) { predCount[h] = predCount[h] + 2; uniquePred[h] = -1; }
+            }
+            ei = ei + 1;
         }
     }
 

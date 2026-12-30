@@ -81,12 +81,17 @@ pub struct HelperIds {
     pub call_indirect: FuncId,
     // convert
     pub convert: FuncId,
-    // structs
+    // structs & ref/pin
     pub struct_alloc: FuncId,
     pub struct_copy: FuncId,
     pub struct_copy_dynamic: FuncId,
     pub struct_field_get_prim: FuncId,
     pub struct_field_set_prim: FuncId,
+    pub load_local_addr: FuncId,
+    pub load_elem_addr: FuncId,
+    pub load_field_addr: FuncId,
+    pub pin_ptr: FuncId,
+    pub unpin_ptr: FuncId,
 }
 
 pub struct ArithImports {
@@ -118,7 +123,7 @@ pub struct ArithImports {
     pub add_str_u64: FuncId,
 }
 
-/// Build the canonical 93-entry `(symbol_name, Signature)` array in exact [`HELPER_NAMES`] order.
+/// Build the canonical 98-entry `(symbol_name, Signature)` array in exact [`HELPER_NAMES`] order.
 pub fn build_helper_specs<M: CraneliftModule>(
     module: &M,
 ) -> [(&'static str, Signature); HELPER_COUNT] {
@@ -234,12 +239,17 @@ pub fn build_helper_specs<M: CraneliftModule>(
         spec!("jit_load_fn", [ptr, ptr, i32t, ptr, i64t, ptr], [i8t]),
         spec!("jit_mk_clos", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, ptr, i64t], [i8t]),
         spec!("jit_call_indirect", [ptr, ptr, i32t, i32t, ptr, i64t, i32t], [i8t]),
-        // struct (88..93)
+        // struct & ref/pin (88..98)
         spec!("jit_struct_alloc", [ptr, ptr, i32t, ptr, i64t, i32t, ptr], []),
         spec!("jit_struct_copy", [ptr, ptr, i32t, i32t, i32t], [i8t]),
         spec!("jit_struct_copy_dynamic", [ptr, ptr, i32t, i32t], [i8t]),
         spec!("jit_struct_field_get_prim", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, i8t, ptr], [i8t]),
         spec!("jit_struct_field_set_prim", [ptr, ptr, i32t, ptr, i64t, ptr, i64t, i8t, ptr, i32t], [i8t]),
+        spec!("jit_load_local_addr", [ptr, ptr, i32t, i32t], [i8t]),
+        spec!("jit_load_elem_addr", [ptr, ptr, i32t, i32t, i32t, i32t], [i8t]),
+        spec!("jit_load_field_addr", [ptr, ptr, i32t, i32t, ptr, i64t, i32t], [i8t]),
+        spec!("jit_pin_ptr", [ptr, ptr, i32t, i32t, i32t], [i8t]),
+        spec!("jit_unpin_ptr", [ptr, ptr, i32t, i32t], [i8t]),
     ];
     debug_assert!(
         specs.iter().zip(HELPER_NAMES).all(|((n, _), expected)| *n == expected),
@@ -345,6 +355,11 @@ fn ids_from_array(ids: &[FuncId; HELPER_COUNT]) -> HelperIds {
         struct_copy_dynamic: ids[90],
         struct_field_get_prim: ids[91],
         struct_field_set_prim: ids[92],
+        load_local_addr: ids[93],
+        load_elem_addr: ids[94],
+        load_field_addr: ids[95],
+        pin_ptr: ids[96],
+        unpin_ptr: ids[97],
     }
 }
 
@@ -361,7 +376,7 @@ pub fn declare_imports<M: CraneliftModule>(module: &mut M) -> Result<HelperIds, 
 }
 
 /// Declare a `Linkage::Local` writable helper-pointer table (`__z42_aot_helpers`) and emit
-/// 93 `Linkage::Local` indirect-call trampoline functions inside `module` (for offline `ObjectModule`),
+/// 98 `Linkage::Local` indirect-call trampoline functions inside `module` (for offline `ObjectModule`),
 /// producing an object file with zero undefined external symbols.
 pub fn declare_aot_trampolines<M: CraneliftModule>(
     module: &mut M,

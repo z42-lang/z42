@@ -1,0 +1,199 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// Local LoadLocalAddr `ref` call-site resolution for IrInline.
+// Tracks all registers carrying addresses (LoadLocalAddr / LoadElemAddr / LoadFieldAddr,
+// closed under CopyInstr). A direct call passing address arguments is eligible for `ref`
+// elimination only when every address argument is a single-def, single-read LoadLocalAddr
+// defined earlier in the same basic block, targeting pairwise-distinct non-address slots
+// whose IrType matches the callee parameter.
+internal sealed class IrInlineRef {
+    public static IrInlineRef Empty = new IrInlineRef(null, false, null, null);
+
+    public bool[] AddrRegs;
+    public bool   HasLocalAddr;
+    public int[]  Defs;
+    public int[]  Reads;
+
+    private IrInlineRef(bool[] addrRegs, bool hasLocalAddr, int[] defs, int[] reads) {
+        this.AddrRegs = addrRegs;
+        this.HasLocalAddr = hasLocalAddr;
+        this.Defs = defs;
+        this.Reads = reads;
+    }
+
+    public static InlineState CreateState(IrFunction caller, bool packagePass) {
+        if (!packagePass) { return new InlineState(caller.MaxReg); }
+        InlineState st = new InlineState(IrInlineRef._safeRunningMax(caller));
+        st.LabelCtr = IrInlineRef._nextLabelCtr(caller);
+        return st;
+    }
+
+    private static int _safeRunningMax(IrFunction f) {
+        int rmax = IrOptInfo.FixedParamCount(f);
+        if (f.MaxReg > rmax) { rmax = f.MaxReg; }
+        for (int i = 0; i < f.LocalVarCount; i++) {
+            if (f.LocalVars[i].RegId >= rmax) { rmax = f.LocalVars[i].RegId + 1; }
+        }
+        for (int i = 0; i < f.ExcCount; i++) {
+            TypedReg cr = f.ExcTable[i].CatchReg;
+            if (cr != null && cr.Id >= rmax) { rmax = cr.Id + 1; }
+        }
+        for (int bi = 0; bi < f.BlockCount; bi++) {
+            IrBlock blk = f.Blocks[bi];
+            for (int ii = 0; ii < blk.InstrCount; ii++) {
+                IrInstr ins = blk.Instrs[ii];
+                TypedReg d = ins.DefReg();
+                if (d != null && d.Id >= rmax) { rmax = d.Id + 1; }
+                int rc = ins.ReadCount();
+                for (int k = 0; k < rc; k++) {
+                    TypedReg r = ins.ReadAt(k);
+                    if (r != null && r.Id >= rmax) { rmax = r.Id + 1; }
+                }
+            }
+            if (blk.HasTerm) {
+                TypedReg tr = blk.Term.ReadReg();
+                if (tr != null && tr.Id >= rmax) { rmax = tr.Id + 1; }
+            }
+        }
+        return rmax;
+    }
+
+    private static int _nextLabelCtr(IrFunction f) {
+        int next = 0;
+        for (int b = 0; b < f.BlockCount; b++) {
+            string lbl = f.Blocks[b].Label;
+            if (lbl == null || !lbl.StartsWith("__il")) { continue; }
+            int start = lbl.StartsWith("__ilc") ? 5 : 4;
+            int pos = start;
+            int val = 0;
+            while (pos < lbl.Length && lbl[pos] >= '0' && lbl[pos] <= '9') {
+                val = val * 10 + ((int)lbl[pos] - (int)'0');
+                pos = pos + 1;
+            }
+            if (pos > start && val + 1 > next) { next = val + 1; }
+        }
+        return next;
+    }
+
+    public static IrInlineRef Analyze(IrFunction caller) {
+        bool[] a = null;
+        bool hasLocal = false;
+        for (int bi = 0; bi < caller.BlockCount; bi++) {
+            IrBlock blk = caller.Blocks[bi];
+            for (int ii = 0; ii < blk.InstrCount; ii++) {
+                IrInstr ins = blk.Instrs[ii];
+                if ((ins is LoadLocalAddrInstr) || (ins is LoadElemAddrInstr) || (ins is LoadFieldAddrInstr)) {
+                    if (a == null) { a = new bool[caller.MaxReg + 2]; }
+                    int d = IrOptInfo.DstId(ins);
+                    if (d >= 0 && d < a.Length) { a[d] = true; }
+                    if (ins is LoadLocalAddrInstr) { hasLocal = true; }
+                }
+            }
+        }
+        if (a == null) { return IrInlineRef.Empty; }
+        IrInlineRef._closeCopies(caller, a);
+        int[] defs = hasLocal ? IrRegCounts.Defs(caller) : null;
+        int[] reads = hasLocal ? IrRegCounts.Reads(caller) : null;
+        return new IrInlineRef(a, hasLocal, defs, reads);
+    }
+
+    private static void _closeCopies(IrFunction caller, bool[] a) {
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (int bi = 0; bi < caller.BlockCount; bi++) {
+                IrBlock blk = caller.Blocks[bi];
+                for (int ii = 0; ii < blk.InstrCount; ii++) {
+                    if (blk.Instrs[ii] is CopyInstr cp) {
+                        int src = cp.Src.Id;
+                        int dst = cp.Dst.Id;
+                        if (src >= 0 && src < a.Length && a[src] && dst >= 0 && dst < a.Length && !a[dst]) {
+                            a[dst] = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    public bool PassesAddress(CallInstr call) {
+        if (this.AddrRegs == null) { return false; }
+        for (int i = 0; i < call.ArgCount; i++) {
+            int r = call.Args[i].Id;
+            if (r >= 0 && r < this.AddrRegs.Length && this.AddrRegs[r]) { return true; }
+        }
+        return false;
+    }
+
+    // Returns per-param target slots (length == FixedParamCount(callee)) when every
+    // address argument in `call` can be safely replaced by direct slot aliasing; else null.
+    public TypedReg[] TryResolveSite(IrBlock blk, int callIdx, CallInstr call, IrFunction callee) {
+        if (!this.HasLocalAddr || this.Defs == null || this.Reads == null) { return null; }
+        int fixedParams = IrOptInfo.FixedParamCount(callee);
+        if (call.ArgCount != fixedParams) { return null; }
+        TypedReg[] targets = new TypedReg[fixedParams];
+        bool found = false;
+        for (int p = 0; p < call.ArgCount; p++) {
+            int r = call.Args[p].Id;
+            if (r < 0 || r >= this.AddrRegs.Length || !this.AddrRegs[r]) { continue; }
+            if (p >= callee.ParamCount) { return null; }
+            if (r >= this.Defs.Length || r >= this.Reads.Length || this.Defs[r] != 1 || this.Reads[r] != 1) {
+                return null;
+            }
+            TypedReg slot = this._findSameBlockSlot(blk, callIdx, r);
+            if (slot == null) { return null; }
+            int expectedType = (p < callee.RegTypeCount) ? callee.RegTypes[p] : IrType.Unknown;
+            if (slot.Type == IrType.Unknown || slot.Type != expectedType) { return null; }
+            for (int q = 0; q < p; q++) {
+                if (targets[q] != null && targets[q].Id == slot.Id) { return null; }
+            }
+            targets[p] = slot;
+            found = true;
+        }
+        return found ? targets : null;
+    }
+
+    private TypedReg _findSameBlockSlot(IrBlock blk, int callIdx, int addrReg) {
+        int i = callIdx - 1;
+        while (i >= 0) {
+            if (IrOptInfo.DstId(blk.Instrs[i]) == addrReg) {
+                LoadLocalAddrInstr lla = blk.Instrs[i] as LoadLocalAddrInstr;
+                if (lla == null) { return null; }
+                TypedReg slot = lla.Slot;
+                if (slot == null || slot.Id < 0) { return null; }
+                if (slot.Id < this.AddrRegs.Length && this.AddrRegs[slot.Id]) { return null; }
+                return slot;
+            }
+            i = i - 1;
+        }
+        return null;
+    }
+
+    public int DropConsumedAddrs(IrInstr[] buf, int count, CallInstr call, TypedReg[] refTargets) {
+        if (refTargets == null) { return count; }
+        int w = 0;
+        for (int i = 0; i < count; i++) {
+            if (buf[i] is LoadLocalAddrInstr lla && IrInlineRef._isConsumed(lla.Dst.Id, call, refTargets)) {
+                int r = lla.Dst.Id;
+                if (r >= 0 && r < this.Defs.Length) {
+                    this.Defs[r] = 0;
+                    this.Reads[r] = 0;
+                }
+                continue;
+            }
+            buf[w] = buf[i];
+            w = w + 1;
+        }
+        return w;
+    }
+
+    private static bool _isConsumed(int regId, CallInstr call, TypedReg[] refTargets) {
+        for (int p = 0; p < call.ArgCount && p < refTargets.Length; p++) {
+            if (refTargets[p] != null && call.Args[p].Id == regId) { return true; }
+        }
+        return false;
+    }
+}

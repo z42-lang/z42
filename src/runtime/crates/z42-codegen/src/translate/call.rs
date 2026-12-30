@@ -37,6 +37,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     && args_slice.len() == 2
                     && cs.mta.len == 0
                     && cs.direct_reader.entry.is_null()
+                    && args_slice
+                        .iter()
+                        .all(|&r| !self.may_hold_ref.get(r as usize).copied().unwrap_or(false))
                     && self
                         .reg_types
                         .get(args_slice[0] as usize)
@@ -96,6 +99,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     && args_slice.len() == 1
                     && cs.mta.len == 0
                     && cs.direct_reader.entry.is_null()
+                    && !self
+                        .may_hold_ref
+                        .get(args_slice[0] as usize)
+                        .copied()
+                        .unwrap_or(false)
                     && self
                         .reg_types
                         .get(args_slice[0] as usize)
@@ -131,16 +139,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         cs.token_ptr,
                         cs.linear_offset,
                     );
-                } else if !self.is_throw_block[self.block_idx]
-                    && cs.mta.len == 0
+                } else if cs.mta.len == 0
                     && cs.direct_reader.entry.is_null()
-                    && args_slice.len() <= 8
-                    && dst <= self.max_reg
-                    && args_slice.iter().all(|&r| r <= self.max_reg)
-                    && self.direct_call_ctx.is_some()
-                    && (self.in_loop[self.block_idx]
-                        || self.allow_non_loop_direct_calls
-                        || unsafe { cs.func.as_str() } == self.func_name)
+                    && self.can_emit_direct_call_ic(dst, args_slice, cs.func)
                 {
                     self.emit_direct_call_ic(
                         dst,

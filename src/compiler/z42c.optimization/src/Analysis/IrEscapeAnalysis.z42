@@ -54,7 +54,12 @@ public sealed class IrEscapeAnalysis {
                 IrInstr ins = b.Instrs[ii];
                 if (ins is ArrayNewInstr) {
                     ArrayNewInstr a = ins as ArrayNewInstr;
-                    if (IrEscapeAnalysis._ok(esc, defs, a.Dst.Id)) { a.StackAlloc = true; }
+                    if (IrEscapeAnalysis._ok(esc, defs, a.Dst.Id)) {
+                        a.StackAlloc = true;
+                        if (reads == null) { reads = IrRegCounts.Reads(f); }
+                        IrArrayScalars.FoldZeroed(f, b, ii, a, defs, reads);
+                        if (b.Instrs[ii] == null) { removed = true; }
+                    }
                 }
                 if (ins is ArrayNewLitInstr) {
                     ArrayNewLitInstr a = ins as ArrayNewLitInstr;

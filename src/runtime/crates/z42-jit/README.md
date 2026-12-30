@@ -4,14 +4,14 @@
 
 crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `OptimizingEngineApi`（v1）为 `z42` Core 提供完整的 Cranelift JIT 优化执行引擎；生产依赖仅包含 Tier 0（`z42-abi`、`z42-rs` `engine`、`z42-codegen`）与目标门控的 `cranelift-*`，不依赖 `z42` Core 或 `z42-zpkg`。
 
-本 crate 拥有每 VM JIT 运行时（`JitRuntime`、无锁分段函数槽位表 `SparseSegTable`、分层与 OSR 调度）与在线 `LazyCompiler`（`JITModule` + Linux 双映射紧凑代码页分配器 `code_slab.rs`），并复用 `z42-codegen` 的原生帧、93 项单态化 `jit_*` helper 与 Cranelift IR 翻译器。热路径纯标量语义直接内联执行 `z42_rs::engine::scalar`，堆/对象/数组/结构体/帧/派发等 VM 原语通过 `ServiceLocator` 获取的 6 张无状态 C ABI 域服务表调用 Core。
+本 crate 拥有每 VM JIT 运行时（`JitRuntime`、无锁分段函数槽位表 `SparseSegTable`、分层与 OSR 调度）与在线 `LazyCompiler`（`JITModule` + Linux 双映射紧凑代码页分配器 `code_slab.rs`），并复用 `z42-codegen` 的原生帧、`ref_args`（带 `ref` 实参调用的 `CopyIn`/`WriteBack` 与直接挂起回退）、98 项单态化 `jit_*` helper 与 Cranelift IR 翻译器。热路径纯标量语义直接内联执行 `z42_rs::engine::scalar`，堆/对象/数组/结构体/帧/派发等 VM 原语通过 `ServiceLocator` 获取的 6 张无状态 C ABI 域服务表调用 Core。
 
 ## 功能索引
 
 同一 library target 产出 rlib 和 cdylib，仅导出一个 C 入口符号 `z42_jit_init`（`build_id = CABI_COMPONENT_BUILD_ID`）。静态宿主显式链接 rlib 并通过 `host` 登记；动态包通过 `host` 加载 `cdylib`，无需共享 Rust `libstd` 或同构建 `libz42` Rust ABI。
 
 - `src/component.rs`：导出 `z42_jit_init` 与 `OptimizingEngineApi`（`create_engine` / `destroy_engine` / `module_of` / `osr_threshold` / `invoke_entry` / `try_invoke_tiered` / `try_osr`）。
-- `src/runtime/`：每 VM `JitRuntime`（实现 `z42_codegen::engine::NativeEngineRuntime`）、分段无锁槽位表 `SparseSegTable`、后台 Tier-2（`opt_level = "speed"`）优化编译线程 `Tier2Worker` 与 `ServiceBundle` 布局校验（复用 `z42-codegen` 的 `FnCodeSlot` 原子代码指针热升级与安全点热度采样）。
+- `src/runtime/`：每 VM `JitRuntime`（实现 `z42_codegen::engine::NativeEngineRuntime`）、分段无锁槽位表 `SparseSegTable`、后台 Tier-2（`opt_level = "speed"`）优化编译线程 `Tier2Worker` 与 `ServiceBundle` 布局校验（复用 `z42-codegen` 的 `FnCodeSlot` 原子代码指针热升级、`ref_args` 与安全点热度采样）。
 - `src/compiler.rs` / `src/code_slab.rs`：按优化级别参数化的 `LazyCompiler`（前台 Tier 1 `opt_level = "none"` 低延迟首编、后台 Tier 2 `opt_level = "speed"` 深度优化重编）、Linux 双映射（`memfd_create` RW/RX）紧凑代码页分配器，以及 `z42-codegen` helper 符号直绑与 Cranelift 在线编译驱动。
 
 ## 基础用法

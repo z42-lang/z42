@@ -7,8 +7,8 @@ use std::sync::OnceLock;
 
 use z42_abi::component::{
     aot_arch, aot_os, AbiAotBoundFunc, AotErrorFn, ComponentStatus, ServiceLocator,
-    Z42AotImageDescriptor, Z42_AOT_FUNC_FLAG_CORE_VCALL, Z42_AOT_FUNC_FLAG_SRET,
-    Z42_AOT_IMAGE_ABI_VERSION, Z42_AOT_IMAGE_MAGIC,
+    Z42AotImageDescriptor, Z42_AOT_FUNC_FLAG_CORE_VCALL, Z42_AOT_FUNC_FLAG_HAS_ASYNC_BUILTIN,
+    Z42_AOT_FUNC_FLAG_SRET, Z42_AOT_IMAGE_ABI_VERSION, Z42_AOT_IMAGE_MAGIC,
 };
 use z42_abi::types::{
     AbiCallArgs, AbiCallArgsKind, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiStr,
@@ -16,7 +16,7 @@ use z42_abi::types::{
 };
 use z42_codegen::engine::NativeEngineRuntime;
 use z42_codegen::frame::{
-    call_entry, enter_compiled, enter_compiled_resume, FnCodeSlot, FnEntry, JitFrame, ResumeEntry,
+    call_entry, enter_compiled_resume, FnCodeSlot, FnEntry, JitFrame, ResumeEntry,
 };
 use z42_codegen::helpers::{helper_table, HELPER_COUNT};
 use z42_codegen::services::ServiceBundle;
@@ -371,6 +371,7 @@ impl AotRuntime {
             let core_vcall = (fe.flags & Z42_AOT_FUNC_FLAG_CORE_VCALL) != 0
                 || forward.is_some()
                 || has_direct_field_reader;
+            let has_async_builtin = (fe.flags & Z42_AOT_FUNC_FLAG_HAS_ASYNC_BUILTIN) != 0;
             let entry = FnEntry {
                 code: FnCodeSlot::new(fe.code_ptr, 2),
                 fn_id: bf.fn_id,
@@ -386,6 +387,7 @@ impl AotRuntime {
                 guarded_field_get: None,
                 guarded_key_get: None,
                 core_vcall,
+                has_async_builtin,
                 call_init_ready_ptr: ready_ptr,
                 barrier_epoch_ptr: epoch_ptr,
             };
@@ -436,6 +438,9 @@ impl AotRuntime {
         let Some(entry) = self.peek_fn_by_id(id) else {
             return AbiTryStatus::Fallthrough;
         };
+        if entry.has_async_builtin && unsafe { z42_codegen::ref_args::call_args_has_ref(args) } {
+            return AbiTryStatus::Fallthrough;
+        }
         let outcome = match unsafe {
             JitFrame::with_prepared(
                 || self.services.reg_slab(ctx),
@@ -481,6 +486,9 @@ impl AotRuntime {
         let Some(entry) = entry else {
             return AbiTryStatus::Fallthrough;
         };
+        if entry.has_async_builtin && unsafe { z42_codegen::ref_args::call_args_has_ref(args) } {
+            return AbiTryStatus::Fallthrough;
+        }
         if let Some(fwd_id) = entry.forward {
             if mta.len == 0
                 && args.kind == AbiCallArgsKind::Receiver
@@ -521,7 +529,7 @@ impl AotRuntime {
                 entry.max_reg,
                 args,
                 mta,
-                |callee| enter_compiled(&self.services, ctx, entry.code_ptr(), entry.func, callee, true),
+                |callee| call_entry(self, ctx, entry, callee),
             )
         } {
             Ok(o) => o,

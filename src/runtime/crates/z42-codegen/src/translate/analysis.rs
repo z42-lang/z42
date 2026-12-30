@@ -792,9 +792,15 @@ pub(super) fn compute_promotable_regs(
                 | I::ArrayNew { dst, .. }
                 | I::ArrayNewLit { dst, .. }
                 | I::ObjNew { dst, .. }
-                | I::MkClos { dst, .. }
-                | I::LoadElemAddr { dst, .. }
-                | I::LoadFieldAddr { dst, .. } => disq(&mut ok, dst),
+                | I::MkClos { dst, .. } => disq(&mut ok, dst),
+                I::LoadElemAddr { dst, arr, .. } => {
+                    disq(&mut ok, dst);
+                    disq(&mut ok, arr);
+                }
+                I::LoadFieldAddr { dst, obj, .. } => {
+                    disq(&mut ok, dst);
+                    disq(&mut ok, obj);
+                }
 
                 // Typed scalar producers/consumers with inline fast paths or spill/reload:
                 // - receivers / bases / callees stay memory-backed so inline object/array
@@ -837,7 +843,13 @@ pub(super) fn compute_promotable_regs(
                 | I::Builtin { dst, .. }
                 | I::CallNative { dst, .. }
                 | I::StaticGet { dst, .. } => disq(&mut ok, dst),
-                I::StaticSet { .. } | I::UnpinPtr { .. } => {}
+                I::UnpinPtr { view } => disq_if_param(&mut ok, first_local, view),
+                I::StaticSet { .. } => {}
+            }
+            // Parameter slots overwritten inside the body may correspond to `ref` parameters
+            // whose final `frame.regs[p]` value is read back on return, throw, or suspension.
+            if let Some(d) = instr.written_reg() {
+                disq_if_param(&mut ok, first_local, d);
             }
         }
         match block.terminator {
@@ -854,9 +866,11 @@ pub(super) fn compute_promotable_regs(
 }
 
 pub(super) use super::analysis_masks::{
-    compute_local_null_and_gc_masks, compute_reg_counts, compute_reg_reads,
+    compute_local_null_and_gc_masks, compute_ref_and_addr_regs, compute_reg_counts,
+    compute_reg_reads,
 };
 
 #[cfg(test)]
 #[path = "analysis_tests.rs"]
 mod analysis_tests;
+

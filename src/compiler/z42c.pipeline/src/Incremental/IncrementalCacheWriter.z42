@@ -14,7 +14,7 @@ public static class IncrementalCacheWriter {
             // parallel-parse-and-cache：逐文件 zbc 互不依赖，各写自己的文件与 zbcHashes 槽 ⇒ 可并行（jobs=1 时内联）。
             // Any failed file prevents publishing metadata for this write batch.
             string[] zbcHashes = new string[srcs.Length];
-            CacheZbcTask zt = new CacheZbcTask(cacheDir, projectDir, srcs, mods, prep, zbcHashes);
+            CacheZbcTask zt = new CacheZbcTask(cacheDir, projectDir, srcs, cms, prep, zbcHashes);
             Parallel.ForThreads(0, srcs.Length, (int index) => { zt.Run(index); }, ParallelConfig.Jobs(srcs.Length));
             if (zt.Error != "") { throw new Exception(zt.Error); }
             // meta（hash/ns/usedDepNs + D5a 残留 pool/labels）+ 包级源清单。
@@ -31,18 +31,18 @@ public static class IncrementalCacheWriter {
 
 // 第 i 个源文件的 cache zbc（_writeBuildCache 的并行体）。只写第 i 个槽；失败记下首条消息，由调用方整体放弃。
 sealed class CacheZbcTask {
-    private string _cacheDir; private string _projectDir; private string[] _srcs; private ZbcFile[] _mods;
+    private string _cacheDir; private string _projectDir; private string[] _srcs; private CompiledModule[] _cms;
     private IncrPrep _prep; private string[] _hashes;
     public string Error;
-    public CacheZbcTask(string cacheDir, string projectDir, string[] srcs, ZbcFile[] mods, IncrPrep prep, string[] hashes) {
-        this._cacheDir = cacheDir; this._projectDir = projectDir; this._srcs = srcs; this._mods = mods;
+    public CacheZbcTask(string cacheDir, string projectDir, string[] srcs, CompiledModule[] cms, IncrPrep prep, string[] hashes) {
+        this._cacheDir = cacheDir; this._projectDir = projectDir; this._srcs = srcs; this._cms = cms;
         this._prep = prep; this._hashes = hashes; this.Error = "";
     }
     public void Run(int i) {
         this._hashes[i] = "";
         if (this._prep != null && !this._prep.Plan.Fresh[i]) { return; }
         try {
-            this._hashes[i] = IncrementalCompilation.WriteCacheZbc(this._cacheDir, this._projectDir, this._srcs[i], this._mods[i].Module);
+            this._hashes[i] = IncrementalCompilation.WriteCacheZbc(this._cacheDir, this._projectDir, this._srcs[i], this._cms[i].Module);
         } catch (Exception e) {
             if (this.Error == "") { this.Error = e.Message; }
         }

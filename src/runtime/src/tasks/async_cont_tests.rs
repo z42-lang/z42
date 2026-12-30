@@ -971,4 +971,31 @@ fn ref_parameters_survive_repeated_suspension_and_write_back_on_return() {
     assert!(matches!(out, ExecOutcome::Suspended));
     let out = super::block_on_continuation(&vm, &m).unwrap();
     assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(42)))), "{out:?}");
+
+    #[cfg(all(
+        feature = "jit",
+        any(target_arch = "x86_64", target_arch = "aarch64"),
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    {
+        let vm_jit = VmContext::new();
+        unsafe {
+            crate::components::bridge::test_bind_execution(
+                &vm_jit,
+                Some((crate::components::abi::Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init)),
+            )
+            .expect("bind optimizing engine");
+        }
+        let mut cfg = crate::config::runtime_config().jit_config();
+        cfg.threshold = 1;
+        let tier = crate::exec::engine::install_optimizing_tier(&vm_jit, &m, cfg)
+            .expect("install jit");
+        let out_jit = tier.invoke_entry(&vm_jit, &m, &m.functions[1], &[]).unwrap();
+        assert!(matches!(out_jit, ExecOutcome::Suspended), "expected JIT Suspended, got {out_jit:?}");
+        let resumed_jit = super::block_on_continuation(&vm_jit, &m).unwrap();
+        assert!(
+            matches!(resumed_jit, ExecOutcome::Returned(Some(Value::I64(42)))),
+            "expected 42 from JIT ref+suspend, got {resumed_jit:?}"
+        );
+    }
 }

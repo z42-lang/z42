@@ -73,6 +73,11 @@ pub(super) const F_CONVERT: u128 = 1 << 61;
 pub(super) const F_GET_BOOL: u128 = 1 << 62;
 pub(super) const F_THROW: u128 = 1 << 63;
 pub(super) const F_EXCEPTIONS: u128 = 1 << 64;
+pub(super) const F_LOAD_LOCAL_ADDR: u128 = 1 << 65;
+pub(super) const F_LOAD_ELEM_ADDR: u128 = 1 << 66;
+pub(super) const F_LOAD_FIELD_ADDR: u128 = 1 << 67;
+pub(super) const F_PIN_PTR: u128 = 1 << 68;
+pub(super) const F_UNPIN_PTR: u128 = 1 << 69;
 
 /// Pre-scan opcodes so only helper `FuncRef`s actually reachable in this function are declared.
 pub(super) fn prescan_needed_helpers(
@@ -170,6 +175,11 @@ pub(super) fn prescan_needed_helpers(
             IrInsn::MethodStructAlloc { .. } => F_METHOD_STRUCT,
             IrInsn::MethodDefault { .. } => F_METHOD_DEFAULT,
             IrInsn::Convert { .. } => F_CONVERT,
+            IrInsn::LoadLocalAddr { .. } => F_LOAD_LOCAL_ADDR,
+            IrInsn::LoadElemAddr { .. } => F_LOAD_ELEM_ADDR,
+            IrInsn::LoadFieldAddr { .. } => F_LOAD_FIELD_ADDR,
+            IrInsn::PinPtr { .. } => F_PIN_PTR,
+            IrInsn::UnpinPtr { .. } => F_UNPIN_PTR,
             _ => 0,
         };
     }
@@ -516,14 +526,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 | IrInsn::MethodTypeArg { .. }
                 | IrInsn::LoadMethodWitness { .. }
                 | IrInsn::MethodStructAlloc { .. }
-                | IrInsn::MethodDefault { .. } => self.tr_structs(instr)?,
-
-                IrInsn::LoadLocalAddr { .. }
+                | IrInsn::MethodDefault { .. }
+                | IrInsn::LoadLocalAddr { .. }
                 | IrInsn::LoadElemAddr { .. }
                 | IrInsn::LoadFieldAddr { .. }
-                | IrInsn::CallNativeVtable { .. }
                 | IrInsn::PinPtr { .. }
-                | IrInsn::UnpinPtr { .. } => {
+                | IrInsn::UnpinPtr { .. } => self.tr_structs(instr)?,
+
+                IrInsn::CallNativeVtable { .. } => {
                     return Err(format!(
                         "JIT: unsupported baseline-only opcode in `{}`",
                         self.func_name
@@ -557,7 +567,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     .reg_types
                     .get(idx)
                     .copied()
-                    .is_some_and(IrType::is_integer);
+                    .is_some_and(IrType::is_integer)
+                    && !self.addr_taken_regs.get(idx).copied().unwrap_or(false);
                 if let Some(slot) = self.block_int_consts.get_mut(idx) {
                     *slot = if is_int {
                         match *instr {

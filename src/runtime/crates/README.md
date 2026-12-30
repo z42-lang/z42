@@ -13,7 +13,7 @@
 | z42-jit | component | Cranelift JIT 编译器（纯 C ABI，复用 `z42-codegen`，零 Core 依赖）；通过 components::api 按需准备 |
 | z42-aot | component | AOT 原生执行引擎与宿主离线 `cranelift-object` 编译器（纯 C ABI，复用 `z42-codegen`，零 Core 依赖）；通过 components::api 按需准备 |
 | z42-interp | component | 基线字节码解释器（纯 C ABI，仅依赖 `z42-abi` 与 `z42-rs` 的 `engine` feature，零 Core / `z42-zpkg` 依赖）；含超级指令融合、TLS 计划缓存、内联小帧与按线程分配的寄存器区 |
-| z42-codegen | 配套原生翻译模块 | `z42-jit` 与 `z42-aot` 共用的 `NativeEngineRuntime`、原生激活帧、93 个单态化 `extern "C"` helper 与可选 Cranelift 翻译器（零 Core 依赖） |
+| z42-codegen | 配套原生翻译模块 | `z42-jit` 与 `z42-aot` 共用的 `NativeEngineRuntime`、原生激活帧、98 个单态化 `extern "C"` helper 与可选 Cranelift 翻译器（零 Core 依赖） |
 | z42-zpkg | VM 模块 | 直接 Rust 引用的 zpkg/zbc/zsym、静态 IR 和 PackageImage；无 VM 依赖 |
 | z42-abi | 配套协议模块 | 纯 C API 的 `no_std` 镜像（`include/*.h` 1:1 映射：类型 ABI、宿主、原生模块、组件描述符与 `ServiceLocator`） |
 | z42-rs | 配套 SDK 与内部接口模块 | 统一 Rust 接口层：`engine`（`no_std` 引擎协议/IR/标量原语/域服务）、`std` 模块辅助、`socket_error`、`types` 及内嵌 `macros/` proc-macro |

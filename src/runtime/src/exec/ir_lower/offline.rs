@@ -29,9 +29,9 @@ use super::{
 
 /// Lower `func` offline for AOT compilation.
 ///
-/// Returns `Ok(None)` when `func` uses baseline-only opcodes (`LoadLocalAddr`,
-/// `LoadElemAddr`, `LoadFieldAddr`, `CallNativeVtable`, `PinPtr`, `UnpinPtr`, or typed
-/// `CallNative`) so the runtime seamlessly falls back to `jit` or `interp` for that function.
+/// Returns `Ok(None)` when `func` uses baseline-only opcodes (`CallNativeVtable` or typed
+/// `CallNative`) or load-time `available!(...)` probes so the runtime seamlessly falls back
+/// to `jit` or `interp` for that function.
 pub(crate) fn lower_function_for_aot(func: &Function) -> Result<Option<(LoweredFunction, bool)>> {
     if unsupported::jit_unsupported_reason(func).is_some() {
         return Ok(None);
@@ -529,6 +529,31 @@ fn lower_insn_offline(
         Instruction::MethodDefault { dst, param_index } => IrInsn::MethodDefault {
             dst: *dst,
             param_index: *param_index,
+        },
+        Instruction::LoadLocalAddr { dst, slot } => IrInsn::LoadLocalAddr {
+            dst: *dst,
+            slot: *slot,
+        },
+        Instruction::LoadElemAddr { dst, arr, idx } => IrInsn::LoadElemAddr {
+            dst: *dst,
+            arr: src!(*arr),
+            idx: src!(*idx),
+        },
+        Instruction::LoadFieldAddr(insn) => {
+            let obj = src!(insn.obj);
+            let name_idx = tables.push_str(AbiStr::from_str(&insn.field_name));
+            IrInsn::LoadFieldAddr {
+                dst: insn.dst,
+                obj,
+                name_idx,
+            }
+        }
+        Instruction::PinPtr { dst, src } => IrInsn::PinPtr {
+            dst: *dst,
+            src: src!(*src),
+        },
+        Instruction::UnpinPtr { pinned } => IrInsn::UnpinPtr {
+            view: src!(*pinned),
         },
         other => {
             let reason = unsupported::unsupported_reason(other).unwrap_or("unsupported opcode");

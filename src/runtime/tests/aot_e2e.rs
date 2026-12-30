@@ -623,8 +623,8 @@ mod full_fixtures {
         // Exercises recursion, cross-package strings (`str_base > 0` in `aot.dep`), classes,
         // inheritance, virtual & interface VCall, generics (`typeof`, `is`, `as`, forwarded mta),
         // value-type structs (sret, by-value, fields), arrays, closures, typed exceptions across
-        // frames, `Task.Yield()` async continuation resumption + GC across yield, and mixed
-        // baseline-only `ref` parameter fallback inside an AOT-compiled package.
+        // frames, `Task.Yield()` async continuation resumption + GC across yield, native `ref`
+        // parameter `CopyIn`/`WriteBack`, and mixed AOT/non-AOT package fallback.
         for (aot_app, aot_dep) in [(true, true), (true, false), (false, true), (false, false)] {
             let dir = TempDir::new(&format!("matrix_{aot_app}_{aot_dep}"));
             let (dep_zpkg, app_zpkg) = stage_v1_packages(dir.path());

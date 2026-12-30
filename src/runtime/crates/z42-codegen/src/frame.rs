@@ -425,6 +425,8 @@ pub struct FnEntry {
     pub guarded_field_get: Option<Arc<GuardedFieldGet>>,
     pub guarded_key_get: Option<Arc<GuardedKeyGet>>,
     pub core_vcall: bool,
+    /// True if the function body directly invokes `__async_suspend`, `__await_task`, or `__sync_await`.
+    pub has_async_builtin: bool,
     pub call_init_ready_ptr: *const AtomicU32,
     pub barrier_epoch_ptr: *const AtomicU32,
 }
@@ -449,6 +451,7 @@ impl FnEntry {
             guarded_field_get: None,
             guarded_key_get: None,
             core_vcall: true,
+            has_async_builtin: false,
             call_init_ready_ptr: core::ptr::null(),
             barrier_epoch_ptr: core::ptr::null(),
         }
@@ -753,6 +756,14 @@ pub unsafe fn call_entry<R: NativeEngineRuntime>(
 ) -> NativeOutcome {
     if entry.tier() == 1 && entry.fn_id != u32::MAX {
         rt.note_tier2_hotness(ctx, entry.fn_id as usize, 1);
+    }
+    let n = entry.param_count.min(frame.regs.len);
+    if !frame.regs.ptr.is_null() {
+        for i in 0..n {
+            if (unsafe { *frame.regs.ptr.add(i) }).tag == z42_abi::types::value_tag::REF {
+                return unsafe { crate::ref_args::call_entry_with_refs(rt, ctx, entry, frame) };
+            }
+        }
     }
     unsafe { enter_compiled(rt.services(), ctx, entry.code_ptr(), entry.func, frame, true) }
 }

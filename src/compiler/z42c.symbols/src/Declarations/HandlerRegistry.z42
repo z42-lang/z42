@@ -227,6 +227,7 @@ public static class HandlerRegistry {
         if (!(me.Target is IdentExpr) || (me.Target as IdentExpr).Name != "MethodImplOptions") { return 0; }
         if (me.Name == "NoInlining") { return IrMethodImpl.NoInlining; }
         if (me.Name == "NoOptimization") { return IrMethodImpl.NoOptimization; }
+        if (me.Name == "AggressiveInlining") { return IrMethodImpl.AggressiveInlining; }
         return 0;
     }
 

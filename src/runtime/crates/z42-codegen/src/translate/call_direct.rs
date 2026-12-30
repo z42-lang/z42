@@ -24,7 +24,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         !self.is_aot()
             && args_slice.len() <= 8
             && dst <= self.max_reg
-            && args_slice.iter().all(|&r| r <= self.max_reg)
+            && args_slice.iter().all(|&r| {
+                r <= self.max_reg && !self.may_hold_ref.get(r as usize).copied().unwrap_or(false)
+            })
             && self.direct_call_ctx.is_some()
             && !self.is_throw_block[self.block_idx]
             && (self.in_loop[self.block_idx]
@@ -43,7 +45,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             && args_slice.len() <= 7
             && dst <= self.max_reg
             && obj <= self.max_reg
-            && args_slice.iter().all(|&r| r <= self.max_reg)
+            && !self.may_hold_ref.get(obj as usize).copied().unwrap_or(false)
+            && args_slice.iter().all(|&r| {
+                r <= self.max_reg && !self.may_hold_ref.get(r as usize).copied().unwrap_or(false)
+            })
             && self.direct_call_ctx.is_some()
             && !self.is_throw_block[self.block_idx]
             && (self.in_loop[self.block_idx] || self.allow_non_loop_direct_calls)

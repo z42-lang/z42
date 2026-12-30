@@ -32,6 +32,14 @@ public sealed class IrRegCounts {
     // 写计数（调用方指定长度 cap）。
     public static int[] DefsCap(IrFunction f, int cap) {
         int[] defs = new int[cap];
+        int ei = 0;
+        while (ei < f.ExcCount) {
+            IrExcEntry ex = f.ExcTable[ei];
+            if (ex != null && ex.CatchReg != null && ex.CatchReg.Id >= 0 && ex.CatchReg.Id < cap) {
+                defs[ex.CatchReg.Id] = defs[ex.CatchReg.Id] + 1;
+            }
+            ei = ei + 1;
+        }
         int bi = 0;
         while (bi < f.BlockCount) {
             IrBlock blk = f.Blocks[bi];

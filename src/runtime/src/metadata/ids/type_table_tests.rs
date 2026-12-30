@@ -31,6 +31,57 @@ fn entry_module(types: &[Arc<TypeDesc>]) -> Module {
 }
 
 #[test]
+fn concurrent_entry_fallback_registers_one_type_per_generation() {
+    use std::sync::{Arc, Barrier};
+    use crate::zpkg::ClassDesc;
+
+    let types = TypeTable::new(None);
+    // Give concurrent misses a nontrivial local ancestry to resolve.
+    let classes = (0..512).map(|i| ClassDesc {
+        name: format!("Local{i}"),
+        base_class: (i > 0).then(|| format!("Local{}", i - 1)),
+        ..Default::default()
+    }).collect();
+    let module = Module::new(crate::zpkg::image::ModuleData {
+        name: "Entry".into(), classes, string_pool: vec![], func_index: Default::default(),
+    }, vec![], Default::default());
+    let start = Barrier::new(8);
+    let resolve = || types.cached_entry_fallback(&module, "Local511");
+    let first = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8).map(|_| scope.spawn(|| {
+            start.wait();
+            resolve()
+        })).collect();
+        let results: Vec<_> = workers.into_iter().map(|w| w.join().unwrap()).collect();
+        assert!(results.iter().all(|td| Arc::ptr_eq(td, &results[0])));
+        Arc::clone(&results[0])
+    });
+    assert_eq!(types.len(), 1);
+    assert!(Arc::ptr_eq(&first, &resolve()));
+    drop(types.detach_entry_fallbacks());
+    let next = resolve();
+    assert_ne!(first.id, next.id);
+    assert_eq!(types.len(), 2);
+    assert!(types.is_current(&first));
+}
+
+#[test]
+fn a_late_fallback_builder_cannot_repopulate_the_new_namespace() {
+    let table = TypeTable::default();
+    let build = || (*desc("Local", TypeId::UNRESOLVED)).clone();
+    let old = table.entry_fallback_with("Local", || {
+        drop(table.detach_entry_fallbacks());
+        table.entry_fallback_with("Local", build);
+        build()
+    });
+    let current = table.entry_fallback_with("Local", || panic!("lost new binding"));
+    assert_ne!(old.id, current.id);
+    assert!(table.is_current(&old));
+    assert!(table.is_current(&current));
+    assert_eq!(table.len(), 2);
+}
+
+#[test]
 fn entry_types_are_registered_at_construction() {
     let a = desc("App.A", fresh_id());
     let b = desc("App.B", fresh_id());

@@ -43,9 +43,8 @@ type JitFn = unsafe extern "C" fn(frame: *mut NativeFrame, ctx: ThreadHandle) ->
   `BrCond` 先调 `jit_get_bool`（返回 0 / 1，非 Bool 时返回 `JIT_GET_BOOL_ERR` 并挂异常）。
 - 回边（后向 `Br`，以及有一个目标在后方的 `BrCond`）前内联 safepoint 快路（两次 load/store + 分支），慢路调 `jit_check_safepoint_slow`；函数序言内联栈深检查，越界调 `jit_stack_overflow`。
 - 类型已知的整数 / 浮点标量运算、比较、转换、除余，以及部分字段读写，直接生成原生指令（寄存器缓存、loop-carried 驻留等见 [jit.md](jit.md)）。
-- 需要运行时参与的操作通过 [helper 导入](dispatch-and-jit-bridge.md#jitee-helper-边界)完成。
-- Core 在准备优化 IR 时按函数检查支持范围。取局部变量地址或固定指针等操作会触发
-  [逐函数降级](lazy-loader.md)。方法泛型本身不要求降级。
+- 需要运行时参与的操作通过 [helper 导入](dispatch-and-jit-bridge.md#jitee-helper-边界)完成，包括取局部变量 / 数组元素 / 对象字段地址（`LoadLocalAddr`、`LoadElemAddr`、`LoadFieldAddr`）及固定指针（`PinPtr` / `UnpinPtr`）。带 `ref` 实参的调用经 `call_entry` 的慢路径执行入口 `CopyIn` 与正常返回 / 异常展开时的 `WriteBack`，直接含异步挂起内建且接收 `ref` 实参的被调函数委托基线帧以保持续体恢复时的写回契约。
+- Core 在准备优化 IR 时按函数检查支持范围；仅未接入原生翻译的冷门互操作指令（如 `CallNativeVtable`）触发 [逐函数降级](lazy-loader.md)。方法泛型、`ref` 参数与固定指针均不要求降级。
 
 ## 异常
 

@@ -70,6 +70,8 @@ pub const METHOD_FLAG_NO_INLINING: u8 = 1 << 4;
 pub const METHOD_FLAG_NO_OPTIMIZATION: u8 = 1 << 5;
 /// Synthesized Equals on a shared generic struct layout containing floating-point fields.
 pub const METHOD_FLAG_SHARED_FLOAT_STRUCT_EQUALS: u8 = 1 << 6;
+/// `[MethodImpl(MethodImplOptions.AggressiveInlining)]`: raises compiler inlining size and budget limits.
+pub const METHOD_FLAG_AGGRESSIVE_INLINING: u8 = 1 << 7;
 
 #[derive(Debug, Clone, Default)]
 pub struct ClassDesc {

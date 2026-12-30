@@ -358,6 +358,9 @@ unsafe fn vcall_impl<R: NativeEngineRuntime>(
                                 || (entry.guarded_field_get.is_none()
                                     && entry.guarded_index_get.is_none()
                                     && entry.guarded_key_get.is_none()))
+                            && !unsafe {
+                                crate::ref_args::reg_indices_have_ref(regs, args_ptr, argc)
+                            }
                         {
                             if let Some(tid) = unsafe { object_type_id(&svc.layout, receiver) } {
                                 if tid != svc.layout.unresolved_token {
@@ -588,7 +591,10 @@ pub unsafe extern "C" fn jit_obj_new_direct<R: NativeEngineRuntime>(
     }
     let ic = unsafe { &*direct_ic_ptr };
     let mut req_len = ic.frame_len.load(Ordering::Relaxed) as usize;
-    if ic.code_ptr.load(Ordering::Relaxed).is_null() {
+    let has_ref = unsafe {
+        crate::ref_args::reg_indices_have_ref(frame_regs(frame), args_ptr, argc)
+    };
+    if !has_ref && ic.code_ptr.load(Ordering::Relaxed).is_null() {
         let mut ctor_id = u32::MAX;
         let mut ready_ptr: *const c_void = core::ptr::null();
         let mut epoch_ptr: *const c_void = core::ptr::null();

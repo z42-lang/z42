@@ -174,6 +174,9 @@ try { risky(); } catch (Error e) { }   // 此处 Z9002 被抑制
 对应 C# 的 `[MethodImpl(MethodImplOptions...)]`，只贴在有体的方法上：
 
 ```z42
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+int FastMix(int a, int b) { return (a ^ b) + (a << 3); }
+
 [MethodImpl(MethodImplOptions.NoInlining)]
 int Slow(int x) { return x * x; }
 
@@ -181,9 +184,10 @@ int Slow(int x) { return x * x; }
 object Keep(object v) { return v; }
 ```
 
+- `AggressiveInlining`：向编译器提示放宽该方法的内联尺寸与调用方内联预算上限，适用于超过默认内联阈值但位于热路径上的有体方法。
 - `NoInlining`：调用方把它当黑盒——不内联，也不当纯函数，所以重复调用不会被合并、循环里的调用不会被提出循环。
 - `NoOptimization`：它自己的函数体原样编译，不做任何 IR 优化，也不把别的函数内联进来。
-- 两个选项用 `|` 组合；这是编译器认的词表，不需要 `using`。写成别的选项、多给参数、贴在没有体的声明上都报 `E0918`。
+- 选项可用 `|` 组合（如 `NoInlining | NoOptimization`），但 `NoInlining` 与 `AggressiveInlining` 互斥，同时指定会报 `E0918`；这是编译器内建词表，不需要 `using`。写成别的选项、多给参数、贴在没有体的声明上都报 `E0918`。
 - `MethodImpl` 是保留名，不能再定义同名的自定义 attribute 类。
 
 ## 强制词法作用域释放：`[MustDispose]`

@@ -6,7 +6,7 @@ internal static class IrInlineForward {
     // Compose argument maps instead of cloning intermediate calls. Charge
     // one instruction plus the argument count per link. Only commit a
     // complete path to a known leaf; cycles exhaust the bounded budget.
-    public static CallInstr Chain(IrFunction caller, CallInstr site, InlineState st, InlineCallees callees) {
+    public static CallInstr Chain(IrFunction caller, CallInstr site, InlineState st, IIrCalleeScope callees) {
         int cost = 0;
         CallInstr call = site;
         for (int depth = 0; depth < 4; depth++) {
@@ -36,7 +36,7 @@ internal static class IrInlineForward {
     // Forward each integer parameter at least once. _rr substitutes already evaluated
     // argument registers, so a permutation cannot reorder caller side effects.
     private static bool _validLink(IrFunction caller, CallInstr call, IrFunction wrapper,
-                                        CallInstr inner, InlineCallees callees) {
+                                        CallInstr inner, IIrCalleeScope callees) {
         IrBlock b = wrapper.Blocks[0];
         if (!b.HasTerm || !(b.Term is RetTerm) || call.MethodTypeArgCount != 0 || inner.MethodTypeArgCount != 0
             || wrapper.IsStatic || wrapper.TypeParamCount != 0 || wrapper.MethodFlags != 0 || IrAsync.MaySuspend(wrapper)
@@ -55,7 +55,7 @@ internal static class IrInlineForward {
     }
 
     public static bool ToLeaf(IrFunction caller, CallInstr call, IrFunction wrapper,
-                              CallInstr inner, InlineCallees callees) {
+                              CallInstr inner, IIrCalleeScope callees) {
         if (!IrInlineForward._validLink(caller, call, wrapper, inner, callees)) { return false; }
         IrFunction leaf = callees.Find(inner.Func);
         IrBlock body = leaf.Blocks[0];

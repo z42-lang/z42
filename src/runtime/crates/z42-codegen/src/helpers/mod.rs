@@ -31,7 +31,7 @@ use crate::frame::{
 use crate::services::ServiceBundle;
 
 /// Total number of runtime helper slots in `HELPER_NAMES` / AOT `__z42_aot_helpers`.
-pub const HELPER_COUNT: usize = 93;
+pub const HELPER_COUNT: usize = 98;
 
 /// Canonical helper symbol names in fixed index order (`0..HELPER_COUNT`).
 /// Both `helper_table` (runtime AOT binding) and `imports::declare_aot_trampolines`
@@ -133,12 +133,17 @@ pub const HELPER_NAMES: [&str; HELPER_COUNT] = [
     "jit_load_fn",
     "jit_mk_clos",
     "jit_call_indirect",
-    // struct (88..93)
+    // struct & ref/pin (88..98)
     "jit_struct_alloc",
     "jit_struct_copy",
     "jit_struct_copy_dynamic",
     "jit_struct_field_get_prim",
     "jit_struct_field_set_prim",
+    "jit_load_local_addr",
+    "jit_load_elem_addr",
+    "jit_load_field_addr",
+    "jit_pin_ptr",
+    "jit_unpin_ptr",
 ];
 
 #[inline(always)]
@@ -213,6 +218,9 @@ pub unsafe fn call_with_args<R: NativeEngineRuntime>(
     args: &AbiCallArgs,
     mta: AbiOpaqueSpan,
 ) -> NativeOutcome {
+    if entry.has_async_builtin && unsafe { crate::ref_args::call_args_has_ref(args) } {
+        return unsafe { crate::ref_args::invoke_baseline_with_refs(rt, ctx, entry, args, mta) };
+    }
     let services = rt.services();
     match unsafe {
         JitFrame::with_prepared(
@@ -289,7 +297,7 @@ pub(crate) unsafe fn scalar_op<R: NativeEngineRuntime>(
     0
 }
 
-/// Build the ordered 93-slot helper function-pointer table for engine runtime `R`.
+/// Build the ordered 98-slot helper function-pointer table for engine runtime `R`.
 pub fn helper_table<R: NativeEngineRuntime>(services: &ServiceBundle) -> [*const c_void; HELPER_COUNT] {
     #[cfg(target_arch = "x86_64")]
     let null_locals_fn: *const c_void = if std::is_x86_feature_detected!("avx2") {
@@ -397,12 +405,17 @@ pub fn helper_table<R: NativeEngineRuntime>(services: &ServiceBundle) -> [*const
         closure::jit_load_fn::<R> as *const c_void,
         closure::jit_mk_clos::<R> as *const c_void,
         closure::jit_call_indirect::<R> as *const c_void,
-        // struct (88..93)
+        // struct & ref/pin (88..98)
         services.structs.struct_alloc_frame as *const c_void,
         services.structs.struct_copy_frame as *const c_void,
         struct_ops::jit_struct_copy_dynamic::<R> as *const c_void,
         struct_ops::jit_struct_field_get_prim::<R> as *const c_void,
         struct_ops::jit_struct_field_set_prim::<R> as *const c_void,
+        struct_ops::jit_load_local_addr::<R> as *const c_void,
+        struct_ops::jit_load_elem_addr::<R> as *const c_void,
+        struct_ops::jit_load_field_addr::<R> as *const c_void,
+        struct_ops::jit_pin_ptr::<R> as *const c_void,
+        struct_ops::jit_unpin_ptr::<R> as *const c_void,
     ]
 }
 

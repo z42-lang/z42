@@ -106,7 +106,7 @@ z42 源码 ──z42c──> z42 IR
 > 在同一块中，`IrFieldForward` 从字段写入向后查找，允许跨越无副作用且不会抛异常的计算。下一次访问读同一字段且源寄存器未变时，将读取替换为源值复制。若下一次访问直接覆盖同一字段，删除第一次写入，保留两次赋值的求值过程。
 > 字段必须由本地类直接声明，类型是与读写寄存器匹配的 `int` 或 `long`。类有自定义基类、构造函数缺少逃逸摘要、对象逃逸或两次访问间存在调用、取址或其他内存访问时停止。
 >
-> **小数组标量替换**。对可在栈上分配的整数数组字面量，`IrArrayScalars` 在同一块中最多检查后续 48 条指令，为至多 16 个元素记录当前值。每个常量下标读取捕获当时的元素，后续写入不会改变已有读取。若出现动态或越界下标、不稳定的读源或未知用途，保留整组操作。
+> **小数组标量替换**。对可在栈上分配的原语标量数组字面量（`ArrayNewLit`）与定长零初始化数组（`new T[N]`，`ArrayNew`），`IrArrayScalars` 在同一块中最多检查后续 48 条指令，为至多 16 个元素记录当前值（未写先读的 `new T[N]` 槽位按元素类型合成零常量）。每个常量下标读取捕获当时的元素，后续写入不会改变已有读取。若出现动态或越界下标、不稳定的读源或未知用途，保留整组操作。
 >
 > **局部分配点去虚化**（`Opt.Devirt`）在生成实例调用时检查当前基本块末尾的八条指令。
 > `EmitContext.FreshTarget` 只追踪接收者的复制和不改写该寄存器的整数常量，直到匹配到本包非泛型引用类的 `obj_new`。
@@ -135,12 +135,12 @@ z42 源码 ──z42c──> z42 IR
 > 注：这是**唯一的 emit 时优化**（其余在 `IrOptPipeline` post-emit）——因去虚化需 receiver 的**静态类型**，
 > 而 lowering 后的 IR `VCall` 已不携带该信息。
 
-> **按方法关掉优化：`[MethodImpl(MethodImplOptions.NoInlining | NoOptimization)]`**（取 C# 同名写法）。
+> **按方法控制内联与优化：`[MethodImpl(MethodImplOptions.AggressiveInlining | NoInlining | NoOptimization)]`**（取 C# 同名写法）。
 > `HandlerRegistry.MethodImplFlags` 把它烘进 `IrFunction.MethodFlags`（`IrMethodImpl`，zbc `method_flags`
-> bit4 / bit5），本包各 pass 按位跳过：**NoInlining** = 调用方把它当黑盒——`IrInline` 不内联、
+> bit4 / bit5 / bit7；`NoInlining | AggressiveInlining` 互斥报 `E0918`），本包各 pass 按位消费：**AggressiveInlining** = 放宽单 callee 指令上限（24 → 96）与调用方内联预算（256 → 512）；**NoInlining** = 调用方把它当黑盒——`IrInline` 不内联、
 > `IrPureFunctionTable` 与 `IrEscapeSummary` 不给它出摘要（调用不被 CSE / LICM 消掉、实参保守标逃逸）；
 > **NoOptimization** = 它自己的体原样保留——`IrFunctionPasses.Run`、`IrEscapeAnalysis`、`IrLoopAllocReuse` 都跳过它，
-> `IrInline` 也不往里内联。JIT 目前没有跨函数内联、也不消除调用，没有要跳过的东西；将来做其一时须读这两位。
+> `IrInline` 也不往里内联。JIT 目前没有跨函数内联、也不消除调用，没有要跳过的东西；将来做其一时须读这些标志位。
 > **典型用户**是 `Std.GC.KeepAlive` 与 harness 计时壳的逐次消费（纯 z42，不需要 native；
 > 原 `BenchHelpers.blackBox` 已删除）。
 >
@@ -234,16 +234,14 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 
 **pass CSE（公共子表达式消除，`Opt.Cse`；跑在 copy-prop / const-fold / dead-branch / licm 之后）**：分两层：
 - **块内稳定值编号（Layer 1）**：对单赋值常量（`ConstI64` / `ConstBool`，按值与目标类型键化）、数组长度、readonly 字段读、纯调用与纯计算 op（arith/cmp/位/一元/convert）建 key，同块同 key 复现即复用首个结果并改写跨块使用点。
-- **单前驱扩展基本块（EBB）CSE（Layer 2，`ExcCount==0`）**：沿唯一前驱边（`predCount[B]==1 && uniquePred[B]==P && P!=B`）向下继承轻量值表（覆盖非单赋值循环变量与原语/字符串 `ArrayGet`，排除 `LoadLocalAddr` 取址槽与 `struct`/`Ref` 数组）。遇寄存器覆写即 kill 依赖项，遇非只读指令（白名单外的一切指令，含 `ArraySet`/`FieldSet`/`Call*`/`LoadElemAddr`）即 kill 全部 `ArrayGet` 项，遇挂起屏障清表；仅当重复单赋值定义的使用全部落在当前块内且命中寄存器后续未被覆写才删指令，多赋值纯计算目标改写为 `CopyInstr`（保写副作用、消除重复算术）。
+- **单前驱扩展基本块（EBB）CSE（Layer 2）**：沿唯一前驱边（`predCount[B]==1 && uniquePred[B]==P && P!=B`）向下继承轻量值表（覆盖非单赋值循环变量与原语/字符串 `ArrayGet`，排除 `LoadLocalAddr` 取址槽与 `struct`/`Ref` 数组；`ExcCount>0` 时将每个异常处理器入口块 `CatchLabel` 标记为多前驱以强制刷新表，防止跨受保护区隐式跳转复用旧值）。遇寄存器覆写即 kill 依赖项，遇非只读指令（白名单外的一切指令，含 `ArraySet`/`FieldSet`/`Call*`/`LoadElemAddr`）即 kill 全部 `ArrayGet` 项，遇挂起屏障清表；仅当重复单赋值定义的使用全部落在当前块内且命中寄存器后续未被覆写才删指令，多赋值纯计算目标改写为 `CopyInstr`（保写副作用、消除重复算术）。
 - 开启 `CopyProp` 时，EBB 消重可直接记录跨块的寄存器替换，遍历结束后统一改写使用点。仅处理同类型、未取址、单定义的非参数临时寄存器，不重复计算读写计数。多定义写入仍然保留。
-> **安全边界**：① Layer 1 操作数须稳定（`defs==1` 或未重写形参）；Layer 2 允许非单赋值操作数，但严格受单前驱继承 + 逐指令 kill + 块内局部使用判定约束。② `Div`/`Rem` 可入——首个在前，若 trap 则控制流到不了第二个，否则同值。
+> **安全边界**：① Layer 1 操作数须稳定（`defs==1` 或未重写形参）；Layer 2 允许非单赋值操作数，但严格受单前驱继承 + 异常入口隔离 + 逐指令 kill + 块内局部使用判定约束。② `Div`/`Rem` 可入——首个在前，若 trap 则控制流到不了第二个，否则同值。
 > ③ Layer 2 `ArrayGet` 仅限不可变原语与字符串（`I8..Str`），排除按值拷贝的 `struct[]`；任意写内存或调用即清空内存值表。④ 常量与 `convert` key 均含目标类型标签（同值不同目标类型不可复用）。
 
 **pass 2c LICM（循环不变量外提，`Opt.Licm`；跑在 const-fold 后、cse 前）**：把自然循环体内**纯 + 循环不变**的
-计算提到循环 pre-header（每进循环只算一次），interp 收益大头（循环主导运行时）。机制（保守 v1，`IrLicm.z42`）：
-⓪ **有异常表（try/catch/finally，`ExcCount>0`）的函数整体跳过**——CFG 仅从 `Br/BrCond/Ret` 终结子建，
-**不含异常隐式边**（受保护区→handler/finally），支配/循环分析会错 → 误提 → miscompile（event/multicast/
-finally/div-by-zero 等 e2e 会中招）。异常边入 CFG 后再放开；
+计算提到循环 pre-header（每进循环只算一次），interp 收益大头（循环主导运行时）。机制（`IrLicm.z42`）：
+⓪ **异常表感知 CFG（`ExcCount>0`）**：无异常表函数沿用 `IrLoopUtil.BuildCfg`；有异常表（`try/catch/finally`）的函数通过 `IrLoopUtil.BuildCfgWithExceptions` 将 `[TryStart, TryEnd) -> CatchLabel` 异常隐式边一并纳入前驱表与支配关系，并限制只外提严格无异常无副作用的 `IsPure` 不变量（不外提 `ReadonlyLoad` / `PureCall` / `ArrayLength`），既保护异常处理器可达性与抛异常顺序，又为带 `using` / `try-finally` 的循环消除纯不变量重复计算。
 前驱表按源块下标升序构造，建表时间与空间均为 O(N+E)，循环体和 preheader 查询复用同一份表。块标签解析在 ≥128 块时建立字符串索引（重复标签保留首个块，缺失目标仍为 -1），后继解析平均为 O(N+E)；小函数保留直接扫描，避免索引分配成本。
 
 支配查询统一走 `IrLoopUtil.DomHas(cfg, b, x)`。少于 128 块时保留位图不动点算法。更大的图从入口按逆后序迭代求直接支配节点，再迭代遍历支配树，用每块的先序半开区间判断支配关系。两次遍历复用显式栈，支配分析的额外空间为 O(N)，查询为 O(1)。不可达块的前驱全不可达，旧算法中该块的支配集始终为全集。新区间算法保留此语义：不可达的 b 对任何 x 都返回真，而不可达的 x 不支配任何可达的 b。
@@ -279,35 +277,33 @@ pre-header）。
 > 故用支配域**保守安全**（至多少提循环外后继块的定义，绝不误提）。外提**源**仍用自然循环体（只移真循环内指令）。
 > **安全边界**：普通计算仅提 **IsPure** 指令（白名单排除 Div/Rem 除零陷阱、FieldGet/ArrayGet NPE·越界、Call*/*Set 副作用）
 > → 提到「可能零迭代」的 pre-header 也安全（纯值、不触发陷阱/副作用）。单赋值 temp（`defsGlobal==1`，经 `IrRegCounts.DefsCap`
-> 计入 `LoadLocalAddrInstr` 取址槽位；且被取址槽位同步标入 `defInLoop`，防环内初始化或读取址局部的表达式被误提）+
+> 计入 `LoadLocalAddrInstr` 取址槽位与 `IrExcEntry.CatchReg`；且被取址槽位同步标入 `defInLoop`，防环内初始化或读取址局部的表达式被误提）+
 > pre-header 支配循环 → 提前定义仍支配所有使用点，正确。处理序（回边按块序）确定 → 不动点收敛。
 
-**pass 2e 循环内分配 hoist + 对象复用（`Opt.LoopAllocReuse=128`；模块级，跑在 escape 之后）**：
+**pass 2e 循环内分配 hoist + 对象/数组复用（`Opt.LoopAllocReuse=128`；模块级，跑在 escape 之后）**：
 把循环体内**每迭代 `new` 的临时对象/数组**——若**迭代内可复用**——hoist 到 pre-header **只分配一次** + 循环体
 **重初始化**，消除 escape-栈分配的**帧 arena 累积**（量测：循环体 stack-alloc 从 1.01× 提到接近 per-call）+ 把
 堆分配的 N 次 malloc+GC 降到 1 次。复用 `IrLoopUtil`（LICM 抽出的 CFG/支配/自然循环/干净 pre-header 机件）。
-机制（保守 v1，`IrLoopAllocReuse.z42`）：
-建 CFG 之前先扫描当前函数的指令。只有找到带 `StackAlloc` 标记的 `ObjNew` 或 `ArrayNew` 才继续分析。该标记只是必要条件，单独运行此 pass 时也以当前 IR 为准。
+机制（`IrLoopAllocReuse.z42`）：
+建 CFG 之前先扫描当前函数的指令。只有找到带 `StackAlloc` 标记的 `ObjNew`、`ArrayNew` 或 `ArrayNewLit` 才继续分析。该标记只是必要条件，单独运行此 pass 时也以当前 IR 为准。
 - **资格 5 条**（任一不足即跳过，安全兜底）：**C1** `StackAlloc==true`（逃逸分析已证不逃逸函数；对象另含
   「ctor 不泄漏 this」，可复用 ⟹ 不逃逸，故 C1 必要且直接复用已有结果）；**C2 迭代内局部**——alloc 的 dst
   （单赋值 temp）的**前向 copy 闭包**不含任何**多赋值 reg（defs>1）**，否则对象引用被循环携带（`head=new Node(i,head)`
-  / `prev=p`），复用会让携带别名看到改写 → miscompile；**C3 形状固定**——`ArrayNew.Size` 不在循环体内定义
-  （循环不变；LICM 已把不变 const 提到 pre-header）；**C4 重初始化完整**——对象 = ctor **单基本块且对 this 无条件写全
+  / `prev=p`），复用会让携带别名看到改写 → miscompile；**C3 形状固定**——`ArrayNew.Size` 不在循环体内定义，`ArrayNewLit` 元素数固定且 `≤ 64`；**C4 重初始化完整**——对象 = ctor **单基本块且对 this 无条件写全
   本类每一个实例字段**，基类只能是隐式 `Std.Object`。类描述缺失时禁止复用。每个字段首次读取前必须已写入，
   写全前若复制或传出 `this`，也保守拒绝复用。否则，构造器内的 `this.Hits = this.Hits + 1` 会读到上一轮的值，
-  五次新建对象的计数总和就会从 5 变成 15。数组要求常量下标**读前写全**（单块线性扫：ArraySet
-  常量下标入已写集、ArrayGet 常量下标要求已写、动态下标/其它读 → 失败）；**C5** 干净 pre-header 的自然循环。
+  五次新建对象的计数总和就会从 5 变成 15。`ArrayNew` 要求常量下标**读前写全**（单块线性扫：ArraySet
+  常量下标入已写集、ArrayGet 常量下标要求已写、动态下标/其它读 → 失败），而 `ArrayNewLit` 自带全元素初始值列表，展开为逐项 `ArraySet` 后天然写全每个槽位；**C5** 干净 pre-header 的自然循环。
 - **变换（无格式 bump、无新指令）**：**对象** `%r = ObjNew(Cls, ctor, [args])` → pre-header 追加 `%r = ObjNew(Cls, ctor="", [])`
   （**空 ctor 名哨兵 = 裸分配**，走运行时 `obj_new` 的 `outcome=None` 路径：`func_index.get("")` 皆 None → 跳过
   ctor、只分配），循环体原址 → `Call ctor(%r, [args])`（静态调 ctor，`this=%r` 前置——运行时 obj_new 内部本就
-  `exec_function(ctor,[obj,...args])`；dummy dst 防覆写 `%r`，bump `MaxReg`）；**数组** 整条 `ArrayNew` 移到 pre-header
-  （本就是裸分配，循环体既有元素写回重初始化）。保留 `StackAlloc` 标 → arena 只分配一次、帧退出释放。
+  `exec_function(ctor,[obj,...args])`；dummy dst 防覆写 `%r`，bump `MaxReg`）；**定长数组** 整条 `ArrayNew` 移到 pre-header；**数组字面量** `ArrayNewLit` 在 pre-header 追加等长常量 `ArrayNew`，并在原址展开为逐元素的 `ArraySet` 重初始化。保留 `StackAlloc` 标 → arena 只分配一次、帧退出释放。
 - **正确性（SSA 支配）**：dst 单赋值、定义支配所有使用点 → 变换后 ctor-Call/元素写仍在原址（支配所有读）→ 每迭代
   「先重初始化再读」，跨迭代无脏值。**主门 = `--no-opt loop-alloc-reuse` 开/关逐字节对拍**（e2e golden）；
   纯编译期变换，无运行时开关/断言（运行时拿到的已是变换后 IR）。IR dump 用
   `Opt.All - Opt.Inline - Opt.StackAlloc - Opt.LoopAllocReuse` 隔离（golden 稳定）。
-> **v1 未覆盖**：`ArrayNewLit`（字面量元素需写手术）；嵌套循环只 hoist 到内层 pre-header
-> （处理序决定，仍正确、收益略逊全外提）；数组动态下标 / 变长 Size / 多块使用。与 scope/回边 arena 复位互补。
+> **仍保守未覆盖**：嵌套循环只 hoist 到内层 pre-header
+> （处理序决定，仍正确、收益略逊全外提）；`ArrayNew` 动态下标 / 变长 Size / 多块使用。与 scope/回边 arena 复位互补。
 
 **pass 2f readonly 字段读优化（`Opt.ReadonlyLoad=256`；piggyback CSE + LICM，`ReadonlyLoad` 单独门控）**：
 `readonly` 字段构造后不变（类型检查强制：仅声明类实例 ctor 内经 `this` 或字段初始化器可赋值，否则 `E0415`），给
@@ -361,21 +357,20 @@ pre-header）。
   - 对空块 `M`（`br.cond %c, T, F` 且全函数仅 `M` 读 `%c`），无条件跳到 `M` 且尾指令为 `%c = const.bool val` 的前驱 `P` 直接改跳 `T/F`；仅当 `M` 其余所有前驱均无条件重定义 `%c` 时删去 `P` 的 `const.bool`（避免误删 `while (flag)` 跨循环初始化写）。
   - 空跳板块 `E`（`br T`）直连目标 `T`（若 `T` 含回边则保留来自 `br.cond` 的空块，避免破坏 `IrLicm`/`IrLoopAllocReuse` 的干净 pre-header），并折叠 `br.cond c, X, X → br X`。
   - 从 entry(block0) 可达性 BFS 移除不可达块，并将唯一前驱无条件跳转的直线块 `A → B` 合并，暴露单前驱 EBB 给下游 `IrCse` 与 `IrLoopRotate`。
-- **⚠️ CFG 铁律**：z42 IR 的 CFG 只从终结子建、**不含异常隐式边**（try→catch/finally）——故 `ExcCount>0`
-  的函数**只折不移、不跳线、不合并**（贸然改块会破坏 handler 可达性 → miscompile；镜像 LICM 的 `ExcCount>0` 跳过）。移块
+- **⚠️ CFG 铁律**：z42 IR 的终结子 CFG 不含异常隐式边（try→catch/finally）——故 `ExcCount>0`
+  的函数**只折不移、不跳线、不合并**（贸然改块会破坏 handler 可达性 → miscompile）。移块
   安全性：有效 IR 里 def 支配 use → 可达块引用的寄存器其定义块必可达，移不可达块不产生悬垂读。
 - **正确性主门** `src/tests/optimization/const_dead_branch.z42`（开/关行为一致——死分支本就不该执行）。
 
 **pass 3 temp-DCE**：删「IsPure 白名单内(不抛/不调用户码/不写内存/不分配) + Dst 全函数零读 + 非参数」的死指令。
 Div/Rem(除零陷阱)、FieldGet/ArrayGet(NPE/越界)、Call*/*Set 等不在白名单 → 保留。
 
-**pass 0 函数内联（`IrInline`，`Opt.Inline`；跑在清理 pass 之前）**：模块级逐 caller 展开合格直接调用点。
-IrModule = 单 CU，callee 在同模块内解析（函数共享 StringPool → 内联后 `const.str` 池索引仍有效）。
+**pass 0 函数内联（`IrInline`，`Opt.Inline`；跑在清理 pass 之前，并由 `IrInline.RunPackage` 在整包装配期执行跨 CU 写时复制内联）**：逐 caller 展开合格直接调用点。
 
-- **资格（D4，`_eligibleCallee`）**：① 直接 `CallInstr`（不展开虚调用目标）；② 同模块按名解析到 callee；
+- **资格（D4，`_eligibleCallee`）**：① 直接 `CallInstr`（不展开虚调用目标）；② 同模块或同包无歧义跨 CU 按名解析到 callee；
   ③ 非递归（`callee.Name ≠ caller.Name`）；④ 各块以返回、无条件分支或条件分支结束；
-  ⑤ 无异常表 / 无 varargs / 实参数 == 形参数（精确 arity，避开默认值·params 打包）；⑥ curated 体（见下）；
-  ⑦ `instrCount ≤ 24` **或**全模块单调用点（恒内联）；⑧ per-caller 预算 `INLINE_CALLER_BUDGET=256`。
+  ⑤ 无异常表 / 无 varargs / 实参数 == `IrOptInfo.FixedParamCount(callee)`（精确物理 arity，含值类型返回方法的末尾隐藏 `sret` 槽）；⑥ curated 体（见下）；
+  ⑦ `instrCount ≤ 24`（标注 `[MethodImpl(MethodImplOptions.AggressiveInlining)]` 时放宽至 `96`）**或**同模块单调用点（恒内联）；⑧ per-caller 预算 `INLINE_CALLER_BUDGET=256`（`AggressiveInlining` 放宽至 `512`）；⑨ 带取址实参的调用仅当经 `IrInlineRef` 判定全部地址实参均为同块前置、单定义单使用且目标槽互不别名、类型匹配的 `LoadLocalAddrInstr` 时放行，否则保守跳过。
   首次遇到超限候选时，`InlineCallees` 统计直接调用点。单块替换在提交块时批量扣除，多块拆分在每次替换后扣除。
   同时启用 `CopyProp` 时，在多块内联拆分前先传播同块内的单读二元操作数快照。
   例如 `sum += F(a)` 可以在续延块直接读取未改写的 `sum`。源寄存器被取址或在使用前被重写时保留快照。
@@ -386,15 +381,16 @@ IrModule = 单 CU，callee 在同模块内解析（函数共享 StringPool → �
   目标必须是同模块中符合指令白名单的单块叶函数。提交替换时同时增加目标调用计数，目标上的 `NoInlining` 仍然生效。
   `IrInlineForward` 还会合成至多四层只转发寄存器的包装调用，每层成本为一次调用加实参数，累计成本受单个候选和调用者剩余预算约束。整条链必须到达可验证的叶函数，递归、取址、挂起屏障、禁止内联的中间函数和超预算路径均保留原调用。
   单块扫描没有发现合格的多块目标时跳过第二轮扫描。
-- **curated 指令集**：内联通过统一操作数接口 `Clone` + `SetDefReg` / `SetReadAt` 克隆并重命名寄存器，`IsInlinable` 只表达「哪些指令内联安全」的**策略**。允许集合覆盖：const*（i32/i64/f64/bool/char/str/null）/ copy / 算术（add/sub/mul/div/rem）/ 比较（eq/ne/lt/le/gt/ge）/ 位·一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/ 字段与数组操作（field_get/field_set/array_get/array_set/array_len）/ 字符串操作（str_concat/to_str）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 `is_instance` 与 `as_cast`。共享泛型体中的方法级或类级型参仍由原激活解析。其他指令（包括分配、取址和普通调用）会阻止整个函数内联。
-- **字符串包装函数**：接收者为 `IrType.Str` 时，允许函数体保留无参虚调用 `get_Length` 或对模块外 `Std.String` 的 `get_Length`、`get_ByteLength`、`IndexOfAnyAscii` 直接调用。仅接受参数数量匹配且不带方法类型实参的调用。内联只移除包装函数这一层，保留字符串操作的分派、异常和执行顺序。同模块同名函数不走这条例外。
+- **curated 指令集**：内联通过统一操作数接口 `Clone` + `SetDefReg` / `SetReadAt` 克隆并重命名寄存器，`IsInlinable` 只表达「哪些指令内联安全」的**策略**。允许集合覆盖：const*（i32/i64/f64/bool/char/str/null）/ copy / 算术（add/sub/mul/div/rem）/ 比较（eq/ne/lt/le/gt/ge）/ 位·一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/ 对象与具体值类型操作（field_get/field_set 及不含 `$mta:`/`$cta:` 型参标记的 `struct_alloc`/`struct_copy`/`struct_fget_prim`/`struct_fset_prim`）/ 数组操作（array_get/array_set/array_len）/ 字符串操作（str_concat/to_str）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 `is_instance` 与 `as_cast`。共享泛型体中的方法级或类级型参仍由原激活解析。其他指令（包括堆分配和普通调用）会阻止整个函数内联。
+- **整包装配期跨 CU 写时复制内联（`IrInline.RunPackage`）**：多文件包在 `PackageCompile._assembleZpkg` 中对无歧义跨 CU 直接调用执行写时复制内联——仅在实际发生跨 CU 内联时深克隆目标 `IrFunction` 与浅克隆目标 `IrModule`，把来自被调模块的 `ConstStrInstr` 字符串池条目驻留重映射到调用方模块池，并对修改函数重跑 `IrFunctionPasses`、`IrCompactRegs` 与 `IrLineTable.RebuildFunc`。文件级增量缓存（`IncrementalCacheWriter`）始终持久化未混入跨 CU 体的原始 `cms[i].Module`，保证增量命中与全量重编产出逐字节一致的 `.zpkg`。
+- **字符串包装函数**：接收者为 `IrType.Str` 时，允许函数体保留无参虚调用 `get_Length` 或对包外 `Std.String` 的 `get_Length`、`get_ByteLength`、`IndexOfAnyAscii` 直接调用。仅接受参数数量匹配且不带方法类型实参的调用。内联只移除包装函数这一层，保留字符串操作的分派、异常和执行顺序。同模块/同包同名函数不走这条例外。
 - **展开（D5）**：`offset = caller.MaxReg`（fresh reg 区，> 所有 caller reg → 无碰撞）；callee reg `r` → caller
-  reg `r+offset`。① **形参绑定**：**只读**形参（body 从不写它）→ body 中直接**代入调用方
-  实参寄存器**、不 emit copy（只读形参只作读操作数、从不是 dst → 代入安全，等价调用点求值）；**被写**形参
+  reg `r+offset`。① **形参绑定**：`ref` 形参（`IrInlineRef` 已消去同块 `load_local_addr`）直映射到调用方局部槽位，并强制同调用点所有非 `ref` 逻辑形参在入口拷贝快照以保留读写别名（如 `AddSelf(ref a, a)`）语义；**只读**形参及末尾 `sret` 槽 → body 中直接**代入调用方
+  实参寄存器**、不 emit copy；**被写**形参
   → `copy (p+offset), arg[p]` 材料化到可写 fresh reg（body remap 到 `p+offset`）。免去每形参一条 `copy`
   给 interp 增回的 per-arg dispatch，且让常量实参的内联算术直接被 const-fold 折叠（`Add(2,3)`→`const 5`）；
-  ② body：单块每条 curated 指令克隆 + 按重映射（只读形参→实参 / 其余→`+offset`）；
-  ③ `Ret` 有值 → `copy call.Dst, remap(retReg)`（绑返回值；只读形参直返时 remap 即实参），void → 无；④ `CallInstr`
+  ② body：单块每条 curated 指令克隆 + 按重映射（`ref`→目标槽 / 只读形参→实参 / 其余→`+offset`）；
+  ③ `Ret` 有值 → `copy call.Dst, remap(retReg)`（绑返回值；只读形参直返时 remap 即实参），void / `sret` → 无；④ `CallInstr`
   被上述序列原地取代；⑤ **reg_types 同步扩**（`callee.RegTypes[r] → caller.RegTypes[r+offset]`，否则内联后 typed
   指令 / JIT i64 特化失效）；⑥ **稳定序**（按 block/instr idx 顺扫 + 声明序 remap 确定）→ 输出确定（自举不动点前提）。
 
@@ -413,7 +409,7 @@ IrModule = 单 CU，callee 在同模块内解析（函数共享 StringPool → �
   relabel `__il<ctr>_`、指令 clone+remap、`Br`/`BrCond` 目标 relabel、每 `Ret` → 绑返回值 + `br cont`）。
   被写形参 copy 放 head（只执行一次 → loop 安全）；只读形参直代入实参。唯一标签前缀按处理序递增 → 确定
   → 自举不动点收敛。
-- **v1 仍保守（后续 spec 放宽）**：跨包内联、单态 `VCall` 内联、放宽阻断特征（异常表 / ref-out）。
+- **仍保守（后续 spec 放宽）**：跨包函数体内联、单态 `VCall` 内联、含异常表 callee 或数组元素/对象字段 `ref` 调用点内联。
 - **只读实参直代入**：callee 只读形参（body 从不写它）→ body 中直接代入调用方**实参
   寄存器**、不 emit `copy`；被写形参才 `copy` 材料化。免去每形参一条 copy 给 interp 增回的 per-arg dispatch，
   且让常量实参的内联算术直接被 const-fold 折叠（`Add(2,3)`→`const 5`）。只读性由**过程内分析**（`_writtenParams`

@@ -140,6 +140,71 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     &[self.frame_val, self.ctx_val, dst, index],
                 );
             }
+            IrInsn::LoadLocalAddr { dst, slot } => {
+                let d = self.ri(dst);
+                let s = self.ri(slot);
+                let call = self.builder.ins().call(
+                    self.hr_load_local_addr,
+                    &[self.frame_val, self.ctx_val, d, s],
+                );
+                let status = self.builder.inst_results(call)[0];
+                self.check(status);
+            }
+            IrInsn::LoadElemAddr { dst, arr, idx } => {
+                self.spill_promoted_reg(idx);
+                let d = self.ri(dst);
+                let a = self.ri(arr);
+                let i = self.ri(idx);
+                let pc = self.current_linear_offset();
+                let off = self.builder.ins().iconst(types::I32, pc as i64);
+                let call = self.builder.ins().call(
+                    self.hr_load_elem_addr,
+                    &[self.frame_val, self.ctx_val, d, a, i, off],
+                );
+                let status = self.builder.inst_results(call)[0];
+                self.check(status);
+            }
+            IrInsn::LoadFieldAddr { dst, obj, name_idx } => {
+                let Some(&field_name) = self.strs.get(name_idx as usize) else {
+                    return Err("tr_structs: LoadFieldAddr name_idx out of range".to_string());
+                };
+                let d = self.ri(dst);
+                let o = self.ri(obj);
+                let (np, nl) = self.span_val(field_name);
+                let pc = self.current_linear_offset();
+                let off = self.builder.ins().iconst(types::I32, pc as i64);
+                let call = self.builder.ins().call(
+                    self.hr_load_field_addr,
+                    &[self.frame_val, self.ctx_val, d, o, np, nl, off],
+                );
+                let status = self.builder.inst_results(call)[0];
+                self.check(status);
+            }
+            IrInsn::PinPtr { dst, src } => {
+                self.spill_promoted_reg(src);
+                let d = self.ri(dst);
+                let s = self.ri(src);
+                let pc = self.current_linear_offset();
+                let off = self.builder.ins().iconst(types::I32, pc as i64);
+                let call = self.builder.ins().call(
+                    self.hr_pin_ptr,
+                    &[self.frame_val, self.ctx_val, d, s, off],
+                );
+                let status = self.builder.inst_results(call)[0];
+                self.check(status);
+            }
+            IrInsn::UnpinPtr { view } => {
+                self.spill_promoted_reg(view);
+                let v = self.ri(view);
+                let pc = self.current_linear_offset();
+                let off = self.builder.ins().iconst(types::I32, pc as i64);
+                let call = self.builder.ins().call(
+                    self.hr_unpin_ptr,
+                    &[self.frame_val, self.ctx_val, v, off],
+                );
+                let status = self.builder.inst_results(call)[0];
+                self.check(status);
+            }
             _ => return Err("tr_structs: unexpected opcode in category dispatch".to_string()),
         }
         Ok(())
