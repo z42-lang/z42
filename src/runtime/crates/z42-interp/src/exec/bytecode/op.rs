@@ -447,27 +447,6 @@ pub(crate) enum BcOp {
         val: u16,
         ic_ptr: *const c_void,
     },
-    StructAlloc {
-        dst: u16,
-        site_ptr: *const c_void,
-    },
-    StructCopy {
-        dst: u16,
-        src: u16,
-        size: u32,
-    },
-    StructFieldGet {
-        kind: u8,
-        dst: u16,
-        base: u16,
-        cache_ptr: *const c_void,
-    },
-    StructFieldSet {
-        kind: u8,
-        base: u16,
-        val: u16,
-        cache_ptr: *const c_void,
-    },
     StaticGet {
         dst: u16,
         abs_insn: u32,
@@ -519,9 +498,7 @@ pub(crate) enum BcOp {
 
 const _: () = assert!(core::mem::size_of::<BcOp>() <= 16);
 
-// SAFETY: `BcOp` pointers (`FieldGet`, `FieldSet`, `StructAlloc`, `StructFieldGet`,
-// `StructFieldSet`) reference immutable Core `FieldIc` / `StructTypeCell` / `AtomicU64`
-// cells owned by `IrFunction`.
+// SAFETY: `BcOp::FieldGet` / `FieldSet` hold immutable Core `FieldIc` pointers from `IrFunction`.
 unsafe impl Send for BcOp {}
 unsafe impl Sync for BcOp {}
 

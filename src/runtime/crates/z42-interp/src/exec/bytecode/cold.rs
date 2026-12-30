@@ -207,6 +207,94 @@ impl Program {
         abs_insn: usize,
     ) -> usize {
         let insn = unsafe { &env.ir.insns()[abs_insn] };
+        match *insn {
+            IrInsn::StructFieldGetPrim { dst, base, site } => {
+                if let IrAuxSite::StructFieldPrim {
+                    cache_ptr, kind, ..
+                } = unsafe { env.ir.aux_sites()[site as usize] }
+                {
+                    if !cache_ptr.is_null()
+                        && unsafe {
+                            (env.engine.services.structs.struct_field_get_cached_frame)(
+                                &mut (*env.frame).native,
+                                env.thread,
+                                dst,
+                                base,
+                                kind,
+                                cache_ptr,
+                            )
+                        } == 0
+                    {
+                        return pc_idx + 1;
+                    }
+                }
+            }
+            IrInsn::StructFieldSetPrim { base, val, site } => {
+                if let IrAuxSite::StructFieldPrim {
+                    cache_ptr, kind, ..
+                } = unsafe { env.ir.aux_sites()[site as usize] }
+                {
+                    if !cache_ptr.is_null()
+                        && unsafe {
+                            (env.engine.services.structs.struct_field_set_cached_frame)(
+                                &mut (*env.frame).native,
+                                env.thread,
+                                base,
+                                val,
+                                kind,
+                                cache_ptr,
+                            )
+                        } == 0
+                    {
+                        return pc_idx + 1;
+                    }
+                }
+            }
+            IrInsn::StructAlloc { dst, site } => {
+                if let IrAuxSite::StructAlloc { site_ptr, .. } =
+                    unsafe { env.ir.aux_sites()[site as usize] }
+                {
+                    if !site_ptr.is_null()
+                        && unsafe {
+                            (env.engine.services.structs.struct_alloc_cached_frame)(
+                                &mut (*env.frame).native,
+                                env.thread,
+                                dst,
+                                site_ptr,
+                            )
+                        } == 0
+                    {
+                        return pc_idx + 1;
+                    }
+                }
+            }
+            IrInsn::StructCopy { dst, src, size } => {
+                let rc = unsafe {
+                    (env.engine.services.structs.struct_copy_frame)(
+                        &mut (*env.frame).native,
+                        env.thread,
+                        dst,
+                        src,
+                        size,
+                    )
+                };
+                if rc == 0 {
+                    return pc_idx + 1;
+                }
+                let res = unsafe {
+                    crate::exec::frame_call_failed(
+                        env.engine,
+                        env.thread,
+                        env.plan.func,
+                        block_idx,
+                        ii,
+                        rc,
+                    )
+                };
+                return unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) };
+            }
+            _ => {}
+        }
         let reg_types = unsafe { env.ir.reg_types() };
         let res = unsafe {
             exec_instr::<false>(

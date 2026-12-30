@@ -38,10 +38,9 @@ fn type_batch(name: &str, first: u32, count: u32, initializer: bool) -> DecodedP
                 vtable: vec![],
                 owner_assembly: Default::default(), vtable_index: Default::default(),
                 cold: module.then(|| {
-                    Box::new(TypeDescCold {
-                        cctor_func: Some("Init.Run$0".into()),
-                        ..Default::default()
-                    })
+                    let mut cold = Box::new(TypeDescCold::default());
+                    cold.cctor_func = Some("Init.Run$0".into());
+                    cold
                 }),
             };
             (name, Arc::new(desc))

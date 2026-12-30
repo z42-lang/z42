@@ -8,7 +8,6 @@ pub(super) fn lower_body_insn(
     insn: &IrInsn,
     types: &[IrType],
     strs: &[z42_abi::types::AbiStr],
-    aux_sites: &[IrAuxSite],
     known_consts: &[Option<i64>],
     block: u16,
     ii: u16,
@@ -509,54 +508,6 @@ pub(super) fn lower_body_insn(
                 }
             }
         }
-        StructAlloc { dst, site } => match aux_sites.get(site as usize) {
-            Some(&IrAuxSite::StructAlloc { site_ptr, .. }) if !site_ptr.is_null() => {
-                BcOp::StructAlloc {
-                    dst: dst as u16,
-                    site_ptr,
-                }
-            }
-            _ => BcOp::ExecIr {
-                block,
-                ii,
-                abs_insn,
-            },
-        },
-        StructCopy { dst, src, size } => BcOp::StructCopy {
-            dst: dst as u16,
-            src: src as u16,
-            size,
-        },
-        StructFieldGetPrim { dst, base, site } => match aux_sites.get(site as usize) {
-            Some(&IrAuxSite::StructFieldPrim {
-                cache_ptr, kind, ..
-            }) if !cache_ptr.is_null() => BcOp::StructFieldGet {
-                kind,
-                dst: dst as u16,
-                base: base as u16,
-                cache_ptr,
-            },
-            _ => BcOp::ExecIr {
-                block,
-                ii,
-                abs_insn,
-            },
-        },
-        StructFieldSetPrim { base, val, site } => match aux_sites.get(site as usize) {
-            Some(&IrAuxSite::StructFieldPrim {
-                cache_ptr, kind, ..
-            }) if !cache_ptr.is_null() => BcOp::StructFieldSet {
-                kind,
-                base: base as u16,
-                val: val as u16,
-                cache_ptr,
-            },
-            _ => BcOp::ExecIr {
-                block,
-                ii,
-                abs_insn,
-            },
-        },
         _ => BcOp::ExecIr {
             block,
             ii,
