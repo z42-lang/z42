@@ -36,11 +36,16 @@ fn empty_fn(name: &str) -> Function {
     })
 }
 
-/// A function containing an interp-only opcode (`LoadLocalAddr`) →
+/// A function containing an interp-only opcode (`CallNativeVtable`) →
 /// `jit_unsupported_reason` returns `Some`, so it must never be JIT-compiled.
 fn interp_only_fn(name: &str) -> Function {
     let mut f = empty_fn(name);
-    f.blocks[0].instructions = vec![Instruction::LoadLocalAddr { dst: 0, slot: 0 }];
+    f.blocks[0].instructions = vec![Instruction::CallNativeVtable {
+        dst: 0,
+        recv: 0,
+        vtable_slot: 0,
+        args: Box::new([]),
+    }];
     f
 }
 

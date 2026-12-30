@@ -1,0 +1,317 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// Package-wide cross-CU copy-on-write inlining (invoked at _assembleZpkg).
+// Reads callees strictly from the input module snapshot so per-CU .zbc caches
+// remain pure (no embedded cross-CU bodies) and fresh vs incremental builds
+// produce identical packaged IR.
+internal static class IrInlinePackage {
+
+    public static void Run(IrModule[] mods, int count, int optSet, StrMap externalNoSuspend) {
+        if (mods == null || count <= 1 || !Opt.Has(optSet, Opt.Inline)) { return; }
+        IrModule[] origMods = new IrModule[count];
+        for (int i = 0; i < count; i++) { origMods[i] = mods[i]; }
+        PackageCalleeIndex index = PackageCalleeIndex.Build(origMods, count);
+        if (!index.HasAny) { return; }
+
+        bool copyProp = Opt.Has(optSet, Opt.CopyProp);
+        StrMap pkgNoSuspend = null;
+
+        for (int mi = 0; mi < count; mi++) {
+            IrModule origMod = origMods[mi];
+            if (origMod == null || origMod.FuncCount == 0) { continue; }
+            PackageCalleeScope scope = null;
+            IrModule clonedMod = null;
+            bool[] modified = null;
+
+            for (int fi = 0; fi < origMod.FuncCount; fi++) {
+                IrFunction origCaller = origMod.Functions[fi];
+                if (!IrInlinePackage._hasCrossCuCandidate(origCaller, mi, index)) { continue; }
+                if (scope == null) { scope = new PackageCalleeScope(origMod, mi, index); }
+                IrFunction cloned = IrInlinePackage._cloneFunction(origCaller);
+                IrLineTable.AnnotateFunc(cloned);
+                if (!IrInline.InlineFunction(cloned, scope, copyProp)) { continue; }
+                if (clonedMod == null) {
+                    clonedMod = IrInlinePackage._cloneModuleShallow(origMod);
+                    modified = new bool[origMod.FuncCount];
+                }
+                clonedMod.Functions[fi] = cloned;
+                modified[fi] = true;
+            }
+
+            if (clonedMod != null) {
+                scope.CommitStringPool(clonedMod);
+                if (pkgNoSuspend == null && IrInlinePackage._needsNoSuspend(optSet)) {
+                    pkgNoSuspend = IrInlinePackage._buildPkgNoSuspend(origMods, count, externalNoSuspend);
+                }
+                IrInlinePackage._cleanupModified(clonedMod, modified, optSet, pkgNoSuspend);
+                mods[mi] = clonedMod;
+            }
+        }
+    }
+
+    private static bool _hasCrossCuCandidate(IrFunction caller, int callerModIdx, PackageCalleeIndex index) {
+        if (caller == null || caller.BlockCount == 0) { return false; }
+        if (IrMethodImpl.Has(caller, IrMethodImpl.NoOptimization)) { return false; }
+        for (int bi = 0; bi < caller.BlockCount; bi++) {
+            IrBlock blk = caller.Blocks[bi];
+            for (int ii = 0; ii < blk.InstrCount; ii++) {
+                CallInstr call = blk.Instrs[ii] as CallInstr;
+                if (call == null) { continue; }
+                IrFunction callee = index.FindCrossCu(call.Func, callerModIdx);
+                if (callee == null || callee.Name == caller.Name || callee.BlockCount < 1) { continue; }
+                if (IrMethodImpl.Has(callee, IrMethodImpl.NoInlining)) { continue; }
+                if (callee.ExcCount == 0 && callee.ParamsFrom == 255
+                    && call.ArgCount == IrOptInfo.FixedParamCount(callee)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool _needsNoSuspend(int optSet) {
+        return Opt.Has(optSet, Opt.Licm) || Opt.Has(optSet, Opt.ReadonlyLoad) || Opt.Has(optSet, Opt.PureCall);
+    }
+
+    private static StrMap _buildPkgNoSuspend(IrModule[] origMods, int count, StrMap externalNoSuspend) {
+        StrMap merged = new StrMap();
+        if (externalNoSuspend != null) {
+            string[] keys = externalNoSuspend.Keys();
+            for (int i = 0; i < keys.Length; i++) { merged.TryAdd(keys[i], "1"); }
+        }
+        for (int mi = 0; mi < count; mi++) {
+            IrModule m = origMods[mi];
+            if (m == null) { continue; }
+            for (int fi = 0; fi < m.FuncCount; fi++) {
+                IrFunction fn = m.Functions[fi];
+                if (fn != null && fn.BlockCount > 0 && IrAsync.IsStaticNoSuspendSig(fn, IrAsync.MaySuspend(fn), false, false)) {
+                    merged.TryAdd(fn.Name, "1");
+                }
+            }
+        }
+        return merged;
+    }
+
+    private static void _cleanupModified(IrModule mod, bool[] modified, int optSet, StrMap pkgNoSuspend) {
+        PureTable pureTable = Opt.Has(optSet, Opt.PureCall) ? IrPureFunctionTable.Compute(mod) : null;
+        NoSuspendTable noSuspend = IrInlinePackage._needsNoSuspend(optSet)
+            ? IrNoSuspendTable.Compute(mod, pkgNoSuspend) : null;
+        IrFunctionPasses passes = new IrFunctionPasses(optSet, pureTable, noSuspend);
+        bool compact = Opt.Has(optSet, Opt.CompactRegs);
+        for (int fi = 0; fi < mod.FuncCount; fi++) {
+            if (!modified[fi]) { continue; }
+            IrFunction f = mod.Functions[fi];
+            passes.Run(f, false);
+            if (compact) { IrCompactRegs.Run(f); }
+            IrLineTable.RebuildFunc(f);
+        }
+    }
+
+    private static IrModule _cloneModuleShallow(IrModule src) {
+        IrFunction[] fns = new IrFunction[src.FuncCount];
+        for (int i = 0; i < src.FuncCount; i++) { fns[i] = src.Functions[i]; }
+        return new IrModule(src.Name, src.StringPool, src.StringCount, src.Classes, src.ClassCount, fns, src.FuncCount);
+    }
+
+    private static IrFunction _cloneFunction(IrFunction src) {
+        IrBlock[] blocks = new IrBlock[src.BlockCount];
+        for (int b = 0; b < src.BlockCount; b++) {
+            IrBlock sb = src.Blocks[b];
+            IrInstr[] ins = new IrInstr[sb.InstrCount];
+            for (int k = 0; k < sb.InstrCount; k++) { ins[k] = sb.Instrs[k].Clone(); }
+            IrTerminator term = sb.HasTerm ? IrInlinePackage._cloneTerm(sb.Term) : null;
+            blocks[b] = new IrBlock(sb.Label, ins, sb.InstrCount, term, sb.HasTerm);
+        }
+        int[] regTypes = new int[src.RegTypeCount];
+        for (int i = 0; i < src.RegTypeCount; i++) { regTypes[i] = src.RegTypes[i]; }
+        IrLineEntry[] lines = new IrLineEntry[src.LineCount];
+        for (int i = 0; i < src.LineCount; i++) { lines[i] = src.LineTable[i]; }
+        IrLocalVarEntry[] locals = new IrLocalVarEntry[src.LocalVarCount];
+        for (int i = 0; i < src.LocalVarCount; i++) {
+            IrLocalVarEntry lv = src.LocalVars[i];
+            locals[i] = new IrLocalVarEntry(lv.Name, lv.RegId);
+        }
+        IrFunction dst = new IrFunction(src.Name, src.ParamCount, src.RetType, src.IsStatic,
+            blocks, src.BlockCount, src.MaxReg, src.ExecMode, src.ParamTypes, src.ParamTypeCount,
+            regTypes, src.RegTypeCount, lines, src.LineCount, locals, src.LocalVarCount);
+        dst.Visibility = src.Visibility;
+        dst.MethodFlags = src.MethodFlags;
+        dst.MinArg = src.MinArg;
+        dst.ParamsFrom = src.ParamsFrom;
+        dst.ParamNames = src.ParamNames;
+        dst.ParamDefaultKinds = src.ParamDefaultKinds;
+        dst.ParamDefaultVals = src.ParamDefaultVals;
+        dst.ParamDefaultStrs = src.ParamDefaultStrs;
+        IrExcEntry[] excs = new IrExcEntry[src.ExcCount];
+        for (int i = 0; i < src.ExcCount; i++) {
+            IrExcEntry e = src.ExcTable[i];
+            excs[i] = new IrExcEntry(e.TryStart, e.TryEnd, e.CatchLabel, e.HasCatchType, e.CatchType, e.CatchReg);
+        }
+        dst.ExcTable = excs;
+        dst.ExcCount = src.ExcCount;
+        dst.Attrs = src.Attrs; dst.AttrCount = src.AttrCount;
+        dst.ParamAttrs = src.ParamAttrs; dst.ParamAttrsLen = src.ParamAttrsLen;
+        dst.TypeParams = src.TypeParams; dst.TypeParamCount = src.TypeParamCount;
+        dst.TypeParamConstraints = src.TypeParamConstraints;
+        return dst;
+    }
+
+    private static IrTerminator _cloneTerm(IrTerminator t) {
+        if (t is RetTerm rt) { return new RetTerm(rt.HasReg, rt.Reg); }
+        if (t is BrTerm bt) { return new BrTerm(bt.Label); }
+        if (t is BrCondTerm bc) { return new BrCondTerm(bc.Cond, bc.TrueLabel, bc.FalseLabel); }
+        if (t is ThrowTerm tt) { return new ThrowTerm(tt.Reg); }
+        return t;
+    }
+}
+
+internal sealed class PackageCalleeIndex {
+    public IrModule[] Mods;
+    public StrMap     AllDefined;
+    public StrMap     Ambiguous;
+    public StrIndex   FnMod;
+    public StrIndex   FnIdx;
+    public bool       HasAny;
+
+    private PackageCalleeIndex(IrModule[] mods, StrMap allDef, StrMap amb, StrIndex fnMod, StrIndex fnIdx, bool hasAny) {
+        this.Mods = mods; this.AllDefined = allDef; this.Ambiguous = amb;
+        this.FnMod = fnMod; this.FnIdx = fnIdx; this.HasAny = hasAny;
+    }
+
+    public static PackageCalleeIndex Build(IrModule[] mods, int count) {
+        StrMap allDef = new StrMap();
+        StrMap amb = new StrMap();
+        StrIndex fnMod = new StrIndex();
+        StrIndex fnIdx = new StrIndex();
+        bool hasAny = false;
+        for (int mi = 0; mi < count; mi++) {
+            IrModule m = mods[mi];
+            if (m == null) { continue; }
+            for (int fi = 0; fi < m.FuncCount; fi++) {
+                IrFunction fn = m.Functions[fi];
+                if (fn == null || fn.Name == null || fn.Name == "") { continue; }
+                allDef.TryAdd(fn.Name, "1");
+                if (amb.ContainsKey(fn.Name)) { continue; }
+                if (fnMod.Get(fn.Name) >= 0) {
+                    amb.Put(fn.Name, "1");
+                } else {
+                    fnMod.Put(fn.Name, mi);
+                    fnIdx.Put(fn.Name, fi);
+                    hasAny = true;
+                }
+            }
+        }
+        return new PackageCalleeIndex(mods, allDef, amb, fnMod, fnIdx, hasAny);
+    }
+
+    public IrFunction FindCrossCu(string name, int callerModIdx) {
+        if (this.Ambiguous.ContainsKey(name)) { return null; }
+        int cmi = this.FnMod.Get(name);
+        if (cmi < 0 || cmi == callerModIdx) { return null; }
+        int cfi = this.FnIdx.Get(name);
+        return this.Mods[cmi].Functions[cfi];
+    }
+
+    public IrModule ModuleOf(string name) {
+        int cmi = this.FnMod.Get(name);
+        return cmi >= 0 ? this.Mods[cmi] : null;
+    }
+}
+
+internal sealed class PackageCalleeScope : IIrCalleeScope {
+    private IrModule           _origCallerMod;
+    private int                _callerModIdx;
+    private PackageCalleeIndex _index;
+    private string[]           _pool;
+    private int                _poolCount;
+    private StrIndex           _poolIdx;
+
+    public PackageCalleeScope(IrModule origCallerMod, int callerModIdx, PackageCalleeIndex index) {
+        this._origCallerMod = origCallerMod;
+        this._callerModIdx = callerModIdx;
+        this._index = index;
+        this._pool = null;
+        this._poolCount = 0;
+        this._poolIdx = null;
+    }
+
+    public IrFunction Find(string name) { return this._index.FindCrossCu(name, this._callerModIdx); }
+    public bool Defines(string name) { return this._index.AllDefined.ContainsKey(name); }
+    public bool IsSingleSite(string name) { return false; }
+    public bool AllowForwarding() { return false; }
+    public void Redirect(string fromName, string toName) { }
+    public void RemovedSites(IrFunction[] functions, int start, int end) { }
+
+    public int[] StrRemapFor(IrFunction callee) {
+        if (!PackageCalleeScope._hasConstStr(callee)) { return null; }
+        IrModule calleeMod = this._index.ModuleOf(callee.Name);
+        if (calleeMod == null || calleeMod.StringCount <= 1) { return null; }
+        this._ensurePool();
+        int[] remap = new int[calleeMod.StringCount];
+        for (int bi = 0; bi < callee.BlockCount; bi++) {
+            IrBlock blk = callee.Blocks[bi];
+            for (int ii = 0; ii < blk.InstrCount; ii++) {
+                ConstStrInstr cs = blk.Instrs[ii] as ConstStrInstr;
+                if (cs != null && cs.Idx > 0 && cs.Idx < calleeMod.StringCount && remap[cs.Idx] == 0) {
+                    remap[cs.Idx] = this._intern(calleeMod.StringPool[cs.Idx]);
+                }
+            }
+        }
+        return remap;
+    }
+
+    public void CommitStringPool(IrModule targetMod) {
+        if (this._pool == null) { return; }
+        string[] trimmed = new string[this._poolCount];
+        for (int i = 0; i < this._poolCount; i++) { trimmed[i] = this._pool[i]; }
+        targetMod.StringPool = trimmed;
+        targetMod.StringCount = this._poolCount;
+    }
+
+    private static bool _hasConstStr(IrFunction callee) {
+        for (int bi = 0; bi < callee.BlockCount; bi++) {
+            IrBlock blk = callee.Blocks[bi];
+            for (int ii = 0; ii < blk.InstrCount; ii++) {
+                if (blk.Instrs[ii] is ConstStrInstr) { return true; }
+            }
+        }
+        return false;
+    }
+
+    private void _ensurePool() {
+        if (this._pool != null) { return; }
+        int origCount = this._origCallerMod.StringCount;
+        int cap = origCount > 1 ? origCount + 8 : 8;
+        this._pool = new string[cap];
+        this._pool[0] = "";
+        this._poolIdx = new StrIndex();
+        if (origCount > 1) {
+            this._poolCount = origCount;
+            for (int i = 1; i < origCount; i++) {
+                string s = this._origCallerMod.StringPool[i];
+                this._pool[i] = s;
+                if (s != null && this._poolIdx.Get(s) < 0) { this._poolIdx.Put(s, i); }
+            }
+        } else {
+            this._poolCount = 1;
+        }
+    }
+
+    private int _intern(string s) {
+        if (s == null) { s = ""; }
+        int found = this._poolIdx.Get(s);
+        if (found > 0) { return found; }
+        if (this._poolCount >= this._pool.Length) {
+            string[] grown = new string[this._pool.Length * 2];
+            for (int i = 0; i < this._poolCount; i++) { grown[i] = this._pool[i]; }
+            this._pool = grown;
+        }
+        int idx = this._poolCount;
+        this._pool[idx] = s;
+        this._poolCount = idx + 1;
+        this._poolIdx.Put(s, idx);
+        return idx;
+    }
+}

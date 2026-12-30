@@ -11,12 +11,12 @@ z42 的分配（`new Foo(...)` / `new T[n]` / `[a,b,c]`）默认走 GC 堆——
 本机制只覆盖对象与数组。**保留的闭包对象在堆上分配**（见末节「闭包：一律堆分配」）。编译期分析是一个**可扩展规则**的
 pass，以 `OptSet` 位独立开关。
 
-## 局部整数数组的标量替换
+## 局部原语数组的标量替换
 
-`IrArrayScalars` 在逃逸分析确认数组不逃逸后，检查至多 16 个元素的 `int[]` 和 `long[]` 字面量。
-所有用途都必须在创建后的同一基本块内，且仅读取长度或已证明合法的常量下标。
-元素源寄存器必须保持稳定。通过检查后，长度变为常量，取元素直接转换对应寄存器，解释器和 JIT 都无需创建数组。
-有写入、动态下标或无法证明安全时保留原路径。
+`IrArrayScalars` 在逃逸分析确认数组不逃逸后，检查至多 16 个元素的原语标量数组字面量（`ArrayNewLit`）与定长零初始化数组（`new T[N]`，`ArrayNew`），覆盖 `int`、`long`、`byte`、`sbyte`、`short`、`ushort`、`uint`、`ulong`、`double`、`bool` 与 `char`。
+所有用途都必须在创建后的同一基本块内，且仅包含长度读取或已证明合法的常量下标读写（`new T[N]` 未写先读的槽位直接按元素类型合成类型化零常量）。
+元素源寄存器必须保持稳定。通过检查后，长度变为常量，常量下标写入更新当前槽位记录，取元素直接复制或转换对应寄存器，解释器和 JIT 都无需创建数组。
+出现动态或越界下标、不稳定源或无法证明安全的用途时保留原路径。
 
 立即调用的 lambda 可在发射阶段直接传递标量捕获。下文的闭包堆分配规则针对仍生成 `MkClos` 的情况。
 
@@ -119,43 +119,19 @@ ref Box q) { q = p; }` 发射成 `copy q ← p`：写回 caller 的正是入参 
 > `opt_all` sidecar（`z42c emit-zbc --opt-all` → `Opt.All`）挂在 `src/tests/optimization/` 全体上，这类用例才真正
 > 测它们声称要测的东西。见 `src/tests/README.md` sidecar 表。
 
-### 🔴 `ref` 的调用点不可内联
+### `ref` 调用点的内联边界与局部 `LoadLocalAddr` 消除
 
-上一节说「callee 的 IR 里根本看不出哪个形参是 `ref`」——**同一条信息缺口也影响内联器，而且更狠**。
+上一节说「callee 的 IR 里根本看不出哪个形参是 `ref`」——**同一条信息缺口也直接决定内联器的正确性边界**。
 
-`ref` 靠「callee **入口** copy-in / **出口** copy-out」实现。**内联把 callee 帧整个去掉了**
-⇒ 没有入口做解引用、没有出口做写回 ⇒ 裸 `Value::Ref` 直接流进 body：
+`ref` 靠「callee **入口** copy-in / **出口** copy-out」实现。若对任意带取址实参的调用点直接把 callee 帧抹掉而不处理取址指令，裸 `Value::Ref` 会直接流进算术指令。`IrInlineRef` 在调用点侧对全部三种取址指令（经 `CopyInstr` 传递闭包）统一建集：
 
-```console
-$ z42c build project.z42.toml --release && z42vm dist/x.zpkg --mode interp
-Error: type mismatch in arithmetic: Ref { idx: 0, frame_id: 1 } vs I64(1)
-```
+| 取址指令 | `ref` 指向 | 内联策略 |
+|---|---|---|
+| `LoadLocalAddrInstr` | 局部变量 / 形参槽 | 仅当同块前置、单定义单使用、各 `ref` 目标槽两两不别名且 `IrType` 精确匹配时消除 `LoadLocalAddrInstr`，把 callee 形参直映射到目标槽，并在入口对全部非 `ref` 实参做快照拷贝 |
+| `LoadElemAddrInstr` | **数组元素** | 保守保留原调用（运行期由解释器或 JIT `call_entry` 执行 `CopyIn`/`WriteBack`） |
+| `LoadFieldAddrInstr` | **对象字段** | 保守保留原调用（同上） |
 
-复现源就是仓库自己的 `src/tests/refs/ref_local`（10 行，`void Increment(ref int x) { x = x + 1; }`）。
-**debug 通过、`--release` 必崩**；`--release --no-opt inline` 通过、`-O0 --opt inline` 复现
-⇒ 单变量锁定 Inline。**interp 与 jit 都崩**。
-
-**判据取调用点侧**：实参由**任一取址指令**产生就拒绝内联该调用点 ——
-
-| 取址指令 | `ref` 指向 |
-|---|---|
-| `LoadLocalAddrInstr` | 局部变量 |
-| `LoadElemAddrInstr` | **数组元素** |
-| `LoadFieldAddrInstr` | **对象字段** |
-
-⚠️ **三种必须全覆盖**：只判第一种时实测只有 **4/7** 个 refs fixture 转绿，后两种形态照旧崩。
-
-⚠️ **既有的「被写形参材料化」救不了它**：`_writtenParamsAll` 给被写形参 emit
-`copy (p+offset), arg[p]`，而那个 arg 装的就是 `Value::Ref` —— 材料化出来的是**一份地址的
-副本**，不是被指向的值。它解决的是「别把写踩到调用方实参寄存器上」，与解引用无关。
-
-**取舍**：这是**保守方向** —— 带 `ref` 形参的小函数从此不被内联（少一次优化机会），换来的是
-不必给 IR 加 per-param `ref` 标志、**不动 zbc 格式**。另一条路是让内联器**合成** deref +
-writeback（正确性更完整、工作量大得多、且大概要动格式）；若将来 `ref` 小函数的内联真成为
-热点，那才是该做的事。与本页「铁律」同一姿态：**宁可少一次机会，不要错**。
-
-**为什么容易漏**：`emit-zbc`（golden 的编译路径）默认优化集**关掉 Inline**，所以 `refs/` 类目的用例
-须挂 `opt_all` sidecar 才会覆盖到。详见 [测试怎么跑](../devinfra/testing.md) 的 `opt_all` 一节。
+⚠️ **三种取址指令必须全部纳入地址寄存器闭包**：漏判 `LoadElemAddrInstr` 或 `LoadFieldAddrInstr`，或漏判两参自别名（`Swap(ref a, ref a)`）与读写别名（`AddSelf(ref a, a)`），都会破坏 `CopyIn`/`WriteBack` 语义。`refs/` 类目用例挂 `opt_all` sidecar 以覆盖优化路径。详见 [测试怎么跑](../devinfra/testing.md) 的 `opt_all` 一节。
 
 ### 跨过程参数逃逸摘要（`IrEscapeSummary`）
 

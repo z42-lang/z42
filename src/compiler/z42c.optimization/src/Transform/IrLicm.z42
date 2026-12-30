@@ -22,12 +22,18 @@ public sealed class IrLicm {
 
     internal static void RunWith(IrAnalysisManager analysis, int optSet, PureTable pureTable, NoSuspendTable noSuspend) {
         IrFunction f = analysis.Function;
-        LoopCfg cfg = analysis.Graph();
-        if (cfg == null) { return; }   // <2 块 / 有异常表 → 跳过
+        bool hasExc = f.ExcCount != 0;
+        LoopCfg cfg = hasExc ? IrLoopUtil.BuildCfgWithExceptions(f) : analysis.Graph();
+        if (cfg == null) { return; }
         int n = cfg.N;
+        int[] order = null;
+        if (hasExc) {
+            order = new int[n];
+            for (int i = 0; i < n; i++) { order[i] = i; }
+        } else {
+            order = analysis.DominatorOrder();
+        }
         bool[] isHeader = IrLoopUtil.Headers(cfg);
-        // 外提只移动原指令，保留每个 dst 和取址槽位的全函数计数。只在本次 Run 内共享；
-        // 若以后新增、删除或改写定义，必须在下一循环前丢弃计数。定义所在块仍按循环重算。
         int[] defsGlobal = null;
         int h = 0;
         while (h < n) {
@@ -37,8 +43,8 @@ public sealed class IrLicm {
                 if (ph >= 0) {
                     bool hasSuspend = IrSuspendLiveness.LoopHasSuspend(f, inLoop, noSuspend, pureTable);
                     if (defsGlobal == null) { defsGlobal = analysis.Defs(); }
-                    IrLicm._hoistInvariants(f, analysis.DominatorOrder(), inLoop, ph, h, cfg, optSet, pureTable, defsGlobal, hasSuspend);
-                    if (!hasSuspend && Opt.Has(optSet, Opt.Licm) && IrInduction.Reduce(analysis, ph, h)) {
+                    IrLicm._hoistInvariants(f, order, inLoop, ph, h, cfg, optSet, pureTable, defsGlobal, hasSuspend, hasExc);
+                    if (!hasExc && !hasSuspend && Opt.Has(optSet, Opt.Licm) && IrInduction.Reduce(analysis, ph, h)) {
                         defsGlobal = null;
                     }
                 }
@@ -47,27 +53,21 @@ public sealed class IrLicm {
         }
     }
 
-    // 不变量分析 + 外提到 pre-header。
-    [Suppress("style.fnLinesHard", "80 body lines；拆分见 code-organization.md")]
-    private static void _hoistInvariants(IrFunction f, int[] order, bool[] inLoop, int ph, int h, LoopCfg cfg,
-                                         int optSet, PureTable pureTable, int[] defsGlobal, bool hasSuspend) {
+    private static bool[] _computeDefInLoop(IrFunction f, LoopCfg cfg, int h, bool[] inLoop, int rc) {
         int n = cfg.N;
-        int rc = f.MaxReg + 2;
-        // defInLoop[reg] = 该 reg 在**被 header 支配的任一块**中定义（= 循环支配域，**含**异常/多出口退出块——
-        // 后者被「latch 反向可达」的循环体排除，但仍受 header 支配。用 header 支配域而非反向可达体，
-        // 才不漏掉退出块里的定义 → 否则误判操作数「循环外」→ 外提到 pre-header 时该操作数未定义（miscompile
-        // ：TopoOrder 嵌套循环+throw 的 undefined register 即此因）。所有真循环块都受 header 支配 ⊆ 支配域，
-        // 故此判定对不变性**保守安全**（可能少提循环外后继块的定义，但绝不误提）。
         bool[] defInLoop = new bool[rc];
-        // 被取址的槽位同步标入 defInLoop，防止读该槽位的循环内表达式被误判不变而外提。
-        int b = 0;
-        while (b < n) {
-            bool headerDom = IrLoopUtil.DomHas(cfg, b, h);
+        for (int ei = 0; ei < f.ExcCount; ei++) {
+            IrExcEntry ex = f.ExcTable[ei];
+            if (ex != null && ex.CatchReg != null && ex.CatchReg.Id >= 0 && ex.CatchReg.Id < rc) {
+                defInLoop[ex.CatchReg.Id] = true;
+            }
+        }
+        for (int b = 0; b < n; b++) {
+            bool inOrDom = inLoop[b] || IrLoopUtil.DomHas(cfg, b, h);
             IrBlock blk = f.Blocks[b];
-            int ii = 0;
-            while (ii < blk.InstrCount) {
+            for (int ii = 0; ii < blk.InstrCount; ii++) {
                 IrInstr ins = blk.Instrs[ii];
-                if (headerDom) {
+                if (inOrDom) {
                     int d = IrOptInfo.DstId(ins);
                     if (d >= 0 && d < rc) { defInLoop[d] = true; }
                 }
@@ -75,81 +75,80 @@ public sealed class IrLicm {
                     int slot = (ins as LoadLocalAddrInstr).Slot.Id;
                     if (slot >= 0 && slot < rc) { defInLoop[slot] = true; }
                 }
-                ii = ii + 1;
             }
-            b = b + 1;
         }
-        // 判定和收集使用相同顺序。已选中的单赋值临时量在 pre-header 中先于后续使用者定义。
-        // 形参还有入口初值，循环可能零次执行，不能把对形参的写入提前。
-        // add-readonly-fields-opt：循环体内被 field_set 写过的字段 → 其 readonly 读**不**外提（值可能变，
-        // 仅可能出现在 ctor 内 `for(..){ this.x = i; ..this.x.. }` 这类）。
-        StrMap loopWrittenFields = IrLicm._collectLoopWrittenFields(f, n, inLoop);
+        return defInLoop;
+    }
+
+    // 不变量分析 + 外提到 pre-header。
+    private static void _hoistInvariants(IrFunction f, int[] order, bool[] inLoop, int ph, int h, LoopCfg cfg,
+                                         int optSet, PureTable pureTable, int[] defsGlobal, bool hasSuspend, bool hasExc) {
+        int n = cfg.N;
+        int rc = f.MaxReg + 2;
+        int fixedParams = IrOptInfo.FixedParamCount(f);
+        bool[] defInLoop = IrLicm._computeDefInLoop(f, cfg, h, inLoop, rc);
+        StrMap loopWrittenFields = hasExc ? null : IrLicm._collectLoopWrittenFields(f, n, inLoop);
         bool ordinary = Opt.Has(optSet, Opt.Licm);
         bool[] invariantReg = new bool[rc];
-        for (int k = 0; k < n; k++) {
-            b = order[k];
-            if (inLoop[b]) {
+        IrInstr[] hoist = new IrInstr[8];
+        int hc = 0;
+        bool progress = true;
+        while (progress) {
+            progress = false;
+            for (int k = 0; k < n; k++) {
+                int b = order[k];
+                if (!inLoop[b] || (hasExc && !IrLoopUtil.DomHas(cfg, b, h))) { continue; }
                 IrBlock blk = f.Blocks[b];
-                bool headerPrefixPure = (b == h);
-                int ii = 0;
-                while (ii < blk.InstrCount) {
+                bool headerPrefixPure = !hasExc && (b == h);
+                for (int ii = 0; ii < blk.InstrCount; ii++) {
                     IrInstr ins = blk.Instrs[ii];
                     int d = IrOptInfo.DstId(ins);
-                    bool hoistThis = d >= f.ParamCount && d < rc && defsGlobal[d] == 1
+                    if (d >= 0 && d < rc && invariantReg[d]) { continue; }
+                    bool hoistThis = d >= fixedParams && d < rc && defsGlobal[d] == 1
                         && ((ordinary && ins.IsPure() && IrLicm._operandsExternal(ins, defInLoop, rc))
-                            || (ordinary && headerPrefixPure && IrLicm._isInvariantArrayLength(ins, defInLoop, rc))
-                            || (!hasSuspend && IrLicm._isHoistableReadonlyFget(ins, f, optSet, defInLoop, rc, loopWrittenFields))
-                            || (!hasSuspend && IrLicm._isHoistablePureCall(ins, optSet, pureTable, defInLoop, rc)));
+                            || (!hasExc && ordinary && headerPrefixPure && IrLicm._isInvariantArrayLength(ins, defInLoop, rc))
+                            || (!hasExc && !hasSuspend && IrLicm._isHoistableReadonlyFget(ins, f, optSet, defInLoop, rc, loopWrittenFields))
+                            || (!hasExc && !hasSuspend && IrLicm._isHoistablePureCall(ins, optSet, pureTable, defInLoop, rc)));
                     if (hoistThis) {
                         invariantReg[d] = true;
                         defInLoop[d] = false;
+                        hoist = IrLicm._push(hoist, hc, ins);
+                        hc = hc + 1;
+                        if (hasExc) { progress = true; }
                     } else if (headerPrefixPure && !ins.IsPure()) {
                         headerPrefixPure = false;
                     }
-                    ii = ii + 1;
                 }
             }
         }
-        // 收集外提指令（程序序）+ 从循环体删除
-        IrInstr[] hoist = new IrInstr[8];
-        int hc = 0;
-        bool any = false;
-        for (int k = 0; k < n; k++) {
-            b = order[k];
-            if (inLoop[b]) {
-                IrBlock blk = f.Blocks[b];
-                int keep = 0;
-                int ii = 0;
-                while (ii < blk.InstrCount) {
-                    if (!IrLicm._isHoisted(blk.Instrs[ii], invariantReg, rc)) { keep = keep + 1; }
-                    ii = ii + 1;
-                }
-                if (keep != blk.InstrCount) {
-                    IrInstr[] nw = new IrInstr[keep];
-                    int j = 0;
-                    ii = 0;
-                    while (ii < blk.InstrCount) {
-                        if (IrLicm._isHoisted(blk.Instrs[ii], invariantReg, rc)) {
-                            hoist = IrLicm._push(hoist, hc, blk.Instrs[ii]); hc = hc + 1;
-                        } else {
-                            nw[j] = blk.Instrs[ii]; j = j + 1;
-                        }
-                        ii = ii + 1;
-                    }
-                    blk.Instrs = nw;
-                    blk.InstrCount = keep;
-                    any = true;
+        if (hc > 0) { IrLicm._applyHoisted(f, order, inLoop, ph, n, invariantReg, rc, hoist, hc); }
+    }
+
+    private static void _applyHoisted(IrFunction f, int[] order, bool[] inLoop, int ph, int n,
+                                      bool[] invariantReg, int rc, IrInstr[] hoist, int hc) {
+        for (int idx = 0; idx < n; idx++) {
+            int b = order[idx];
+            if (!inLoop[b]) { continue; }
+            IrBlock blk = f.Blocks[b];
+            int keep = 0;
+            for (int ii = 0; ii < blk.InstrCount; ii++) {
+                if (!IrLicm._isHoisted(blk.Instrs[ii], invariantReg, rc)) { keep = keep + 1; }
+            }
+            if (keep == blk.InstrCount) { continue; }
+            IrInstr[] nw = new IrInstr[keep];
+            int j = 0;
+            for (int ii = 0; ii < blk.InstrCount; ii++) {
+                if (!IrLicm._isHoisted(blk.Instrs[ii], invariantReg, rc)) {
+                    nw[j] = blk.Instrs[ii]; j = j + 1;
                 }
             }
+            blk.Instrs = nw;
+            blk.InstrCount = keep;
         }
-        if (!any) { return; }
-        // 插入 pre-header 终结子之前（append 到指令尾）
         IrBlock phb = f.Blocks[ph];
         IrInstr[] merged = new IrInstr[phb.InstrCount + hc];
-        int k = 0;
-        while (k < phb.InstrCount) { merged[k] = phb.Instrs[k]; k = k + 1; }
-        int t = 0;
-        while (t < hc) { merged[phb.InstrCount + t] = hoist[t]; t = t + 1; }
+        for (int k = 0; k < phb.InstrCount; k++) { merged[k] = phb.Instrs[k]; }
+        for (int t = 0; t < hc; t++) { merged[phb.InstrCount + t] = hoist[t]; }
         phb.Instrs = merged;
         phb.InstrCount = phb.InstrCount + hc;
     }
