@@ -66,9 +66,14 @@ pub(crate) fn array_isa_with_nominal_types(
 /// an `actual` that is (or contains, at the same position) an unsubstituted type parameter
 /// (`new T[n]` / `new Box<T>[n]` in a generic body records `T`) — the erased answer
 /// [`erased_instance_matches`] gives for the same situation.
-fn type_name_matches(actual: &str, target: &str, is_nominal: &impl Fn(&str) -> bool) -> bool {
+pub(crate) fn type_name_matches(actual: &str, target: &str, is_nominal: &impl Fn(&str) -> bool) -> bool {
     let (actual, target) = (unannotated(actual), unannotated(target));
     if actual == target || is_open_type_arg_name(actual) && !is_nominal(actual) {
+        return true;
+    }
+    // A class marker carries a qualified owner, so it is not a bare name.
+    if actual.starts_with('$') && crate::zpkg::index::type_param_markers::parse_marker(actual)
+        .is_some_and(|(_, len)| len == actual.len()) {
         return true;
     }
     if let (Some(a), Some(t)) = (actual.strip_suffix("[]"), target.strip_suffix("[]")) {
@@ -83,6 +88,20 @@ fn type_name_matches(actual: &str, target: &str, is_nominal: &impl Fn(&str) -> b
     let aargs = split_top_level_args(&actual[al + 1..actual.len() - 1]);
     let targs = split_top_level_args(&target[tl + 1..target.len() - 1]);
     aargs.len() == targs.len() && aargs.iter().zip(targs.iter()).all(|(a, t)| type_name_matches(a, t, is_nominal))
+}
+
+/// The open side of a store is the destination. Imported instances can carry
+/// the concrete arguments separately from the definition's name.
+pub(crate) fn open_store_matches(
+    pattern: &str, name: &str, args: &[String], registered: &impl Fn(&str) -> bool,
+) -> bool {
+    if args.is_empty() || name.contains('<') {
+        return type_name_matches(pattern, name, registered);
+    }
+    let Some(inner) = pattern.strip_prefix(name).and_then(|s| s.strip_prefix('<'))
+        .and_then(|s| s.strip_suffix('>')) else { return false };
+    let parts = split_top_level_args(inner);
+    parts.len() == args.len() && parts.iter().zip(args).all(|(p, a)| type_name_matches(p, a, registered))
 }
 
 /// Detect erased leaves without treating a generic definition's own name as a
