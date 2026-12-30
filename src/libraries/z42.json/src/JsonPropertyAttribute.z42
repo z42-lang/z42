@@ -5,7 +5,7 @@ namespace Std.Json;
 /// 用法 `[JsonProperty("json_name")]`，可标注字段或 auto-property。
 public class JsonPropertyAttribute : Attribute {
     /// JSON 中使用的键名。
-    public string Name;
+    public readonly string Name;
 
     /// 以覆盖默认成员名的 JSON 键名构造特性。
     public JsonPropertyAttribute(string name) {

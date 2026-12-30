@@ -15,7 +15,7 @@ namespace Z42ReadonlyBench;
 using Std.Harness;
 
 class RoScaler {
-    readonly int factor;
+    internal readonly int factor;
     public RoScaler(int f) { this.factor = f; }
     // 循环体 3 次读 this.factor（同迭代 CSE 消 2 条 + 跨迭代 LICM 外提）。
     public long Sum(int n) {
@@ -27,6 +27,16 @@ class RoScaler {
         }
         return s;
     }
+    public long SumOther(RoScaler other, int n) {
+        if (other.factor < 0) { return -1L; }
+        long s = 0L;
+        int i = 0;
+        while (i < n) {
+            s = s + (long)(this.factor + other.factor + other.factor + other.factor);
+            i = i + 1;
+        }
+        return s;
+    }
 }
 
 [Benchmark]
@@ -34,6 +44,16 @@ void bench_readonly_field_hot_loop(Bencher b) {
     var sc = new RoScaler(7);
     b.iter(() => {
         long r = sc.Sum(4000);
+        GC.KeepAlive(r);
+    });
+}
+
+[Benchmark]
+void bench_readonly_non_this_hot_loop(Bencher b) {
+    var sc = new RoScaler(1);
+    var other = new RoScaler(7);
+    b.iter(() => {
+        long r = sc.SumOther(other, 4000);
         GC.KeepAlive(r);
     });
 }

@@ -39,13 +39,13 @@ public static class ConstBlob {
         // 聚合体先于 ConstEval（后者对 array/new 返回 null）。
         if (e is ArrayLitExpr) { return ConstBlob._encodeArray(e as ArrayLitExpr, env, syms); }
         if (e is ObjNewExpr)   { return ConstBlob._encodeStruct(e as ObjNewExpr, env, syms); }
-        // enum 成员：MemberExpr `Enum.Member` 命中 EnumConsts → 带类型名编码。
+        // enum 成员：MemberExpr `Enum.Member` / `Ns.Enum.Member` 命中 EnumConsts → 带类型名编码。
         if (e is MemberExpr) {
             string es = ConstBlob._encodeEnum(e as MemberExpr, syms);
             if (es != null) { return es; }
         }
         // 标量 / null / 一元二元 / 命名 const → 归约成 ConstValue。
-        ConstValue cv = ConstEval.Eval(e, env);
+        ConstValue cv = ConstEval.Eval(e, env, syms);
         if (cv == null) { return null; }
         return ConstBlob._encodeScalar(cv);
     }
@@ -60,13 +60,12 @@ public static class ConstBlob {
         return null;
     }
 
-    // enum 成员：`Enum.Member`（target 为裸标识符）命中 syms.EnumConsts →
-    // e<seg(enumName)><seg(memberName)><seg(intval)>。注入用 enumName.memberName re-emit（MemberExpr，
-    // 重绑解析回 enum const）；反射用 intval。
     private static string _encodeEnum(MemberExpr m, SymbolTable syms) {
-        if (!(m.Target is IdentExpr)) { return null; }
-        string enumName = (m.Target as IdentExpr).Name;
+        if (syms == null) { return null; }
+        string enumName = ConstEval.DottedPath(m.Target);
+        if (enumName == null) { return null; }
         string ek = syms.EnumKey(enumName);
+        if (ek == null && syms.EnumTypes.ContainsKey(enumName)) { ek = enumName; }
         if (ek == null) { return null; }
         string key = ek + "." + m.Name;
         if (!syms.EnumConsts.ContainsKey(key)) { return null; }

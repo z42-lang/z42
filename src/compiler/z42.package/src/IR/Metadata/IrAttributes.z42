@@ -102,3 +102,57 @@ public static class IrNativePlane {
         return "";
     }
 }
+
+// 类级非私有 `const` 字段跨包元数据哨兵：载荷格式 `<seg(vis)><seg(name)><seg(typeName)><constBlob>`。
+public static class IrConstField {
+    public static string Sentinel = "$Const";
+
+    private static string _seg(string s) {
+        if (s == null) { s = ""; }
+        return s.Length.ToString() + ":" + s;
+    }
+
+    public static string Encode(string vis, string name, string typeName, string blob) {
+        return IrConstField._seg(vis) + IrConstField._seg(name) + IrConstField._seg(typeName) + blob;
+    }
+
+    public static ExportedField Decode(string payload) {
+        if (payload == null || payload.Length == 0) { return null; }
+        int pos = 0;
+        string vis = IrConstField._readSeg(payload, ref pos);
+        string name = IrConstField._readSeg(payload, ref pos);
+        string typeName = IrConstField._readSeg(payload, ref pos);
+        if (pos < 0 || pos >= payload.Length || name == "") { return null; }
+        string blob = payload.Substring(pos, payload.Length - pos);
+        ExportedField ef = new ExportedField(name, typeName, vis == "" ? "public" : vis, true);
+        ef.IsConst = true;
+        ef.ConstBlob = blob;
+        return ef;
+    }
+
+    private static string _readSeg(string s, ref int pos) {
+        if (pos < 0 || pos >= s.Length) { pos = -1; return ""; }
+        int colon = pos;
+        while (colon < s.Length && s.CharAt(colon) != ':') { colon = colon + 1; }
+        if (colon >= s.Length || colon == pos) { pos = -1; return ""; }
+        int len = (int)NumericLiteral.ParseInteger(s.Substring(pos, colon - pos));
+        int start = colon + 1;
+        if (len < 0 || start + len > s.Length) { pos = -1; return ""; }
+        pos = start + len;
+        return s.Substring(start, len);
+    }
+}
+
+// 非虚具体函数的跨包纯度与可投机摘要哨兵（仅在开启 `Opt.PureCall` 的包构建中发出）。
+public static class IrPureSummary {
+    public static string PureSentinel = "$PureIr";
+    public static string SpeculatableSentinel = "$SpeculatableIr";
+
+    public static bool IsPure(IrFunction f) {
+        return IrAsync.Has(f, IrPureSummary.PureSentinel);
+    }
+
+    public static bool IsSpeculatable(IrFunction f) {
+        return IrAsync.Has(f, IrPureSummary.SpeculatableSentinel);
+    }
+}

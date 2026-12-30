@@ -77,7 +77,7 @@ public sealed partial class ClassDescBuilder {
         if (fsy != null && (fsy.FieldType is Z42FuncType) && (fsy.FieldType as Z42FuncType).IsNoSuspend) {
             outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrAsync.NoSuspendDelegateSentinel, "");
         }
-        if (unionStorage != "" && fsy.IsReadonly && (fsy.Visibility == "public" || fsy.Visibility == "protected")) {
+        if (fsy != null && !fsy.IsProp && fsy.IsReadonly) {
             outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrUnionSignature.ReadonlyFieldMark, "");
         }
         return outRefs;

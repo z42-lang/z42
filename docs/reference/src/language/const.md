@@ -30,11 +30,11 @@ void Main() {
 
 const 的初始化器必须是**编译期常量表达式**——由以下构成：
 
-- 字面量：`int` / `bool` / `char` / `double` / `string` / `null`；
-- 一元 `- + ! ~`、二元 算术 / 比较 / 逻辑 / 位运算、字符串 `+` 拼接；
-- 对**已定义** const 的引用（同类字段裸名 / `Class.FIELD` 限定名 / 在作用域内的局部 const）。
-
-"已定义"= 声明在前（按声明序求值，不允许前向引用或循环依赖）。
+- 字面量：整数 / 浮点 / `bool` / `char` / `string` / `null`；
+- 数值与枚举显式类型转换、一元 `- + ! ~`、二元算术 / 比较 / 逻辑 / 位运算、字符串 `+` 拼接；
+- 字符串常量的 `.Length`（Unicode 标量数）与 `.ByteLength`（UTF-8 字节数）；
+- 枚举成员引用（如 `Color.Red` / `Ns.Color.Red`）；
+- 对同模块、跨类或跨包可见 `const` 字段（裸名 / `Class.FIELD` / `Ns.Class.FIELD`）及作用域内局部 `const` 的引用（不允许循环依赖，局部 `const` 按声明序求值）。
 
 ## 强制规则（编译期诊断）
 
@@ -43,7 +43,7 @@ const 的初始化器必须是**编译期常量表达式**——由以下构成�
 | const 声明缺初始化器（`const int X;`） | `E0416` |
 | 初始化器不是编译期常量（如含函数调用） | `E0417` |
 | 对 const 赋值（`Config.Max = 5;` / `n = 3;`） | `E0418` |
-| 初始化器引用了非 const / 未定义的符号 | `E0419` |
+| 初始化器引用了非 const / 未定义或循环依赖的符号 | `E0419` |
 
 ```z42
 class C {
@@ -57,25 +57,21 @@ void g() {
 }
 ```
 
-## 语义与优化
+## 语义、跨包导出与优化
 
 - **无存储**：const 字段不进对象布局、不产生静态字段槽、不发静态初始化；const 局部不占运行期变量
   （其存储若被发射，也因引用全替换成字面量而由 DCE 清理）。
+- **跨包内联与契约**：`public`、`protected` 与 `internal` 类级 `const` 字段随包元数据导出编译期标量或字符串值。消费包在表达式、`const` 初始化器、默认参数值、特性实参及 `switch` / `is` 常量模式中引用导入 `const` 时直接内联字面量，并对写入统一报告 `E0418`。由于值在编译期烘入消费方字节码，提供方修改 `const` 值后须重新编译消费方才会观察到新值。
 - **字面量替换**：`Config.Max` / 局部 `n` 的每处引用在 codegen 阶段直接发射
   `const.i64 100` / `const.bool …` 等，而非 `static_get` / 局部加载。
-- **喂常量折叠**：替换出的字面量参与既有 ConstFold——`const int N=3; i < N` 中 `N` 变字面量 `3`，
-  比较随之折叠；`Config.Max * 5` 折成 `500`。
-- **死分支消除**：`const bool Debug=false; if (Debug) { … }` 的条件变常量 `false`，
-  死分支消除会把条件跳转折成无条件跳转
-  并移除不可达的 then 块。
+- **喂常量折叠**：替换出的字面量参与常量折叠——`const int N = 3; i < N` 中 `N` 变字面量 `3`，
+  比较随之折叠；`"hello".ByteLength` 折成 `5`；`Config.Max * 5` 折成 `500`。
+- **死分支消除**：`const bool Debug = false; if (Debug) { … }` 的条件变常量 `false`，
+  死分支消除会把条件跳转折成无条件跳转并移除不可达分支。
 
-## 当前边界（Deferred）
+## 不支持
 
-- **跨 zpkg const**：v1 仅同模块（const 无字段元数据 → 别的包看不到其值）。跨包需 zbc/zpkg 格式 bump
-  把 const 值写进导出元数据。
-- **跨类 / 跨作用域的 const 初始化器引用**：v1 中 const 初始化器只引用**同类**已定义 const 字段（字段侧）
-  或**在作用域内**的局部 const（局部侧）；跨类 `Other.X` 作为初始化器引用留待后续。
-- **const 引用 enum 成员 / const 数组 / const 对象**：v1 仅原始类型常量。
+- **const 数组与 const 对象实例**：`const` 仅支持基元标量、枚举值、`string` 与 `null`；不可变聚合表应使用 `static readonly`。
 
 ## 关联文档
 

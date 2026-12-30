@@ -4,7 +4,7 @@ namespace Std.Encoding;
 ///
 /// 每个实例按顺序使用。错误不消费当前块，调用方可以重试或 Reset 后开始新的流。
 public sealed class Utf16Decoder {
-    private bool _le;
+    private readonly bool _le;
     private int _high;
     private int _firstByte = -1;
 

@@ -38,6 +38,8 @@ packed 主包的 `TYPE` 在 `MODS` 内，indexed 主包的 `TYPE` 来自 `FILE` 
 
 类属性的读取和赋值分别从 getter 与 setter 恢复签名依赖。接口属性沿用声明接口的访问器槽，包含从父接口继承的槽。宽联合 getter 使用调用方预留的返回槽，自动属性后备字段沿用内联布局。
 
+实例与静态 `readonly` 字段在 TYPE 的字段类型后缀中携带 `$Readonly` 标记；`TsigReconcile` 与 `ImportedSymbolLoader` 据此恢复 `FieldSymbol.IsReadonly`，使跨包写入触发 `E0415` 并允许下游 IR 优化将跨包 `field_get` 标为只读。无运行期槽位的类级非私有 `const` 字段通过类级 `$Const` 属性引用携带可见性、名字、声明类型与 `ConstBlob` 标量编码，导入时还原为 `IsConst` 与 `ConstVal`，直接参与消费包的常量求值、模式匹配与字面量内联。开启 `PureCall` 的包构建还对非虚具体函数按模块不动点在 SIGS 的属性列表中打上 `$PureIr` 与 `$SpeculatableIr` 摘要，导入后注入 `ImportedStaticPure` 与 `ImportedStaticSpeculatable` 供跨包纯调用消重和循环外提消费。
+
 ## 写出依赖声明
 
 `ZpkgDeps.Build` 从各编译单元的依赖引用收集包名、命名空间与被引用的符号键。类型检查记录源码中的外部符号，绑定树的 `DepUseCollector` 补齐通过推断得到接收者类型的调用。已知归属时只登记定义包，未知时记录扫描中该命名空间的全部提供包。`Z42C_TRACE_DEPS=1` 会报告归属不明的条目。

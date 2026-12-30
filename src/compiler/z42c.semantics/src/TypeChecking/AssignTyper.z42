@@ -258,7 +258,8 @@ public sealed class AssignTyper {
 
     private bool _checkInstanceWrite(FieldSymbol field, bool self, Span span, TypeEnv env) {
         if (field == null) { return true; }
-        bool initializing = self && env.InCtor();
+        bool ownCtor = !field.IsImported && (field.ContainingTypeName == "" || field.ContainingTypeName == env.ClassName);
+        bool initializing = self && env.InCtor() && ownCtor;
         if (field.IsReadonly && (!initializing || field.RequiredUnionType != null)) {
             this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
                 "cannot assign to readonly field `" + field.Name + "` outside constructor", span);
@@ -302,7 +303,8 @@ public sealed class AssignTyper {
             this._tc._diags.Error(DiagnosticCodes.ConstAssignment, "cannot assign to const field `" + field.Name + "`", span);
             return false;
         }
-        if (field.IsReadonly && !(env.InStaticCtor && access.ClassName == env.ClassName)) {
+        bool ownStaticCtor = !field.IsImported && env.InStaticCtor && access.ClassName == env.ClassName;
+        if (field.IsReadonly && !ownStaticCtor) {
             this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
                 "cannot assign to readonly field `" + field.Name + "` outside its initializer", span);
             return false;

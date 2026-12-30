@@ -4,7 +4,7 @@ namespace Std.Encoding;
 ///
 /// 每个实例按顺序使用。窗口可以切开码元，接收方可用 Utf32Decoder 逐块解码。
 public sealed class Utf32Encoder {
-    private bool _le;
+    private readonly bool _le;
     private string _text;
     private int _position;
     private int _length;

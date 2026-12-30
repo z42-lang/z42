@@ -13,7 +13,7 @@ internal sealed class _QueueSlot<T> : IBoxedStorage<T> {
 }
 
 internal sealed class _QueueSegment<T> : IBoxedStorage<T> {
-    internal static readonly int Capacity = 256;
+    internal const int Capacity = 256;
 
     internal readonly _QueueSlot<T>[] Slots;
     internal readonly AtomicLong Head;
