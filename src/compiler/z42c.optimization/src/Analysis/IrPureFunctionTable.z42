@@ -209,7 +209,8 @@ public sealed class IrPureFunctionTable {
                 IrFunction f = m.Functions[fi];
                 if (!spec.ContainsKey(f.Name) && pure.ContainsKey(f.Name)) {
                     if (bodyState[fi] == 0) {
-                        bodyState[fi] = !IrPureFunctionTable._hasFieldGet(f)
+                        bodyState[fi] = !IrPureFunctionTable._hasRefThis(m, f)
+                            && !IrPureFunctionTable._hasFieldGet(f)
                             && IrPureFunctionTable._isAcyclic(f) ? 1 : 2;
                     }
                     if (bodyState[fi] == 1 && IrPureFunctionTable._callsOnly(f, spec, extSpec)) {
@@ -226,6 +227,21 @@ public sealed class IrPureFunctionTable {
             }
         }
         return spec;
+    }
+
+    // 引用类实例方法的 `this`（reg0）可能为 null（直接 `call` 在 null 接收者上抛 NullReferenceException），不可投机外提。
+    private static bool _hasRefThis(IrModule m, IrFunction f) {
+        if (f.IsStatic || f.ParamCount <= 0) { return false; }
+        bool isThis = (f.ParamNames != null && f.ParamNames.Length > 0 && f.ParamNames[0] == "this")
+            || (f.LocalVarCount > 0 && f.LocalVars[0].RegId == 0 && f.LocalVars[0].Name == "this");
+        if (!isThis) { return false; }
+        int dot = f.Name.LastIndexOf('.');
+        if (dot <= 0) { return true; }
+        string owner = f.Name.Substring(0, dot);
+        for (int i = 0; i < m.ClassCount; i++) {
+            if (m.Classes[i].Name == owner) { return (m.Classes[i].Flags & 4) == 0; }
+        }
+        return true;
     }
 
     private static bool _hasFieldGet(IrFunction f) {
