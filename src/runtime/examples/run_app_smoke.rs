@@ -43,5 +43,7 @@ fn register() -> anyhow::Result<()> {
     unsafe { z42::components::abi::register_static_component(z42::components::abi::Z42_COMPONENT_ID_INTERP, z42_interp::z42_interp_init)?; }
     #[cfg(all(feature = "jit", z42_jit_supported))]
     unsafe { z42::components::abi::register_static_component(z42::components::abi::Z42_COMPONENT_ID_JIT, z42_jit::component::z42_jit_init)?; }
+    #[cfg(all(feature = "aot", z42_aot_supported))]
+    unsafe { z42::components::abi::register_static_component(z42::components::abi::Z42_COMPONENT_ID_AOT, z42_aot::z42_aot_init)?; }
     Ok(())
 }

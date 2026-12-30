@@ -26,7 +26,7 @@ flowchart TB
     vm -.-> exec["exec：执行与初始化屏障"]
     vm -.-> services["corelib / threads / diagnostics：服务与观察"]
     comp --> loader
-    comp -.-> backend["interp / JIT 执行组件"]
+    comp -.-> backend["interp / JIT / AOT 执行组件"]
     backend -.-> exec
     host --> exec
     exec --> loader
@@ -38,7 +38,7 @@ flowchart TB
 
 装配从 config 获取设置并转换为各子系统的显式输入。
 组件装配先选择来源、校验契约并创建每 VM 实例，再把执行引擎或诊断服务接入 Core。
-装配在附着前保留代码租约，解释器和 JIT 经同构建桥登记引擎。实际执行使用 VM 内已绑定的引擎。
+装配在附着前保留代码租约，解释器、JIT 与 AOT 经同构建协议登记引擎。实际执行使用 VM 内已绑定的引擎。
 `z42-zpkg` 是直接包含的独立模块，不需要组件实例；compression 等独立运行时库通过
 loader/interop 按需加载，不进入执行组件依赖闭包。
 
@@ -73,13 +73,13 @@ exec 负责 IL、类型解析和帧适配。装箱与快照归 object，具体�
 
 ## 引擎注册与调用边界
 
-共享运行时位于统一 `z42` 包，基线解释器整体位于纯 C ABI 组件 `z42-interp`，Cranelift JIT 优化引擎整体位于纯 C ABI 组件 `z42-jit`。两个引擎共享 `z42-abi` 与 `z42-rs` 的 `engine` 功能，互不依赖实现，也均不依赖 `z42` Core 或 `z42-zpkg`。host 经内部 `components::api` 请求程序准备，组件层按执行模式选择来源并绑定 Baseline/Optimizing 角色，经纯 C ABI 的 `BaselineEngineApi` / `OptimizingEngineApi` 装配基线与优化引擎，并通过 `ServiceLocator::get_service` 暴露 6 张无状态域服务表与 `VmLayout`。`VmCore.exec.engines` 持有每 VM 注册表与一次发布的 `ActiveTier`。Engine 接收连续值、寄存器索引或带接收者的借用视图，并返回共享 `ExecOutcome`。JIT 冷回落经此接口进入基线解释器；VM 与两个后端不需要彼此的具体帧类型。
+共享运行时位于统一 `z42` 包，基线解释器位于纯 C ABI 组件 `z42-interp`，Cranelift JIT 优化引擎位于纯 C ABI 组件 `z42-jit`，预编译原生执行引擎（及离线编译器）位于纯 C ABI 组件 `z42-aot`（与 `z42-jit` 共享 Tier 0 `z42-codegen`）。三个引擎共享 `z42-abi` 与 `z42-rs` 的 `engine` 功能，互不依赖实现，也均不依赖 `z42` Core 或 `z42-zpkg`。host 经内部 `components::api` 请求程序准备，组件层按执行模式选择来源并绑定 Baseline / Optimizing / Aot 角色，经纯 C ABI 的 `BaselineEngineApi` / `OptimizingEngineApi` / `AotEngineApi` 装配对应引擎，并通过 `ServiceLocator::get_service` 暴露 6 张无状态域服务表与 `VmLayout`。`VmCore.exec.engines` 持有每 VM 注册表与一次发布的 `ActiveTier`（`OptimizingTier`、`AotTier` 或 `CompositeTier`）。Engine 接收连续值、寄存器索引或带接收者的借用视图，并返回共享 `ExecOutcome`。JIT 与 AOT 冷回落按策略进入回退层或基线解释器；VM 与各后端不需要彼此的具体帧类型。
 
-ActiveTier 拥有后端实现并缓存 OSR 阈值。编译槽、编译器、OSR 入口和代码页由 JIT 自己持有；所有 worker 共享所属 core 的注册结果，其他 VM 独立。竞争安装保留首个发布实例，失败候选安全释放；所属模块校验仍由后端执行。
+ActiveTier 拥有后端实现并缓存 OSR 阈值。编译槽、编译器、OSR 入口和代码页由 JIT 自己持有；AOT 包镜像绑定槽与挂起恢复表由 `z42-aot` 自己持有；所有 worker 共享所属 core 的注册结果，其他 VM 独立。竞争安装保留首个发布实例，失败候选安全释放；所属模块校验仍由后端执行。
 
 `JitHead.jit` 缓存中立 header 指针。`current_tier` 和 `refresh_tier` 都接收当前 `VmContext`，由它取得缓存槽和所属 Core 的注册表。发布使用 Release，读取使用 Acquire。构造、安装和已有线程进入栈底帧时更新缓存。`exec::push_frame` 通过同一个上下文访问帧栈、安装活动 VM 和堆，并刷新 tier。OSR 后跳计数和阈值比较内联，实际交接才调用注册方法；ref/out 拒绝、frame_id、已有双帧记录和 jit_native_from_interp 增长条件保持。
 
-共享 Call/FnRef 的加载绑定在 `exec/ops/call.rs`；ToString 在 `exec/ops/stringify.rs` 并通过 Engine 执行；Core 的 `exec/ir_lower/` 将 `z42-zpkg` 函数惰性降级为共享扁平 `IrFunction` 供 `z42-interp` 与 `z42-jit` 消费；`z42-interp` 的 `fusion.rs` 直接在扁平 `IrFunction` 上识别 `SuperInsn` 块尾融合并驱动 68-opcode 执行循环。
+共享 Call/FnRef 的加载绑定在 `exec/ops/call.rs`；ToString 在 `exec/ops/stringify.rs` 并通过 Engine 执行；Core 的 `exec/ir_lower/` 将 `z42-zpkg` 函数惰性降级为共享扁平 `IrFunction` 供 `z42-interp`、`z42-jit` 及离线 AOT 编译（`exec/ir_lower/offline.rs`）消费；`z42-interp` 的 `fusion.rs` 直接在扁平 `IrFunction` 上识别 `SuperInsn` 块尾融合并驱动 68-opcode 执行循环。
 
 对象能力契约位于 `object/protocol.rs`。`ObjectProtocol<Context, Error>` 只保存四个函数指针，
 上下文和错误类型由装配者选择，不引用具体 VM 或执行层。corelib 提供 GetType、默认文本和 Type 构造回调，

@@ -2,6 +2,7 @@
 //! [`z42_rs::engine::ir::IrFunction`] shared by optimizing and baseline engines.
 
 pub(crate) mod lookup;
+pub(crate) mod offline;
 pub(crate) mod unsupported;
 
 use core::ffi::c_void;
@@ -23,7 +24,7 @@ use crate::zpkg::{BranchTargets, Instruction, IrType, Terminator};
 use self::lookup::{CompileLookup, ForwardLookup, StrIntrinsic};
 
 #[inline]
-fn to_abi_ir_type(ty: IrType) -> AbiIrType {
+pub(super) fn to_abi_ir_type(ty: IrType) -> AbiIrType {
     match ty {
         IrType::Unknown => AbiIrType::Unknown,
         IrType::I8 => AbiIrType::I8,
@@ -64,7 +65,7 @@ fn to_jit_str_intrinsic(k: StrIntrinsic) -> IrStrIntrinsic {
     }
 }
 
-fn resolve_label(func: &crate::zpkg::ir::Function, label: &str) -> Result<u32> {
+pub(super) fn resolve_label(func: &crate::zpkg::ir::Function, label: &str) -> Result<u32> {
     let idx = crate::metadata::block_position(func, label)
         .ok_or_else(|| anyhow::anyhow!("JIT lowering: branch label `{label}` not found"))?;
     Ok(idx as u32)
@@ -204,24 +205,24 @@ fn str_intrinsic_of_vcall(
 }
 
 #[inline]
-fn has_forwarded_mta_flag(mta: &[std::sync::Arc<str>]) -> u8 {
+pub(super) fn has_forwarded_mta_flag(mta: &[std::sync::Arc<str>]) -> u8 {
     u8::from(
         mta.iter()
             .any(|s| crate::zpkg::index::type_param_markers::has_markers(s)),
     )
 }
 
-struct LowerTables {
-    call_sites: Vec<IrCallSite>,
-    vcall_sites: Vec<IrVCallSite>,
-    aux_sites: Vec<IrAuxSite>,
-    strs: Vec<AbiStr>,
-    jit_valid: bool,
-    has_unresolved_jit_sites: bool,
+pub(super) struct LowerTables {
+    pub(super) call_sites: Vec<IrCallSite>,
+    pub(super) vcall_sites: Vec<IrVCallSite>,
+    pub(super) aux_sites: Vec<IrAuxSite>,
+    pub(super) strs: Vec<AbiStr>,
+    pub(super) jit_valid: bool,
+    pub(super) has_unresolved_jit_sites: bool,
 }
 
 impl LowerTables {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             call_sites: Vec::new(),
             vcall_sites: Vec::new(),
@@ -233,28 +234,28 @@ impl LowerTables {
     }
 
     #[inline]
-    fn push_call(&mut self, site: IrCallSite) -> u32 {
+    pub(super) fn push_call(&mut self, site: IrCallSite) -> u32 {
         let idx = self.call_sites.len() as u32;
         self.call_sites.push(site);
         idx
     }
 
     #[inline]
-    fn push_vcall(&mut self, site: IrVCallSite) -> u32 {
+    pub(super) fn push_vcall(&mut self, site: IrVCallSite) -> u32 {
         let idx = self.vcall_sites.len() as u32;
         self.vcall_sites.push(site);
         idx
     }
 
     #[inline]
-    fn push_aux(&mut self, site: IrAuxSite) -> u32 {
+    pub(super) fn push_aux(&mut self, site: IrAuxSite) -> u32 {
         let idx = self.aux_sites.len() as u32;
         self.aux_sites.push(site);
         idx
     }
 
     #[inline]
-    fn push_str(&mut self, s: AbiStr) -> u32 {
+    pub(super) fn push_str(&mut self, s: AbiStr) -> u32 {
         let idx = self.strs.len() as u32;
         self.strs.push(s);
         idx
@@ -439,7 +440,7 @@ fn lower_function_inner(
 }
 
 #[inline]
-fn check_source(
+pub(super) fn check_source(
     func: &Function,
     reg: u32,
     jit_max_reg: usize,
@@ -455,7 +456,7 @@ fn check_source(
     Ok(reg)
 }
 
-fn check_sources(
+pub(super) fn check_sources(
     func: &Function,
     regs: &[u32],
     jit_max_reg: usize,
@@ -468,7 +469,7 @@ fn check_sources(
     Ok(AbiU32Span::from_slice(regs))
 }
 
-fn lower_terminator(
+pub(super) fn lower_terminator(
     func: &Function,
     bi: usize,
     block_instr_count: usize,

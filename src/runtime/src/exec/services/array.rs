@@ -8,7 +8,7 @@ use z42_rs::engine::services::ArrayService;
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
 
 use crate::exec::ops::object as objops;
-use crate::object::{ElemType, ElemTypeInfo, Value};
+use crate::object::Value;
 
 use super::{
     abi_str, abi_to_val, active_module, lazy_frame_id, native_regs, native_regs_mut, opaque_mta,
@@ -50,11 +50,7 @@ unsafe extern "C" fn array_new(
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let raw_et = if elem_type_raw.is_null() {
-        ElemType::empty()
-    } else {
-        unsafe { ElemType::from_raw(elem_type_raw.cast::<ElemTypeInfo>()) }
-    };
+    let raw_et = unsafe { super::aot_sites::resolve_array_elem_type(ctx, elem_type_raw) };
     let mta_slice = unsafe { opaque_mta(mta) };
     let recv_ref = unsafe { recv0.cast::<Value>().as_ref() };
     let element_type = objops::array_elem_for_activation(ctx, raw_et, mta_slice, || recv_ref);
@@ -121,11 +117,7 @@ unsafe extern "C" fn array_new_lit(
         Ok(v) => v,
         Err(err) => return record_internal_error(ctx, err),
     };
-    let raw_et = if elem_type_raw.is_null() {
-        ElemType::empty()
-    } else {
-        unsafe { ElemType::from_raw(elem_type_raw.cast::<ElemTypeInfo>()) }
-    };
+    let raw_et = unsafe { super::aot_sites::resolve_array_elem_type(ctx, elem_type_raw) };
     let mta_slice = unsafe { opaque_mta(mta) };
     let recv_ref = unsafe { recv0.cast::<Value>().as_ref() };
     let element_type = objops::array_elem_for_activation(ctx, raw_et, mta_slice, || recv_ref);
@@ -274,11 +266,7 @@ unsafe extern "C" fn array_new_frame(
         let _ = record_internal_error(ctx, anyhow::anyhow!("undefined register %{dst}"));
         return 4;
     }
-    let raw_et = if elem_type_raw.is_null() {
-        ElemType::empty()
-    } else {
-        unsafe { ElemType::from_raw(elem_type_raw.cast::<ElemTypeInfo>()) }
-    };
+    let raw_et = unsafe { super::aot_sites::resolve_array_elem_type(ctx, elem_type_raw) };
     let mta_slice = unsafe { opaque_mta((*frame).method_type_args) };
     let recv_ref = regs.first();
     let element_type = objops::array_elem_for_activation(ctx, raw_et, mta_slice, || recv_ref);
@@ -384,8 +372,8 @@ unsafe fn resolve_zeroed_array_desc(
     if elem_type_raw.is_null() {
         return None;
     }
-    let raw_et = unsafe { ElemType::from_raw(elem_type_raw.cast::<ElemTypeInfo>()) };
-    if raw_et.has_type_param_markers() {
+    let raw_et = unsafe { super::aot_sites::resolve_array_elem_type(ctx, elem_type_raw) };
+    if raw_et.is_empty() || raw_et.has_type_param_markers() {
         return None;
     }
     let kind = match crate::exec::ops::object::array::elem_mode(ctx, raw_et, false) {

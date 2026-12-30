@@ -37,7 +37,7 @@ use super::{package::decode_program_file, DecodedProgram};
 use std::collections::HashSet;
 
 /// 编译器发射的探测 builtin 名（与 `TypeOpEmitter._emitSymAvailable` 对齐）。
-pub(crate) const SYM_AVAILABLE: &str = "__sym_available";
+pub(crate) use crate::metadata::builtin_catalog::SYM_AVAILABLE;
 
 /// key 前缀：方法 / 类型。与编译器侧一致。
 const KEY_METHOD: &str = "m:";

@@ -17,11 +17,12 @@
 | `instance.rs` | 每 VM 创建/销毁、核心与依赖服务、接口租约和反序清理 |
 | `profiling.rs` / `profiler_abi.rs` | profiler 按需装配、`ProfilerApi` 纯 C ABI 适配（采样栈名、`PausedHeap` 遍历与保留图桥接）并直接持有组件实例与代码租约 |
 | `debugger_abi.rs` | `DebuggerApi` 纯 C ABI 适配（`DebugSession` / `DebugStop`、源码行起点解析与停点快照桥接） |
-| `backends.rs` | JIT 来源选择、目标能力和执行模式所需组件 |
-| `backend_library.rs` | 各可选组件（JIT / profiler / debugger）的动态库名称、入口符号与候选路径 |
-| `ffi.rs` | 最终链接组合的 C 登记契约（声明在 `../../include/z42_components.h`，经 `components` 根再导出）；返回组件状态，不访问 host 错误槽 |
+| `backends.rs` | JIT / AOT 来源选择、目标能力和执行模式所需组件 |
+| `backend_library.rs` | 各可选组件（JIT / AOT / profiler / debugger）的动态库名称、入口符号与候选路径 |
+| `aot.rs` | 离线 `AotCompilerApi` 调用、动态 `.aot.{so,dylib,dll}` 侧车装载与进程静态 `Z42AotImageDescriptor` 注册表 |
+| `ffi.rs` | 最终链接组合的 C 登记契约（声明在 `../../include/z42_components.h`，经 `components` 根再导出，含 `z42_aot_register_static` / `z42_aot_clear_static`）；返回组件状态，不访问 host 错误槽 |
 | `static_factories.rs` | 进程寿命的静态链接与共享链接工厂登记；不保存 VM 实例 |
-| `execution_roles.rs` | 优化角色（`ExecutionRole::Optimizing`）到 `OptimizingEngineApi` 提供方的不可变绑定，实例创建前验证接口 |
+| `execution_roles.rs` | 基线 / 优化 / AOT 角色到组件提供方的不可变绑定，实例创建前验证接口 |
 | `abi.rs` / `bridge.rs` | `z42-abi` 组件协议再导出与内部测试验证钩子 |
 
 ## 基础用法
@@ -29,9 +30,9 @@
 VM 消费者通过内部 `components::api` 准备和查询执行角色。分析操作由 diagnostics 提供，profiler 组件由这里装配。执行角色绑定在实例创建前验证，
 消费者不传具体提供方 ID；执行热路径使用一次装配的引擎。组件管理类型不从 host 转出；宿主功能请求由私有 VM 装配输入适配。
 独立组件通过 Tier 0 `z42-abi`（或 `z42::components::abi`）使用组件协议。桌面动态构建装配必需的解释器分派组件，移动和浏览器静态 Core 默认链接内置分派函数，显式登记独立解释器后通过组件接口分派。可选组件按需装配；`components::bridge` 保留调试会话封装与内部测试验证钩子。
-最终 Rust 组合根使用 `abi::register_static_component` 或 `abi::register_shared_component`；C 声明在 `include/z42_components.h` 维护，由 native 聚合进既有的 `z42.h` 发布；调用方不单独包含组件头。两者仅登记工厂，不调用工厂或创建 VM。
+最终 Rust 组合根使用 `abi::register_static_component`、`abi::register_shared_component` 或 `abi::register_static_aot_image`；C 声明在 `include/z42_components.h` 维护，由 native 聚合进既有的 `z42.h` 发布；调用方不单独包含组件头。两者仅登记工厂或描述符，不调用工厂或创建 VM。
 
-全部 Tier 2 组件后端（`z42-profiler`、`z42-debugger`、`z42-jit`）均采用纯 C ABI（`CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本/尺寸校验），不依赖 `z42` Core；Core 侧 `profiler_abi.rs` / `debugger_abi.rs` 与 `exec::engine::OptimizingTier` 分别通过纯 C ABI 能力表调用组件算法与优化执行引擎，并通过 `ServiceLocator::get_service` 按最小权限向执行组件暴露 6 张域服务表。
+全部 Tier 2 组件后端（`z42-interp`、`z42-jit`、`z42-aot`、`z42-profiler`、`z42-debugger`）均采用纯 C ABI（`CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本/尺寸校验），不依赖 `z42` Core；Core 侧 `profiler_abi.rs` / `debugger_abi.rs` 与 `exec::engine::{BaselineTier, OptimizingTier, AotTier, CompositeTier}` 分别通过纯 C ABI 能力表调用组件算法与执行引擎，并通过 `ServiceLocator::get_service` 按最小权限向执行组件暴露 6 张域服务表。
 
 装配按每 VM 策略分别检查静态链接、共享链接和运行时装入，详见
 [组件三种使用形态](../../../../docs/internals/src/runtime/componentized-runtime.md#组件三种使用形态)。

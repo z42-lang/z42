@@ -31,7 +31,7 @@ unsafe extern "C" fn struct_alloc(
     };
     let name = unsafe { abi_str(type_name) }.unwrap_or("<invalid>");
     let fid = unsafe { lazy_frame_id(ctx, frame_id_ptr) };
-    let val = if let Some(site) = unsafe { site_ptr.cast::<StructTypeCell>().as_ref() } {
+    let val = if let Some(site) = unsafe { super::aot_sites::resolve_struct_type_site(ctx, site_ptr) } {
         structs::struct_alloc_at(ctx, fid, name, size, site)
     } else {
         let cell = StructTypeCell::new();
@@ -132,7 +132,7 @@ unsafe extern "C" fn struct_field_get_prim(
     };
     let path_slice = unsafe { path.as_slice() };
     let base_v = abi_to_val(base);
-    let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
+    let cache = unsafe { super::aot_sites::resolve_struct_field_ic(ctx, None, cache_ptr) };
     let offset = match structs::resolve_for_access_cached(
         ctx,
         root,
@@ -171,7 +171,7 @@ unsafe extern "C" fn struct_field_set_prim(
     let path_slice = unsafe { path.as_slice() };
     let base_v = abi_to_val(base);
     let val_v = abi_to_val(val);
-    let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
+    let cache = unsafe { super::aot_sites::resolve_struct_field_ic(ctx, None, cache_ptr) };
     let offset = match structs::resolve_for_access_cached(
         ctx,
         root,
@@ -203,7 +203,7 @@ unsafe extern "C" fn struct_alloc_frame(
     };
     let name = unsafe { baked_str(type_ptr, type_len) };
     let fid = unsafe { lazy_frame_id(ctx, &mut (*frame).frame_id) };
-    let val = if let Some(site) = unsafe { site_ptr.cast::<StructTypeCell>().as_ref() } {
+    let val = if let Some(site) = unsafe { super::aot_sites::resolve_struct_type_site(ctx, site_ptr) } {
         structs::struct_alloc_at(ctx, fid, name, size, site)
     } else {
         let cell = StructTypeCell::new();

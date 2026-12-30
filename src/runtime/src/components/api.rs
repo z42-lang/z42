@@ -16,10 +16,11 @@ pub(crate) fn prepare_program(
     ctx: &VmContext, mode: ExecMode, components: &ComponentOptions,
     backends: &BackendOptions, profiler: &BackendSource, jit_config: &crate::exec::JitConfig,
 ) -> Result<()> {
-    let selected = backends.components(mode, components, ctx.loader().native_loading())?;
+    let policy = ctx.loader().native_loading();
+    let selected = backends.components(mode, components, policy)?;
     let mut roles = Vec::new();
     #[cfg(feature = "interp")]
-    let selected = {
+    let mut selected = {
         use z42_abi::component::Z42_COMPONENT_ID_INTERP;
         roles.push((ExecutionRole::Baseline, Z42_COMPONENT_ID_INTERP));
         super::backends::select(
@@ -27,16 +28,64 @@ pub(crate) fn prepare_program(
             &BackendSource::Auto,
             Z42_COMPONENT_ID_INTERP,
             "interpreter",
-            ctx.loader().native_loading(),
+            policy,
         )?
     };
+    #[cfg(not(feature = "interp"))]
+    let mut selected = selected;
+
+    let mut aot_uses_jit_fallback = false;
     if mode == ExecMode::Jit {
         roles.push((ExecutionRole::Optimizing, crate::components::abi::Z42_COMPONENT_ID_JIT));
+    } else if mode == ExecMode::Aot {
+        roles.push((ExecutionRole::Aot, crate::components::abi::Z42_COMPONENT_ID_AOT));
+        let rt_cfg = crate::vm::app_state::runtime_config(ctx);
+        match rt_cfg.aot_fallback.as_deref().unwrap_or("auto") {
+            "interp" => {}
+            "jit" => {
+                anyhow::ensure!(
+                    super::backends::jit_supported(),
+                    "aot-fallback=`jit` requested, but JIT is unsupported on this target"
+                );
+                selected = super::backends::select(
+                    selected,
+                    &backends.jit,
+                    crate::components::abi::Z42_COMPONENT_ID_JIT,
+                    "JIT",
+                    policy,
+                )?;
+                roles.push((ExecutionRole::Optimizing, crate::components::abi::Z42_COMPONENT_ID_JIT));
+                aot_uses_jit_fallback = true;
+            }
+            "auto" => {
+                if super::backends::jit_supported()
+                    && !matches!(backends.jit, BackendSource::Disabled)
+                {
+                    if let Ok(with_jit) = super::backends::select(
+                        selected.clone(),
+                        &backends.jit,
+                        crate::components::abi::Z42_COMPONENT_ID_JIT,
+                        "JIT",
+                        policy,
+                    ) {
+                        selected = with_jit;
+                        roles.push((
+                            ExecutionRole::Optimizing,
+                            crate::components::abi::Z42_COMPONENT_ID_JIT,
+                        ));
+                        aot_uses_jit_fallback = true;
+                    }
+                }
+            }
+            other => anyhow::bail!(
+                "invalid `aot-fallback` setting `{other}`; expected `auto`, `jit`, or `interp`"
+            ),
+        }
     }
     let bindings = ExecutionBindings::new(roles)?;
     ctx.core().profiling().set_source(profiler.clone())?;
     selected.install_bound(ctx, bindings)?;
-    attach_execution(ctx, mode, jit_config)?;
+    attach_execution(ctx, mode, jit_config, aot_uses_jit_fallback)?;
     Ok(())
 }
 
@@ -56,6 +105,7 @@ pub(crate) fn execution_available(role: ExecutionRole) -> bool {
     match role {
         ExecutionRole::Baseline => super::backends::interp_available(),
         ExecutionRole::Optimizing => super::backends::jit_available(),
+        ExecutionRole::Aot => super::backends::aot_available(),
     }
 }
 
@@ -66,7 +116,93 @@ pub(crate) fn execution_registered(ctx: &VmContext, mode: ExecMode) -> bool {
 
 pub(crate) use super::profiling::{ProfilingState, prepare as prepare_profiler};
 
-pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exec::JitConfig) -> Result<()> {
+fn resolve_package_aot_descriptor(
+    ctx: &VmContext,
+    source_path: Option<&std::path::Path>,
+    package_name: Option<&str>,
+    content_hash: &[u8; 16],
+) -> Result<Option<*const crate::components::abi::Z42AotImageDescriptor>> {
+    let policy = ctx.loader().native_loading();
+    let derived_stem = source_path
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .map(super::aot::strip_program_ext);
+    let effective_name = package_name.filter(|s| !s.is_empty()).or(derived_stem);
+    if let Some(path) = source_path {
+        let slug = super::aot::sanitize_symbol_slug(effective_name.unwrap_or("module"));
+        if let Some((desc, code_lease)) = super::aot::load_sidecar_aot_image(path, &slug, policy)? {
+            ctx.core().exec().engines.retain_code(code_lease);
+            return Ok(Some(desc));
+        }
+    }
+    super::aot::find_static_aot_image(effective_name, content_hash, policy)
+}
+
+fn attach_aot_images(ctx: &VmContext, aot_tier: &crate::exec::engine::AotTier) -> Result<()> {
+    if let (Some(module), Some(entry_pkg)) = (ctx.module(), ctx.loader().aot_entry_package()) {
+        if let Some(desc) = resolve_package_aot_descriptor(
+            ctx,
+            entry_pkg.source_path.as_deref(),
+            entry_pkg.package_name.as_deref(),
+            &entry_pkg.content_hash,
+        )? {
+            let label = entry_pkg
+                .package_name
+                .as_deref()
+                .or_else(|| {
+                    entry_pkg
+                        .source_path
+                        .as_deref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                })
+                .unwrap_or(&module.name);
+            let funcs = module
+                .functions
+                .iter()
+                .enumerate()
+                .map(|(idx, f)| (idx as u32, idx as u32, f));
+            unsafe {
+                aot_tier.attach_package_image(ctx, label, &entry_pkg.content_hash, desc, funcs)?;
+            }
+        }
+    }
+
+    for pkg in ctx.loader().drain_aot_packages() {
+        if let Some(desc) = resolve_package_aot_descriptor(
+            ctx,
+            pkg.source_path.as_deref(),
+            pkg.package_name.as_deref(),
+            &pkg.content_hash,
+        )? {
+            let label = pkg
+                .package_name
+                .as_deref()
+                .or_else(|| {
+                    pkg.source_path
+                        .as_deref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                })
+                .unwrap_or("<dependency>");
+            let funcs = pkg
+                .bound_funcs
+                .iter()
+                .map(|(local_idx, fn_id, f)| (*local_idx, *fn_id, f.as_ref()));
+            unsafe {
+                aot_tier.attach_package_image(ctx, label, &pkg.content_hash, desc, funcs)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn attach_execution(
+    ctx: &VmContext,
+    mode: ExecMode,
+    cfg: &crate::exec::JitConfig,
+    aot_uses_jit_fallback: bool,
+) -> Result<()> {
     let components = ctx.core().components().get()
         .ok_or_else(|| anyhow::anyhow!("execution components are not prepared"))?;
     if !execution_registered(ctx, ExecMode::Interp) {
@@ -102,6 +238,56 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
         anyhow::ensure!(
             execution_registered(ctx, ExecMode::Jit),
             "optimizing component did not register its execution engine"
+        );
+    } else if mode == ExecMode::Aot {
+        let module = ctx
+            .module()
+            .ok_or_else(|| anyhow::anyhow!("AOT mode requires an entry module on the VM"))?;
+        let aot_lease = components
+            .aot_engine(ctx.core_arc())?
+            .ok_or_else(|| anyhow::anyhow!("AOT component does not provide AotEngineApi"))?;
+        let aot_code = components
+            .execution_code(ExecutionRole::Aot)
+            .ok_or_else(|| anyhow::anyhow!("AOT component has no code lease"))?;
+        ctx.core().exec().engines.retain_code(aot_code);
+
+        let aot_tier =
+            crate::exec::engine::AotTier::create(*aot_lease, aot_lease.context(), ctx, &module)?;
+        attach_aot_images(ctx, &aot_tier)?;
+
+        let active_tier = if aot_uses_jit_fallback {
+            let jit_lease = components.optimizing_engine(ctx.core_arc())?.ok_or_else(|| {
+                anyhow::anyhow!("optimizing component does not provide OptimizingEngineApi")
+            })?;
+            let jit_code = components
+                .execution_code(ExecutionRole::Optimizing)
+                .ok_or_else(|| anyhow::anyhow!("optimizing component has no code lease"))?;
+            ctx.core().exec().engines.retain_code(jit_code);
+            ctx.core().exec().engines.register_optimizing_engine(
+                *jit_lease,
+                jit_lease.context(),
+                *cfg,
+            )?;
+            let jit_tier = crate::exec::engine::OptimizingTier::create(
+                *jit_lease,
+                jit_lease.context(),
+                ctx,
+                &module,
+                *cfg,
+            )?;
+            crate::exec::ActiveTier::new(crate::exec::engine::CompositeTier {
+                aot: aot_tier,
+                jit: jit_tier,
+            })
+        } else {
+            crate::exec::ActiveTier::new(aot_tier)
+        };
+
+        ctx.core().exec().engines.register_aot_engine(active_tier)?;
+        crate::exec::refresh_tier(ctx);
+        anyhow::ensure!(
+            execution_registered(ctx, ExecMode::Aot),
+            "AOT component did not register its execution engine"
         );
     }
     Ok(())

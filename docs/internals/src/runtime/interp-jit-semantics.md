@@ -1,9 +1,9 @@
 # 解释器 / JIT 标量语义的单一真相源
 
 > 代码：`src/runtime/crates/z42-rs/src/engine/scalar.rs`（标量真相源）+ `src/runtime/src/exec/ops/convert.rs`、`src/runtime/src/exec/ops/object/`（对象操作真相源）、`src/runtime/crates/z42-interp/src/exec/instr/`
-> （interp 消费）、`src/runtime/crates/z42-jit/src/helpers/arith.rs` +
-> `helpers/object.rs`（JIT helper 消费）、`src/runtime/crates/z42-jit/src/translate/emit_int.rs` +
-> `emit_fc.rs`（JIT 内联镜像）。
+> （interp 消费）、`src/runtime/crates/z42-codegen/src/helpers/arith.rs` +
+> `helpers/object.rs`（JIT / AOT helper 消费）、`src/runtime/crates/z42-codegen/src/translate/emit_int.rs` +
+> `emit_fc.rs`（Cranelift 内联镜像）。
 
 ## 问题：同一语义三处实现
 

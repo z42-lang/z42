@@ -194,9 +194,8 @@ unsafe extern "C" fn match_catch_type(
     let Some(target) = (unsafe { abi_str(target) }) else {
         return 0;
     };
-    let Some(key) = (unsafe { key_ptr.cast::<TypeKeyCell>().as_ref() }) else {
-        return 0;
-    };
+    let fallback_key = TypeKeyCell::default();
+    let key = unsafe { super::aot_sites::resolve_catch_key(ctx, key_ptr) }.unwrap_or(&fallback_key);
     let Some(exc) = ctx.exec().peek_exception() else {
         return 0;
     };

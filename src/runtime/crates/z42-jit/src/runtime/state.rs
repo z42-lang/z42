@@ -13,9 +13,11 @@ use z42_abi::types::{
 };
 
 use crate::compiler::LazyCompiler;
-use crate::helpers;
-
-use super::frame::{call_entry, enter_compiled, enter_compiled_resume, FnEntry, JitFrame, ResumeEntry};
+use z42_codegen::engine::NativeEngineRuntime;
+use z42_codegen::frame::{
+    call_entry, enter_compiled, enter_compiled_resume, FnEntry, JitFrame, ResumeEntry,
+};
+use z42_codegen::helpers;
 use z42_rs::engine::seg_table::SparseSegTable;
 use super::services::ServiceBundle;
 
@@ -62,13 +64,74 @@ pub(crate) struct JitRuntime {
 unsafe impl Send for JitRuntime {}
 unsafe impl Sync for JitRuntime {}
 
+impl NativeEngineRuntime for JitRuntime {
+    #[inline(always)]
+    unsafe fn from_thread<'a>(ctx: ThreadHandle) -> &'a Self {
+        unsafe { super::services::jit_rt(ctx) }
+    }
+
+    #[inline(always)]
+    fn services(&self) -> &ServiceBundle {
+        &self.services
+    }
+
+    #[inline(always)]
+    fn module(&self) -> ModuleHandle {
+        self.module
+    }
+
+    #[inline]
+    fn fn_of(&self, ctx: ThreadHandle, id: usize) -> Option<FuncHandle> {
+        JitRuntime::fn_of(self, ctx, id)
+    }
+
+    #[inline]
+    fn peek_fn_by_id(&self, id: usize) -> Option<&FnEntry> {
+        JitRuntime::peek_fn_by_id(self, id)
+    }
+
+    #[inline]
+    fn resolve_fn_by_id(&self, ctx: ThreadHandle, id: usize) -> Option<&FnEntry> {
+        JitRuntime::resolve_fn_by_id(self, ctx, id)
+    }
+
+    #[inline]
+    fn resolve_fn_by_id_tiered(&self, ctx: ThreadHandle, id: usize) -> Option<&FnEntry> {
+        JitRuntime::resolve_fn_by_id_tiered(self, ctx, id)
+    }
+
+    #[inline(always)]
+    fn on_call_helper() {
+        #[cfg(feature = "test-hooks")]
+        crate::test_hooks::bump_call_helper();
+    }
+
+    #[inline(always)]
+    fn on_field_helper() {
+        #[cfg(feature = "test-hooks")]
+        crate::test_hooks::bump_field_helper();
+    }
+
+    #[inline(always)]
+    fn on_static_helper() {
+        #[cfg(feature = "test-hooks")]
+        crate::test_hooks::bump_static_helper();
+    }
+
+    #[inline(always)]
+    fn on_type_check_helper() {
+        #[cfg(feature = "test-hooks")]
+        crate::test_hooks::bump_type_check_helper();
+    }
+}
+
 impl JitRuntime {
     pub(crate) fn new(
         services: ServiceBundle,
         module: ModuleHandle,
         config: AbiTierConfig,
     ) -> Result<Self, String> {
-        let symbols = helpers::helper_symbols(&services);
+        let symbols = helpers::helper_symbols::<Self>(&services);
         let compiler_cfg = IrCompilerConfig {
             profile: config.profile,
             debug_promote: config.debug_promote,
@@ -371,7 +434,7 @@ impl JitRuntime {
                         entry.max_reg,
                         args,
                         AbiOpaqueSpan::EMPTY,
-                        |frame| call_entry(self, ctx, entry, frame),
+                        |frame| call_entry(&self.services, ctx, entry, frame),
                     )
                 } {
                     Ok(o) => o,
@@ -382,7 +445,7 @@ impl JitRuntime {
                         return AbiExecOutcome::INTERNAL_ERROR;
                     }
                 };
-                return unsafe { outcome.into_abi_outcome(self, ctx) };
+                return unsafe { outcome.into_abi_outcome(&self.services, ctx) };
             }
         }
         // Fallback to baseline engine when entry function is untranslatable or has no FnId.
@@ -472,7 +535,7 @@ impl JitRuntime {
                 entry.max_reg,
                 args,
                 mta,
-                |callee| enter_compiled(self, ctx, entry.ptr, entry.func, callee, true),
+                |callee| enter_compiled(&self.services, ctx, entry.ptr, entry.func, callee, true),
             )
         } {
             Ok(o) => o,
@@ -484,7 +547,7 @@ impl JitRuntime {
                 return AbiTryStatus::Handled;
             }
         };
-        *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
+        *out_outcome = unsafe { outcome.into_abi_outcome(&self.services, ctx) };
         AbiTryStatus::Handled
     }
 
@@ -518,9 +581,9 @@ impl JitRuntime {
             regs_slice,
             state.frame_id,
             state.method_type_args,
-            |osr_frame| unsafe { enter_compiled(self, ctx, entry.ptr, entry.func, osr_frame, false) },
+            |osr_frame| unsafe { enter_compiled(&self.services, ctx, entry.ptr, entry.func, osr_frame, false) },
         );
-        *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
+        *out_outcome = unsafe { outcome.into_abi_outcome(&self.services, ctx) };
         AbiTryStatus::Handled
     }
 
@@ -629,9 +692,9 @@ impl JitRuntime {
             regs_slice,
             state.frame_id,
             state.method_type_args,
-            |frame| unsafe { enter_compiled_resume(self, ctx, entry, frame, site_idx) },
+            |frame| unsafe { enter_compiled_resume(&self.services, ctx, entry, frame, site_idx) },
         );
-        *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
+        *out_outcome = unsafe { outcome.into_abi_outcome(&self.services, ctx) };
         AbiTryStatus::Handled
     }
 }

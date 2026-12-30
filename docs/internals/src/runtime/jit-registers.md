@@ -1,6 +1,6 @@
 # JIT 寄存器访问与标量驻留
 
-> **代码** `src/runtime/crates/z42-jit/src/translate/`
+> **代码** `src/runtime/crates/z42-codegen/src/translate/`
 >
 > **相关** [惰性逐函数 JIT](jit.md) · [JIT 分层与 OSR](jit-tiering.md) · [解释器和 JIT 的共享语义](interp-jit-semantics.md)
 

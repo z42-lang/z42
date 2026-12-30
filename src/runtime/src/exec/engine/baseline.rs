@@ -392,14 +392,9 @@ impl BaselineTier {
                     }
                 }
                 if eff_is_throw == 0 {
-                    if let Some(tier) = ctx
-                        .core()
-                        .exec()
-                        .engines
-                        .tier()
-                        .and_then(super::ActiveTier::backend::<super::OptimizingTier>)
-                    {
-                        if std::ptr::eq(tier.module_ptr(), module) {
+                    if let Some(tier) = ctx.core().exec().engines.tier() {
+                        let m_ptr = tier.module_ptr();
+                        if !m_ptr.is_null() && std::ptr::eq(m_ptr, module) {
                             if let Some(res) = tier.try_resume_frame(
                                 ctx,
                                 func,

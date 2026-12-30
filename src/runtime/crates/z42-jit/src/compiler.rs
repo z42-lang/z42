@@ -1,7 +1,5 @@
 //! Per-VM lazy Cranelift compiler owned by the optimizing engine.
 
-use core::ffi::c_void;
-use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64};
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
@@ -21,310 +19,18 @@ use cranelift_jit::{JITBuilder, JITModule};
 ))]
 use cranelift_module::{FuncOrDataId, ModuleReloc};
 use cranelift_module::{Linkage, Module as CraneliftModule};
-use z42_rs::engine::append::MONO_EMPTY;
+use z42_codegen::ic::IcArena;
+use z42_codegen::imports::{declare_imports, HelperIds};
+use z42_codegen::translate;
 use z42_rs::engine::ir::{IrCompilerConfig, IrFunction};
 use z42_rs::engine::layout::{HelperSymbol, VmLayout};
-use z42_rs::engine::scalar::VCALL_LEAF_PIC_SLOTS;
 
-use crate::imports::{declare_imports, register_symbol_span, HelperIds};
-use crate::translate;
-
-/// Owned inline 4-slot `VCall` scalar-leaf PIC allocation pinned for the lifetime of compiled code.
-pub(crate) type VCallLeafPicBox = Box<[AtomicU64; VCALL_LEAF_PIC_SLOTS]>;
-
-pub(crate) const CALL_IC_APPEND: u8 = 1;
-pub(crate) const CALL_IC_INDEX_GET: u8 = 2;
-pub(crate) const CALL_IC_GUARDED_FIELD: u8 = 3;
-pub(crate) const CALL_IC_GUARDED_KEY: u8 = 4;
-
-/// Per-call-site inline monomorphic call IC (`GuardedAppend`, `GuardedIndexGet`,
-/// `GuardedFieldGet`, or `GuardedKeyGet`) pinned for the lifetime of compiled code.
-///
-/// Published once the callee's barriers are settled: auxiliary fields (`ready_ptr`,
-/// `epoch_ptr`, `tag_guard`, `extra`) are written before `mono` is published with
-/// `Release` ordering so inline code reading `mono` with `Acquire` observes initialized
-/// metadata. `kind` is immutable after allocation.
-#[repr(C)]
-pub(crate) struct JitAppendIc {
-    pub(crate) mono: AtomicU64,
-    pub(crate) ready_ptr: AtomicPtr<c_void>,
-    pub(crate) epoch_ptr: AtomicPtr<c_void>,
-    pub(crate) tag_guard: AtomicU64,
-    pub(crate) extra: AtomicU64,
-    pub(crate) kind: u8,
-}
-
-impl JitAppendIc {
-    pub(crate) const READY_PTR_OFFSET: i32 = 8;
-    pub(crate) const EPOCH_PTR_OFFSET: i32 = 16;
-    pub(crate) const TAG_GUARD_OFFSET: i32 = 24;
-    pub(crate) const EXTRA_OFFSET: i32 = 32;
-
-    const _ASSERT_LAYOUT: () = {
-        assert!(core::mem::offset_of!(Self, mono) == 0);
-        assert!(core::mem::offset_of!(Self, ready_ptr) == Self::READY_PTR_OFFSET as usize);
-        assert!(core::mem::offset_of!(Self, epoch_ptr) == Self::EPOCH_PTR_OFFSET as usize);
-        assert!(core::mem::offset_of!(Self, tag_guard) == Self::TAG_GUARD_OFFSET as usize);
-        assert!(core::mem::offset_of!(Self, extra) == Self::EXTRA_OFFSET as usize);
-    };
-
-    pub(crate) fn new(kind: u8) -> Self {
-        Self {
-            mono: AtomicU64::new(MONO_EMPTY),
-            ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
-            epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
-            tag_guard: AtomicU64::new(0),
-            extra: AtomicU64::new(0),
-            kind,
+fn register_symbol_span(jit_builder: &mut JITBuilder, symbols: &[HelperSymbol]) {
+    for sym in symbols {
+        if let Some(name) = unsafe { sym.name() } {
+            jit_builder.symbol(name, sym.addr.cast::<u8>());
         }
     }
-}
-
-pub(crate) const TYPE_CHECK_IC_SLOTS: usize = 16;
-
-/// Immutable heap-pinned entry for erased generic instances (`OBJ_META_BIT != 0`, even interned
-/// `TypeArgs` pointer). Published via a `Release` pointer store into
-/// [`JitTypeCheckIc::generic_slots`]; JIT readers follow the pointer (hardware address dependency
-/// on x86-64 and ARM64) with zero memory fences.
-#[repr(C)]
-pub(crate) struct JitGenericTypeCheckEntry {
-    pub(crate) meta_ptr: u64,
-    pub(crate) tid: u32,
-    pub(crate) matched: u8,
-}
-
-impl JitGenericTypeCheckEntry {
-    pub(crate) const META_PTR_OFFSET: i32 = 0;
-    pub(crate) const TID_OFFSET: i32 = 8;
-    pub(crate) const MATCHED_OFFSET: i32 = 12;
-
-    const _ASSERT_LAYOUT: () = {
-        assert!(core::mem::offset_of!(Self, meta_ptr) == Self::META_PTR_OFFSET as usize);
-        assert!(core::mem::offset_of!(Self, tid) == Self::TID_OFFSET as usize);
-        assert!(core::mem::offset_of!(Self, matched) == Self::MATCHED_OFFSET as usize);
-    };
-}
-
-/// Per-site 16-slot type-check IC for `IsInstance` / `AsCast`, pinned for the
-/// lifetime of compiled code.
-///
-/// - `plain_slots[tid & 15]`: single-word direct-mapped `AtomicU64` for ordinary objects
-///   (`OBJ_META_BIT == 0`), storing `((tid as u64 + 1) << 1) | u64::from(matched)` (`0` = empty).
-///   Single aligned 64-bit load/store cannot tear on x86-64 or ARM64.
-/// - `generic_slots`: 16-slot open-addressed write-once `AtomicPtr` table (Fibonacci-mixed
-///   `meta_ptr` + bounded linear probing) to immutable [`JitGenericTypeCheckEntry`] nodes for
-///   erased generic instances (`OBJ_META_BIT != 0` with even interned `TypeArgs` pointer).
-///   Freed on `Drop` after executable mappings are released.
-#[repr(C, align(64))]
-pub(crate) struct JitTypeCheckIc {
-    pub(crate) plain_slots: [AtomicU64; TYPE_CHECK_IC_SLOTS],
-    pub(crate) generic_slots: [AtomicPtr<JitGenericTypeCheckEntry>; TYPE_CHECK_IC_SLOTS],
-}
-
-impl JitTypeCheckIc {
-    pub(crate) const PLAIN_SLOTS_OFFSET: i32 = 0;
-    pub(crate) const GENERIC_SLOTS_OFFSET: i32 = (TYPE_CHECK_IC_SLOTS * 8) as i32;
-    pub(crate) const GENERIC_HASH_MUL: u64 = 0x9E37_79B9_7F4A_7C15;
-
-    const _ASSERT_LAYOUT: () = {
-        assert!(core::mem::offset_of!(Self, plain_slots) == Self::PLAIN_SLOTS_OFFSET as usize);
-        assert!(core::mem::offset_of!(Self, generic_slots) == Self::GENERIC_SLOTS_OFFSET as usize);
-    };
-
-    pub(crate) fn new() -> Self {
-        Self {
-            plain_slots: core::array::from_fn(|_| AtomicU64::new(0)),
-            generic_slots: core::array::from_fn(|_| AtomicPtr::new(core::ptr::null_mut())),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn generic_slot_index(tid: u32, meta_ptr: u64) -> usize {
-        let mixed = meta_ptr.wrapping_mul(Self::GENERIC_HASH_MUL) >> 60;
-        ((tid as u64 ^ mixed) as usize) & (TYPE_CHECK_IC_SLOTS - 1)
-    }
-
-    #[inline]
-    pub(crate) fn insert_plain(&self, tid: u32, matched: bool) {
-        let idx = (tid as usize) & (TYPE_CHECK_IC_SLOTS - 1);
-        let word = (((tid as u64) + 1) << 1) | u64::from(matched);
-        self.plain_slots[idx].store(word, core::sync::atomic::Ordering::Relaxed);
-    }
-
-    #[inline]
-    pub(crate) fn insert_generic(&self, tid: u32, meta_ptr: u64, matched: bool) {
-        use core::sync::atomic::Ordering;
-
-        let start = Self::generic_slot_index(tid, meta_ptr);
-        let mut pending: *mut JitGenericTypeCheckEntry = core::ptr::null_mut();
-        for step in 0..TYPE_CHECK_IC_SLOTS {
-            let idx = (start + step) & (TYPE_CHECK_IC_SLOTS - 1);
-            let mut cur = self.generic_slots[idx].load(Ordering::Acquire);
-            if cur.is_null() {
-                if pending.is_null() {
-                    pending = Box::into_raw(Box::new(JitGenericTypeCheckEntry {
-                        meta_ptr,
-                        tid,
-                        matched: u8::from(matched),
-                    }));
-                }
-                match self.generic_slots[idx].compare_exchange(
-                    core::ptr::null_mut(),
-                    pending,
-                    Ordering::Release,
-                    Ordering::Acquire,
-                ) {
-                    Ok(_) => return,
-                    Err(actual) => cur = actual,
-                }
-            }
-            // SAFETY: every non-null pointer in `generic_slots` points to an immutable
-            // `JitGenericTypeCheckEntry` owned by `self` until `Drop`.
-            let entry = unsafe { &*cur };
-            if entry.meta_ptr == meta_ptr && entry.tid == tid {
-                break;
-            }
-        }
-        if !pending.is_null() {
-            // SAFETY: `pending` was never published into any slot.
-            unsafe { drop(Box::from_raw(pending)) };
-        }
-    }
-}
-
-impl Drop for JitTypeCheckIc {
-    fn drop(&mut self) {
-        for slot in &mut self.generic_slots {
-            let p = *slot.get_mut();
-            if !p.is_null() {
-                // SAFETY: each non-null slot owns one `Box::into_raw(Box<JitGenericTypeCheckEntry>)`
-                // and `LazyCompiler::drop` unmaps all generated code before fields drop.
-                unsafe { drop(Box::from_raw(p)) };
-            }
-        }
-    }
-}
-
-/// Per-call-site inline direct JIT-to-JIT call IC pinned for the lifetime of compiled code.
-///
-/// Published by `jit_call_direct` once the callee compiles with matching arity and settled
-/// barriers: `func`, `ready_ptr`, `epoch_ptr`, and `frame_len` are written before `code_ptr`
-/// is published with `Release` ordering so inline code loading `code_ptr` with `Acquire`
-/// observes all initialized metadata.
-#[repr(C)]
-pub(crate) struct JitDirectCallIc {
-    pub(crate) code_ptr: AtomicPtr<u8>,
-    pub(crate) func: AtomicPtr<c_void>,
-    pub(crate) ready_ptr: AtomicPtr<c_void>,
-    pub(crate) epoch_ptr: AtomicPtr<c_void>,
-    pub(crate) frame_len: AtomicU32,
-    /// Concrete receiver `TypeId` for `VCall` sites; `u32::MAX` while unclaimed or for direct `Call`.
-    pub(crate) expected_tid: AtomicU32,
-}
-
-impl JitDirectCallIc {
-    pub(crate) const FUNC_OFFSET: i32 = 8;
-    pub(crate) const READY_PTR_OFFSET: i32 = 16;
-    pub(crate) const EPOCH_PTR_OFFSET: i32 = 24;
-    pub(crate) const FRAME_LEN_OFFSET: i32 = 32;
-    pub(crate) const EXPECTED_TID_OFFSET: i32 = 36;
-    pub(crate) const STRIDE: i32 = 40;
-
-    const _ASSERT_LAYOUT: () = {
-        assert!(core::mem::size_of::<Self>() == Self::STRIDE as usize);
-        assert!(core::mem::offset_of!(Self, code_ptr) == 0);
-        assert!(core::mem::offset_of!(Self, func) == Self::FUNC_OFFSET as usize);
-        assert!(core::mem::offset_of!(Self, ready_ptr) == Self::READY_PTR_OFFSET as usize);
-        assert!(core::mem::offset_of!(Self, epoch_ptr) == Self::EPOCH_PTR_OFFSET as usize);
-        assert!(core::mem::offset_of!(Self, frame_len) == Self::FRAME_LEN_OFFSET as usize);
-        assert!(core::mem::offset_of!(Self, expected_tid) == Self::EXPECTED_TID_OFFSET as usize);
-    };
-
-    pub(crate) fn new() -> Self {
-        Self {
-            code_ptr: AtomicPtr::new(core::ptr::null_mut()),
-            func: AtomicPtr::new(core::ptr::null_mut()),
-            ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
-            epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
-            frame_len: AtomicU32::new(0),
-            expected_tid: AtomicU32::new(u32::MAX),
-        }
-    }
-}
-
-/// Two-slot bimorphic direct JIT-to-JIT call IC for non-leaf `VCall` sites.
-#[repr(C)]
-pub(crate) struct JitVCallDirectIc {
-    pub(crate) slots: [JitDirectCallIc; 2],
-}
-
-impl JitVCallDirectIc {
-    pub(crate) const SLOT1_OFFSET: i32 = JitDirectCallIc::STRIDE;
-
-    const _ASSERT_LAYOUT: () = {
-        assert!(core::mem::offset_of!(Self, slots) == 0);
-        assert!(core::mem::size_of::<Self>() == (JitDirectCallIc::STRIDE as usize) * 2);
-    };
-
-    pub(crate) fn new() -> Self {
-        Self {
-            slots: [JitDirectCallIc::new(), JitDirectCallIc::new()],
-        }
-    }
-}
-
-/// One concrete `TypeId` entry in a [`JitVCallFieldExprPic`].
-/// `meta` is published with `Release` after `offsets` is written.
-#[repr(C)]
-pub(crate) struct JitVCallFieldExprSlot {
-    pub(crate) meta: AtomicU64,
-    pub(crate) offsets: AtomicU64,
-}
-
-impl JitVCallFieldExprSlot {
-    pub(crate) const OFFSETS_OFFSET: i32 = 8;
-    pub(crate) const STRIDE: i32 = 16;
-
-    const _ASSERT_LAYOUT: () = {
-        assert!(core::mem::size_of::<Self>() == Self::STRIDE as usize);
-        assert!(core::mem::offset_of!(Self, meta) == 0);
-        assert!(core::mem::offset_of!(Self, offsets) == Self::OFFSETS_OFFSET as usize);
-    };
-
-    pub(crate) fn new() -> Self {
-        Self {
-            meta: AtomicU64::new(z42_rs::engine::scalar::FIELD_EXPR_PIC_EMPTY),
-            offsets: AtomicU64::new(0),
-        }
-    }
-}
-
-/// Two-slot bimorphic inline field-expression PIC for 0-arg and 1-arg integer `VCall` sites.
-#[repr(C)]
-pub(crate) struct JitVCallFieldExprPic {
-    pub(crate) slots: [JitVCallFieldExprSlot; z42_rs::engine::scalar::FIELD_EXPR_PIC_SLOTS],
-}
-
-impl JitVCallFieldExprPic {
-    pub(crate) fn new() -> Self {
-        Self {
-            slots: core::array::from_fn(|_| JitVCallFieldExprSlot::new()),
-        }
-    }
-}
-
-/// Unified ownership arena for all heap-pinned JIT IC/PIC tables referenced by
-/// compiled machine code. Declared after `jit` and `code_slab` in [`LazyCompiler`]
-/// so executable mappings are unmapped before any IC/PIC box is freed.
-#[derive(Default)]
-pub(crate) struct IcArena {
-    pub(crate) vcall_leaf_pics: Vec<VCallLeafPicBox>,
-    pub(crate) append_ics: Vec<Box<JitAppendIc>>,
-    pub(crate) type_check_ics: Vec<Box<JitTypeCheckIc>>,
-    pub(crate) direct_call_ics: Vec<Box<JitDirectCallIc>>,
-    pub(crate) vcall_direct_ics: Vec<Box<JitVCallDirectIc>>,
-    pub(crate) vcall_field_expr_pics: Vec<Box<JitVCallFieldExprPic>>,
-    pub(crate) array_desc_ics: Vec<Box<std::sync::atomic::AtomicPtr<core::ffi::c_void>>>,
 }
 
 /// Mutable Cranelift compilation state: compiles `IrFunction` to native code on demand.
@@ -602,12 +308,13 @@ impl LazyCompiler {
             Some(k) => translate::EntryMode::Osr(k),
         };
         let res = translate::translate_function(
-            &mut self.jit,
+            &mut *self.jit,
             &mut self.codegen_ctx,
             &mut self.fb_ctx,
             &self.helper_ids,
             &self.layout,
             &mut self.ics,
+            None,
             func,
             entry_mode,
             self.debug_promote,
@@ -655,12 +362,13 @@ impl LazyCompiler {
         }
 
         let res = translate::translate_function(
-            &mut self.jit,
+            &mut *self.jit,
             &mut self.codegen_ctx,
             &mut self.fb_ctx,
             &self.helper_ids,
             &self.layout,
             &mut self.ics,
+            None,
             func,
             translate::EntryMode::AsyncResume,
             self.debug_promote,

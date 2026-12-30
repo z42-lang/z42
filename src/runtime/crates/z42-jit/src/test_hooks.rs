@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use z42_abi::types::{EngineHandle, FuncHandle, ThreadHandle};
 
-use crate::runtime::frame::FnEntry;
+use z42_codegen::frame::FnEntry;
 use crate::runtime::state::JitRuntime;
 
 /// Last ordinary (non-OSR) compiler acquisition on this test worker.
@@ -214,6 +214,7 @@ pub fn reset_counters() {
     FIELD_HELPER_CALLS.with(|c| c.set(0));
     CALL_HELPER_HITS.with(|c| c.set(0));
     STATIC_HELPER_CALLS.with(|c| c.set(0));
+    TYPE_CHECK_HELPER_CALLS.with(|c| c.set(0));
     OSR_CACHE_HITS.with(|c| c.set(0));
     FIRST_TOUCH.with(|c| c.set(None));
 }
@@ -230,11 +231,11 @@ pub mod helpers {
         AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiValue, EngineHandle, ThreadHandle,
     };
 
-    use crate::helpers as h;
-    use crate::runtime::frame::NativeOutcome;
+    use z42_codegen::frame::{NativeOutcome, JIT_STATUS_INTERNAL_ERROR, JIT_STATUS_SUSPEND as RAW_SUSPEND};
+    use z42_codegen::helpers as h;
     use crate::runtime::state::JitRuntime;
 
-    pub const JIT_STATUS_SUSPEND: u8 = crate::runtime::frame::JIT_STATUS_SUSPEND;
+    pub const JIT_STATUS_SUSPEND: u8 = RAW_SUSPEND;
 
     /// Owned test frame wrapping [`NativeFrame`] for direct helper guard tests.
     pub struct TestFrame {
@@ -286,67 +287,67 @@ pub mod helpers {
     }
 
     pub unsafe fn jit_neg(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, src: u32) -> u8 {
-        unsafe { h::arith::jit_neg(frame.raw_mut(), ctx, dst, src) }
+        unsafe { h::arith::jit_neg::<JitRuntime>(frame.raw_mut(), ctx, dst, src) }
     }
 
     pub unsafe fn jit_bit_not(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, src: u32) -> u8 {
-        unsafe { h::arith::jit_bit_not(frame.raw_mut(), ctx, dst, src) }
+        unsafe { h::arith::jit_bit_not::<JitRuntime>(frame.raw_mut(), ctx, dst, src) }
     }
 
     pub unsafe fn jit_and(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_and(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_and::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_or(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_or(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_or::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_add(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_add(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_add::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_sub(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_sub(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_sub::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_mul(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_mul(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_mul::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_lt(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_lt(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_lt::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_le(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_le(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_le::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_gt(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_gt(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_gt::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_ge(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_ge(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_ge::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_bit_and(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_bit_and(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_bit_and::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_bit_or(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_bit_or(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_bit_or::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_bit_xor(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_bit_xor(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_bit_xor::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_shl(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_shl(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_shl::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_shr(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, a: u32, b: u32) -> u8 {
-        unsafe { h::arith::jit_shr(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::arith::jit_shr::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_add_str(
@@ -355,7 +356,7 @@ pub mod helpers {
         b: *const AbiValue,
         out: *mut AbiValue,
     ) -> u8 {
-        unsafe { h::arith::jit_add_str(ctx, a, b, out) }
+        unsafe { h::arith::jit_add_str::<JitRuntime>(ctx, a, b, out) }
     }
 
     pub unsafe fn jit_add_str_u64(
@@ -365,7 +366,7 @@ pub mod helpers {
         pdst: *mut AbiValue,
         u64_first: u8,
     ) -> u8 {
-        unsafe { h::arith::jit_add_str_u64(ctx, pu64, pstr, pdst, u64_first) }
+        unsafe { h::arith::jit_add_str_u64::<JitRuntime>(ctx, pu64, pstr, pdst, u64_first) }
     }
 
     pub unsafe fn jit_str_concat(
@@ -375,11 +376,11 @@ pub mod helpers {
         a: u32,
         b: u32,
     ) -> u8 {
-        unsafe { h::value::jit_str_concat(frame.raw_mut(), ctx, dst, a, b) }
+        unsafe { h::value::jit_str_concat::<JitRuntime>(frame.raw_mut(), ctx, dst, a, b) }
     }
 
     pub unsafe fn jit_to_str(frame: &mut TestFrame, ctx: ThreadHandle, dst: u32, src: u32) -> u8 {
-        unsafe { h::value::jit_to_str(frame.raw_mut(), ctx, dst, src) }
+        unsafe { h::value::jit_to_str::<JitRuntime>(frame.raw_mut(), ctx, dst, src) }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -424,7 +425,7 @@ pub mod helpers {
         captures: &[u32],
     ) -> u8 {
         unsafe {
-            h::closure::jit_mk_clos(
+            h::closure::jit_mk_clos::<JitRuntime>(
                 frame.raw_mut(),
                 ctx,
                 dst,
@@ -447,7 +448,7 @@ pub mod helpers {
         caller_offset: u32,
     ) -> u8 {
         unsafe {
-            h::closure::jit_call_indirect(
+            h::closure::jit_call_indirect::<JitRuntime>(
                 frame.raw_mut(),
                 ctx,
                 dst,
@@ -471,7 +472,7 @@ pub mod helpers {
         caller_offset: u32,
     ) -> u8 {
         unsafe {
-            h::vcall_ic::jit_vcall(
+            h::vcall_ic::jit_vcall::<JitRuntime>(
                 frame.raw_mut(),
                 ctx,
                 dst,
@@ -520,11 +521,11 @@ pub mod helpers {
         let Some(entry) = rt.peek_fn_by_id(fn_id) else {
             return 1;
         };
-        match unsafe { h::call_with_args(rt, ctx, entry, args, AbiOpaqueSpan::EMPTY) } {
+        match unsafe { h::call_with_args(&rt.services, ctx, entry, args, AbiOpaqueSpan::EMPTY) } {
             NativeOutcome::Returned(_) => 0,
             NativeOutcome::Threw => 1,
             NativeOutcome::Suspended => JIT_STATUS_SUSPEND,
-            NativeOutcome::InternalError => crate::runtime::frame::JIT_STATUS_INTERNAL_ERROR,
+            NativeOutcome::InternalError => JIT_STATUS_INTERNAL_ERROR,
         }
     }
 
@@ -536,6 +537,6 @@ pub mod helpers {
         outcome: AbiExecOutcome,
     ) -> u8 {
         let rt = unsafe { &*engine.cast::<JitRuntime>() };
-        unsafe { h::store_abi_outcome(rt, ctx, regs, dst, outcome) }
+        unsafe { h::store_abi_outcome(&rt.services, ctx, regs, dst, outcome) }
     }
 }

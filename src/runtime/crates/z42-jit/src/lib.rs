@@ -1,9 +1,10 @@
 //! Pure C ABI Cranelift JIT optimizing engine component (`z42-jit`).
 //!
-//! Owns the full JIT runtime (`JitRuntime`, tier/OSR slot tables, `JitFrame`,
-//! direct-bind `jit_*` runtime helpers) plus Cranelift code generation.
-//! Implements `OptimizingEngineApi` from `z42-abi`. Service tables, layout and
-//! flat IR come from `z42_rs::engine`. The component does not link Core or `z42-zpkg`.
+//! Owns the lazy per-VM Cranelift `JITModule` compiler (`LazyCompiler`), compact
+//! W^X code slabs, and tier/OSR slot tables (`JitRuntime`), delegating native
+//! frame management, runtime helpers, IC descriptors, and IR translation to
+//! `z42-codegen`. Implements `OptimizingEngineApi` from `z42-abi`. The component
+//! does not link Core or `z42-zpkg`.
 
 #[cfg(all(
     feature = "jit",
@@ -53,46 +54,7 @@ mod compiler;
         all(target_os = "ios", target_abi = "sim")
     )
 ))]
-mod helpers;
-
-#[cfg(all(
-    feature = "jit",
-    any(target_arch = "x86_64", target_arch = "aarch64"),
-    any(
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "windows",
-        target_os = "android",
-        all(target_os = "ios", target_abi = "sim")
-    )
-))]
-mod imports;
-
-#[cfg(all(
-    feature = "jit",
-    any(target_arch = "x86_64", target_arch = "aarch64"),
-    any(
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "windows",
-        target_os = "android",
-        all(target_os = "ios", target_abi = "sim")
-    )
-))]
 mod runtime;
-
-#[cfg(all(
-    feature = "jit",
-    any(target_arch = "x86_64", target_arch = "aarch64"),
-    any(
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "windows",
-        target_os = "android",
-        all(target_os = "ios", target_abi = "sim")
-    )
-))]
-mod translate;
 
 #[cfg(all(
     feature = "jit",

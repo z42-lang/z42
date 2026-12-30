@@ -18,7 +18,7 @@ z42vm —— Rust 写的虚拟机：加载 `.zpkg`、执行字节码、管理内
 
 | 主题 | 页 |
 |---|---|
-| **执行** | [执行模型](execution-model.md) · [方法派发、JIT 桥接与内建调用](dispatch-and-jit-bridge.md) · [JIT 后端（Cranelift）](jit-design.md) · [JIT 惰性逐函数编译](jit.md) · [解释器/JIT 语义单一真相源](interp-jit-semantics.md) · [超级指令融合](superinstr-fusion.md) · [优化管线](optimization-pipeline.md) · [加载期可用性折叠](availability-folding.md) · [内联缓存（PIC）](inline-cache-publication.md) |
+| **执行** | [执行模型](execution-model.md) · [方法派发、JIT 桥接与内建调用](dispatch-and-jit-bridge.md) · [JIT 后端（Cranelift）](jit-design.md) · [JIT 惰性逐函数编译](jit.md) · [AOT 离线编译与运行时装载](aot.md) · [解释器/JIT 语义单一真相源](interp-jit-semantics.md) · [超级指令融合](superinstr-fusion.md) · [优化管线](optimization-pipeline.md) · [加载期可用性折叠](availability-folding.md) · [内联缓存（PIC）](inline-cache-publication.md) |
 | **JIT 专题** | [分层与 OSR](jit-tiering.md) · [内联与操作快路径](jit-inlining.md) · [寄存器访问与标量驻留](jit-registers.md) |
 | **内存与 GC** | [GC 子系统与 safepoint 协议](gc.md) · [GC 调参与诊断旋钮](gc-tuning.md) · [分代 GC 触发策略、记忆集与闸门设计](gc-generational-policy.md) · [TLAB 线程本地分配](gc-tlab.md) · [增量 major：SATB 屏障](gc-incremental-major.md) · [原生代码与 GC 的协作约定](native-gc-contract.md) · [逃逸分析与栈上分配](escape-analysis.md) · [堆保留诊断](heap-diagnostics.md) |
 | **GC 专题** | [堆布局、分配与引用](gc-heap.md) · [写屏障与记忆集](gc-barriers.md) · [验证与停顿诊断](gc-verification.md) |
@@ -33,7 +33,7 @@ z42vm —— Rust 写的虚拟机：加载 `.zpkg`、执行字节码、管理内
 
 这些页说明目标机制及其实施边界。
 
-[AOT](aot.md) · [引擎内分层、deopt 与代码回收](tiered-execution.md) ·
+[引擎内分层、deopt 与代码回收](tiered-execution.md) ·
 [热重载](hot-reload.md) · [safepoint 泛化](safepoint-design.md) · [诊断事件模型](diagnostics-design.md) ·
 [加载上下文强制清理](load-context-design.md) · [IR intrinsic 特化](ir-specialization-design.md)
 
@@ -43,9 +43,8 @@ Rust 侧的第三方依赖与候选库。「状态」只标已采用的；其余
 
 | 用途 | 推荐库 | 状态 | 说明 |
 |------|--------|------|------|
-| JIT 代码生成 | `cranelift-*` | ✅ 已用 | Bytecode Alliance，Wasmtime 同款（feature `jit`） |
-| 内容哈希 | `blake3` | ✅ 已用 | zbc build_id |
-| AOT / LLVM | `inkwell` | 调研 | LLVM safe bindings for Rust |
+| JIT / AOT 代码生成 | `cranelift-*`（`cranelift-jit` / `cranelift-object`） | ✅ 已用 | `z42-codegen` 共享翻译层，`z42-jit` 在线编译，`z42-aot` 离线生成 `.o` |
+| 内容哈希 | `blake3` | ✅ 已用 | `.zbc` / `.zpkg` 内容摘要与 AOT 镜像一致性校验 |
 | 解析辅助（调试格式） | `nom` 或 `winnow` | 调研 | 文本 IR（`.zasm`）解析 |
 | GC（未来沙盒模式） | `gc-arena` | 调研 | arena 式 GC，可选引入 |
 | 并发运行时 | `tokio` | 调研 | async VM task 调度 |

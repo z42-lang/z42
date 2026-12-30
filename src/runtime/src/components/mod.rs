@@ -12,6 +12,7 @@
 //! use z42::components::ffi::z42_component_register_static;
 //! ```
 pub mod abi;
+pub(crate) mod aot;
 #[doc(hidden)]
 pub mod bridge;
 pub(crate) mod api;
@@ -36,4 +37,7 @@ mod execution_roles;
 
 // C ABI declarations: src/runtime/include/z42_components.h, included by z42.h.
 mod ffi;
-pub use ffi::{z42_component_init_linked, z42_component_register_shared, z42_component_register_static};
+pub use ffi::{
+    z42_aot_clear_static, z42_aot_register_static, z42_component_init_linked,
+    z42_component_register_shared, z42_component_register_static,
+};

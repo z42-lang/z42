@@ -484,6 +484,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cranelift-object"
+version = "0.137.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c38304b64d440315410ae0229340dd2087bed7d7e8411a7bb72b4b6a2132db05"
+dependencies = [
+ "anyhow",
+ "cranelift-codegen",
+ "cranelift-control",
+ "cranelift-module",
+ "gimli 0.33.0",
+ "log",
+ "object",
+ "target-lexicon",
+]
+
+[[package]]
 name = "cranelift-srcgen"
 version = "0.137.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -628,6 +644,7 @@ dependencies = [
  "crc32fast",
  "libz-ng-sys",
  "miniz_oxide",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -1165,7 +1182,12 @@ version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
 dependencies = [
+ "crc32fast",
+ "flate2",
+ "hashbrown 0.17.1",
+ "indexmap",
  "memchr",
+ "ruzstd",
 ]
 
 [[package]]
@@ -1468,6 +1490,15 @@ dependencies = [
  "unicode-width",
  "utf8parse",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
 ]
 
 [[package]]
@@ -2183,6 +2214,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "z42-abi",
+ "z42-aot",
  "z42-compression",
  "z42-crypto",
  "z42-interp",
@@ -2196,6 +2228,35 @@ dependencies = [
 [[package]]
 name = "z42-abi"
 version = "0.9.0"
+
+[[package]]
+name = "z42-aot"
+version = "0.9.0"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-frontend",
+ "cranelift-module",
+ "cranelift-object",
+ "object",
+ "target-lexicon",
+ "z42-abi",
+ "z42-codegen",
+ "z42-rs",
+]
+
+[[package]]
+name = "z42-codegen"
+version = "0.9.0"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-frontend",
+ "cranelift-jit",
+ "cranelift-module",
+ "cranelift-native",
+ "memchr",
+ "z42-abi",
+ "z42-rs",
+]
 
 [[package]]
 name = "z42-component-probe"
@@ -2254,8 +2315,8 @@ dependencies = [
  "cranelift-module",
  "cranelift-native",
  "libc",
- "memchr",
  "z42-abi",
+ "z42-codegen",
  "z42-rs",
 ]
 
@@ -2328,6 +2389,12 @@ name = "zeroize"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"

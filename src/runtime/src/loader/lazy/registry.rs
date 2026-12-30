@@ -149,7 +149,10 @@ impl LazyLoader {
         self.register_from_path(path, module)
     }
 
-    pub(in crate::loader) fn register_from_path(&mut self, path: &str, module: Registration) -> Result<()> {
+    pub(in crate::loader) fn register_from_path(&mut self, path: &str, mut module: Registration) -> Result<()> {
+        if module.source_path.is_none() {
+            module.source_path = self.vfs.local_path(path).map(std::path::Path::to_path_buf);
+        }
         // support-colocated-zpkg-deps for mid-run loads: a module loaded by an
         // absolute/foreign path (e.g. z42.scripting's REPL injector loading
         // z42c.pipeline.zpkg from the SDK's programs/z42c/) carries a transitive dep
@@ -310,6 +313,13 @@ impl LazyLoader {
         // add-crosspkg-impl-reflection: `impl Trait for Type` pairs back GetInterfaces across
         // packages, whichever path loaded the program.
         self.seed_impls(&registration.program.impl_pairs);
+        let aot_pkg_name = registration.program.package_name.clone();
+        let aot_hash = registration
+            .program
+            .content_id
+            .as_deref()
+            .and_then(crate::loader::parse_content_hash_16);
+        let aot_source_path = registration.source_path;
         let mut package = crate::loader::contexts::ResidentPackage::from_program(&registration.program);
         let module = registration.program.module;
         if let Some(meta) = module.mmap_meta().cloned() {
@@ -341,12 +351,18 @@ impl LazyLoader {
         // collision both packages were *visible* for is rejected there (E0601 / E0606 / E0456).
         // A warning here usually means a stale copy of a renamed package in a libs dir.
         let initializers = PackageInitializers::prepare(self.cctors.as_ref(), &types, &functions);
-        for mut fn_ in functions {
+        let mut aot_bound_funcs = Vec::new();
+        for (local_idx, mut fn_) in functions.into_iter().enumerate() {
             fn_.set_str_base(offset);
             let function = Arc::new(fn_);
             // The table decides first-wins under its name lock. Only a collision
             // needs the resident definition for ambiguity diagnostics.
             if self.register_function(&function) {
+                if aot_hash.is_some() {
+                    if let Some(fn_id) = function.id.get() {
+                        aot_bound_funcs.push((local_idx as u32, fn_id.0, Arc::clone(&function)));
+                    }
+                }
                 if let Some(package) = &mut package {
                     if crate::loader::contexts::is_free_function(&function.name, &types) {
                         package.functions.push(function.name.clone());
@@ -364,6 +380,14 @@ impl LazyLoader {
                 continue;
             }
             self.note_redefined_function(name, source, redefined);
+        }
+        if let Some(content_hash) = aot_hash {
+            self.aot_packages.push(crate::loader::AotPackageUnit {
+                source_path: aot_source_path,
+                package_name: aot_pkg_name,
+                content_hash,
+                bound_funcs: aot_bound_funcs,
+            });
         }
         for (name, desc) in types {
             // complete-generic-instantiation D4-fix：同上，类型侧。结构**不**一致时仍按歧义

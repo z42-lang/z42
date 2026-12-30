@@ -319,6 +319,7 @@ include = [
     "src/runtime/tests/data/manifest-with-extra-fields.json",
     "src/runtime/tests/data/embedding_hello/**",
     "src/runtime/tests/data/z42_native_e2e/**",
+    "src/runtime/tests/data/aot_e2e/**",
 ]
 select = ["runtime"]
 publish = false

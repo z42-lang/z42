@@ -1,0 +1,11 @@
+namespace AotApp;
+
+using Std.IO;
+
+long Step(long x) {
+    return x + 200L;
+}
+
+void Main() {
+    Console.WriteLine("aot-v2");
+}

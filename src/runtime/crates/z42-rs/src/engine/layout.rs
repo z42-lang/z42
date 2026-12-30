@@ -8,7 +8,39 @@
 use core::ffi::c_void;
 
 /// Current wire version of [`VmLayout`].
-pub const VM_LAYOUT_VERSION: u32 = 6;
+pub const VM_LAYOUT_VERSION: u32 = 7;
+
+/// High-bit tag on `ConstStr.idx` in offline AOT IR marking a package-local string index
+/// (remapped at runtime via the active frame's `Function::resolve_str_id`).
+pub const AOT_LOCAL_STR_BIT: u32 = 1 << 31;
+
+/// Low-bit pointer tag marking an offline AOT site cookie (`((linear_offset << 1) | 1)`).
+/// Aligned Rust pointers (`AtomicU32`, `FieldIc`, `VCallIc`, `Arc<str>`, etc.) always have bit 0 == 0.
+pub const AOT_SITE_TAG_BIT: usize = 1;
+
+/// Encode a function-local `linear_offset` (`(block_idx << 16) | instr_idx`) as a non-null,
+/// odd-valued opaque site cookie safe to embed as an integer immediate in AOT `.o` code.
+#[inline(always)]
+pub const fn encode_aot_site(linear_offset: u32) -> *const c_void {
+    (((linear_offset as usize) << 1) | AOT_SITE_TAG_BIT) as *const c_void
+}
+
+/// True when `ptr` is an odd-tagged offline AOT site cookie rather than a live heap/static pointer.
+#[inline(always)]
+pub fn is_aot_site(ptr: *const c_void) -> bool {
+    (ptr as usize) & AOT_SITE_TAG_BIT != 0
+}
+
+/// Decode an odd-tagged offline AOT site cookie back into its 32-bit `linear_offset`.
+#[inline(always)]
+pub fn decode_aot_site(ptr: *const c_void) -> Option<u32> {
+    let raw = ptr as usize;
+    if (raw & AOT_SITE_TAG_BIT) != 0 {
+        Some((raw >> 1) as u32)
+    } else {
+        None
+    }
+}
 
 /// Sentinel returned by `jit_get_bool` when condition evaluation threw an exception.
 pub const GET_BOOL_ERR: u8 = 255;
@@ -141,6 +173,9 @@ pub struct VmLayout {
     /// Byte offset inside `VmContext` (`ThreadHandle`) of the cached `EngineHandle`
     /// (`AtomicPtr<c_void>`) pointing at the VM's active optimizing engine.
     pub vm_optimizing_engine_offset: i32,
+    /// Byte offset inside `VmContext` (`ThreadHandle`) of the cached `EngineHandle`
+    /// (`AtomicPtr<c_void>`) pointing at the VM's active AOT engine.
+    pub vm_aot_engine_offset: i32,
     /// Byte offset inside `VmContext` (`ThreadHandle`) of the per-thread contiguous
     /// register-slab header (`AbiRegBuffer`) shared by baseline and optimizing engines.
     pub vm_reg_slab_offset: i32,
@@ -299,7 +334,7 @@ pub unsafe fn try_inline_vcall_ic(
     {
         use core::sync::atomic::{AtomicU64, Ordering};
         use z42_abi::types::value_tag;
-        if ic_ptr.is_null() {
+        if ic_ptr.is_null() || is_aot_site(ic_ptr) {
             return None;
         }
         let tid = if let Some(tid) = unsafe { object_type_id(layout, obj) } {

@@ -35,10 +35,13 @@ struct JitHead {
     /// optimizing engine helpers (`z42-jit`) load their shared per-VM state in one
     /// Acquire load at `VmLayout::vm_optimizing_engine_offset`.
     optimizing_engine: std::sync::atomic::AtomicPtr<core::ffi::c_void>,
-    /// Owner-thread contiguous virtual register slab header shared by `z42-interp` and `z42-jit`.
+    /// Opaque `EngineHandle` cached from `ActiveTier::raw_aot_engine()` so external
+    /// AOT engine helpers (`z42-aot`) load their shared per-VM state in one
+    /// Acquire load at `VmLayout::vm_aot_engine_offset`.
+    aot_engine: std::sync::atomic::AtomicPtr<core::ffi::c_void>,
+    /// Owner-thread contiguous virtual register slab header shared by `z42-interp`, `z42-jit`, and `z42-aot`.
     reg_slab: UnsafeCell<z42_rs::engine::services::AbiRegBuffer>,
     /// The registered neutral tier header (null until installed).
-    #[cfg(feature = "jit")]
     jit: std::sync::atomic::AtomicPtr<crate::exec::engine::ActiveTier>,
 }
 
@@ -61,8 +64,10 @@ impl JitHead {
             optimizing_engine: std::sync::atomic::AtomicPtr::new(
                 tier.map_or(std::ptr::null_mut(), |rt| rt.raw_engine().cast_mut()),
             ),
+            aot_engine: std::sync::atomic::AtomicPtr::new(
+                tier.map_or(std::ptr::null_mut(), |rt| rt.raw_aot_engine().cast_mut()),
+            ),
             reg_slab: UnsafeCell::new(z42_rs::engine::services::AbiRegBuffer::EMPTY),
-            #[cfg(feature = "jit")]
             jit: std::sync::atomic::AtomicPtr::new(
                 tier.map_or(std::ptr::null_mut(), |rt| rt as *const _ as *mut _),
             ),
@@ -164,6 +169,7 @@ impl ThreadExecState {
     pub(crate) const CCTORS_OFFSET: usize = std::mem::offset_of!(Self, jit_head.cctors);
     pub(crate) const ASYNC_PENDING_OFFSET: usize = std::mem::offset_of!(Self, jit_head.async_pending);
     pub(crate) const OPTIMIZING_ENGINE_OFFSET: usize = std::mem::offset_of!(Self, jit_head.optimizing_engine);
+    pub(crate) const AOT_ENGINE_OFFSET: usize = std::mem::offset_of!(Self, jit_head.aot_engine);
     pub(crate) const REG_SLAB_OFFSET: usize = std::mem::offset_of!(Self, jit_head.reg_slab);
     pub(crate) const FRAME_STACK_OFFSET: usize =
         std::mem::offset_of!(Self, call_stack) + super::call::frame_stack::FrameStack::HEAD_OFFSET;
@@ -231,17 +237,10 @@ pub fn push_frame(ctx: &crate::vm::VmContext, frame: crate::exec::frames::VmFram
 /// Borrow the active tier from the running context.
 #[inline]
 pub fn current_tier(ctx: &crate::vm::VmContext) -> Option<&super::engine::ActiveTier> {
-    #[cfg(feature = "jit")]
-    {
-        let pointer = ctx.exec().jit_head.jit.load(std::sync::atomic::Ordering::Acquire);
-        // SAFETY: root tiers live in `EngineRegistry` for the VM's lifetime; private
-        // assembly tiers are pinned by `Arc<AssemblyPlans>` on the active call stack.
-        unsafe { pointer.as_ref() }
-    }
-    #[cfg(not(feature = "jit"))]
-    {
-        ctx.core().exec().engines.tier()
-    }
+    let pointer = ctx.exec().jit_head.jit.load(std::sync::atomic::Ordering::Acquire);
+    // SAFETY: root tiers live in `EngineRegistry` for the VM's lifetime; private
+    // assembly tiers are pinned by `Arc<AssemblyPlans>` on the active call stack.
+    unsafe { pointer.as_ref() }
 }
 
 /// Cache the tier from this context's own Core after attachment or at frame entry.
@@ -253,25 +252,17 @@ pub fn refresh_tier(ctx: &crate::vm::VmContext) {
         return;
     }
     let head = &ctx.exec().jit_head;
-    if head.optimizing_engine.load(Relaxed).is_null() {
+    if head.jit.load(Relaxed).is_null() {
         if let Some(tier) = ctx.core().exec().engines.tier() {
             let raw = tier.raw_engine().cast_mut();
             if !raw.is_null() {
                 head.optimizing_engine.store(raw, Release);
             }
-            #[cfg(feature = "jit")]
-            if head.jit.load(Relaxed).is_null() {
-                head.jit.store(std::ptr::from_ref(tier).cast_mut(), Release);
+            let raw_aot = tier.raw_aot_engine().cast_mut();
+            if !raw_aot.is_null() {
+                head.aot_engine.store(raw_aot, Release);
             }
-        }
-    }
-    #[cfg(feature = "jit")]
-    {
-        let slot = &head.jit;
-        if slot.load(Relaxed).is_null() {
-            if let Some(tier) = ctx.core().exec().engines.tier() {
-                slot.store(std::ptr::from_ref(tier).cast_mut(), Release);
-            }
+            head.jit.store(std::ptr::from_ref(tier).cast_mut(), Release);
         }
     }
 }

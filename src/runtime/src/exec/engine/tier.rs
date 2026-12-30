@@ -10,6 +10,7 @@ use super::Engine;
 
 /// A call-site resolve counts toward tier-up; an existing-function divert uses
 /// the backend's configured peek policy. Keeping these distinct prevents double counting.
+#[derive(Clone, Copy)]
 pub enum TierTarget<'a> { Site(usize), Existing(&'a Function) }
 
 pub struct OsrState<'a> {
@@ -62,6 +63,34 @@ pub trait TierBackend: Any + Send + Sync {
     fn raw_engine(&self) -> *const core::ffi::c_void {
         core::ptr::null()
     }
+    fn raw_aot_engine(&self) -> *const core::ffi::c_void {
+        core::ptr::null()
+    }
+    fn module_ptr(&self) -> *const Module {
+        core::ptr::null()
+    }
+    fn invoke_from_native(
+        &self,
+        _ctx: &VmContext,
+        _site_id: usize,
+        _args: &CallArgs<'_>,
+        _method_type_args: &[std::sync::Arc<str>],
+    ) -> Option<Result<ExecOutcome>> {
+        None
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn try_resume_frame(
+        &self,
+        _ctx: &VmContext,
+        _func: &Function,
+        _resume_block: u32,
+        _resume_instr: u32,
+        _regs: &[z42_abi::types::AbiValue],
+        _frame_id: u32,
+        _mta: z42_abi::types::AbiOpaqueSpan,
+    ) -> Option<Result<ExecOutcome>> {
+        None
+    }
     fn invoke(&self, ctx: &VmContext, target: TierTarget<'_>, args: CallArgs<'_>, method_type_args: &[std::sync::Arc<str>])
         -> Option<Result<ExecOutcome>>;
     fn osr(&self, ctx: &VmContext, func: &Function, header: usize, state: OsrState<'_>)
@@ -73,10 +102,11 @@ pub trait TierBackend: Any + Send + Sync {
 pub struct ActiveTier {
     pub osr_threshold: u32,
     raw_engine: *const core::ffi::c_void,
+    raw_aot_engine: *const core::ffi::c_void,
     backend: Box<dyn TierBackend>,
 }
 
-// SAFETY: `raw_engine` is an immutable opaque pointer owned by `backend` (`TierBackend: Send + Sync`).
+// SAFETY: `raw_engine` and `raw_aot_engine` are immutable opaque pointers owned by `backend` (`TierBackend: Send + Sync`).
 unsafe impl Send for ActiveTier {}
 unsafe impl Sync for ActiveTier {}
 
@@ -85,12 +115,46 @@ impl ActiveTier {
         Self {
             osr_threshold: backend.osr_threshold(),
             raw_engine: backend.raw_engine(),
+            raw_aot_engine: backend.raw_aot_engine(),
             backend: Box::new(backend),
         }
     }
     #[inline]
     pub(crate) fn raw_engine(&self) -> *const core::ffi::c_void {
         self.raw_engine
+    }
+    #[inline]
+    pub(crate) fn raw_aot_engine(&self) -> *const core::ffi::c_void {
+        self.raw_aot_engine
+    }
+    #[inline]
+    pub(crate) fn module_ptr(&self) -> *const Module {
+        self.backend.module_ptr()
+    }
+    #[inline]
+    pub(crate) fn invoke_from_native(
+        &self,
+        ctx: &VmContext,
+        site_id: usize,
+        args: &CallArgs<'_>,
+        method_type_args: &[std::sync::Arc<str>],
+    ) -> Option<Result<ExecOutcome>> {
+        self.backend.invoke_from_native(ctx, site_id, args, method_type_args)
+    }
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn try_resume_frame(
+        &self,
+        ctx: &VmContext,
+        func: &Function,
+        resume_block: u32,
+        resume_instr: u32,
+        regs: &[z42_abi::types::AbiValue],
+        frame_id: u32,
+        mta: z42_abi::types::AbiOpaqueSpan,
+    ) -> Option<Result<ExecOutcome>> {
+        self.backend
+            .try_resume_frame(ctx, func, resume_block, resume_instr, regs, frame_id, mta)
     }
     #[inline]
     pub fn backend<T: TierBackend>(&self) -> Option<&T> {
@@ -282,6 +346,42 @@ impl TierBackend for OptimizingTier {
 
     fn raw_engine(&self) -> *const core::ffi::c_void {
         self.handle.cast_const()
+    }
+
+    fn module_ptr(&self) -> *const Module {
+        self.module
+    }
+
+    fn invoke_from_native(
+        &self,
+        ctx: &VmContext,
+        site_id: usize,
+        args: &CallArgs<'_>,
+        method_type_args: &[std::sync::Arc<str>],
+    ) -> Option<Result<ExecOutcome>> {
+        OptimizingTier::invoke_from_jit(self, ctx, site_id, args, method_type_args)
+    }
+
+    fn try_resume_frame(
+        &self,
+        ctx: &VmContext,
+        func: &Function,
+        resume_block: u32,
+        resume_instr: u32,
+        regs: &[z42_abi::types::AbiValue],
+        frame_id: u32,
+        mta: z42_abi::types::AbiOpaqueSpan,
+    ) -> Option<Result<ExecOutcome>> {
+        OptimizingTier::try_resume_frame(
+            self,
+            ctx,
+            func,
+            resume_block,
+            resume_instr,
+            regs,
+            frame_id,
+            mta,
+        )
     }
 
     fn invoke(

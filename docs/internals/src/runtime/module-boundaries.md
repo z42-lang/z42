@@ -40,17 +40,17 @@ components 命名空间只公开同构建必需的 abi/bridge 子模块，内部
 
 ### 已封闭的访问边界
 
-VM 程序准备、执行角色查询和分析请求通过内部 `components::api`。基线/优化角色绑定由每 VM 的组件注册表保存，
-先验证提供方存在、角色唯一及接口版本/大小/对齐，再创建实例；消费者不传 interp/JIT 的组件 ID。
+VM 程序准备、执行角色查询和分析请求通过内部 `components::api`。基线/优化/AOT 角色绑定由每 VM 的组件注册表保存，
+先验证提供方存在、角色唯一及接口版本/大小/对齐，再创建实例；消费者不传 interp/JIT/AOT 的组件 ID。
 附着返回成功但未登记所需引擎仍失败。执行循环继续使用准备时注册的引擎，不逐指令查询组件表。
 引擎注册表和共享执行状态由 Core 持有。`z42-interp` 管理基线执行循环、指令融合与计划缓存，
-`z42-jit` 管理原生代码、函数槽位与运行时 helper。两者均使用 `z42-abi` 和 `z42-rs` 的 `engine` 功能，
-经 C ABI 服务访问 Core。Core 负责 IR 降低、服务实现和引擎适配，并保证组件代码在 VM 使用期间保持有效。
+`z42-jit` 与 `z42-aot`（共享 `z42-codegen`）分别管理在线编译与离线预编译原生代码、函数槽位与运行时 helper。三者均使用 `z42-abi` 和 `z42-rs` 的 `engine` 功能，
+经 C ABI 服务访问 Core。Core 负责 IR 降低（含离线站点 Cookie 降级与惰性解码）、服务实现和引擎适配，并保证组件代码在 VM 使用期间保持有效。
 装配过程见[引擎注册与选择](componentized-runtime.md#2-引擎注册与选择)。
-`components::api` 在装配时选择解释器和优化引擎，向注册表传入引擎接口。
+`components::api` 在装配时选择解释器、优化引擎或 AOT 引擎，向注册表传入引擎接口。
 `tests/architecture.rs` 检查共享执行代码、纯 C ABI 组件和适配器之间的依赖方向。
 `exec::invoke_mode` 按当前上下文取引擎。托管平台能力通过 `components::api` 查询注册和来源状态。
-续体链由 `exec::async_cont` 推进。每个挂起帧交给本 VM 注册的基线引擎（`BaselineTier::restore_and_resume` -> `BaselineEngineApi::resume_frame`）恢复，包括由 JIT 捕获的帧。
+续体链由 `tasks::async_cont` 推进。挂起帧恢复时，若当前安装的 `ActiveTier` 为该帧编译了原生 `AsyncResume` 入口（`TierBackend::try_resume_frame`，含 JIT 与 AOT 原生恢复），优先直接进入原生续体；否则交由本 VM 注册的基线引擎（`BaselineTier::restore_and_resume` -> `BaselineEngineApi::resume_frame`）恢复。
 后端定位挂起指令，`exec::async_cont` 统一确定异常回溯位置与结构体返回槽。调用优先采用帧上记录的调用点，缺失时回退到挂起指令的前一条指令。等待任务使用等待指令本身，结果由后续转换解箱。
 引用参数由函数入口读入，退出时通过共享引用操作写回，帧只保存寄存器和写回位置。
 

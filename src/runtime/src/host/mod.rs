@@ -113,6 +113,7 @@ pub use crate::loader::{FileKind, FileResolver};
 pub use crate::metadata::Module;
 pub use crate::object::Value;
 pub use crate::pal::fs::Vfs;
+pub use crate::vm::aot_compile::{compile_aot_package, AotCompileOptions, AotEmitKind};
 pub use crate::vm::app_state::{program_args, set_program_args};
 pub use crate::vm::program::{default_mode, execution_available, LoadOptions, LoadedProgram};
 #[cfg(feature = "debugger-hooks")]

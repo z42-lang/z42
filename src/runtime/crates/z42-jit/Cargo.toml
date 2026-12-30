@@ -7,21 +7,21 @@ edition = "2021"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-z42-abi = { path = "../z42-abi" }
-z42-rs  = { path = "../z42-rs", default-features = false, features = ["engine"] }
-memchr  = "2"
+z42-abi     = { path = "../z42-abi" }
+z42-rs      = { path = "../z42-rs", default-features = false, features = ["engine"] }
 
 [features]
 default = ["jit"]
-jit = ["dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-jit", "dep:cranelift-module", "dep:cranelift-native"]
+jit = ["dep:z42-codegen", "dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-jit", "dep:cranelift-module", "dep:cranelift-native"]
 test-hooks = []
 
 [target.'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "windows", target_os = "android", all(target_os = "ios", target_abi = "sim"))))'.dependencies]
-cranelift-codegen = { version = "0.137", features = ["unwind"], optional = true }
+z42-codegen        = { path = "../z42-codegen", default-features = false, features = ["cranelift"], optional = true }
+cranelift-codegen  = { version = "0.137", features = ["unwind"], optional = true }
 cranelift-frontend = { version = "0.137", optional = true }
-cranelift-jit = { version = "0.137", optional = true }
-cranelift-module = { version = "0.137", optional = true }
-cranelift-native = { version = "0.137", optional = true }
+cranelift-jit      = { version = "0.137", optional = true }
+cranelift-module   = { version = "0.137", optional = true }
+cranelift-native   = { version = "0.137", optional = true }
 
 [target.'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "android", target_os = "macos")))'.dependencies]
 libc = "0.2"

@@ -1,0 +1,26 @@
+[package]
+name = "z42-codegen"
+version.workspace = true
+edition = "2021"
+description = "Shared native execution frame, runtime helpers, IC descriptors, and Cranelift IR translator for z42-jit and z42-aot"
+
+[dependencies]
+z42-abi = { path = "../z42-abi" }
+z42-rs  = { path = "../z42-rs", default-features = false, features = ["engine"] }
+memchr  = "2"
+
+cranelift-codegen  = { version = "0.137", default-features = false, features = ["std", "unwind", "host-arch"], optional = true }
+cranelift-frontend = { version = "0.137", optional = true }
+cranelift-module   = { version = "0.137", optional = true }
+
+[features]
+default = []
+cranelift = ["dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-module"]
+cross-arch = ["cranelift", "cranelift-codegen/x86", "cranelift-codegen/arm64"]
+
+[dev-dependencies]
+cranelift-jit = "0.137"
+cranelift-native = "0.137"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

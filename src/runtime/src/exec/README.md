@@ -18,9 +18,9 @@
 | `state.rs` | `ExecState` 组合每 VM 引擎注册表、builtin 目录与栈分配策略；对象协议由 Core 单独持有 |
 | `native_call_services.rs` | native 调用与 owned pin 提供方契约；门面在创建 VM 前登记，worker 共享 |
 | `active_vm.rs` | native-interop 回调的活动 VM TLS 与激活 guard；底帧与宿主重入共用，退出时恢复前一上下文 |
-| `engine/` | Engine / ActiveTier 注册、`BaselineTier` 与 `OptimizingTier` 纯 C ABI 适配、调试挂钩与 OSR 交接；门面按 feature 装配，后端持有代码及激活；corelib 的反射、attribute 和线程回调也经此入口 |
-| `ir_lower/` | 引擎中立的 IR 降级桥（`IrFunction` + `CachedIrFunction` + 静态符号/内建/direct-reader 查询），供 `DispatchService::prepare_function`（`z42-interp`）与 `DispatchService::lower_for_jit`（`z42-jit`）共享 |
-| `services/` | Core 暴露给执行组件的 6 张纯 C ABI 域服务表（`FrameService` / `ObjectService` / `ArrayService` / `StructService` / `DispatchService`（拆分为 `dispatch/{lower,call,vcall,native,tier}`） / `CodegenService`）及进程常量 `VmLayout` |
+| `engine/` | Engine / ActiveTier 注册、`BaselineTier` / `OptimizingTier` / `AotTier` / `CompositeTier` 纯 C ABI 适配、调试挂钩、原生续体恢复与 OSR 交接；门面按模式与 `aot-fallback` 装配，后端持有代码及激活；corelib 的反射、attribute 和线程回调也经此入口 |
+| `ir_lower/` | 引擎中立的 IR 降级桥（在线 `IrFunction` + `CachedIrFunction` 与无 VM 离线站点 Cookie 降级 `offline.rs`），供 `z42-interp`、`z42-jit` 与离线 AOT 编译共享 |
+| `services/` | Core 暴露给执行组件的 6 张纯 C ABI 域服务表（`FrameService` / `ObjectService` / `ArrayService` / `StructService` / `DispatchService` / `CodegenService`，含 AOT 奇数标记站点 Cookie 惰性解码器 `aot_sites.rs`）及进程常量 `VmLayout` |
 | `ops/call.rs` / `ops/stringify.rs` | 冷 Call/FnRef 绑定及 ToString 协议执行，调用经已注册 Engine |
 | `call/entry.rs` | 程序入口参数校验、GC 根保护、引擎派发与类型化调用失败 |
 | `call/engine_guards.rs` | 栈底激活安装 VM / heap TLS，最后一帧退出恢复；支持嵌套宿主重入 |

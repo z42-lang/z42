@@ -47,7 +47,7 @@ pub(super) fn mode_supported(mode: Option<ExecMode>) -> bool {
     match mode {
         None | Some(ExecMode::Interp) => true,
         Some(ExecMode::Jit) => cfg!(all(feature = "jit", z42_jit_supported)),
-        Some(ExecMode::Aot) => false,
+        Some(ExecMode::Aot) => cfg!(all(feature = "aot", z42_aot_supported)),
     }
 }
 

@@ -34,6 +34,10 @@ struct Cli {
     debug_port: Option<u16>,
     debug_timeout_ms: Option<u32>,
     debug_transport: Option<String>,
+    compile_aot: bool,
+    output: Option<PathBuf>,
+    target: Option<String>,
+    emit: Option<crate::host::AotEmitKind>,
     /// 要执行的字节码：`.zbc`（单文件）或 `.zpkg`（工程包）。自省命令下可省。
     file: Option<String>,
     /// 入口函数名，覆盖 zpkg 里烤好的 `Entry`。
@@ -71,7 +75,7 @@ enum ParseExit {
 
 impl Cli {
     fn help_text() -> String {
-        let modes = "interp, jit";
+        let modes = "interp, jit, aot";
         let debug = if cfg!(feature = "debugger-hooks") {
             "      --debug                连接本机远程调试适配器，使用解释器和 Z42_DEBUG_TOKEN\n\
              --debug-port <PORT>    调试端口，默认 4711\n\
@@ -84,13 +88,19 @@ impl Cli {
 Usage: z42vm [OPTIONS] [FILE] [ENTRY] [-- <ARGS>...]\n\
 \n\
 Arguments:\n\
-  [FILE]        要执行的字节码：`.zbc`（单文件）或 `.zpkg`（工程包）；自省命令下可省\n\
+  [FILE]        要执行或离线编译的字节码：`.zbc`（单文件）或 `.zpkg`（工程包）；自省命令下可省\n\
   [ENTRY]       入口函数名，覆盖 zpkg 里烤好的 `Entry`\n\
   [ARGS]...     传给被运行程序的参数（`--` 之后的一切）\n\
 \n\
 执行:\n\
       --mode <MODE>        执行模式，覆盖本次运行的默认值 [possible values: {modes}]\n\
 {debug}  -v, --verbose            详细日志（等价于 `--set log=z42=info`）\n\
+\n\
+AOT 离线编译:\n\
+      --compile-aot        将输入 `.zpkg` / `.zbc` 离线编译为原生机器码产物并退出\n\
+  -o, --output <PATH>      AOT 产物输出路径（默认同目录侧车或静态库）\n\
+      --target <TARGET>    目标平台 RID 或 target triple（默认宿主平台）\n\
+      --emit <KIND>        产物形态 [possible values: shared, staticlib, obj]\n\
 \n\
 运行时配置:\n\
       --set <KEY=VALUE>    为本次运行设置一个运行时旋钮，可重复：`--set gc-mode=stw`\n\
@@ -146,6 +156,10 @@ Options:\n\
                 "--all" => cli.all = true,
                 "--json" => cli.json = true,
                 "--stats" => cli.stats = Some(StatsFormat::Text),
+                "--compile-aot" => cli.compile_aot = true,
+                "-o" | "--output" => cli.output = Some(PathBuf::from(next_value(&mut raw, &s)?)),
+                "--target" => cli.target = Some(next_value(&mut raw, "--target")?),
+                "--emit" => cli.emit = Some(parse_aot_emit_kind(&next_value(&mut raw, "--emit")?)?),
                 "--debug" => cli.debug = true,
                 "--debug-session" => cli.debug_session = true,
                 "--debug-port" => cli.debug_port = Some(next_value(&mut raw, &s)?.parse()
@@ -164,6 +178,15 @@ Options:\n\
                 other => {
                     if let Some(value) = other.strip_prefix("--mode=") {
                         cli.mode = Some(parse_cli_exec_mode(value)?);
+                    } else if let Some(value) = other.strip_prefix("--compile-aot=") {
+                        cli.compile_aot = true;
+                        positionals.push(value.to_owned());
+                    } else if let Some(value) = other.strip_prefix("--output=") {
+                        cli.output = Some(PathBuf::from(value));
+                    } else if let Some(value) = other.strip_prefix("--target=") {
+                        cli.target = Some(value.to_owned());
+                    } else if let Some(value) = other.strip_prefix("--emit=") {
+                        cli.emit = Some(parse_aot_emit_kind(value)?);
                     } else if let Some(value) = other.strip_prefix("--set=") {
                         cli.set.push(value.to_owned());
                     } else if let Some(value) = other.strip_prefix("--stats=") {
@@ -185,6 +208,19 @@ Options:\n\
             return Err(ParseExit::Error(format!(
                 "error: unexpected argument '{extra}' found\n\nUsage: z42vm [OPTIONS] [FILE] [ENTRY] [-- <ARGS>...]\n\nFor more information, try '--help'."
             )));
+        }
+        if cli.compile_aot {
+            if cli.file.is_none() {
+                return Err(ParseExit::Error("error: --compile-aot requires an input <FILE> (.zpkg or .zbc)".into()));
+            }
+            if cli.entry.is_some() || !cli.args.is_empty() {
+                return Err(ParseExit::Error("error: --compile-aot does not accept [ENTRY] or program arguments".into()));
+            }
+            if cli.mode.is_some() || cli.debug || cli.debug_session || cli.info || cli.list_knobs || cli.show_config || cli.stats.is_some() {
+                return Err(ParseExit::Error("error: --compile-aot cannot be combined with execution or introspection flags".into()));
+            }
+        } else if cli.output.is_some() || cli.target.is_some() || cli.emit.is_some() {
+            return Err(ParseExit::Error("error: -o/--output, --target, and --emit require --compile-aot".into()));
         }
         if cli.debug && cli.debug_session {
             return Err(ParseExit::Error("--debug and --debug-session cannot be combined".into()));
@@ -239,12 +275,24 @@ impl StatsFormat {
     }
 }
 
+fn parse_aot_emit_kind(s: &str) -> std::result::Result<crate::host::AotEmitKind, ParseExit> {
+    match s {
+        "shared" => Ok(crate::host::AotEmitKind::Shared),
+        "staticlib" => Ok(crate::host::AotEmitKind::StaticLib),
+        "obj" => Ok(crate::host::AotEmitKind::Obj),
+        other => Err(ParseExit::Error(format!(
+            "error: invalid value '{other}' for '--emit <KIND>' [possible values: shared, staticlib, obj]"
+        ))),
+    }
+}
+
 fn parse_cli_exec_mode(s: &str) -> std::result::Result<crate::host::ExecMode, ParseExit> {
     match s {
         "interp" => Ok(crate::host::ExecMode::Interp),
         "jit" => Ok(crate::host::ExecMode::Jit),
+        "aot" => Ok(crate::host::ExecMode::Aot),
         other => Err(ParseExit::Error(format!(
-            "error: invalid value '{other}' for '--mode <MODE>' [possible values: interp, jit]"
+            "error: invalid value '{other}' for '--mode <MODE>' [possible values: interp, jit, aot]"
         ))),
     }
 }
@@ -268,12 +316,9 @@ fn resolve_config_mode(mode: Option<&str>) -> Option<crate::host::ExecMode> {
         None => None,
         Some("interp") => Some(crate::host::ExecMode::Interp),
         Some("jit") => Some(crate::host::ExecMode::Jit),
-        Some("aot") => {
-            eprintln!("z42: Z42_MODE/[runtime].mode=aot is not supported in this build; using build default");
-            None
-        }
+        Some("aot") => Some(crate::host::ExecMode::Aot),
         Some(other) => {
-            eprintln!("z42: Z42_MODE/[runtime].mode={other:?} not recognized (interp/jit); using build default");
+            eprintln!("z42: Z42_MODE/[runtime].mode={other:?} not recognized (interp/jit/aot); using build default");
             None
         }
     }
@@ -444,6 +489,17 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
     let file = cli.file.as_deref()
         .ok_or_else(|| anyhow::anyhow!(
             "missing required argument <FILE> (or pass --info / --list-knobs / --show-config)"))?;
+
+    if cli.compile_aot {
+        let out = crate::host::compile_aot_package(&crate::host::AotCompileOptions {
+            input: PathBuf::from(file),
+            output: cli.output,
+            target: cli.target,
+            emit: cli.emit.unwrap_or_default(),
+        })?;
+        tracing::info!("compiled AOT artifact: {}", out.display());
+        return Ok(());
+    }
     tracing::debug!("z42vm loading {}", file);
 
     // Locate stdlib libs directory.
@@ -601,6 +657,7 @@ fn log_libs(libs_dir: &Path) {
 fn build_feature_tag() -> String {
     let mut tags: Vec<&str> = vec!["interp"];
     #[cfg(all(feature = "jit", z42_jit_supported))]            tags.push("jit");
+    #[cfg(all(feature = "aot", z42_aot_supported))]            tags.push("aot");
     #[cfg(feature = "native-interop")] tags.push("native");
     tags.join(",")
 }
@@ -619,6 +676,7 @@ fn print_build_info(resolution: &crate::config::Resolution, ctx: &crate::config:
     // Enabled feature flags
     let mut features: Vec<&str> = Vec::new();
     #[cfg(all(feature = "jit", z42_jit_supported))]            features.push("jit");
+    #[cfg(all(feature = "aot", z42_aot_supported))]            features.push("aot");
     #[cfg(feature = "native-interop")] features.push("native-interop");
     println!("features: {}", if features.is_empty() { "(none)".to_string() } else { features.join(", ") });
 
@@ -626,6 +684,7 @@ fn print_build_info(resolution: &crate::config::Resolution, ctx: &crate::config:
     let mut modes: Vec<&str> = Vec::new();
     if crate::host::execution_available(crate::host::ExecMode::Interp) { modes.push("interp"); }
     if crate::host::execution_available(crate::host::ExecMode::Jit) { modes.push("jit"); }
+    if crate::host::execution_available(crate::host::ExecMode::Aot) { modes.push("aot"); }
     println!("exec modes: {}", modes.join(", "));
 
     // Config-file layers actually in play.
@@ -850,10 +909,43 @@ mod tests {
     }
 
     #[test]
-    fn jit_mode_request_survives_parsing_independently_of_static_linkage() {
+    fn jit_and_aot_mode_requests_survive_parsing_independently_of_static_linkage() {
         let parsed = Cli::try_parse_from(["z42vm", "app.zpkg", "--mode", "jit"]).unwrap();
         assert!(matches!(parsed.mode, Some(ExecMode::Jit)));
         assert_eq!(resolve_config_mode(Some("jit")), Some(z42::host::ExecMode::Jit));
+        let aot = Cli::try_parse_from(["z42vm", "app.zpkg", "--mode", "aot"]).unwrap();
+        assert!(matches!(aot.mode, Some(ExecMode::Aot)));
+        assert_eq!(resolve_config_mode(Some("aot")), Some(z42::host::ExecMode::Aot));
+    }
+
+    #[test]
+    fn compile_aot_cli_flags_and_conflicts_are_validated() {
+        let c1 = Cli::try_parse_from([
+            "z42vm", "--compile-aot", "app.zpkg", "-o", "out.aot.so", "--target", "linux-arm64", "--emit", "obj",
+        ]).unwrap();
+        assert!(c1.compile_aot);
+        assert_eq!(c1.file.as_deref(), Some("app.zpkg"));
+        assert_eq!(c1.output.as_deref(), Some(Path::new("out.aot.so")));
+        assert_eq!(c1.target.as_deref(), Some("linux-arm64"));
+        assert_eq!(c1.emit, Some(z42::host::AotEmitKind::Obj));
+
+        let c2 = Cli::try_parse_from(["z42vm", "--compile-aot=prog.zbc", "--emit=staticlib"]).unwrap();
+        assert!(c2.compile_aot);
+        assert_eq!(c2.file.as_deref(), Some("prog.zbc"));
+        assert_eq!(c2.emit, Some(z42::host::AotEmitKind::StaticLib));
+
+        for bad in [
+            vec!["--compile-aot"],
+            vec!["--compile-aot", "app.zpkg", "Main"],
+            vec!["--compile-aot", "app.zpkg", "--", "arg1"],
+            vec!["--compile-aot", "app.zpkg", "--mode", "aot"],
+            vec!["--compile-aot", "app.zpkg", "--emit", "wasm"],
+            vec!["app.zpkg", "-o", "out.so"],
+            vec!["app.zpkg", "--target", "ios-arm64"],
+            vec!["app.zpkg", "--emit", "obj"],
+        ] {
+            assert!(matches!(Cli::try_parse_from(std::iter::once("z42vm").chain(bad)), Err(ParseExit::Error(_))));
+        }
     }
 
     #[test]

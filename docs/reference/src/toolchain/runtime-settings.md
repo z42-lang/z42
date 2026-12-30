@@ -92,22 +92,22 @@ z42c build: warning: [profile.release.runtime] 未知运行时旋钮 `gc-mdoe`�
 - `--all`：让 `--list-knobs` / `--show-config` 连 `unsupported` 与 `internal` 档一起列出；
 - `--json`：改输出 JSON 而非文本。
 
-### 默认只看得到 20 个
+### 默认只看得到 21 个
 
-`--list-knobs` 默认**只列 `public` 档的 20 个**，`--all` 才列出全部 55 个：
+`--list-knobs` 默认**只列 `public` 档的 21 个**，`--all` 才列出全部 58 个：
 
 ```console
 $ z42vm --list-knobs
-runtime knobs (20 of 55; pass --all for unsupported + internal knobs)
+runtime knobs (21 of 58; pass --all for unsupported + internal knobs)
 …
 $ z42vm --list-knobs --all
-runtime knobs (55 of 55)
+runtime knobs (58 of 58)
 ```
 
-`--show-config` 同样默认 20 行、`--all` 55 行。从 z42 代码里调
-`Std.Runtime.RuntimeConfig.Names()` 拿到的是**全部 55 个**——脚本侧不分档。
+`--show-config` 同样默认 21 行、`--all` 58 行。从 z42 代码里调
+`Std.Runtime.RuntimeConfig.Names()` 拿到的是**全部 58 个**——脚本侧不分档。
 
-那 55 个里有 7 个是**元旋钮**（`Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG` /
+那 58 个里有 7 个是**元旋钮**（`Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG` /
 `Z42_HOME` / `Z42_PORTABLE_VM` / `Z42_DEBUG_TOKEN` / `Z42_RUNTIME_LIBRARY`）。它们用于定位配置和 SDK、控制诊断或提供调试凭据，不能写入应用配置文件。调试令牌和 Core 路径只从环境变量读取。
 
 `--show-config` 的输出每行是 `key = 值  [来源层]`，被压过的层缩进列在下面：
@@ -206,6 +206,7 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 
 | 旋钮 | 环境变量 | 类型 | 默认 |
 |---|---|---|---|
+| `aot-fallback` | `Z42_AOT_FALLBACK` | enum(`auto`\|`jit`\|`interp`) | `auto`（支持 JIT 的目标优先 `jit`，否则 `interp`） |
 | `async-workers` | `Z42_ASYNC_WORKERS` | int[0..256] | CPU 核心数（单核主机为 `1`；`wasm` 不支持） |
 | `blocking-max-threads` | `Z42_BLOCKING_MAX_THREADS` | int[1..4096] | `clamp(CPU 核心数 * 8, 64, 512)`（`wasm` 不支持） |
 | `mode` | `Z42_MODE` | enum(`interp`\|`jit`\|`aot`) | build 默认（编进了 jit 就 jit，否则 interp）。SDK 的 launcher、builder、开发者工具与 REPL 采用此默认值。 |
@@ -229,11 +230,10 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 
 逐条取值语义：
 
+- **`aot-fallback`** — `mode = "aot"`（或 `z42vm --mode aot`）下，当某个包未附带 AOT 镜像（侧车 `<stem>.aot.{so,dylib,dll}` 或静态登记镜像缺失）或某个函数使用了仅解释器支持的基线指令时的回退执行引擎：`auto` 在当前运行时具备 JIT 引擎时优先使用 `jit`，否则回退 `interp`；显式设为 `jit` 但当前构建不含 JIT 引擎时在启动期直接报错。注意：**已找到的 AOT 镜像若存在魔数、ABI/VM 布局版本、目标架构或包 BLAKE3 内容哈希不匹配，一律立即报错终止，绝不静默回退**。
 - **`async-workers`** — M:N 异步任务 Work-Stealing 线程池的目标并发度。设为 `0` 或 `1` 时退化为单线程协作调度（不启动后台工作线程）；未设置时按当前主机可用 CPU 核心数自动决定，并在首次出现多任务并行时惰性启动工作线程。
 - **`blocking-max-threads`** — 弹性阻塞卸载池（`Task.Blocking`、大文件 I/O、DNS 解析与阻塞 FFI）允许同时存活的最大工作线程数，取值区间 `[1, 4096]`；空闲线程超时自动回收。
-- **`mode`** — 默认执行模式。命令行 `--mode` 压过它，它压过 build 默认。值 `aot` 会被
-  收下，但没有 `aot` feature 的 build 会警告并回落 build 默认；`--mode` 旗标本身只接受
-  `interp` / `jit`。
+- **`mode`** — 默认执行模式。命令行 `--mode interp|jit|aot` 压过它，它压过 build 默认。仅当生效模式为 `aot` 时，运行时才会探测侧车 `<stem>.aot.{so,dylib,dll}` 或已静态登记的 AOT 镜像（默认/`interp`/`jit` 模式不会隐式加载 AOT 侧车）；请求 `aot` 或 `jit` 但对应执行组件未装入时在启动期报错。
 - **`log`** — 逗号分隔的 `target=level` 列表，如 `z42::jit=debug,z42=warn`。事件按前缀匹配到的最长
   target 定级；只写 target 等于开到 `trace`，不写 target 的级别是其余 target 的默认。带 `[...]` 的
   span / 字段过滤不支持，读不了时整串回退默认。
@@ -276,7 +276,7 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 > 退役 = 从旋钮登记表删除。设了也不会有任何效果，`--list-knobs` 也不再列出它。
 > 编号/名字空出来了，但**不复用**——复用会让老脚本里的配置突然有了新含义。
 
-## 其余 35 个
+## 其余 37 个
 
 `--list-knobs --all` 还会列出两档，**都不是稳定命令面**，取值语义以 `--list-knobs --all`
 的实时输出为准：
@@ -287,7 +287,7 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
   `gc-slice-ms`、`gc-soft-threshold`、`gc-throttle-ratio`、`jit-interp-tierup`、
   `jit-threshold`、`osr-threshold`、`safepoint-throttle`、`stackalloc`。
   它们能设、会生效，但默认值随版本调整，不承诺稳定。
-- **`internal`**（17 个）——机制内部件、保留位与七个元旋钮：`fusion-debug`、`no-fusion`、
+- **`internal`**（19 个）——机制内部件、保留位与七个元旋钮：`aot-ar`、`aot-cc`、`fusion-debug`、`no-fusion`、
   `no-typed-fusion`、`jit-debug-promote`、`gc-phases`、`gc-verify-cards`、
   `spawn-env-delay-ms`、`stress-iters`（只在 debug build 存在，且只收环境变量）、
   `target`（保留，尚未实现）、`task-dump`（退出时向 stderr 打印异步调度器活跃任务与计数器摘要），
@@ -363,3 +363,21 @@ gc-mode = "stw"
 `Z42_RUNTIME_LIBRARY` 只接受环境变量：它在 Core 与 CLI 配置初始化前指定要加载的库文件，显式路径失败时直接退出。未设置时仅使用可执行文件相对的 native/ 或同目录库；不查构建目录。
 
 原生来源许可在每 VM 装配时捕获。禁用某来源会阻止该 VM 的激活或装载，不撤销操作系统已装入的链接依赖；启动器加载 Core 本身不属于托管 VM 的原生模块加载。
+
+## 离线 AOT 编译（`z42vm --compile-aot`）
+
+桌面 SDK 的 `z42vm` 提供离线 AOT 编译入口，将 `.zpkg` 或 `.zbc` 包提前编译为原生镜像供 `--mode aot`（或 `Z42_MODE=aot`）装载：
+
+```console
+$ z42vm --compile-aot app.zpkg
+$ z42vm --mode aot app.zpkg
+```
+
+可选参数（仅能与 `--compile-aot` 组合，不能与程序入口参数、`--mode` 或查询命令混用）：
+
+| 参数 | 说明 |
+|---|---|
+| `-o <PATH>` / `--output <PATH>` | 显式指定输出路径；省略时在输入包同目录生成默认文件名 |
+| `--emit <shared\|staticlib\|obj>` | 产物形态：`shared`（默认，`<stem>.aot.{so,dylib,dll}` 动态侧车）、`staticlib`（`lib<slug>_aot.a` / `<slug>_aot.lib` 静态归档，供静态嵌入宿主经 `z42_aot_register_static` 登记）、`obj`（`<stem>.o` / `<stem>.obj` 可重定位对象文件） |
+| `--target <RID\|TRIPLE>` | 目标 RID（如 `linux-x64`、`linux-arm64`、`macos-arm64`、`windows-x64`、`android-arm64`、`ios-arm64`、`iossim-arm64`）或目标三元组；跨平台编译静态库或对象文件时无需目标平台运行时 |
+

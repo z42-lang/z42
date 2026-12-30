@@ -22,4 +22,14 @@ fn vm_layout_and_helper_symbol_invariants() {
     assert_eq!(NATIVE_FRAME_REGS_PTR_OFFSET, 0);
     assert_eq!(NATIVE_FRAME_RET_OFFSET % 8, 0);
     assert!(NATIVE_FRAME_HAS_RET_OFFSET >= NATIVE_FRAME_RET_OFFSET + 16);
+    for off in [0u32, 1, 0x0002_0005, 0x7FFF_FFFF] {
+        let cookie = encode_aot_site(off);
+        assert!(is_aot_site(cookie));
+        assert_eq!(decode_aot_site(cookie), Some(off));
+    }
+    assert!(!is_aot_site(core::ptr::null()));
+    assert_eq!(decode_aot_site(core::ptr::null()), None);
+    let aligned: u64 = 0;
+    assert!(!is_aot_site((&aligned as *const u64).cast()));
+    assert_eq!(AOT_LOCAL_STR_BIT, 0x8000_0000);
 }

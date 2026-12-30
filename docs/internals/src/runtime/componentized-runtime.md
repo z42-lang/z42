@@ -9,9 +9,9 @@ VM 能力经 components 内部门面消费，通用 native 库经自身或 inter
 
 | 层级 | 职责类别 | crate / 制品 | 允许依赖 | 导出与交付约束 |
 |---|---|---|---|---|
-| **Tier 0 基础设施** | 协议、SDK 与格式解码 | `z42-abi`（纯 C ABI）、`z42-rs`（含内嵌 `macros/`）、`z42-zpkg` | 零重依赖（仅 `std`/基础数据结构） | 纯 Rust/C 布局与解码，不反向依赖 Core |
-| **Tier 1 核心运行时** | VM 组合根、解释器帧与指令适配、GC/对象/元数据/加载/基础 corelib/宿主 API | `z42`（`libz42.{so,dylib,dll,a}`） | Tier 0 + 轻量基础库（禁重协议/CLI 耦合） | 纯 `cdylib` / `rlib`；仅导出 `z42_*` 公开 C ABI、零 `.rustc`、零共享 `libstd`；目标体积 ≤ 5.0 MB |
-| **Tier 2 组件** | VM 基线引擎、可选优化引擎与观测后端 | `z42-interp`、`z42-jit`、`z42-debugger`、`z42-profiler`（全部纯 C ABI） | 仅依赖 Tier 0（`z42-abi`；引擎额外启用 `z42-rs` `no_std` `engine` feature；**严禁依赖 `z42` Core**） | `rlib` / `cdylib`；单入口 `z42_<name>_init`，`CABI_COMPONENT_BUILD_ID` 校验，禁止泄露辅助 `no_mangle` |
+| **Tier 0 基础设施** | 协议、SDK、格式解码与共享原生翻译 | `z42-abi`（纯 C ABI）、`z42-rs`（含内嵌 `macros/`）、`z42-zpkg`、`z42-codegen`（原生帧、93 个单态化 helper 与可选 Cranelift 翻译层） | 零 Core 依赖（`z42-codegen` 的 Cranelift 后端按 feature 可选启用） | 纯 Rust/C 布局与解码/翻译，不反向依赖 Core |
+| **Tier 1 核心运行时** | VM 组合根、解释器帧与指令适配、GC/对象/元数据/加载/基础 corelib/宿主 API | `z42`（`libz42.{so,dylib,dll,a}`） | Tier 0（不含 `z42-codegen`）+ 轻量基础库（禁重协议/CLI 耦合） | 纯 `cdylib` / `rlib`；仅导出 `z42_*` 公开 C ABI、零 `.rustc`、零共享 `libstd`；目标体积 ≤ 5.0 MB |
+| **Tier 2 组件** | VM 基线引擎、优化/AOT 引擎与观测后端 | `z42-interp`、`z42-jit`、`z42-aot`、`z42-debugger`、`z42-profiler`（全部纯 C ABI） | 仅依赖 Tier 0（`z42-abi`；引擎额外启用 `z42-rs` `no_std` `engine` feature，`z42-jit` / `z42-aot` 复用 `z42-codegen`；**严禁依赖 `z42` Core**） | `rlib` / `cdylib`；单入口 `z42_<name>_init`，`CABI_COMPONENT_BUILD_ID` 校验，禁止泄露辅助 `no_mangle` |
 | **Tier 3 独立原生模块** | 可脱离 VM 的纯 C ABI 能力库 | `z42-compression`、`z42-crypto`、`z42-repl`（及第三方模块） | Tier 0（**严禁依赖 `z42` Core**） | `cdylib` / `staticlib`；单一自注册入口 `z42_<short>_module`，符号须带 `z42_<short>_` 前缀 |
 | **Tier 4 宿主与启动器** | CLI、平台适配与最终静态宿主 | `z42vm`、iOS/Android/WASM 平台壳 | CLI 专属重依赖（`clap`/`tracing`/`serde_json`）归启动器，不进嵌入式库 | 桌面唯一 `bin/z42vm`，`native/` 只放库与嵌入头 |
 
@@ -78,35 +78,35 @@ iOS/WASM 等平台按可信运行时组件的实际装载能力判定，不能�
 
 ## 2. 引擎注册与选择
 
-Core 按执行角色选择组件，检查基线引擎的 `BaselineEngineApi` 和优化引擎的 `OptimizingEngineApi`。
+Core 按执行角色选择组件，检查基线引擎的 `BaselineEngineApi`、优化引擎的 `OptimizingEngineApi` 与 AOT 引擎的 `AotEngineApi`（桌面离线编译另经 `AotCompilerApi`）。
 静态与动态组件遵循同一接口契约。绑定时核对提供方和接口规格，取得接口时再检查返回的表头。
 每台 VM 单独持有引擎实例，组件通过 `ServiceLocator` 获取所需的域服务。
 
-两个执行引擎共享 `z42-abi` 的组件协议和 `z42-rs` 的 `engine` 功能，包括扁平 IR、布局、标量运算与服务表。
+三个执行引擎共享 `z42-abi` 的组件协议和 `z42-rs` 的 `engine` 功能，包括扁平 IR、布局、标量运算与服务表；`z42-jit` 与 `z42-aot` 进一步共享 `z42-codegen` 的原生帧、93 个单态化运行时 helper 与 Cranelift 翻译层。
 基线解释器独立维护指令融合与线程局部计划缓存。调用帧的寄存器存储见[VM 总体架构](vm-architecture.md#寄存器池引擎入口-guardframe_id)。
 
-普通执行、断点调试和续体恢复共用基线引擎。解释器通过派发服务尝试分层调用和循环回边升级，
-优化引擎遇到冷函数或无法翻译的函数时经 Core 回落到基线引擎。两个引擎无需相互链接。
+普通执行、断点调试和基线续体恢复共用基线引擎；AOT 原生帧挂起后优先通过 `AotEngineApi::resume_fn` 原生恢复入口（`AsyncResume`）恢复执行。解释器通过派发服务尝试分层调用和循环回边升级；
+优化引擎与 AOT 引擎遇到未编译函数或基线专属指令时按配置（`aot-fallback`）经 Core 组合层回落到 JIT 或基线引擎。三个引擎组件之间无需相互链接。
 
-LoadOptions.mode 表达执行模式，native 表达搜索目录与静态/共享链接/运行时装入许可，allow_profiling 控制可选分析能力。私有装配优先使用允许的已链接提供方，再按允许策略搜索运行时库；JIT 请求仍同时需要基线解释器，缺失或不支持时明确报错。
+LoadOptions.mode 表达执行模式，native 表达搜索目录与静态/共享链接/运行时装入许可，allow_profiling 控制可选分析能力。私有装配优先使用允许的已链接提供方，再按允许策略搜索运行时库；JIT 与 AOT 请求均同时需要基线解释器，缺失或不支持时明确报错。
 
 原生库搜索共用 loader/native_paths：显式配置（含 Z42_NATIVE_PATH）、可执行文件旁 native/、../native/、可执行文件目录和已加载核心所在目录。程序按名请求的库在这些目录都找不到时，再查入口程序所在目录（程序私有 native 随入口 zpkg 平铺，由程序加载入口经 NativeLoading 登记）；运行时组件不从程序目录解析。iOS 也查询相邻 Framework 与应用的 Frameworks 目录；Android 最后交给系统加载器按库名查询，以支持 APK 内未解压的原生库。VM 在冻结的搜索目录中按固定候选顺序查询，来源许可在探测或复用代码之前检查。可用性查询只读候选文件及 loader/code 的已装入映像缓存，不打开库或调用工厂；Android 未知裸库名在显式准备时才交给系统加载器。
-C 宿主初始化核对 JIT 的构建/目标支持，不探测来源；缺库、入口与 ABI 错误由程序准备报告。真正装配仍须完成库加载和接口校验。
+C 宿主初始化核对 JIT 与 AOT 的构建/目标支持，不探测来源；缺库、入口与 ABI 错误由程序准备报告。真正装配仍须完成库加载和接口校验。
 
 ### 构建矩阵
 
 | 构建 | 后端可用集 | 运行时选择 |
 |---|---|---|
-| 桌面 SDK / xtask build runtime | 动态解释器（`z42_interp`）与动态 JIT（`z42_jit`） | 解释器必需，JIT 模式额外加载 JIT |
-| Rust 静态宿主 / C 静态归档 | 独立静态归档 `libz42_interp.a`，可选链接 `libz42_jit.a` | `z42_component_init_linked` 或显式 `z42_component_register_static` 登记 |
-| iOS 真机 runtime 包 | 独立 `libz42_interp.a` / `z42_interp.framework` | 不编入 JIT，显式请求时报错 |
-| iOS simulator runtime 包 | 独立 `z42_interp` + `z42_jit`（静态归档与 Framework） | 默认 interp，可显式选择 JIT |
-| Android arm64/x64 runtime 包 | 独立 `z42_interp` + `z42_jit`（静态归档与 `.so`） | 默认 interp，显式选择 JIT 时加载组件 |
+| 桌面 SDK / xtask build runtime | 动态解释器（`z42_interp`）、动态 JIT（`z42_jit`）与含离线编译器的动态 AOT（`z42_aot`） | 解释器必需，JIT / AOT 模式按需加载对应组件，`--compile-aot` 经 `z42_aot` 生成 `.o` / `.a` / `.aot.*` |
+| Rust 静态宿主 / C 静态归档 | 独立静态归档 `libz42_interp.a`，可选链接 `libz42_jit.a`、`libz42_aot.a` | `z42_component_init_linked` 或显式 `z42_component_register_static` 登记；静态 AOT 包镜像经 `z42_aot_register_static` 登记 |
+| iOS 真机 runtime 包 | 独立 `z42_interp` + `z42_aot`（静态归档与 Framework，无 Cranelift 依赖） | 不编入 JIT（请求时报错）；显式请求 AOT 模式时执行已静态登记的 AOT 镜像并回退解释器 |
+| iOS simulator runtime 包 | 独立 `z42_interp` + `z42_jit` + `z42_aot`（静态归档与 Framework） | 默认 interp，可显式选择 JIT 或 AOT |
+| Android arm64/x64 runtime 包 | 独立 `z42_interp` + `z42_jit` + `z42_aot`（静态归档与 `.so`） | 默认 interp，显式选择 JIT 或 AOT 时加载对应组件 |
 | browser-wasm runtime 包 | 最终 WASM 静态链接 `libz42_interp.a`，另提供独立静态归档 | 链接时选择组件 |
 
-JIT 的依赖仅在 Linux/macOS/Windows/Android 的 x64/arm64 target 与 iOS simulator（target_abi=sim） 选择；即便不支持的平台误传 jit feature，也不引入 Cranelift 实现。iOS 的 Core 和各动态组件分别封装为 Framework。WASM 没有原生 dlopen，只提供最终模块和可重链静态库。
+JIT 的依赖仅在 Linux/macOS/Windows/Android 的 x64/arm64 target 与 iOS simulator（target_abi=sim）选择；AOT 运行时引擎支持上述全部原生目标及 iOS 真机（`x64`/`arm64`），且移动/静态构建仅启用 `z42-aot/aot` 而不引入 Cranelift。iOS 的 Core 和各动态组件分别封装为 Framework。WASM 没有原生 dlopen，只提供最终模块和可重链静态库。
 
-`z42-interp` 与 `z42-jit` 均作为纯 C ABI 外部组件独立交付，不再作为 Core 的生产依赖；`portable-static` 在同一份 Core 中提供调试钩子，调试器工厂来自同级的 `libz42_debugger.a`。只有显式登记组件并配置断点的宿主才启用调试会话。原生宿主与 Web 都通过同步回调接收断点，桌面调试控制器仍保留停驻与恢复协议。
+`z42-interp`、`z42-jit` 与 `z42-aot` 均作为纯 C ABI 外部组件独立交付，不作为 Core 的生产依赖；`portable-static` 在同一份 Core 中提供调试钩子，调试器工厂来自同级的 `libz42_debugger.a`。只有显式登记组件并配置断点的宿主才启用调试会话。原生宿主与 Web 都通过同步回调接收断点，桌面调试控制器仍保留停驻与恢复协议。
 
 ### 跨平台编译与链接模型
 
@@ -139,13 +139,13 @@ ComponentOptions 将启用根与提供方来源分别保存。现有 with_static
 
 组件 init 返回不可变 ComponentDescriptor；其头检查协议版本、结构大小、构建身份和预期 ID。依赖先排序，拒绝重复、缺依赖和环；接口表检查版本、大小与对齐。组件全部创建成功后才发布注册表，失败按依赖反序回滚。
 
-纯 C ABI 组件统一使用 `CABI_COMPONENT_BUILD_ID` 与 `InterfaceSpec`（版本/尺寸/对齐）核对二进制契约，不共享同构建 Rust 内部 ABI。通用协议只传 C 布局、函数指针与不透明句柄，不跨边界传 Rust 容器所有权或 unwind；`z42-interp` 与 `z42-jit` 分别经 `BaselineEngineApi` 与 `OptimizingEngineApi` 向 Core 暴露执行引擎，并通过 `ServiceLocator::get_service` 获取 6 张无状态域服务表与 `VmLayout`。身份校验不能使不可信原生代码安全，原生工厂注册入口为 unsafe。
+纯 C ABI 组件统一使用 `CABI_COMPONENT_BUILD_ID` 与 `InterfaceSpec`（版本/尺寸/对齐）核对二进制契约，不共享同构建 Rust 内部 ABI。通用协议只传 C 布局、函数指针与不透明句柄，不跨边界传 Rust 容器所有权或 unwind；`z42-interp`、`z42-jit` 与 `z42-aot` 分别经 `BaselineEngineApi`、`OptimizingEngineApi` 与 `AotEngineApi`（及离线 `AotCompilerApi`）向 Core 暴露执行与编译能力，并通过 `ServiceLocator::get_service` 获取 6 张无状态域服务表与 `VmLayout`。身份校验不能使不可信原生代码安全，原生工厂与静态 AOT 镜像注册入口为 unsafe。
 
 ## 4. 单份核心与动态构建
 
-Core 提供 Rust 宿主使用的 rlib 和动态发行使用的 cdylib。Core 在执行前通过 `BaselineEngineApi` 装配 `z42_interp`（动态发现或静态登记），校验组件标识、接口版本和表布局，并随 VM 持有代码。普通运行、JIT 回退、断点调试与续体恢复共享同一套基线引擎。JIT、profiler 和 debugger 同样通过各自的纯 C ABI 入口装配。动态组件静态链接 Rust std，发行时无需共享 libstd。静态归档提供 `z42_component_init_linked`，自定义组合可通过 `z42_component_register_static` 登记实际链接的后端。静态登记只保留进程寿命工厂。
+Core 提供 Rust 宿主使用的 rlib 和动态发行使用的 cdylib。Core 在执行前通过 `BaselineEngineApi` 装配 `z42_interp`（动态发现或静态登记），校验组件标识、接口版本和表布局，并随 VM 持有代码。普通运行、JIT/AOT 回退、断点调试与基线续体恢复共享同一套基线引擎。JIT、AOT、profiler 和 debugger 同样通过各自的纯 C ABI 入口装配。动态组件静态链接 Rust std，发行时无需共享 libstd。静态归档提供 `z42_component_init_linked`，自定义组合可通过 `z42_component_register_static` 登记实际链接的后端。静态登记只保留进程寿命工厂。
 
-桌面 SDK 的 native/ 包含Core、解释器、调试器、JIT、profiler、compression 和 crypto。嵌入 runtime 包按目标平台提供动态库或静态归档与 C 头文件，Windows 另含导入库。
+桌面 SDK 的 native/ 包含 Core、解释器、调试器、JIT、AOT、profiler、compression 和 crypto。嵌入 runtime 包按目标平台提供动态库或静态归档与 C 头文件，Windows 另含导入库。
 桌面 SDK 只安装 bin/z42vm[.exe]，它使用静态 std，native/ 不包含另一个 z42vm。显式 Z42_RUNTIME_LIBRARY 优先，否则定位可执行文件相对 native/ 或同目录 Core；不查 cwd/artifacts。Windows 以 DLL_LOAD_DIR 和 DEFAULT_DIRS 解析库旁依赖。Core 保活至进程退出，不创建转发子进程。Windows runtime 导入库仍供嵌入者动态链接使用。
 
 ### 按需压缩与 WASM 组合
@@ -156,7 +156,7 @@ browser-wasm 默认最终模块显式链接 `libz42_interp.a` 与 `libz42_compre
 
 生产与开发使用相同组合方式：开发构建可以显式加入 profiler 或 debugger。profiler 提供 rlib、cdylib 和发布用静态归档。debugger 提供独立的 rlib 和 cdylib，`z42-interp` 在进入或恢复帧时按是否已安装调试器选择普通或调试循环，普通循环在编译期消除逐指令探针。
 
-桌面构建通过单次 `cargo z42-dynamic` 统一生成 Core 与全部独立组件（`z42_interp`、`z42_jit`、`z42_debugger`、`z42_profiler`、`z42_compression`、`z42_crypto`）。由于 Core 生产依赖中不包含任何具体执行后端，不会产生 Cargo 特性合并导致的入口符号泄漏。日常构建由 `xtask build runtime` 驱动。
+桌面构建通过单次 `cargo z42-dynamic` 统一生成 Core 与全部独立组件（`z42_interp`、`z42_jit`、`z42_aot`、`z42_debugger`、`z42_profiler`、`z42_compression`、`z42_crypto`）。由于 Core 生产依赖中不包含任何具体执行后端，不会产生 Cargo 特性合并导致的入口符号泄漏。日常构建由 `xtask build runtime` 驱动。
 
 ## 5. 每 VM 生命周期
 

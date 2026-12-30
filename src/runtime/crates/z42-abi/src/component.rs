@@ -207,6 +207,207 @@ unsafe impl Sync for ComponentDescriptor {}
 
 pub const Z42_COMPONENT_ID_INTERP: ComponentId = ComponentId::from_ascii(b"z42.interp.v1");
 pub const Z42_COMPONENT_ID_JIT: ComponentId = ComponentId::from_ascii(b"z42.jit.v1");
+pub const Z42_COMPONENT_ID_AOT: ComponentId = ComponentId::from_ascii(b"z42.aot.v1");
+
+// ── AOT native image & component protocols ──────────────────────────────────
+
+/// 4-byte magic tag (`"ZAOT"`) stored at offset 0 of [`Z42AotImageDescriptor`].
+pub const Z42_AOT_IMAGE_MAGIC: [u8; 4] = *b"ZAOT";
+/// Binary ABI version of [`Z42AotImageDescriptor`] and [`Z42AotFuncEntry`].
+pub const Z42_AOT_IMAGE_ABI_VERSION: u32 = 1;
+
+/// Target CPU architecture identifiers stored in [`Z42AotImageDescriptor::arch_id`].
+pub mod aot_arch {
+    pub const X86_64: u32 = 1;
+    pub const AARCH64: u32 = 2;
+}
+
+/// Target operating-system identifiers stored in [`Z42AotImageDescriptor::os_id`].
+pub mod aot_os {
+    pub const LINUX: u32 = 1;
+    pub const MACOS: u32 = 2;
+    pub const WINDOWS: u32 = 3;
+    pub const ANDROID: u32 = 4;
+    pub const IOS: u32 = 5;
+}
+
+/// Function uses hidden indirect struct-return register slot (`param_count`).
+pub const Z42_AOT_FUNC_FLAG_SRET: u32 = 1 << 0;
+/// Function requires Core virtual-call forwarding (`IR_METHOD_FLAG_VCALL_FORWARD`).
+pub const Z42_AOT_FUNC_FLAG_CORE_VCALL: u32 = 1 << 1;
+
+/// One post-suspend continuation entry point in [`Z42AotFuncEntry::resume_sites_ptr`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Z42AotSuspendSite {
+    pub resume_block: u32,
+    pub resume_instr: u32,
+}
+
+/// One precompiled native function entry inside [`Z42AotImageDescriptor`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Z42AotFuncEntry {
+    pub name_ptr: *const u8,
+    pub name_len: usize,
+    pub local_fn_idx: u32,
+    pub max_reg: u32,
+    pub param_count: u32,
+    pub flags: u32,
+    pub gc_root_mask_lo: u64,
+    pub gc_root_mask_hi: u64,
+    pub code_ptr: *const u8,
+    pub resume_ptr: *const u8,
+    pub resume_sites_ptr: *const Z42AotSuspendSite,
+    pub resume_sites_len: usize,
+}
+unsafe impl Sync for Z42AotFuncEntry {}
+
+/// Root descriptor exported as `z42_aot_image_v1` (shared libraries) and
+/// `z42_aot_image_<pkg_slug>_v1` (static archives / objects) by every AOT image.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Z42AotImageDescriptor {
+    pub magic: [u8; 4],
+    pub abi_version: u32,
+    pub vm_layout_version: u32,
+    pub arch_id: u32,
+    pub os_id: u32,
+    pub flags: u32,
+    /// 128-bit BLAKE3 digest of the source `.zpkg` / `.zbc` payload bytes.
+    pub pkg_hash: [u8; 16],
+    pub pkg_name_ptr: *const u8,
+    pub pkg_name_len: usize,
+    pub funcs_ptr: *const Z42AotFuncEntry,
+    pub funcs_len: usize,
+    /// Writable helper pointer table (`[*const c_void; helpers_len]`) in the image's `.data`.
+    pub helpers_ptr: *mut *const c_void,
+    pub helpers_len: usize,
+    /// Writable pointer slot storing Core's `VmLayout::satb_marking_heaps_addr` once bound.
+    pub satb_marking_ptr_slot: *mut *const c_void,
+    /// Atomic state word (`0` = unbound, `1` = binding, `2` = bound) guarding one-time binding.
+    pub helpers_state_ptr: *mut u32,
+}
+unsafe impl Sync for Z42AotImageDescriptor {}
+
+/// Callback receiving a UTF-8 diagnostic error message across AOT C ABI calls.
+pub type AotErrorFn = unsafe extern "C" fn(ctx: *mut c_void, msg_ptr: *const u8, msg_len: usize);
+/// Callback receiving emitted `.o` object bytes from [`AotCompilerApi::compile_object`].
+pub type AotBytesFn = unsafe extern "C" fn(ctx: *mut c_void, bytes_ptr: *const u8, bytes_len: usize);
+
+/// Pre-linked VM metadata for one [`Z42AotFuncEntry`] handed to [`AotEngineApi::attach_image`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AbiAotBoundFunc {
+    /// Index into [`Z42AotImageDescriptor::funcs_ptr`].
+    pub entry_index: u32,
+    /// Resolved VM `FnId` in the target `Module`.
+    pub fn_id: u32,
+    /// Core `Function` pointer (`FuncHandle`).
+    pub func: FuncHandle,
+    /// Process-stable `*const AtomicU32` (`Function::call_init_ready`).
+    pub call_init_ready_ptr: *const c_void,
+    /// Process-stable `*const AtomicU32` (`CctorRegistry::barrier_epoch`).
+    pub barrier_epoch_ptr: *const c_void,
+}
+
+/// Runtime AOT execution engine interface implemented by `z42-aot`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AotEngineApi {
+    pub header: ApiHeader,
+    pub create_engine: unsafe extern "C" fn(
+        instance: InstanceHandle,
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        out_engine: *mut EngineHandle,
+    ) -> ComponentStatus,
+    pub destroy_engine: unsafe extern "C" fn(engine: EngineHandle),
+    pub module_of: unsafe extern "C" fn(engine: EngineHandle) -> ModuleHandle,
+    /// Validate `desc` against ABI, [`VmLayout`] version, target arch/OS, and `expected_pkg_hash`
+    /// (`*const [u8; 16]`), bind the image's helper pointer table once, and install `bound_funcs`.
+    pub attach_image: unsafe extern "C" fn(
+        engine: EngineHandle,
+        thread: ThreadHandle,
+        expected_pkg_hash: *const u8,
+        desc: *const Z42AotImageDescriptor,
+        bound_funcs_ptr: *const AbiAotBoundFunc,
+        bound_funcs_len: usize,
+        err_cb: AotErrorFn,
+        err_ctx: *mut c_void,
+    ) -> ComponentStatus,
+    pub try_invoke_entry: unsafe extern "C" fn(
+        engine: EngineHandle,
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        func: FuncHandle,
+        args: *const AbiCallArgs,
+        out_outcome: *mut AbiExecOutcome,
+    ) -> AbiTryStatus,
+    pub try_invoke_tiered: unsafe extern "C" fn(
+        engine: EngineHandle,
+        thread: ThreadHandle,
+        target_kind: AbiTierTargetKind,
+        site_id: usize,
+        func: FuncHandle,
+        args: *const AbiCallArgs,
+        mta: AbiOpaqueSpan,
+        out_outcome: *mut AbiExecOutcome,
+    ) -> AbiTryStatus,
+    pub try_resume_frame: unsafe extern "C" fn(
+        engine: EngineHandle,
+        thread: ThreadHandle,
+        func: FuncHandle,
+        resume_block: u32,
+        resume_instr: u32,
+        state: *const AbiOsrState,
+        out_outcome: *mut AbiExecOutcome,
+    ) -> AbiTryStatus,
+}
+unsafe impl ComponentInterface for AotEngineApi {
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.eng.aot.v1");
+    const VERSION: u32 = 1;
+}
+
+/// One lowered function unit passed to [`AotCompilerApi::compile_object`].
+/// `ir_ptr` points to a `z42_rs::engine::ir::IrFunction` valid for the duration of the call.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiAotCompileUnit {
+    pub local_fn_idx: u32,
+    pub is_async: u8,
+    pub _pad: [u8; 3],
+    pub ir_ptr: *const c_void,
+}
+
+/// Stateless offline AOT object-file compiler interface exposed by `z42-aot`
+/// (when built with the `compiler` feature on desktop hosts).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AotCompilerApi {
+    pub header: ApiHeader,
+    /// Compile all `units` into a standalone zero-undefined-symbol relocatable `.o` / `.obj`
+    /// for `target` (RID or target triple; empty = host target) using `layout_ptr`
+    /// (`*const z42_rs::engine::layout::VmLayout`), and deliver the object bytes to `out_cb`.
+    pub compile_object: unsafe extern "C" fn(
+        target: AbiStr,
+        pkg_name: AbiStr,
+        pkg_symbol_slug: AbiStr,
+        export_generic_symbol: u8,
+        pkg_hash: *const u8,
+        layout_ptr: *const c_void,
+        units_ptr: *const AbiAotCompileUnit,
+        units_len: usize,
+        out_cb: AotBytesFn,
+        out_ctx: *mut c_void,
+        err_cb: AotErrorFn,
+        err_ctx: *mut c_void,
+    ) -> ComponentStatus,
+}
+unsafe impl ComponentInterface for AotCompilerApi {
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.aot.comp.v1");
+    const VERSION: u32 = 1;
+}
 
 /// Generic optimizing-tier execution engine interface (maps 1:1 to `ExecutionRole::Optimizing`).
 ///

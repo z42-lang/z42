@@ -1,5 +1,4 @@
-//! Runtime execution state, per-function tiering slots, native frames, and Core service bundle.
+//! Runtime execution state, per-function tiering slots, and `vm_optimizing_engine_offset` binding.
 
-pub(crate) mod frame;
 pub(crate) mod services;
 pub(crate) mod state;

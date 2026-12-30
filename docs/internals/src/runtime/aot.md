@@ -1,81 +1,106 @@
-# AOT 后端（Ahead-of-Time Compilation）
+# AOT 离线编译与运行时装载
 
-> 待办：设计已定，尚未实施（执行入口明确拒绝 AOT 模式）
->
-> 设计 z42 的 AOT 后端：把 `.zbc` 提前编译成目标原生码。**iOS/wasm 无运行时 JIT，性能命脉靠 AOT + interp 分层**；desktop/android 上 AOT 作 baseline 与 JIT 共存。
->
-> **关键决策：AOT 复用 cranelift（不走 LLVM），与 JIT 共享翻译层。** 与 [tiered-execution.md](tiered-execution.md)（AOT 作一档）、[safepoint.md](safepoint-design.md)（精确 GC stack map）、[object-abi.md](object-abi.md)、[componentized-runtime.md](componentized-runtime.md)（libz42_aot 组件）对接。
+> 代码：`src/runtime/crates/z42-codegen/`、`src/runtime/crates/z42-aot/`、`src/runtime/src/vm/aot_compile.rs`、`src/runtime/src/components/aot.rs`、`src/runtime/src/exec/ir_lower/offline.rs`、`src/runtime/src/exec/engine/aot.rs`、`src/runtime/src/exec/services/aot_sites.rs`
+> 相关：[JIT 后端（Cranelift）](jit-design.md) · [组件化运行时](componentized-runtime.md) · [执行模型](execution-model.md) · [嵌入宿主](embedding.md)
+
+## 问题与目标
+
+AOT（Ahead-of-Time）机制将 `.zpkg` 或 `.zbc` 包在离线阶段预编译为目标架构的原生机器码，并在运行时按需挂载到 `ExecMode::Aot` 虚拟机中直接执行：
+
+1. **零运行时代码生成目标的原生执行**：iOS 真机等禁止运行时 `mmap(PROT_EXEC)` 的平台无法启用 JIT；离线交叉编译产出的静态 AOT 归档与解释器组合，使无 JIT 平台仍具备原生机器码吞吐。
+2. **桌面与 Android 零预热启动**：离线产出的侧车动态库随 `.zpkg` 部署，启动期直接完成指针表绑定而无需逐函数 Cranelift 编译，且不急切解码 `.zpkg` 中惰性存储的 ZBC 函数体字节。
+3. **单一翻译真相源**：AOT 与 JIT 共享同一套 `IrFunction → Cranelift CLIF` 翻译器与原生运行时辅助函数实现，避免维护两套语义容易漂移的后端。
+4. **严格产物一致性与显式激活**：仅在显式请求 `aot` 模式时探测并装载 AOT 镜像；一旦发现镜像，必须严格校验魔数、ABI 版本、VM 内存布局版本、目标架构/OS 以及包文件的 128-bit BLAKE3 内容哈希——任何失配或损坏立即报错终止，绝不静默回退执行过期机器码；仅当包或函数**未生成** AOT 机器码时，按 `aot-fallback` 旋钮交由 `jit` 或 `interp` 回退执行。
 
 ---
 
-## 1. 现状
-- AOT 尚无可执行后端；`exec/engine.rs` 的模式分派明确报未实现。没有独立的占位后端模块，`aot` feature 仍作为既有构建开关保留。
-- 但 z42 **已用 cranelift 做 JIT**（codegen/frontend/jit/module/native）；`translate.rs` 把 zbc→cranelift IR。
-- cranelift 有 **`cranelift-object`（ObjectModule）**，与 `JITModule` **共用 `cranelift_module::Module` trait** → 能发 `.o`。
+## 设计与实现
 
-## 2. 后端决策（D1）：cranelift-AOT，复用 JIT 翻译层
-把 `translate_function` 从硬绑 `JITModule` **泛化为 `M: cranelift_module::Module`** → **同一份 zbc→cranelift IR 翻译,两个输出**：
-- **JIT**：`JITModule`（内存可执行页）
-- **AOT**：`ObjectModule`（`.o` 对象文件）
+### 1. Tier 0 `z42-codegen` 共享层与 Tier 2 `z42-aot` 组件拆分
 
-理由：
-- **复用** translate.rs（已验证翻译 + helper），不写第二套 codegen。
-- **比 LLVM 轻**：无 LLVM 工具链重依赖、编译更快。
-- **精确 GC 免费**：cranelift 支持 user stack map（[safepoint.md §7](safepoint-design.md)）→ AOT 也精确；LLVM statepoint 很痛。
-- **接组件化**：libz42_jit + libz42_aot **共享 cranelift 翻译核**。
+为严格遵守[组件化运行时](componentized-runtime.md)分层（Core 不依赖任何执行引擎，后端组件互不依赖且不依赖 Core）：
 
-## 3. 混合模式（D2）：AOT + JIT + interp，按平台
+```mermaid
+flowchart TB
+    abi["z42-abi + z42-rs (engine)"]
+    cg["z42-codegen (Tier 0)\nNativeEngineRuntime · ServiceBundle · Frame\n93 monomorphized extern 'C' helpers · Cranelift translate/"]
+    jit["z42-jit (Tier 2)\ncranelift-jit (JITModule)\nOptimizingEngineApi"]
+    aot["z42-aot (Tier 2)\nfeature 'aot': AotEngineApi (零 Cranelift)\nfeature 'compiler': cranelift-object (AotCompilerApi)"]
+    core["z42 Core (Tier 1)\nir_lower/offline · aot_sites · AotTier / CompositeTier"]
 
-**可用集随平台变**（对接 [tiered-execution.md](tiered-execution.md) 切换语义 + [safepoint.md](safepoint-design.md) 后端注册槽）：
+    abi --> cg
+    cg --> jit
+    cg --> aot
+    abi --> core
+```
 
-| 平台 | 后端组合 | 优化来源 |
-|---|---|---|
-| **iOS / wasm（无 JIT）** | **AOT + interp(内部分层)** | AOT 预烤 + interp quickening/特化 |
-| **desktop / android（有 JIT）** | **AOT + JIT(分层) + interp** | AOT baseline + JIT 运行时再优化 + interp 兜底 |
+- **`z42-codegen`**：提取 `NativeEngineRuntime` trait（包含 `const IS_AOT: bool` 编译期常量，以区分 `vm.jit_engine` 与 `vm.aot_engine` 槽位及跨包回退派发）、`ServiceBundle`、`JitFrame` 激活帧管理、全部 93 个按 `R: NativeEngineRuntime` 单态化的 `extern "C"` 运行时 helper，以及参数化在 `M: cranelift_module::Module` 上的 `translate_function`。
+- **`z42-aot` 双 feature 门控**：
+  - `feature = "aot"`：仅编译 `AotEngineApi` 运行时镜像校验、helper 指针表一次性绑定、原生调用与异步续体恢复入口，**不引入任何 Cranelift 编译依赖**，供 iOS/Android 与静态嵌入归档保持极小体积。
+  - `feature = "compiler"`（桌面宿主启用）：在 `aot` 基础上引入 `cranelift-object` 与跨架构 ISA（`x86_64` + `aarch64`），额外向 Core 暴露 `AotCompilerApi` 用于 `z42vm --compile-aot` 离线编译（支持本机及 `--target ios-arm64`、`linux-arm64`、`macos-arm64`、`windows-x64` 等交叉目标）。
 
-**AOT 与 JIT 共存（关键）** —— 对标 **.NET ReadyToRun + Tiered JIT** / **Android ART(dex2oat + JIT + interp)**：
-- **AOT = baseline/启动档**：随包静态 zbc 预编译,**无 warmup、启动快**。
-- **JIT = 运行时按 profile 再优化**:把热的 AOT 函数**重编到更高 tier**(带运行时反馈);**deopt** 回退到 AOT 或 interp(复用 safepoint/OSR/deopt 基建)。
-- **interp = 兜底 + 动态**(反射构造、运行时加载 zpkg、eval/REPL)。
-- **前提**:AOT 码须携带 **GC stack map + (可选)deopt/OSR 元数据**,才能参与统一 safepoint/tier 机制——cranelift-AOT 能发这些(又一个不选 LLVM 的理由)。
+### 2. 零外部未定义符号对象（PIC Helper 跳板表）
 
-## 4. 产出与时机（D3）
-- **iOS 不能在设备 codegen** → AOT 是 **host 侧 build-time 交叉编译**(macOS host 产 target `.o`)。
-- 产物**链进 app / framework**;接 `z42 export ios` + runtime pack 打包流程。
-- desktop:AOT 可选(启动加速),产 `.o`/静态库随 SDK 或按需。
+离线编译出的 `.o` 若直接生成对 93 个运行时 helper 的未定义外部符号引用，在 Windows PE/COFF（无 `-undefined dynamic_lookup`）、Linux/Android 独立 `cdylib` 以及多宿主静态链接场景下会产生符号导出与重定位耦合。
 
-## 5. wasm（D4）
-- z42vm-on-wasm 本身已是 AOT(Rust→wasm)跑 interp;**用户码 AOT-to-wasm 延后**。iOS 是 AOT 首要驱动。
+`z42-codegen::imports::declare_aot_trampolines` 与 `z42-aot::offline` 采用**镜像内局部函数指针表 + 本地跳板**消除一切外部符号依赖：
 
-## 6. 精确 GC（D5）
-AOT 码发 **cranelift user stack map**(与 JIT 共享机制)→ AOT 路径精确 GC;派生指针契约同 [safepoint.md §7](safepoint-design.md)。
+1. 每个 AOT 对象在 `.bss` / 可写数据段内定义私有的 `__z42_aot_helpers: [*const (); 93]` 与 `__z42_aot_helpers_state: AtomicU8`。
+2. 对每个被调用的 helper 槽位 `i`，在对象内部发射 `Linkage::Local` 的短跳板函数，从 `__z42_aot_helpers[i]` 加载函数指针并尾调用（间接跳转）。
+3. 对象导出的只读 `Z42AotImageDescriptor` 将 `helpers_ptr` 与 `helpers_state_ptr` 指向上述私有表；运行时 `AotRuntime::attach_image` 通过原子状态机（`0 = 未初始化 → 1 = 写入中 → 2 = 就绪`）一次性填入 `z42_codegen::helpers::helper_table::<AotRuntime>()` 的 93 个真实函数地址。多台 VM 并发挂载同一镜像时幂等共享同一份已绑定代码页，每台 VM 的托管状态仍经参数传入的 `ThreadHandle`（`*mut VmContext`）完全隔离。
 
-## 7. 代码复用（D6）
-`translate.rs` 泛化 `M: cranelift_module::Module`;JIT(JITModule)/ AOT(ObjectModule) **共享一套翻译 + helper 声明**;差异仅"输出到内存 vs 对象文件" + 符号/重定位处理。
+### 3. 离线 IR 降级与奇数标记站点 Cookie（`AOT_SITE_TAG_BIT`）
 
-## 8. AOT × load-context
-- AOT 化的是**随包静态 zpkg**;**运行时动态加载的 zpkg**([load-context.md](load-context.md))→ iOS 走 interp、desktop 走 JIT。AOT 不覆盖动态加载。
-- AOT 码属某 context;context 卸载时其 AOT 码(若 dlopen 的 AOT 模块)随之卸载(组件化 dlopen)。静态链进 app 的 AOT 不卸载(随进程)。
+JIT 在线降级（`exec::ir_lower`）运行于活的 `VmContext` 内，可直接将进程内元数据指针（`FieldIc`、`VCallIc`、`CallSite` token、`TypeKeyCell`、`ObjNewSite`、`StructTypeCell`、`.rodata` 泛型类型实参切片等）烤入扁平 `IrFunction`。离线编译无活 VM，且生成的 `.rodata` 不能携带进程相关的堆地址：
 
-## 9. 决策记录
-| # | 决策 |
-|---|---|
-| D1 后端 | **cranelift-AOT**，复用 JIT 翻译层，通过 `cranelift-object` 生成对象文件 |
-| D2 混合 | **AOT + JIT + interp**(JIT 平台);iOS/wasm = AOT + interp。AOT baseline 与 JIT 运行时再优化共存(.NET R2R / ART 模型) |
-| D3 产出 | host build-time 交叉编译 → 链进 app/framework(iOS 必须);接 export/打包 |
-| D4 wasm | 用户码 AOT 延后,iOS 优先 |
-| D5 精确 GC | cranelift stack map(与 JIT 共享) |
-| D6 复用 | translate.rs 泛化 `M: Module`,JIT/AOT 共享翻译 |
+- **只读常量池去重（`AotRodataPool`）**：所有字符串字面量、字段名、类型签名与 `u16` 寄存器列表在离线编译期汇总去重，发射为对象内的 `Linkage::Local` `.rodata` 数据节，由重定位直接绑定进机器码常量加载指令。
+- **奇数标记站点 Cookie（`encode_aot_site`）**：`exec::ir_lower::offline::lower_function_for_aot` 将所有原本指向进程内可变缓存槽的指针编码为最低位（bit 0）置 1 的整数 Cookie：`((block_idx << 17) | (insn_idx << 1) | 1)`。由于所有真实元数据缓存与切片指针至少按 2 字节（通常 4–8 字节）对齐，最低位恒为 `0`，Core 的 6 张域服务表（`exec::services::aot_sites`）只需检测 `ptr & 1 != 0`，即可在慢路径中从当前栈顶帧的 `*const Function` 按 `(block_idx, insn_idx)` 一步定位到该 `Function` 自身的缓存槽（且仅在慢路径首次触发时按需解码该函数的惰性 ZBC 体）。
+- **包内字符串池基址重定位（`ConstStr`）**：离线编译保留包内局部字符串下标 `local_idx`；运行时 `ObjectService::const_str` 检测栈顶帧所属函数若由 `AotRuntime` 执行，加上 `func.const_str_base`（入口包为 `0`，懒加载或预加载依赖包为其合并偏移）后再索引 VM 字符串池。
+- **异步挂起站点与局部存活根表（`AOT_LOCAL_STR_BIT`）**：离线降级为异步 `Call` / `Builtin` 挂起点的 `local_idx` 打上最高位标记 `AOT_LOCAL_STR_BIT`，并将挂起点的 `(block_idx, insn_idx)` 与活跃引用寄存器掩码写入 `Z42AotImageDescriptor.suspend_sites_ptr`。挂起时 `DispatchService` 据此还原帧的恢复位置；恢复时 `TierBackend::try_resume_frame` 调用镜像内生成的 `AsyncResume` 原生入口（`BrTable` 直接跳回对应挂起恢复块），与挂起期间的 GC 根扫描无缝衔接。
 
-## 10. 分阶段
-1. translate.rs 泛化 `M: Module`(JIT 现状不变,抽出 trait 边界)。
-2. cranelift-object AOT 路径:zbc → `.o`(host 交叉编译);最简全 AOT + interp 兜底跑通(iOS 模型)。
-3. AOT GC stack map + 与统一 safepoint 接。
-4. AOT × JIT 共存(desktop):AOT baseline + JIT 重优化 + deopt(依赖 tiered/safepoint 落地)。
-5. export/打包集成(iOS framework / desktop 静态库)。
+### 4. 双形态产物与离线编译流水线
 
-## 11. 交叉引用
-- AOT 作 tier / 与 JIT 共存 / deopt：[tiered-execution.md](tiered-execution.md) · 精确 GC stack map / 后端注册槽：[safepoint.md](safepoint-design.md)
-- 值/对象 ABI：[object-abi.md](object-abi.md) · 组件化(libz42_aot)：[componentized-runtime.md](componentized-runtime.md)
-- 动态加载边界：[load-context.md](load-context.md) · 当前架构：[vm-architecture.md](vm-architecture.md)
-- export/打包：[../toolchain/runtime-workload-distribution.md](../toolchain/workload-distribution.md)
+`z42vm --compile-aot <in.zpkg|in.zbc> [-o <out>] [--target <rid|triple>] [--emit <shared|staticlib|obj>]` 驱动 `vm::aot_compile::compile_aot_package`：
+
+| `--emit` | 默认输出命名 | 导出描述符符号 | 适用平台与装载路径 |
+|---|---|---|---|
+| `shared`（默认） | `<stem>.aot.{so,dylib,dll}`（紧邻输入包） | `z42_aot_image_v1` + `z42_aot_image_<slug>_v1` | 桌面 / Android：宿主 C 编译器（`aot-cc` / `$CC` / `cc` / `cl.exe`）链接为独立侧车动态库，运行时经 `loader::code`（遵守 `NativeOrigin::RuntimeLoad` 策略）按需装载 |
+| `staticlib` | `lib<slug>_aot.a`（Windows 为 `<slug>_aot.lib`） | `z42_aot_image_<slug>_v1` | iOS 真机 / C·Rust 静态嵌入宿主：经 `aot-ar` / `$AR` / `ar` / `lib.exe` 打包静态库，链接进宿主可执行文件后调用 `z42_aot_register_static`（或 Rust `register_static_aot_image`，遵守 `NativeOrigin::StaticLink` 策略）登记 |
+| `obj` | `<stem>.o`（Windows 为 `<stem>.obj`） | `z42_aot_image_<slug>_v1` | 跨平台构建系统或交叉编译流水线直接消费可重定位对象文件 |
+
+### 5. `Z42AotImageDescriptor` 校验契约与 `aot-fallback` 分层执行
+
+每个 AOT 镜像导出的 `Z42AotImageDescriptor`（定义于 `crates/z42-abi/src/component.rs` 与 `include/z42_components.h`）携带：
+- `magic = *b"ZAOT"`、`abi_version = Z42_AOT_IMAGE_ABI_VERSION`、`vm_layout_version = VM_LAYOUT_VERSION`；
+- `arch_id`（`x86_64` / `aarch64`）、`os_id`（`linux` / `macos` / `windows` / `android` / `ios`）、`flags`；
+- `pkg_hash: [u8; 16]`（源 `.zpkg` 或 `.zbc` 原始字节的 128-bit BLAKE3 摘要）；
+- `funcs_ptr` / `funcs_len`（每个条目记录 `local_fn_idx`、UTF-8 函数全名、`FnEntry` 与可选 `ResumeEntry` 指针）。
+
+运行时行为遵循两条铁律：
+
+1. **模式隔离**：默认模式、`--mode interp` 与 `--mode jit` **绝不**扫描或打开磁盘上的 `.aot.{so,dylib,dll}` 侧车，也忽略静态登记的 AOT 镜像。
+2. **找到即严验，缺失才回退**：在 `--mode aot`（或 `Z42_MODE=aot`、`ExecMode::Aot`、`Z42_EXEC_MODE_AOT`）下，每当入口包或依赖包注册进 VM 时，`components::api` 先按包源路径查找同目录 `<stem>.aot.{so,dylib,dll}` 侧车，未命中再查进程静态 AOT 注册表：
+   - **找到镜像**：在解引用 `funcs_ptr` 前先核对魔数、ABI 版本、`VM_LAYOUT_VERSION`、架构/OS 与 16 字节 BLAKE3 `pkg_hash`，随后逐函数核对 `local_fn_idx` 与函数名。任一字段失配或侧车损坏均立即返回明确错误，**禁止回退执行**。
+   - **未找到镜像，或包内个别函数未编入镜像**（如含 `ref` 地址传递 `LoadLocalAddr` / 原生 pin 等基线专属指令的函数，或含加载期 `available!(...)` 宏折叠剪枝的函数）：交由 `aot-fallback`（`Z42_AOT_FALLBACK = auto | jit | interp`）配置的回退层执行。`auto` 在当前构建与目标支持 JIT 时装配 `CompositeTier`（AOT 优先，未命中函数交由 `OptimizingTier` 即时编译执行，仍不支持的函数落回基线解释器）；在无 JIT 目标（如 iOS 真机）或显式 `aot-fallback=interp` 时仅装配 `AotTier` + 基线解释器。
+
+---
+
+## 问题与后续
+
+### Deferred
+
+#### aot-future-toolchain-integration: 顶层 `z42 build` / `z42 publish` / `z42 export ios` 自动编排离线 AOT
+
+- **来源**：AOT 机制一期落地边界
+- **触发原因**：一期在运行时宿主提供完整的 `z42vm --compile-aot` 离线编译能力、`compile_aot_package` Rust API 与动态侧车/静态归档双形态装载，保持顶层托管工具链命令面最小化
+- **前置依赖**：`z42vm --compile-aot` 与 `z42_aot_register_static` 跨平台稳定运行
+- **触发条件**：为 `z42 export ios` 或桌面发布管线接入一键预编译全部应用与标准库 `.zpkg` 并自动生成 `z42_aot_register_static` 胶水代码时实施
+- **当前 workaround**：构建 `.zpkg` 后调用 `z42vm --compile-aot <pkg.zpkg> [--target <rid>] [--emit shared|staticlib|obj]` 生成侧车或静态库，静态宿主在初始化前调用 `z42_aot_register_static` 登记
+
+#### aot-future-wasm: `wasm32` 目标的用户字节码离线 AOT
+
+- **来源**：跨平台后端规划
+- **触发原因**：Cranelift `ObjectModule` 生成原生 ELF/Mach-O/COFF 机器码，不产 `.wasm` 模块；`browser-wasm` 目标下 VM 本身已编译为优化后的 WebAssembly 执行基线解释器
+- **前置依赖**：独立的 `.zbc → wasm` 翻译后端与跨实例线性内存/GC 协作协议
+- **触发条件**：WebAssembly 端解释执行成为实测吞吐瓶颈时评估
+- **当前 workaround**：`browser-wasm` 平台继续使用静态链接的 `z42_interp` 基线解释引擎

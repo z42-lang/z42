@@ -352,7 +352,7 @@ fn rust_and_c_accept_the_same_execution_modes() {
         (Z42ExecMode::Default, RustMode::Default, None, true),
         (Z42ExecMode::Interp, RustMode::Interp, Some(ExecMode::Interp), true),
         (Z42ExecMode::Jit, RustMode::Jit, Some(ExecMode::Jit), cfg!(all(feature = "jit", z42_jit_supported))),
-        (Z42ExecMode::Aot, RustMode::Aot, Some(ExecMode::Aot), false),
+        (Z42ExecMode::Aot, RustMode::Aot, Some(ExecMode::Aot), cfg!(all(feature = "aot", z42_aot_supported))),
     ] {
         let mut config = default_config();
         config.exec_mode = wire as i32;
@@ -1339,6 +1339,9 @@ fn resolver_sidecars_belong_to_each_vm() {
 }
 
 #[test]
-fn aot_exec_mode_is_reported_unsupported() {
-    assert!(!super::session::mode_supported(Some(super::ExecMode::Aot)));
+fn aot_exec_mode_matches_build_capability() {
+    assert_eq!(
+        super::session::mode_supported(Some(super::ExecMode::Aot)),
+        cfg!(all(feature = "aot", z42_aot_supported))
+    );
 }

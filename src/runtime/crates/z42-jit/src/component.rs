@@ -166,7 +166,7 @@ unsafe extern "C" fn create_vm(
         return ComponentStatus::INVALID_ARGUMENT;
     }
     let locator_ref = unsafe { &*locator };
-    match unsafe { ServiceBundle::query_from(locator_ref, vm) } {
+    match unsafe { crate::runtime::services::query_jit_services(locator_ref, vm) } {
         Ok(bundle) => {
             let raw = Box::into_raw(Box::new(bundle)).cast::<c_void>();
             unsafe { *out = raw };

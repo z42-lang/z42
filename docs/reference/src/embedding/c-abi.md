@@ -67,7 +67,7 @@ typedef struct Z42HostConfig {
 |---|---|
 | `abi_version` | 不等于 `Z42_HOST_ABI_VERSION` → `ERR_BAD_CONFIG` |
 | `struct_size` | 调用方编译时的 `sizeof(Z42HostConfig)`。小于要求的前缀 `Z42_HOST_CONFIG_MIN_SIZE` 时返回 `ERR_BAD_CONFIG` |
-| `exec_mode` | 值不在 0–3 → `ERR_BAD_CONFIG`；`JIT` 未开启构建能力或平台不支持 → `ERR_FEATURE_OFF`；组件来源在加载程序时校验，缺失或不兼容返回 `ERR_BAD_ZBC`；`AOT` 未开启对应 feature 也返回此错误。`Default` 使用构建默认后端，`Interp` 使用解释器，`JIT` 使用 JIT；AOT 尚未实现，执行时明确返回错误 |
+| `exec_mode` | 值不在 0–3 → `ERR_BAD_CONFIG`；`JIT` 或 `AOT` 未开启构建能力或目标平台不支持 → `ERR_FEATURE_OFF`；组件来源与 AOT 镜像一致性在加载程序时校验，组件缺失、AOT 侧车损坏或包 BLAKE3 哈希失配返回 `ERR_BAD_ZBC`。`Default` 使用构建默认后端，`Interp` 使用解释器，`JIT` 使用 JIT，`AOT` 启用预编译原生镜像执行（缺失镜像的包或基线专属函数按 `aot-fallback` 旋钮回退） |
 | `stdout_sink` / `stderr_sink` | 见 [stdout / stderr 重定向](#stdout--stderr-重定向) |
 | `sink_user_data` | 原样透传给上面两个回调。一份 config 只有一个，两个 sink 共用；要分开就 init 之后用 `z42_host_set_*_sink` 各设各的 |
 | `file_resolver` / `file_resolver_user_data` | 可选的[文件 resolver 回调](#文件-resolver-回调)及其宿主数据 |
@@ -104,8 +104,8 @@ typedef enum Z42HostStatus {
 | `ERR_ALREADY_INIT` (1) | 进程内已有活着的 VM 时再次 `initialize` |
 | `ERR_NOT_INIT` (2) | 未初始化（或已 shutdown）时调用任何需要 VM 的 API，含拿失效句柄调用 |
 | `ERR_BAD_CONFIG` (3) | `cfg == NULL`、`out_host == NULL`、`abi_version` 不匹配、`struct_size` 过小、`exec_mode` 越界；另外 `resolve_entry` 的 `fqn == NULL` 或非 UTF-8、`shutdown` 的 `host == NULL`也归这一档 |
-| `ERR_FEATURE_OFF` (4) | 请求 `JIT`，但构建未开启或平台不支持；或请求未开启的 `AOT` feature |
-| `ERR_BAD_ZBC` (10) | 字节不是可解析的 `.zbc` / `.zpkg`；`bytes == NULL` 而 `length != 0`；依赖 zpkg 解析失败；程序准备所需组件缺失或不兼容；**IR 约束校验失败也走这一档** |
+| `ERR_FEATURE_OFF` (4) | 请求 `JIT` 或 `AOT`，但当前构建未开启对应 feature 或目标平台不支持 |
+| `ERR_BAD_ZBC` (10) | 字节不是可解析的 `.zbc` / `.zpkg`；`bytes == NULL` 而 `length != 0`；依赖 zpkg 解析失败；程序准备所需组件缺失或不兼容；`AOT` 模式下发现的 AOT 镜像魔数/版本/BLAKE3 内容哈希不匹配；**IR 约束校验失败也走这一档** |
 | `ERR_ENTRY_NOT_FOUND` (20) | FQN 不在模块的函数表里；`module` 句柄为 NULL；`invoke` 的 `entry` 句柄为 NULL |
 | `ERR_ARG_MISMATCH` (21) | 实参个数与入口签名不符；`args == NULL` 而 `n != 0`；实参或返回值的 `Z42Value` tag 不受支持 |
 | `ERR_VM_EXCEPTION` (30) | z42 侧 `throw` 跨出入口顶层；静态初始化抛异常；调用到未解析的符号（stdlib 没找到时的典型表现） |
@@ -331,11 +331,22 @@ static int32_t resolve_file(const Z42FileRequest* request,
 
 ```c
 #include <z42.h>
-uint32_t status = z42_component_register_static(
+uint32_t jit_status = z42_component_register_static(
     Z42_COMPONENT_ID_JIT, z42_jit_init);
+uint32_t aot_status = z42_component_register_static(
+    Z42_COMPONENT_ID_AOT, z42_aot_init);
 ```
 
 直接链接共享组件时使用 `z42_component_register_shared`。组件工厂及其回调须在整个进程期间有效。空工厂返回 `Z42_COMPONENT_STATUS_INVALID_ARGUMENT`，冲突登记返回 `Z42_COMPONENT_STATUS_ERROR`，重复登记同一个工厂返回 `Z42_COMPONENT_STATUS_OK`。登记不改写宿主错误槽，运行时在装配时校验构建身份和 ABI。默认静态组合的初始化入口由包清单给出。
+
+在 iOS 真机或 C/C++ 静态嵌入场景下，通过 `z42vm --compile-aot <pkg.zpkg> --target <rid> --emit staticlib` 为入口包与依赖包生成静态归档并链接进宿主可执行文件后，在加载模块前登记每个包导出的 `Z42AotImageDescriptor` 符号（`z42_aot_image_<pkg_slug>_v1`）：
+
+```c
+extern const Z42AotImageDescriptor z42_aot_image_my_app_v1;
+uint32_t img_status = z42_aot_register_static(&z42_aot_image_my_app_v1);
+```
+
+`z42_aot_register_static` 校验指针非空、对齐与 `"ZAOT"` 魔数，重复登记同一指针返回 `Z42_COMPONENT_STATUS_OK`，同一包名或同一包哈希登记不同描述符返回 `Z42_COMPONENT_STATUS_ERROR`。描述符及其引用的机器码与表在进程生命周期（或在无活跃 AOT VM 时调用 `z42_aot_clear_static()` 清理前）必须保持有效。仅当 `Z42HostConfig.exec_mode == Z42_EXEC_MODE_AOT` 时，运行时才会匹配并校验已登记的静态 AOT 镜像。
 
 原生模块通过 `z42_native_register_static` 或 `z42_native_register_shared` 登记模块自注册入口（`Z42NativeModuleEntryFn`）。下面以静态组装的压缩模块为例。
 
@@ -359,6 +370,8 @@ iOS、iOS 模拟器、Android 和 browser-wasm 运行时包提供以下组合。
 | 组件 | 可选归档 | 静态登记 |
 |---|---|---|
 | 解释器分派 | `native/libz42_interp.a` | `Z42_COMPONENT_ID_INTERP`、`z42_interp_init` |
+| AOT 原生执行（iOS / Android） | `native/libz42_aot.a` | `Z42_COMPONENT_ID_AOT`、`z42_aot_init` |
+| JIT 优化执行（Android / iOS 模拟器） | `native/libz42_jit.a` | `Z42_COMPONENT_ID_JIT`、`z42_jit_init` |
 | 堆分析 | `native/libz42_profiler.a` | `Z42_COMPONENT_ID_PROFILER`、`z42_profiler_init` |
 | 调试 | `native/libz42_debugger.a` | `Z42_COMPONENT_ID_DEBUGGER`、`z42_debugger_init` |
 
