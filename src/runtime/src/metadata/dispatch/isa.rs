@@ -1,5 +1,12 @@
 //! Pure registered-type name/shape predicates. No loading or execution.
 
+/// Nullability annotates a reference, not its runtime identity. Peel it at
+/// each level before deciding whether a leaf names an erased parameter.
+#[inline]
+pub(crate) fn unannotated(name: &str) -> &str {
+    name.strip_suffix('?').unwrap_or(name)
+}
+
 /// `Some(verdict)` when `target` names an instantiation of the erased definition `def` (that is,
 /// `target == "{def}<…>"` and `def` itself is not an instantiation); `None` = not this case.
 ///
@@ -14,7 +21,7 @@
 pub(crate) fn erased_instance_matches(
     def: &str, inst_args: &[String], target: &str, is_nominal: impl Fn(&str) -> bool,
 ) -> Option<bool> {
-    let inner = target.strip_prefix(def)?.strip_prefix('<')?.strip_suffix('>')?;
+    let inner = unannotated(target).strip_prefix(def)?.strip_prefix('<')?.strip_suffix('>')?;
     if def.contains('<') {
         return None;
     }
@@ -45,6 +52,7 @@ pub(crate) fn array_isa_with_nominal_types(
     target: &str,
     is_nominal: impl Fn(&str) -> bool,
 ) -> bool {
+    let target = unannotated(target);
     if matches!(target, "Array" | "Object" | "Std.Array" | "Std.Object") {
         return true;
     }
@@ -59,6 +67,7 @@ pub(crate) fn array_isa_with_nominal_types(
 /// (`new T[n]` / `new Box<T>[n]` in a generic body records `T`) — the erased answer
 /// [`erased_instance_matches`] gives for the same situation.
 fn type_name_matches(actual: &str, target: &str, is_nominal: &impl Fn(&str) -> bool) -> bool {
+    let (actual, target) = (unannotated(actual), unannotated(target));
     if actual == target || is_open_type_arg_name(actual) && !is_nominal(actual) {
         return true;
     }
@@ -79,6 +88,7 @@ fn type_name_matches(actual: &str, target: &str, is_nominal: &impl Fn(&str) -> b
 /// Detect erased leaves without treating a generic definition's own name as a
 /// type argument. Registered global names are concrete even without a dot.
 pub(crate) fn has_erased_array_type_argument(name: &str, is_nominal: &impl Fn(&str) -> bool) -> bool {
+    let name = unannotated(name);
     if let Some(elem) = name.strip_suffix("[]") {
         return has_erased_array_type_argument(elem, is_nominal);
     }

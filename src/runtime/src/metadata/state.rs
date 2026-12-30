@@ -275,15 +275,29 @@ impl TypeQueries {
     }
 
     fn invalidate_all(&self) -> RetiredQueries {
-        // Advance the generation before clearing the other tables. A miss may
-        // re-enter the loader, so publication checks it under the table lock.
+        // These three tables can populate thread-local slots tagged with the
+        // instance generation. Exclude readers across the switch so no old
+        // answer can be promoted under the new tag. Only reload nests these
+        // locks (params -> arrays -> targets -> instances). Queries compute
+        // outside their single table lock and recheck the tag on publication.
+        let (instances, params, arrays, targets) = {
+            let mut params = self.type_param_elem_memo.lock();
+            let mut arrays = self.array_elem_memo.lock();
+            let mut targets = self.target_key_memo.lock();
+            (
+                self.instances.detach(),
+                std::mem::take(&mut *params),
+                std::mem::take(&mut *arrays),
+                std::mem::take(&mut *targets),
+            )
+        };
         RetiredQueries {
-            _instances: self.instances.detach(),
+            _instances: instances,
             _subclasses: QueryMemo::detach(&self.subclass_memo, || self.isa_cache.clear()),
-            _params: QueryMemo::detach(&self.type_param_elem_memo, || {}),
-            _arrays: QueryMemo::detach(&self.array_elem_memo, || {}),
+            _params: params,
+            _arrays: arrays,
             _elem_modes: QueryMemo::detach(&self.elem_mode_memo, || self.elem_kind_cache.clear()),
-            _target_keys: QueryMemo::detach(&self.target_key_memo, || {}),
+            _target_keys: targets,
         }
     }
 }

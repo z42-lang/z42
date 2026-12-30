@@ -724,3 +724,35 @@ fn stack_object_and_stack_array_match_runtime_types() {
         assert_eq!(is_instance(&ctx, &entry, &stack_arr, target, &TypeKeyCell::new(), None), expected);
     }
 }
+
+#[test]
+fn nullable_instance_arguments_do_not_match_unrelated_types_at_a_warm_site() {
+    let ctx = setup();
+    let base = lazy(&ctx, "Pkg.Base");
+    let registry = &ctx.module().unwrap().type_registry;
+    let args = crate::object::TypeArgs::intern(&["string?".to_owned()]);
+    assert!(args.is_concrete());
+    let site = TypeKeyCell::new();
+    for _ in 0..2 {
+        assert!(!isa_object(&ctx, registry, &base, args, "Pkg.Base<Demo.Other?>", &site));
+    }
+    assert!(isa_object(&ctx, registry, &base, args, "Pkg.Base<string?>", &TypeKeyCell::new()));
+    assert!(isa_object(&ctx, registry, &base, args, "Pkg.Base<string>?", &TypeKeyCell::new()));
+}
+
+#[test]
+fn nullable_array_elements_keep_their_shape_and_registered_leaf_identity() {
+    let registered = |name: &str| name == "Global";
+    assert!(!array_isa("string?", "Demo.Other?[]"));
+    assert!(array_isa("string?", "string[]"));
+    assert!(array_isa("string", "string?[]"));
+    assert!(array_isa("Demo.Item?", "Demo.Item[]"));
+    assert!(array_isa("Demo.Item?[]?", "Demo.Item[][]?"));
+    assert!(!array_isa("Demo.Item?[]?", "Demo.Other[][]?"));
+    assert!(array_isa("string?", "string?[]"));
+    assert!(!array_isa_with_nominal_types("Global?", "Other?[]", registered));
+    assert!(!has_erased_array_type_argument("Demo.Box<Global?[]>?", &registered));
+    assert!(has_erased_array_type_argument("Demo.Box<T?[]>?", &registered));
+    assert!(array_isa("Demo.Box<T?[]>?", "Demo.Box<string?[]>?[]"));
+    assert!(array_isa("T?", "int[]"));
+}

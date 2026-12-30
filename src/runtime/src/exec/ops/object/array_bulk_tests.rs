@@ -228,3 +228,24 @@ fn checked_copy_writes_the_validated_snapshot_after_source_changes() {
     ctx.heap().unpin_root(src_root);
     ctx.heap().unpin_root(dst_root);
 }
+
+#[test]
+fn nullable_string_copy_checks_values_before_overwriting_the_destination() {
+    let ctx = VmContext::new();
+    let heap = ctx.heap();
+    let values = vec![marker(&ctx, 7), Value::Str(heap.alloc_str("ok")), Value::Null];
+    let Value::Array(src) = heap.alloc_array(values) else { panic!() };
+    let structs = filled(&ctx, "Demo.S", 1);
+    for elem in ["string?", "Std.String?"] {
+        let Value::Array(dst) = heap.alloc_array_typed(elem, vec![Value::Null]) else { panic!() };
+        let error = copy_range(&ctx, &src, 0, &dst, 0, 1).unwrap_err();
+        assert_eq!(thrown(error).class, INVALID_CAST_EXC);
+        let error = copy_range(&ctx, &structs, 0, &dst, 0, 1).unwrap_err();
+        assert_eq!(thrown(error).class, ARRAY_TYPE_MISMATCH_EXC);
+        assert!(matches!(dst.borrow().get_boxed(0), Value::Null));
+        copy_range(&ctx, &src, 1, &dst, 0, 1).unwrap();
+        assert!(matches!(dst.borrow().get_boxed(0), Value::Str(_)));
+        copy_range(&ctx, &src, 2, &dst, 0, 1).unwrap();
+        assert!(matches!(dst.borrow().get_boxed(0), Value::Null));
+    }
+}

@@ -472,3 +472,33 @@ fn front_caches_hit_without_locking_backing_memos_and_isolate_contexts() {
     );
     assert_eq!(b.cached_target_key(0x3000, "Demo.Pair<int>", 2, || (66, true)), 66);
 }
+
+#[test]
+fn reload_does_not_carry_old_answers_into_new_thread_fronts() {
+    use crate::object::ElemType;
+    let q = TypeQueries::new();
+    let old = ElemType::intern("int");
+    let new = ElemType::intern("string");
+    q.cached_array_elem(1, 7, 11, || old);
+    q.cached_type_param_elem(7, 11, None, 0, || (None, Some(old)));
+    q.cached_target_key(0x3000, "Demo.Pair<int>", 1, || (55, true));
+
+    // Pause reload at the subclass table while this thread observes the new generation.
+    std::thread::scope(|scope| {
+        let pause = q.subclass_memo.lock();
+        let before = q.instances.generation();
+        scope.spawn(|| { q.invalidate_all(); });
+        let start = std::time::Instant::now();
+        while q.instances.generation() == before {
+            assert!(start.elapsed().as_secs() < 5, "reload did not reach the generation switch");
+            std::thread::yield_now();
+        }
+        q.cached_array_elem(1, 7, 11, || new);
+        q.cached_type_param_elem(7, 11, None, 0, || (None, Some(new)));
+        q.cached_target_key(0x3000, "Demo.Pair<int>", 1, || (66, true));
+        drop(pause);
+    });
+    assert_eq!(q.cached_array_elem(1, 7, 11, || new), new);
+    assert_eq!(q.cached_type_param_elem(7, 11, None, 0, || (None, Some(new))), (None, Some(new)));
+    assert_eq!(q.cached_target_key(0x3000, "Demo.Pair<int>", 1, || (66, true)), 66);
+}
