@@ -214,3 +214,139 @@ fn invalid_static_copy_is_an_internal_error() {
     assert_ne!(st, ComponentStatus::OK);
     assert!(crate::exec::stack_guard::is_fatal(&vm));
 }
+
+#[test]
+fn cached_frame_entries_miss_when_cold_and_hit_when_warm_including_aliasing() {
+    use std::sync::atomic::AtomicU64;
+    use z42_rs::engine::layout::NativeFrame;
+    use z42_rs::engine::services::AbiRegBuffer;
+
+    let vm = VmContext::new();
+    register_pair(&vm);
+    let thread: z42_abi::types::ThreadHandle = (&*vm as *const VmContext).cast();
+    let mut regs = [AbiValue::NULL; 4];
+    let mut frame = NativeFrame {
+        regs: AbiRegBuffer {
+            ptr: regs.as_mut_ptr(),
+            len: regs.len(),
+            cap: regs.len(),
+        },
+        ret: AbiValue::NULL,
+        has_ret: 0,
+        _pad: [0; 3],
+        frame_id: 0,
+        method_type_args: z42_abi::types::AbiOpaqueSpan::EMPTY,
+    };
+
+    let alloc_cell = StructTypeCell::new();
+    let field_cache = AtomicU64::new(0);
+
+    // Cold `StructTypeCell` must return fallback status `1` without allocating.
+    let rc = unsafe {
+        (struct_svc().struct_alloc_cached_frame)(
+            &mut frame,
+            thread,
+            0,
+            (&alloc_cell as *const StructTypeCell).cast(),
+        )
+    };
+    assert_eq!(rc, 1);
+
+    // Populate `alloc_cell` via slow `struct_alloc_frame`, then verify warm hit (`rc == 0`).
+    unsafe {
+        (struct_svc().struct_alloc_frame)(
+            &mut frame,
+            thread,
+            0,
+            PAIR.as_ptr(),
+            PAIR.len(),
+            8,
+            (&alloc_cell as *const StructTypeCell).cast(),
+        );
+    }
+    let rc = unsafe {
+        (struct_svc().struct_alloc_cached_frame)(
+            &mut frame,
+            thread,
+            1,
+            (&alloc_cell as *const StructTypeCell).cast(),
+        )
+    };
+    assert_eq!(rc, 0);
+    assert!(matches!(abi_to_val(regs[1]), Value::StructRef { .. }));
+
+    // Cold `field_cache` must return fallback `1`.
+    regs[2] = AbiValue::from_i64(77);
+    let rc = unsafe {
+        (struct_svc().struct_field_set_cached_frame)(
+            &mut frame,
+            thread,
+            1,
+            2,
+            TAG_I32,
+            (&field_cache as *const AtomicU64).cast(),
+        )
+    };
+    assert_eq!(rc, 1);
+
+    // Warm `field_cache` via slow `struct_field_set_prim`, then verify warm set/get and `dst == base`.
+    let path = [1u16];
+    let st = unsafe {
+        (struct_svc().struct_field_set_prim)(
+            thread,
+            regs[1],
+            AbiStr::from_str(PAIR),
+            z42_abi::types::AbiU16Span {
+                ptr: path.as_ptr(),
+                len: path.len(),
+            },
+            TAG_I32,
+            (&field_cache as *const AtomicU64).cast(),
+            AbiValue::from_i64(77),
+        )
+    };
+    assert_eq!(st, ComponentStatus::OK);
+
+    regs[2] = AbiValue::from_i64(1234);
+    let rc = unsafe {
+        (struct_svc().struct_field_set_cached_frame)(
+            &mut frame,
+            thread,
+            1,
+            2,
+            TAG_I32,
+            (&field_cache as *const AtomicU64).cast(),
+        )
+    };
+    assert_eq!(rc, 0);
+
+    // `dst == base` (`dst = 1, base = 1`) must copy `base` before overwriting `regs[1]`.
+    let rc = unsafe {
+        (struct_svc().struct_field_get_cached_frame)(
+            &mut frame,
+            thread,
+            1,
+            1,
+            TAG_I32,
+            (&field_cache as *const AtomicU64).cast(),
+        )
+    };
+    assert_eq!(rc, 0);
+    assert_eq!(regs[1], AbiValue::from_i64(1234));
+
+    // Space/type mismatch (`regs[1]` is now `I64`, not a struct ref) must cleanly fall back (`rc == 1`)
+    // without setting any pending exception.
+    let rc = unsafe {
+        (struct_svc().struct_field_get_cached_frame)(
+            &mut frame,
+            thread,
+            3,
+            1,
+            TAG_I32,
+            (&field_cache as *const AtomicU64).cast(),
+        )
+    };
+    assert_eq!(rc, 1);
+    assert!(vm.exec().take_exception().is_none());
+}
+

@@ -2438,3 +2438,110 @@ fn prepare_with_respects_no_fusion_and_no_typed_fusion_while_preserving_i32_wrap
         .any(|op| matches!(op, BcOp::AddI64 { wrap_i32: true, dst: 1, .. })));
 }
 
+#[test]
+fn struct_ops_lower_to_bc_op_and_null_sites_fall_back_to_exec_ir() {
+    use std::sync::atomic::AtomicU64;
+    use z42_abi::types::{AbiStr, AbiU16Span};
+    use z42_rs::engine::ir::IrAuxSite;
+
+    let site_word = AtomicU64::new(0);
+    let cache_word = AtomicU64::new(0);
+    let path = [1u16];
+    let aux_sites = [
+        IrAuxSite::StructAlloc {
+            type_name: AbiStr::from_str("Demo.Pair"),
+            size: 8,
+            site_ptr: (&site_word as *const AtomicU64).cast(),
+        },
+        IrAuxSite::StructAlloc {
+            type_name: AbiStr::from_str("Demo.Pair"),
+            size: 8,
+            site_ptr: core::ptr::null(),
+        },
+        IrAuxSite::StructFieldPrim {
+            root_type: AbiStr::from_str("Demo.Pair"),
+            path: AbiU16Span {
+                ptr: path.as_ptr(),
+                len: path.len(),
+            },
+            cache_ptr: (&cache_word as *const AtomicU64).cast(),
+            kind: 3,
+        },
+        IrAuxSite::StructFieldPrim {
+            root_type: AbiStr::from_str("Demo.Pair"),
+            path: AbiU16Span {
+                ptr: path.as_ptr(),
+                len: path.len(),
+            },
+            cache_ptr: core::ptr::null(),
+            kind: 3,
+        },
+    ];
+    let insns = [
+        IrInsn::StructAlloc { dst: 1, site: 0 },
+        IrInsn::StructAlloc { dst: 2, site: 1 },
+        IrInsn::StructFieldSetPrim {
+            base: 1,
+            val: 0,
+            site: 2,
+        },
+        IrInsn::StructCopy {
+            dst: 2,
+            src: 1,
+            size: 8,
+        },
+        IrInsn::StructFieldGetPrim {
+            dst: 3,
+            base: 2,
+            site: 2,
+        },
+        IrInsn::StructFieldGetPrim {
+            dst: 3,
+            base: 2,
+            site: 3,
+        },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 3 },
+    }];
+    let types = [IrType::I32, IrType::Unknown, IrType::Unknown, IrType::I32];
+    let mut ir = make_ir(&blocks, &insns, &types, 4, 1);
+    ir.aux_sites_ptr = aux_sites.as_ptr();
+    ir.aux_sites_len = aux_sites.len();
+
+    let prog = Program::prepare(&ir, &[None]).expect("valid struct program");
+    assert!(!prog.self_rec_ok, "struct arena ops must exclude self_rec");
+    assert!(matches!(prog.code[0], BcOp::StructAlloc { dst: 1, .. }));
+    assert!(matches!(prog.code[1], BcOp::ExecIr { .. }));
+    assert!(matches!(
+        prog.code[2],
+        BcOp::StructFieldSet {
+            kind: 3,
+            base: 1,
+            val: 0,
+            ..
+        }
+    ));
+    assert!(matches!(
+        prog.code[3],
+        BcOp::StructCopy {
+            dst: 2,
+            src: 1,
+            size: 8
+        }
+    ));
+    assert!(matches!(
+        prog.code[4],
+        BcOp::StructFieldGet {
+            kind: 3,
+            dst: 3,
+            base: 2,
+            ..
+        }
+    ));
+    assert!(matches!(prog.code[5], BcOp::ExecIr { .. }));
+}
+
+

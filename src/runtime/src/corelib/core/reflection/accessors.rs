@@ -96,25 +96,24 @@ fn check_field_receiver(ctx: &VmContext, fi: &Value, target: &Value) -> anyhow::
 /// there is no accessor: a field IS a slot. Powers reflective (de)serialization.
 pub(crate) fn field_get_value(ctx: &VmContext, fi: &Value, target: &Value) -> anyhow::Result<Value> {
     check_field_receiver(ctx, fi, target)?;
-    let fi = fi.clone();
-    let target = target.clone();
-    let name = match read_obj_slot(&fi, "Name") {
-        Value::Str(s) => s.to_string(),
-        _ => bail!("FieldInfo.GetValue: receiver is not a FieldInfo"),
+    let name_val = read_obj_slot(fi, "Name");
+    let Value::Str(name_str) = &name_val else {
+        bail!("FieldInfo.GetValue: receiver is not a FieldInfo");
     };
-    match &target {
+    let name = name_str.as_str();
+    match target {
         // add-boxed-struct-identity (P4b): reflect a value struct's own fields off its
         // shared box object — the field data lives byte-packed in `struct_bytes` +
         // reference-leaf side-table `struct_refs`, not in `slots`.
-        Value::BoxedStruct(gc) => crate::exec::ops::boxed_struct_field_get(ctx, gc, &name),
+        Value::BoxedStruct(gc) => crate::exec::ops::boxed_struct_field_get(ctx, gc, name),
         Value::Object(rc) => {
             // add-object-inline-struct-reflection (P4b-B): an inline value-struct field
             // (`class C { Point pt; }`) has a dead placeholder slot — its bytes live in the
             // object's `struct_bytes`/`struct_refs`. Read those before the plain-slot path.
-            if let Some(v) = object_inline_struct_field_get(ctx, rc, &name)? {
+            if let Some(v) = object_inline_struct_field_get(ctx, rc, name)? {
                 return Ok(v);
             }
-            match rc.type_desc().field_index.get(&name).copied() {
+            match rc.type_desc().field_index.get(name).copied() {
                 Some(i) => Ok(rc.borrow().field_value(i)),
                 None => bail!("FieldInfo.GetValue: field `{name}` not present on target instance"),
             }
@@ -126,55 +125,59 @@ pub(crate) fn field_get_value(ctx: &VmContext, fi: &Value, target: &Value) -> an
 /// add-object-inline-struct-reflection (P4b-B): read an inline value-struct field off a heap
 /// object (`class C { Point pt; }`). The field's slot is a dead `Null` placeholder (P3b); the
 /// real value is byte-packed in the object's `struct_bytes` + `struct_refs` at an
-/// object-relative offset recovered by replicating the **class** inline layout
-/// (`named_struct_layout::compute_class_inline`, validated against the delivered `inline_layout`).
-/// Returns `Ok(None)` when `name` is not an inline struct field → caller reads the plain slot.
+/// object-relative offset. Returns `Ok(None)` when `name` is not an inline struct field →
+/// caller reads the plain slot.
 pub(super) fn object_inline_struct_field_get(
     ctx: &VmContext, rc: &crate::object::ObjRef, name: &str,
 ) -> Result<Option<Value>> {
-    if let Some(&slot) = rc.type_desc().field_index.get(name) {
-        if rc.borrow().field_access_of(slot).is_some_and(|access| {
+    let owner_td = rc.type_desc();
+    let slot_opt = owner_td.field_index.get(name).copied();
+    if let Some(slot) = slot_opt {
+        if let Some(col) = owner_td.composed_object_layout_ref() {
+            if let Some(fa) = col.field_access.get(slot) {
+                if fa.cell != crate::object::FieldCell::Struct {
+                    return Ok(None);
+                }
+                if fa.width == 0 {
+                    return crate::exec::ops::load_named(ctx, rc, name)
+                        .map(Some).map_err(OpError::into_anyhow);
+                }
+            }
+        } else if rc.borrow().field_access_of(slot).is_some_and(|access| {
             access.cell == crate::object::FieldCell::Struct && access.width == 0
         }) {
             return crate::exec::ops::load_named(ctx, rc, name)
                 .map(Some).map_err(OpError::into_anyhow);
         }
     }
-    let class_name = rc.type_desc().name.to_string();
     let resolve = |n: &str| ctx.loader().resolve_type(n);
-    // `struct_field_fq` returns the field type's **fully-qualified** struct name (or
-    // `None` for a primitive / reference field → ordinary slot path).
-    let struct_type = match named_struct_layout::struct_field_fq(&resolve, &class_name, name) {
-        Some(fq) => fq,
-        None => return Ok(None),
+    let Some((struct_td, struct_type)) = named_struct_layout::struct_field_target(&resolve, owner_td, name) else {
+        return Ok(None);
     };
     if crate::object::value::is_storage_name(&struct_type) {
         bail!("FieldInfo.GetValue: union field reflection requires runtime type metadata");
     }
-    // unify-object-byte-layout (PR-2): the struct field's blob lives in the object's
-    // `bytes` at its composed offset (`field_access[slot]`); interior reference leaves
-    // resolve through the composed object ref bitmap. Snapshot into a fresh box (value
-    // semantics — mutating the returned box doesn't touch the parent).
-    let slot = rc.type_desc().field_index.get(name).copied().ok_or_else(|| {
+    let class_name = &owner_td.name;
+    let slot = slot_opt.ok_or_else(|| {
         anyhow::anyhow!("FieldInfo.GetValue: inline struct field `{name}` not on `{class_name}`")
     })?;
-    let col = rc.type_desc().composed_object_layout().ok_or_else(|| {
+    let col = owner_td.composed_object_layout_ref().ok_or_else(|| {
         anyhow::anyhow!("FieldInfo.GetValue: class `{class_name}` has an inline struct field `{name}` but no object layout")
     })?;
     let fa = *col.field_access.get(slot).ok_or_else(|| {
         anyhow::anyhow!("FieldInfo.GetValue: field `{name}` slot {slot} not in object layout")
     })?;
-    let nested = named_struct_layout::compute(&resolve, &struct_type)?;
-    // The inline struct keeps its standalone blob layout: reference leaves are reference words
-    // at `fa.offset + nested.ref_offsets` (all of them in the composed `ref_cells`).
+    let Some(nested) = named_struct_layout::validated(&struct_td, &resolve)? else {
+        bail!("missing nested layout for `{struct_type}`");
+    };
     if let Some(&nro) = nested.ref_offsets.iter().find(|&&nro| !col.is_ref_cell(fa.offset + nro)) {
         bail!("object inline struct ref leaf offset {} not in composed layout", fa.offset + nro);
     }
-    let storage = resolve(&struct_type).and_then(|td| td.struct_layout())
+    let storage = struct_td.struct_layout_ref()
         .ok_or_else(|| anyhow::anyhow!("missing nested layout for `{struct_type}`"))?;
     ensure!(storage.size == fa.width as usize, "inline struct field size differs for `{struct_type}`");
-    let (bytes, refs) = rc.borrow().read_struct_blob(fa.offset as usize, &storage);
-    Ok(Some(crate::exec::ops::box_struct_blob(ctx, &struct_type, &bytes, &refs)?))
+    let (bytes, refs) = rc.borrow().read_struct_blob(fa.offset as usize, storage);
+    Ok(Some(crate::object::box_struct(ctx.heap(), struct_td, &bytes, &refs)?))
 }
 
 /// `__field_set_value(field: FieldInfo, target: object, value: object)` — write
@@ -182,29 +185,27 @@ pub(super) fn object_inline_struct_field_get(
 /// reflective deserialization (binding JSON members onto plain public fields).
 pub(crate) fn field_set_value(ctx: &VmContext, fi: &Value, target: &Value, value: &Value) -> anyhow::Result<()> {
     check_field_receiver(ctx, fi, target)?;
-    let fi = fi.clone();
-    let target = target.clone();
-    let value = value.clone();
-    let name = match read_obj_slot(&fi, "Name") {
-        Value::Str(s) => s.to_string(),
-        _ => bail!("FieldInfo.SetValue: receiver is not a FieldInfo"),
+    let name_val = read_obj_slot(fi, "Name");
+    let Value::Str(name_str) = &name_val else {
+        bail!("FieldInfo.SetValue: receiver is not a FieldInfo");
     };
-    match &target {
+    let name = name_str.as_str();
+    match target {
         // add-boxed-struct-identity (P4b): write through to the shared box object. Because
         // a boxed struct now has reference identity (a shared `ScriptObject`), the mutation
         // is visible to every holder of the box — matching C# `FieldInfo.SetValue(box, v)`.
-        Value::BoxedStruct(gc) => boxed_struct_field_set(ctx, &target, gc, &name, &value).map(|_| ()),
+        Value::BoxedStruct(gc) => boxed_struct_field_set(ctx, target, gc, name, value).map(|_| ()),
         Value::Object(rc) => {
             // add-object-inline-struct-reflection (P4b-B): an inline value-struct field
             // writes through to the object's shared `struct_bytes`/`struct_refs`, not a slot.
-            if object_inline_struct_field_set(ctx, &target, rc, &name, &value)?.is_some() {
+            if object_inline_struct_field_set(ctx, target, rc, name, value)?.is_some() {
                 return Ok(());
             }
-            match rc.type_desc().field_index.get(&name).copied() {
+            match rc.type_desc().field_index.get(name).copied() {
                 Some(i) => {
                     // Preserve primitive-store errors and complete the insertion barrier:
                     // an old object must keep its newly stored young child alive.
-                    crate::object::store_field_slot(ctx.heap(), rc, i, &value)?;
+                    crate::object::store_field_slot(ctx.heap(), rc, i, value)?;
                     Ok(())
                 }
                 None => bail!("FieldInfo.SetValue: field `{name}` not present on target instance"),
@@ -223,19 +224,26 @@ pub(super) fn object_inline_struct_field_set(
     rc: &crate::object::ObjRef, name: &str, value: &Value,
 ) -> Result<Option<()>> {
     let td = rc.type_desc();
-    if let Some(&slot) = td.field_index.get(name) {
-        if rc.borrow().field_access_of(slot).is_some_and(|access| {
+    let slot_opt = td.field_index.get(name).copied();
+    if let Some(slot) = slot_opt {
+        if let Some(col) = td.composed_object_layout_ref() {
+            if let Some(fa) = col.field_access.get(slot) {
+                if fa.cell != crate::object::FieldCell::Struct {
+                    return Ok(None);
+                }
+                if fa.width == 0 && check_empty_struct_write(ctx, name, &td.fields[slot].type_tag, value)? {
+                    return Ok(Some(()));
+                }
+            }
+        } else if rc.borrow().field_access_of(slot).is_some_and(|access| {
             access.cell == crate::object::FieldCell::Struct && access.width == 0
         }) && check_empty_struct_write(ctx, name, &td.fields[slot].type_tag, value)? {
             return Ok(Some(()));
         }
     }
-    let class_name = rc.type_desc().name.to_string();
     let resolve = |n: &str| ctx.loader().resolve_type(n);
-    // `struct_field_fq` returns the field type's fully-qualified struct name.
-    let struct_type = match named_struct_layout::struct_field_fq(&resolve, &class_name, name) {
-        Some(fq) => fq,
-        None => return Ok(None), // primitive / reference field → ordinary slot
+    let Some((struct_td, struct_type)) = named_struct_layout::struct_field_target(&resolve, td, name) else {
+        return Ok(None);
     };
     let src = match value {
         Value::BoxedStruct(s) => s,
@@ -243,55 +251,42 @@ pub(super) fn object_inline_struct_field_set(
             "FieldInfo.SetValue: inline field `{name}` is a value struct; expected a boxed struct, got {other:?}"
         ),
     };
-    // 🔴 fix-reflect-struct-field-type-check：上面那个 `match` 只问「**是不是**一个装箱
-    // struct」，不问「**是哪个** struct」。而 `SetValue(obj, 42)` 里的 `42` 作为 `object`
-    // 传参时会被**装箱成 `Std.Int32`** —— 它是个合法的 `BoxedStruct`，于是通过了那道门，
-    // 接着下面按字段区域宽度把它的字节拷进去 ⇒ 实测把 `Point pt` 的 `pt.x` **静默改成 42**、
-    // `pt.y` 不动，得到一个**半写坏的 struct**、零报错。
-    //
-    // 与 #892 是同一个形状：**「校验过了」要问清那个谓词回答的是哪个问题** ——
-    // 「它是装箱 struct 吗」与「它是一个 Point 吗」不是同一件事。
-    //
-    // ⚠️ 判据用**全限定名逐字相等**：`struct_field_fq` 返的就是字段类型的 FQ 名，
-    // 装箱 struct 的 `type_desc().name` 也是 FQ ⇒ 不做短名回退（短名回退会让
-    // `a.Point` 冒充 `b.Point`，那是把一个静默错值换成另一个）。
-    {
-        let got = src.type_desc().name.to_string();
-        if got != struct_type {
-            bail!(
-                "FieldInfo.SetValue: inline field `{name}` is `{struct_type}`, but the value is \
-                 a boxed `{got}` — a struct field only accepts a box of its own type \
-                 (writing the raw bytes would partially overwrite the struct)"
-            );
-        }
+    // Exact fully-qualified struct type identity check (prevents boxed primitives like `Std.Int32`
+    // or unrelated structs from partially overwriting the inline struct field).
+    let got = src.type_desc().name.as_str();
+    if got != struct_type {
+        bail!(
+            "FieldInfo.SetValue: inline field `{name}` is `{struct_type}`, but the value is \
+             a boxed `{got}` — a struct field only accepts a box of its own type \
+             (writing the raw bytes would partially overwrite the struct)"
+        );
     }
-    // unify-object-byte-layout (PR-2): copy the boxed struct into the object's `bytes`
-    // at the field's composed offset, in place (visible to every holder — C# reference
-    // identity); interior reference leaves are reference words at the composed offsets,
-    // each stored reference followed by a write barrier.
-    let slot = rc.type_desc().field_index.get(name).copied().ok_or_else(|| {
+    let class_name = &td.name;
+    let slot = slot_opt.ok_or_else(|| {
         anyhow::anyhow!("FieldInfo.SetValue: inline struct field `{name}` not on `{class_name}`")
     })?;
-    let col = rc.type_desc().composed_object_layout().ok_or_else(|| {
+    let col = td.composed_object_layout_ref().ok_or_else(|| {
         anyhow::anyhow!("FieldInfo.SetValue: class `{class_name}` has an inline struct field `{name}` but no object layout")
     })?;
     let fa = *col.field_access.get(slot).ok_or_else(|| {
         anyhow::anyhow!("FieldInfo.SetValue: field `{name}` slot {slot} not in object layout")
     })?;
-    let nested = named_struct_layout::compute(&resolve, &struct_type)?;
-    if nested.ref_offsets.iter().any(|&nro| !col.is_ref_cell(fa.offset + nro)) {
-        bail!("FieldInfo.SetValue: inline struct `{name}` ref leaf not in the composed layout");
-    }
     if crate::object::value::is_storage_name(&struct_type) {
         bail!("FieldInfo.SetValue: union field reflection requires runtime type metadata");
     }
-    let storage = resolve(&struct_type).and_then(|td| td.struct_layout())
+    let Some(nested) = named_struct_layout::validated(&struct_td, &resolve)? else {
+        bail!("missing nested layout for `{struct_type}`");
+    };
+    if nested.ref_offsets.iter().any(|&nro| !col.is_ref_cell(fa.offset + nro)) {
+        bail!("FieldInfo.SetValue: inline struct `{name}` ref leaf not in the composed layout");
+    }
+    let storage = struct_td.struct_layout_ref()
         .ok_or_else(|| anyhow::anyhow!("missing nested layout for `{struct_type}`"))?;
     ensure!(storage.size == fa.width as usize, "inline struct field size differs for `{struct_type}`");
     let (src_bytes, src_refs) = src.borrow().boxed_blob();
     let mut stored: Vec<Value> = Vec::new();
     rc.borrow().write_struct_blob(
-        fa.offset as usize, &storage, &src_bytes, &src_refs,
+        fa.offset as usize, storage, &src_bytes, &src_refs,
         &mut |v| stored.push(*v),
     )?;
     for v in &stored {
@@ -316,18 +311,22 @@ pub(super) fn write_struct_leaf(
         bail!("FieldInfo.SetValue: union field reflection requires runtime type metadata");
     }
     let resolve = |n: &str| ctx.loader().resolve_type(n);
-    let nested = named_struct_layout::compute(&resolve, &leaf.type_name)?;
+    let nested_td = resolve(&leaf.type_name)
+        .ok_or_else(|| anyhow::anyhow!("missing nested layout for `{}`", leaf.type_name))?;
+    let Some(nested) = named_struct_layout::validated(&nested_td, &resolve)? else {
+        bail!("missing nested layout for `{}`", leaf.type_name);
+    };
     if nested.ref_offsets.iter().any(|&nro| parent.ref_index(leaf.byte_off + nro).is_none()) {
         bail!("struct field reflection: nested ref leaf offset not in parent bitmap");
     }
     // Snapshot the source blob first (avoid holding two borrows).
-    let storage = resolve(&leaf.type_name).and_then(|td| td.struct_layout())
+    let storage = nested_td.struct_layout_ref()
         .ok_or_else(|| anyhow::anyhow!("missing nested layout for `{}`", leaf.type_name))?;
     ensure!(storage.size == leaf.size as usize, "inline struct field size differs for `{}`", leaf.type_name);
     let (src_bytes, src_refs) = src.borrow().boxed_blob();
     let mut stored: Vec<Value> = Vec::new();
     gc.borrow().write_struct_blob(
-        leaf.byte_off as usize, &storage, &src_bytes, &src_refs,
+        leaf.byte_off as usize, storage, &src_bytes, &src_refs,
         &mut |v| stored.push(*v),
     )?;
     // Write barriers after releasing the mutable borrow.
@@ -361,37 +360,29 @@ pub(super) fn boxed_struct_field_set(
     gc: &crate::object::ObjRef, name: &str, value: &Value,
 ) -> Result<Value> {
     use crate::object::prim_width;
-    let type_name = gc.type_desc().name.to_string();
+    let td = gc.type_desc();
     let resolve = |n: &str| ctx.loader().resolve_type(n);
-    let comp = named_struct_layout::compute(&resolve, &type_name)?;
-    if let Some(sl) = gc.type_desc().struct_layout() {
-        comp.validate_against(&sl, &type_name)?;
-    } else {
-        bail!("FieldInfo.SetValue: type `{type_name}` has no delivered struct layout");
-    }
+    let Some(comp) = named_struct_layout::validated(td, &resolve)? else {
+        bail!("FieldInfo.SetValue: type `{}` has no delivered struct layout", td.name);
+    };
     let leaf = comp.field(name).ok_or_else(|| {
-        anyhow::anyhow!("FieldInfo.SetValue: field `{name}` not present on `{type_name}`")
-    })?.clone();
+        anyhow::anyhow!("FieldInfo.SetValue: field `{name}` not present on `{}`", td.name)
+    })?;
     if leaf.is_struct {
         if leaf.size == 0 && check_empty_struct_write(ctx, name, &leaf.type_name, value)? {
             return Ok(Value::Null);
         }
-        // Nested value-struct field ← the supplied box's blob (shared with the object path).
         let src = match value {
             Value::BoxedStruct(s) => s,
             other => bail!("FieldInfo.SetValue: field `{name}` is a value struct; expected a boxed struct, got {other:?}"),
         };
-        // 🔴 fix-reflect-struct-field-type-check：与对象内联那条路**逐字同款**的洞 ——
-        // 上面只问「是不是装箱 struct」，而 `SetValue(box, 42)` 的 `42` 会被装箱成
-        // `Std.Int32`（一个合法的 `BoxedStruct`）⇒ 通过该门后按叶子宽度拷字节，
-        // 实测把 `Line.a` 从 `(11,22)` **静默改成 `(42,22)`**。
-        // 期望类型经同一个 `struct_field_fq` 取（`FieldLeaf` 只有 `is_struct`、不带类型名）。
-        let want = named_struct_layout::struct_field_fq(&resolve, &type_name, name)
+        let want = named_struct_layout::struct_field_target(&resolve, td, name)
             .ok_or_else(|| anyhow::anyhow!(
-                "FieldInfo.SetValue: field `{name}` on `{type_name}` is a value struct but its \
-                 type could not be resolved"
-            ))?;
-        let got = src.type_desc().name.to_string();
+                "FieldInfo.SetValue: field `{name}` on `{}` is a value struct but its \
+                 type could not be resolved",
+                td.name
+            ))?.1;
+        let got = src.type_desc().name.as_str();
         if got != want {
             bail!(
                 "FieldInfo.SetValue: field `{name}` is `{want}`, but the value is a boxed \
@@ -399,7 +390,7 @@ pub(super) fn boxed_struct_field_set(
                  bytes would partially overwrite the struct)"
             );
         }
-        write_struct_leaf(ctx, base_val, gc, &comp, &leaf, src)?;
+        write_struct_leaf(ctx, base_val, gc, comp, leaf, src)?;
         Ok(Value::Null)
     } else if leaf.is_ref {
         let wrote = gc.borrow().set_struct_ref_leaf(leaf.byte_off, value)?;

@@ -1,50 +1,14 @@
 use super::*;
 
 use super::dispatch_helpers::{
-    eval_vcall_leaf_pic, flush_safepoint_batch, refill_or_poll_safepoint, report_non_bool_branch,
-    write_int_wrapped, COLD_RETURN, ExecEnv,
+    eval_vcall_leaf_pic, finish_return_val, finish_return_void, flush_safepoint_batch,
+    refill_or_poll_safepoint, report_non_bool_branch, write_int_wrapped, COLD_RETURN, ExecEnv,
 };
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 core::arch::global_asm!(".section .text.z42_execute,\"ax\",@progbits\n.p2align 6\n");
 
 impl Program {
-    #[inline(always)]
-    pub(crate) unsafe fn execute(
-        &self,
-        engine: &BaselineEngine,
-        thread: ThreadHandle,
-        module: ModuleHandle,
-        plan: &PreparedPlan,
-        frame: &mut InterpFrame,
-        entry_block: usize,
-    ) -> AbiExecOutcome {
-        let Some(&entry_pc) = self.starts.get(entry_block) else {
-            unsafe {
-                report_error(
-                    engine,
-                    thread,
-                    &format!("block index {entry_block} out of range"),
-                );
-            }
-            return AbiExecOutcome::INTERNAL_ERROR;
-        };
-        if self.self_rec_ok && self.has_self_call.load(Ordering::Relaxed) && entry_block == 0 {
-            #[cfg(not(target_arch = "wasm32"))]
-            let pure_interp = !unsafe { engine.services.has_optimizing_engine(thread) };
-            #[cfg(target_arch = "wasm32")]
-            let pure_interp = true;
-            if pure_interp {
-                if let Some(outcome) =
-                    unsafe { self.try_execute_self_rec(engine, thread, module, plan, frame) }
-                {
-                    return outcome;
-                }
-            }
-        }
-        unsafe { self.execute_at(engine, thread, module, plan, frame, entry_pc) }
-    }
-
     #[inline(never)]
     #[cfg_attr(
         all(target_os = "linux", target_arch = "x86_64"),
@@ -165,36 +129,9 @@ impl Program {
             #[cfg(feature = "opcode-profile")]
             super::profile::record(&mut previous, unsafe { &*pc });
             match unsafe { *pc } {
-                BcOp::RetVoid => {
-                    let f = unsafe { &mut *env.frame };
-                    if f.inherited_sp != 0 && f.ref_writebacks.is_empty() {
-                        f.inherited_sp = pack_sp(sp_rem, sp_init);
-                        return AbiExecOutcome::VOID;
-                    }
-                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
-                    f.inherited_sp = 0;
-                    if !f.ref_writebacks.is_empty()
-                        && !unsafe { run_ref_writebacks_slow(env.engine, env.thread, env.module, f) }
-                    {
-                        return AbiExecOutcome::INTERNAL_ERROR;
-                    }
-                    return AbiExecOutcome::VOID;
-                }
+                BcOp::RetVoid => return unsafe { finish_return_void(&env, sp_rem, sp_init) },
                 BcOp::RetVal { reg } => {
-                    let val = unsafe { *regs.add(usize::from(reg)) };
-                    let f = unsafe { &mut *env.frame };
-                    if f.inherited_sp != 0 && f.ref_writebacks.is_empty() {
-                        f.inherited_sp = pack_sp(sp_rem, sp_init);
-                        return AbiExecOutcome::returned(val);
-                    }
-                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
-                    f.inherited_sp = 0;
-                    if !f.ref_writebacks.is_empty()
-                        && !unsafe { run_ref_writebacks_slow(env.engine, env.thread, env.module, f) }
-                    {
-                        return AbiExecOutcome::INTERNAL_ERROR;
-                    }
-                    return AbiExecOutcome::returned(val);
+                    return unsafe { finish_return_val(&env, regs, reg, sp_rem, sp_init) };
                 }
                 BcOp::Jump { target_pc } => {
                     pc = unsafe { code_base.add(target_pc as usize) };
@@ -1109,6 +1046,47 @@ impl Program {
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     cold_step!(self.exec_ir_cold(&env, pc_idx));
                 }
+                BcOp::StructAlloc { dst, site_ptr } => {
+                    let s = &env.engine.services.structs;
+                    let f = unsafe { &mut (*env.frame).native };
+                    if unsafe { (s.struct_alloc_cached_frame)(f, env.thread, u32::from(dst), site_ptr) } == 0 {
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_ir_cold(&env, pc_idx));
+                }
+                BcOp::StructCopy { dst, src, size } => {
+                    let s = &env.engine.services.structs;
+                    let f = unsafe { &mut (*env.frame).native };
+                    let rc = unsafe { (s.struct_copy_frame)(f, env.thread, u32::from(dst), u32::from(src), size) };
+                    if rc == 0 {
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.finish_frame_rc_cold(&env, pc_idx, rc));
+                }
+                BcOp::StructFieldGet { kind, dst, base, cache_ptr } => {
+                    let s = &env.engine.services.structs;
+                    let f = unsafe { &mut (*env.frame).native };
+                    if unsafe { (s.struct_field_get_cached_frame)(f, env.thread, u32::from(dst), u32::from(base), kind, cache_ptr) } == 0 {
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_ir_cold(&env, pc_idx));
+                }
+                BcOp::StructFieldSet { kind, base, val, cache_ptr } => {
+                    let s = &env.engine.services.structs;
+                    let f = unsafe { &mut (*env.frame).native };
+                    if unsafe { (s.struct_field_set_cached_frame)(f, env.thread, u32::from(base), u32::from(val), kind, cache_ptr) } == 0 {
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_ir_cold(&env, pc_idx));
+                }
                 BcOp::StaticGet { dst, abs_insn } => {
                     if let IrInsn::StaticGet {
                         cell_ptr,
@@ -1183,22 +1161,7 @@ impl Program {
                             continue;
                         }
                     }
-                    let val = unsafe { *regs.add(usize::from(dst)) };
-                    let f = unsafe { &mut *env.frame };
-                    if f.inherited_sp != 0 && f.ref_writebacks.is_empty() {
-                        f.inherited_sp = pack_sp(sp_rem, sp_init);
-                        return AbiExecOutcome::returned(val);
-                    }
-                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
-                    f.inherited_sp = 0;
-                    if !f.ref_writebacks.is_empty()
-                        && !unsafe {
-                            run_ref_writebacks_slow(env.engine, env.thread, env.module, f)
-                        }
-                    {
-                        return AbiExecOutcome::INTERNAL_ERROR;
-                    }
-                    return AbiExecOutcome::returned(val);
+                    return unsafe { finish_return_val(&env, regs, dst, sp_rem, sp_init) };
                 }
                 BcOp::VCall {
                     dst,

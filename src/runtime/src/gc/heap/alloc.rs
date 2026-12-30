@@ -453,7 +453,9 @@ impl crate::gc::Heap {
     /// (`alloc_closure`) so `ctx.heap()` callers reach it through `&Heap`.
     pub(super) fn alloc_closure_in_region(&self, data: ClosureData) -> Value {
         // add-gc-tlab (stage 3): lock-free var TLAB when armed; else locked path.
-        let (vref, fast) = self.acquire_var_block(std::mem::size_of::<ClosureData>(), BlockType::Closure);
+        let payload_len = std::mem::size_of::<ClosureData>();
+        let (vref, fast) =
+            self.acquire_var_block_zero_from(payload_len, BlockType::Closure, payload_len);
         // SAFETY: fresh block sized exactly for `ClosureData`; write before any typed read.
         unsafe { vref.payload_as_ptr::<ClosureData>().write(data) };
         vref.publish();

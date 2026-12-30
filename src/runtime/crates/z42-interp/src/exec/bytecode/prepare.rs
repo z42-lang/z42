@@ -32,6 +32,7 @@ impl Program {
         let insns = unsafe { ir.insns() };
         let types = unsafe { ir.reg_types() };
         let strs = unsafe { ir.strs() };
+        let aux_sites = unsafe { ir.aux_sites() };
         let vcall_sites = unsafe { ir.vcall_sites() };
         let call_sites = unsafe { ir.call_sites() };
         if blocks.len() != tails.len() {
@@ -195,6 +196,7 @@ impl Program {
                     insn,
                     types,
                     strs,
+                    aux_sites,
                     &block_consts,
                     b_u16,
                     ii as u16,
@@ -270,6 +272,7 @@ impl Program {
                             insn,
                             types,
                             strs,
+                            aux_sites,
                             &block_consts,
                             b_u16,
                             ii as u16,

@@ -167,7 +167,88 @@ pub(super) unsafe fn eval_vcall_leaf_pic(
     None
 }
 
+#[inline(always)]
+pub(super) unsafe fn finish_return_void(
+    env: &ExecEnv<'_>,
+    sp_rem: u32,
+    sp_init: u32,
+) -> AbiExecOutcome {
+    let f = unsafe { &mut *env.frame };
+    if f.inherited_sp != 0 && f.ref_writebacks.is_empty() {
+        f.inherited_sp = pack_sp(sp_rem, sp_init);
+        return AbiExecOutcome::VOID;
+    }
+    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+    f.inherited_sp = 0;
+    if !f.ref_writebacks.is_empty()
+        && !unsafe { run_ref_writebacks_slow(env.engine, env.thread, env.module, f) }
+    {
+        return AbiExecOutcome::INTERNAL_ERROR;
+    }
+    AbiExecOutcome::VOID
+}
+
+#[inline(always)]
+pub(super) unsafe fn finish_return_val(
+    env: &ExecEnv<'_>,
+    regs: *const AbiValue,
+    reg: u16,
+    sp_rem: u32,
+    sp_init: u32,
+) -> AbiExecOutcome {
+    let val = unsafe { *regs.add(usize::from(reg)) };
+    let f = unsafe { &mut *env.frame };
+    if f.inherited_sp != 0 && f.ref_writebacks.is_empty() {
+        f.inherited_sp = pack_sp(sp_rem, sp_init);
+        return AbiExecOutcome::returned(val);
+    }
+    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+    f.inherited_sp = 0;
+    if !f.ref_writebacks.is_empty()
+        && !unsafe { run_ref_writebacks_slow(env.engine, env.thread, env.module, f) }
+    {
+        return AbiExecOutcome::INTERNAL_ERROR;
+    }
+    AbiExecOutcome::returned(val)
+}
+
 impl Program {
+    #[inline(always)]
+    pub(crate) unsafe fn execute(
+        &self,
+        engine: &BaselineEngine,
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        plan: &PreparedPlan,
+        frame: &mut InterpFrame,
+        entry_block: usize,
+    ) -> AbiExecOutcome {
+        let Some(&entry_pc) = self.starts.get(entry_block) else {
+            unsafe {
+                report_error(
+                    engine,
+                    thread,
+                    &format!("block index {entry_block} out of range"),
+                );
+            }
+            return AbiExecOutcome::INTERNAL_ERROR;
+        };
+        if self.self_rec_ok && self.has_self_call.load(Ordering::Relaxed) && entry_block == 0 {
+            #[cfg(not(target_arch = "wasm32"))]
+            let pure_interp = !unsafe { engine.services.has_optimizing_engine(thread) };
+            #[cfg(target_arch = "wasm32")]
+            let pure_interp = true;
+            if pure_interp {
+                if let Some(outcome) =
+                    unsafe { self.try_execute_self_rec(engine, thread, module, plan, frame) }
+                {
+                    return outcome;
+                }
+            }
+        }
+        unsafe { self.execute_at(engine, thread, module, plan, frame, entry_pc) }
+    }
+
     /// Resolve `(entry_block, entry_instr)` to a flat bytecode PC, returning `None` if the
     /// target instruction was fused or skipped so the caller can fall back to IR execution.
     pub(crate) fn pc_for(

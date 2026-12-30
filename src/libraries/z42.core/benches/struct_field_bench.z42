@@ -1,0 +1,88 @@
+namespace Z42StructFieldBench;
+
+using Std.Harness;
+using Std.Reflection;
+
+struct BenchPoint {
+    public long X;
+    public long Y;
+    public string Tag;
+
+    public BenchPoint(long x, long y, string tag) {
+        this.X = x;
+        this.Y = y;
+        this.Tag = tag;
+    }
+}
+
+class BenchWidget {
+    public int Id;
+    public BenchPoint Origin;
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+T Identity<T>(T value) {
+    return value;
+}
+
+[Benchmark]
+void bench_boxed_struct_field_get(Bencher b) {
+    BenchPoint pt = new BenchPoint(7L, 9L, "ok");
+    Assert.Equal(16L, Identity(pt).X + Identity(pt).Y);
+    b.iter(() => {
+        long acc = 0L;
+        for (int i = 0; i < 128; i = i + 1) {
+            acc = acc + Identity(pt).X + Identity(pt).Y;
+        }
+        Assert.Equal(2048L, acc);
+    });
+}
+
+[Benchmark]
+void bench_reflect_boxed_struct_field_get(Bencher b) {
+    BenchPoint pt = new BenchPoint(11L, 13L, "tag");
+    object boxed = pt;
+    FieldInfo fx = fieldof(BenchPoint.X);
+    FieldInfo fy = fieldof(BenchPoint.Y);
+    Assert.Equal(11L, (long)fx.GetValue(boxed));
+    Assert.Equal(13L, (long)fy.GetValue(boxed));
+    b.iter(() => {
+        long acc = 0L;
+        for (int i = 0; i < 128; i = i + 1) {
+            acc = acc + (long)fx.GetValue(boxed) + (long)fy.GetValue(boxed);
+        }
+        Assert.Equal(3072L, acc);
+    });
+}
+
+[Benchmark]
+void bench_reflect_inline_struct_field_get(Bencher b) {
+    BenchWidget w = new BenchWidget();
+    w.Id = 1;
+    w.Origin = new BenchPoint(3L, 5L, "in");
+    FieldInfo fo = fieldof(BenchWidget.Origin);
+    BenchPoint snap = (BenchPoint)fo.GetValue(w);
+    Assert.Equal(8L, snap.X + snap.Y);
+    b.iter(() => {
+        long acc = 0L;
+        for (int i = 0; i < 64; i = i + 1) {
+            BenchPoint cur = (BenchPoint)fo.GetValue(w);
+            acc = acc + cur.X + cur.Y;
+        }
+        Assert.Equal(512L, acc);
+    });
+}
+
+[Benchmark]
+void bench_struct_leaf_loop(Bencher b) {
+    b.iter(() => {
+        long sum = 0L;
+        BenchPoint prev = new BenchPoint(0L, 0L, "init");
+        for (long i = 0L; i < 256L; i = i + 1L) {
+            BenchPoint cur = new BenchPoint(i, i + 1L, "k");
+            prev = cur;
+            sum = sum + prev.X + prev.Y;
+        }
+        Assert.Equal(65536L, sum);
+    });
+}

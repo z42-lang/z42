@@ -112,6 +112,20 @@ unsafe extern "C" fn struct_copy_dynamic(
     }
 }
 
+#[inline(always)]
+fn try_cached_field_offset(
+    cache: Option<&std::sync::atomic::AtomicU64>,
+    base_v: &crate::object::Value,
+) -> Option<u32> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let word = cache?.load(Relaxed);
+    if (word & structs::STRUCT_FIELD_CACHE_VALID) == 0 {
+        return None;
+    }
+    let root_is_struct = (word & structs::STRUCT_FIELD_CACHE_IS_STRUCT) != 0;
+    structs::base_space_matches(root_is_struct, base_v).then_some(word as u32)
+}
+
 unsafe extern "C" fn struct_field_get_prim(
     thread: ThreadHandle,
     base: AbiValue,
@@ -127,22 +141,26 @@ unsafe extern "C" fn struct_field_get_prim(
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(root) = (unsafe { abi_str(root_type) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
-    let path_slice = unsafe { path.as_slice() };
     let base_v = abi_to_val(base);
     let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
-    let offset = match structs::resolve_for_access_cached(
-        ctx,
-        root,
-        path_slice,
-        &base_v,
-        cache,
-        "StructFieldGetPrim",
-    ) {
-        Ok(off) => off,
-        Err(err) => return raise_op_error(ctx, ctx.module().map(|m| &**m), err.into()),
+    let offset = if let Some(off) = try_cached_field_offset(cache, &base_v) {
+        off
+    } else {
+        let Some(root) = (unsafe { abi_str(root_type) }) else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        let path_slice = unsafe { path.as_slice() };
+        match structs::resolve_for_access_cached(
+            ctx,
+            root,
+            path_slice,
+            &base_v,
+            cache,
+            "StructFieldGetPrim",
+        ) {
+            Ok(off) => off,
+            Err(err) => return raise_op_error(ctx, ctx.module().map(|m| &**m), err.into()),
+        }
     };
     match objops::struct_field_get_val(ctx, &base_v, offset, kind) {
         Ok(v) => {
@@ -165,23 +183,27 @@ unsafe extern "C" fn struct_field_set_prim(
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(root) = (unsafe { abi_str(root_type) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
-    let path_slice = unsafe { path.as_slice() };
     let base_v = abi_to_val(base);
     let val_v = abi_to_val(val);
     let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
-    let offset = match structs::resolve_for_access_cached(
-        ctx,
-        root,
-        path_slice,
-        &base_v,
-        cache,
-        "StructFieldSetPrim",
-    ) {
-        Ok(off) => off,
-        Err(err) => return raise_op_error(ctx, ctx.module().map(|m| &**m), err.into()),
+    let offset = if let Some(off) = try_cached_field_offset(cache, &base_v) {
+        off
+    } else {
+        let Some(root) = (unsafe { abi_str(root_type) }) else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        let path_slice = unsafe { path.as_slice() };
+        match structs::resolve_for_access_cached(
+            ctx,
+            root,
+            path_slice,
+            &base_v,
+            cache,
+            "StructFieldSetPrim",
+        ) {
+            Ok(off) => off,
+            Err(err) => return raise_op_error(ctx, ctx.module().map(|m| &**m), err.into()),
+        }
     };
     match objops::struct_field_set_val(ctx, &base_v, offset, kind, &val_v) {
         Ok(()) => ComponentStatus::OK,
@@ -210,6 +232,83 @@ unsafe extern "C" fn struct_alloc_frame(
         structs::struct_alloc_at(ctx, fid, name, size, &cell)
     };
     unsafe { native_regs_mut(frame)[dst as usize] = val };
+}
+
+unsafe extern "C" fn struct_alloc_cached_frame(
+    frame: *mut NativeFrame,
+    thread: ThreadHandle,
+    dst: u32,
+    site_ptr: *const c_void,
+) -> u8 {
+    let (Some(ctx), false) = (unsafe { vm_ref(thread) }, frame.is_null()) else {
+        return 1;
+    };
+    if (dst as usize) >= unsafe { (*frame).regs.len } {
+        return 1;
+    }
+    let Some(site) = (unsafe { site_ptr.cast::<StructTypeCell>().as_ref() }) else {
+        return 1;
+    };
+    let Some(td) = site.get() else {
+        return 1;
+    };
+    let fid = unsafe { lazy_frame_id(ctx, &mut (*frame).frame_id) };
+    let Some(val) = ctx.exec().alloc_struct_descriptor(fid, td, |_, _| {}) else {
+        return 1;
+    };
+    unsafe { native_regs_mut(frame)[dst as usize] = val };
+    0
+}
+
+unsafe extern "C" fn struct_field_get_cached_frame(
+    frame: *mut NativeFrame,
+    thread: ThreadHandle,
+    dst: u32,
+    base: u32,
+    kind: u8,
+    cache_ptr: *const c_void,
+) -> u8 {
+    let (Some(ctx), false) = (unsafe { vm_ref(thread) }, frame.is_null()) else {
+        return 1;
+    };
+    let regs = unsafe { native_regs(frame) };
+    let (Some(&base_v), true) = (regs.get(base as usize), (dst as usize) < regs.len()) else {
+        return 1;
+    };
+    let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
+    let Some(offset) = try_cached_field_offset(cache, &base_v) else {
+        return 1;
+    };
+    let Ok(val) = objops::struct_field_get_val(ctx, &base_v, offset, kind) else {
+        return 1;
+    };
+    unsafe { native_regs_mut(frame)[dst as usize] = val };
+    0
+}
+
+unsafe extern "C" fn struct_field_set_cached_frame(
+    frame: *mut NativeFrame,
+    thread: ThreadHandle,
+    base: u32,
+    val: u32,
+    kind: u8,
+    cache_ptr: *const c_void,
+) -> u8 {
+    let (Some(ctx), false) = (unsafe { vm_ref(thread) }, frame.is_null()) else {
+        return 1;
+    };
+    let regs = unsafe { native_regs(frame) };
+    let (Some(&base_v), Some(&val_v)) = (regs.get(base as usize), regs.get(val as usize)) else {
+        return 1;
+    };
+    let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
+    let Some(offset) = try_cached_field_offset(cache, &base_v) else {
+        return 1;
+    };
+    let Ok(()) = objops::struct_field_set_val(ctx, &base_v, offset, kind, &val_v) else {
+        return 1;
+    };
+    0
 }
 
 unsafe extern "C" fn struct_copy_frame(
@@ -361,12 +460,15 @@ pub(super) static SERVICE: StructService = StructService {
     header: ApiHeader::of::<StructService>(StructService::VERSION),
     struct_alloc,
     struct_alloc_frame,
+    struct_alloc_cached_frame,
     method_struct_alloc,
     struct_copy,
     struct_copy_frame,
     struct_copy_dynamic,
     struct_field_get_prim,
+    struct_field_get_cached_frame,
     struct_field_set_prim,
+    struct_field_set_cached_frame,
     box_struct_slot,
     ref_op,
 };
