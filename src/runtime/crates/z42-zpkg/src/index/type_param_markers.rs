@@ -93,31 +93,32 @@ pub fn substitute_cow<'s>(
             return resolve(marker).unwrap_or(Cow::Borrowed(s));
         }
     }
-    let mut out = String::with_capacity(s.len() + 16);
+    // Scan past unresolved markers and literal dollars without copying them.
+    // Only a successful replacement consumes the pending verbatim span.
+    let mut out = String::new();
+    let mut pending = 0;
     let mut i = 0;
-    let mut replaced = false;
     while let Some(off) = s[i..].find('$') {
         let at = i + off;
-        out.push_str(&s[i..at]);
-        match parse_marker(&s[at..]) {
-            Some((m, len)) => {
-                match resolve(m) {
-                    Some(name) => {
-                        out.push_str(&name);
-                        replaced = true;
-                    }
-                    None => out.push_str(&s[at..at + len]),
-                }
-                i = at + len;
+        let Some((m, len)) = parse_marker(&s[at..]) else {
+            i = at + 1;
+            continue;
+        };
+        i = at + len;
+        if let Some(name) = resolve(m) {
+            if pending == 0 {
+                out = String::with_capacity(s.len() + 16);
             }
-            None => {
-                out.push('$');
-                i = at + 1;
-            }
+            out.push_str(&s[pending..at]);
+            out.push_str(&name);
+            pending = i;
         }
     }
-    out.push_str(&s[i..]);
-    if replaced { Cow::Owned(out) } else { Cow::Borrowed(s) }
+    if pending == 0 {
+        return Cow::Borrowed(s);
+    }
+    out.push_str(&s[pending..]);
+    Cow::Owned(out)
 }
 
 /// The keyword spellings of built-in types (`type_names::canonical_arg`) — the only dot-free
