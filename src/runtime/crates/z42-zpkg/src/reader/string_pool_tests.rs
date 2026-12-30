@@ -53,7 +53,8 @@ fn dense_and_sparse_caches_preserve_import_diagnostics_and_identity() {
         let mut pool = vec![""; len];
         pool[0] = "Demo.Remote";
         let pool = LazyStrings::new(&pool);
-        let mut ids = IdMap::for_lazy(&pool, &[], &[]);
+        let empty = LazyStrings::empty();
+        let mut ids = IdMap::for_lazy(&pool, &empty, &empty);
         let mut cache = SharedStrPool::for_body(pool.len());
         let method = ids.resolve_method(IMPORT_BASE_TOKEN, &mut cache).unwrap();
         let ty = ids.resolve_type(IMPORT_BASE_TOKEN, &mut cache).unwrap();

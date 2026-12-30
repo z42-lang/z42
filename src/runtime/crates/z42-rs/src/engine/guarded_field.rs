@@ -11,11 +11,11 @@
 //! inline with zero callee frame and exact fallback semantics on tag mismatch.
 
 use core::ffi::c_void;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 use crate::engine::append::MONO_EMPTY;
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 use crate::engine::append::{match_field_ic_tid, object_header_and_tid_payload};
 use crate::engine::index_get::match_leading_tag_guard;
 use crate::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm};
@@ -35,9 +35,9 @@ pub struct GuardedFieldGet {
     pub val_ic: *const c_void,
     pub expected: i32,
     pub op: u8,
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     fast_mono: AtomicU64,
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     fast_meta: AtomicU64,
 }
 
@@ -54,9 +54,9 @@ impl GuardedFieldGet {
             val_ic,
             expected,
             op,
-            #[cfg(target_pointer_width = "64")]
+            #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
             fast_mono: AtomicU64::new(MONO_EMPTY),
-            #[cfg(target_pointer_width = "64")]
+            #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
             fast_meta: AtomicU64::new(0),
         }
     }
@@ -66,7 +66,7 @@ impl GuardedFieldGet {
     /// - `meta`: `(op << 40) | (val_kind << 32) | (expected as u32)`
     #[inline]
     pub fn fast_mono_and_meta(&self) -> (u64, u64) {
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             let mono = self.fast_mono.load(Ordering::Acquire);
             if mono == MONO_EMPTY || mono == 0 {
@@ -74,7 +74,7 @@ impl GuardedFieldGet {
             }
             (mono, self.fast_meta.load(Ordering::Relaxed))
         }
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             (MONO_EMPTY, 0)
         }
@@ -213,12 +213,12 @@ impl GuardedFieldGet {
     /// - `obj` must be rooted in the active frame.
     #[inline]
     pub unsafe fn try_get_value(&self, layout: &VmLayout, obj: AbiValue) -> Option<AbiValue> {
-        #[cfg(not(target_pointer_width = "64"))]
+        #[cfg(not(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little"))))]
         {
             let _ = (layout, obj);
             None
         }
-        #[cfg(target_pointer_width = "64")]
+        #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
         {
             if obj.tag != value_tag::OBJECT {
                 return None;
@@ -244,7 +244,7 @@ impl GuardedFieldGet {
         }
     }
 
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
     #[cold]
     unsafe fn try_get_slow(
         &self,
@@ -291,7 +291,7 @@ impl GuardedFieldGet {
     }
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
 unsafe fn exec_at_offsets(
     layout: &VmLayout,

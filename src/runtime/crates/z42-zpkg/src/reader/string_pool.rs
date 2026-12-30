@@ -20,19 +20,29 @@ impl<T: AsRef<str>> StringLookup for [T] {
 #[derive(Debug)]
 pub struct LazyStrings {
     text: Box<str>,
-    offsets: Box<[usize]>,
+    offsets: Box<[u32]>,
 }
 
 impl LazyStrings {
     pub(super) fn new(pool: &[impl AsRef<str>]) -> Self {
-        let mut text = String::with_capacity(pool.iter().map(|s| s.as_ref().len()).sum());
-        let mut offsets = Vec::with_capacity(pool.len() + 1);
-        offsets.push(0);
-        for entry in pool {
-            text.push_str(entry.as_ref());
-            offsets.push(text.len());
+        Self::from_str_iter(pool.iter().map(AsRef::as_ref))
+    }
+
+    pub(super) fn from_str_iter<'a>(iter: impl ExactSizeIterator<Item = &'a str> + Clone) -> Self {
+        let total_bytes: usize = iter.clone().map(str::len).sum();
+        let mut text = String::with_capacity(total_bytes);
+        let mut offsets = Vec::with_capacity(iter.len() + 1);
+        offsets.push(0u32);
+        for entry in iter {
+            text.push_str(entry);
+            offsets.push(text.len() as u32);
         }
         Self { text: text.into_boxed_str(), offsets: offsets.into_boxed_slice() }
+    }
+
+    #[cfg(test)]
+    pub(super) fn empty() -> Self {
+        Self { text: Box::from(""), offsets: Box::from([0u32]) }
     }
 
     pub(super) fn len(&self) -> usize {
@@ -41,7 +51,7 @@ impl LazyStrings {
 
     /// Visit the immutable STRS entries in index order, including empty strings.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.offsets.windows(2).map(|pair| &self.text[pair[0]..pair[1]])
+        self.offsets.windows(2).map(|pair| &self.text[pair[0] as usize..pair[1] as usize])
     }
 
     pub(super) fn contains(&self, needle: &str) -> bool {
@@ -53,7 +63,7 @@ impl StringLookup for LazyStrings {
     #[inline]
     fn lookup(&self, index: usize) -> Option<&str> {
         let [start, end, ..] = self.offsets.get(index..)? else { return None };
-        self.text.get(*start..*end)
+        self.text.get(*start as usize..*end as usize)
     }
 }
 

@@ -58,7 +58,7 @@ fn is_constructor_fn_name(name: &str) -> bool {
     !member_base.is_empty() && member_base == crate::zpkg::index::type_names::simple(owner)
 }
 
-pub type OwnerInitCell = Arc<OnceLock<Option<Arc<TypeDesc>>>>;
+pub type OwnerInitCell = OnceLock<Option<Arc<TypeDesc>>>;
 #[derive(Debug)]
 pub struct Function {
     definition: Arc<ir::Function>,

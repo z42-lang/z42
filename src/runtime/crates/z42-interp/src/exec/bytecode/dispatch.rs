@@ -629,6 +629,7 @@ impl Program {
                     a,
                     b,
                 } => {
+                    try_batch!(4, kind == BinKind::Rem && matches!(unsafe { *pc.add(3) }, BcOp::CmpImmJumpI64 { yes_pc, .. } if yes_pc as usize == unsafe { pc.offset_from_unsigned(code_base) }), |budget| super::counted_loop_wave3::try_batch_gcd_rem_loop(regs, code_base, code_len, pc, wrap_i32, dst, a, b, budget));
                     if unsafe { both_i64(regs, a, b) } {
                         let x = unsafe { reg_payload(regs, a) } as i64;
                         let y = unsafe { reg_payload(regs, b) } as i64;
@@ -844,6 +845,8 @@ impl Program {
                                 BcOp::SelectOpI64 { .. } | BcOp::MulI64 { .. } | BcOp::BitAndImm { .. } => true,
                                 BcOp::ArrayGetI32 { .. } => hpc + 4 <= code_len && matches!(unsafe { *pc.add(3) }, BcOp::AddImmCmpJumpI64 { yes_pc, .. } if usize::from(yes_pc) == hpc),
                                 BcOp::AddI64 { .. } => hpc + 5 <= code_len && matches!(unsafe { *pc.add(4) }, BcOp::AddImmCmpJumpI64 { yes_pc, .. } if usize::from(yes_pc) == hpc),
+                                BcOp::AddImm { .. } => hpc >= 3 && hpc + 5 <= code_len && matches!(unsafe { *pc.add(4) }, BcOp::CmpJumpI64 { yes_pc, .. } if yes_pc as usize + 3 == hpc),
+                                BcOp::CmpJumpI64 { .. } => hpc >= 1 && hpc + 5 <= code_len && matches!(unsafe { *pc.add(4) }, BcOp::CmpImmJumpI64 { yes_pc, .. } if yes_pc as usize + 1 == hpc),
                                 _ => false,
                             }
                         },
@@ -918,7 +921,7 @@ impl Program {
                             let hpc = unsafe { pc.offset_from_unsigned(code_base) };
                             match unsafe { *pc.add(1) } {
                                 BcOp::AddImmCmpJumpI64 { yes_pc, .. } => usize::from(yes_pc) == hpc,
-                                BcOp::ArraySetI32 { .. } => hpc + 3 <= code_len && matches!(unsafe { *pc.add(2) }, BcOp::AddImmCmpJumpI64 { yes_pc, .. } if usize::from(yes_pc) == hpc),
+                                BcOp::ArraySetI32 { .. } => hpc + 3 <= code_len && matches!(unsafe { *pc.add(2) }, BcOp::AddImmCmpJumpI64 { yes_pc, .. } if usize::from(yes_pc) == hpc || usize::from(yes_pc) + 4 == hpc),
                                 _ => false,
                             }
                         },
