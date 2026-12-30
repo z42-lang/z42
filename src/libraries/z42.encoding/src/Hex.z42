@@ -6,9 +6,9 @@ namespace Std.Encoding;
 /// 奇数长度抛 `FormatException("odd-length hex string")`，非 `[0-9a-fA-F]` 字符抛 `invalid hex character '<c>'`。
 
 public static class Hex {
-    private static byte[] _alphaLower = Utf8.GetBytes("0123456789abcdef");
-    private static byte[] _alphaUpper = Utf8.GetBytes("0123456789ABCDEF");
-    private static byte[] _digits = AsciiDecoder.Table(Hex._alphaLower, Hex._alphaUpper);
+    private static readonly byte[] _alphaLower = Utf8.GetBytes("0123456789abcdef");
+    private static readonly byte[] _alphaUpper = Utf8.GetBytes("0123456789ABCDEF");
+    private static readonly byte[] _digits = AsciiDecoder.Table(Hex._alphaLower, Hex._alphaUpper);
 
     /// 返回 byteCount 个字节编码后的 ASCII 字节数。
     /// @throws ArgumentOutOfRangeException 输入为负或结果超出 int 范围。

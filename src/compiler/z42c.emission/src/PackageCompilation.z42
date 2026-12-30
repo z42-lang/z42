@@ -107,6 +107,10 @@ public sealed class PackageCompilation {
             this._results[i] = CuCompile._compileCu(cu, this._files[i], this, this._bindings[i]);
             if (this._results[i] != null && this._results[i].Module != null) {
                 IrNoSuspendTable.ComputeAndStamp(this._results[i].Module, this.Symbols.ImportedStaticNoSuspend);
+                if (Opt.Has(this.OptSet, Opt.PureCall)) {
+                    IrPureFunctionTable.ComputeAndStamp(this._results[i].Module,
+                        this.Symbols.ImportedStaticPure, this.Symbols.ImportedStaticSpeculatable);
+                }
             }
         }
         this._results[i].Exported = ExportedTypeExtractor.ExtractP(cu, this.Symbols,
@@ -117,10 +121,14 @@ public sealed class PackageCompilation {
     private static void _stampExportedStaticNoSuspend(IrModule mod, ExportedModule exp) {
         if (mod == null || exp == null) { return; }
         StrMap safe = new StrMap();
+        StrMap pure = new StrMap();
+        StrMap spec = new StrMap();
         for (int fi = 0; fi < mod.FuncCount; fi++) {
             IrFunction fn = mod.Functions[fi];
-            if (fn.BlockCount > 0 && IrAsync.IsStaticNoSuspendSig(fn, IrAsync.MaySuspend(fn), false, false)) {
-                safe.Put(fn.Name, "1");
+            if (fn.BlockCount > 0) {
+                if (IrAsync.IsStaticNoSuspendSig(fn, IrAsync.MaySuspend(fn), false, false)) { safe.Put(fn.Name, "1"); }
+                if ((fn.MethodFlags & 3) == 0 && IrPureSummary.IsPure(fn)) { pure.Put(fn.Name, "1"); }
+                if ((fn.MethodFlags & 3) == 0 && IrPureSummary.IsSpeculatable(fn)) { spec.Put(fn.Name, "1"); }
             }
         }
         string nsPrefix = exp.Namespace == "" || exp.Namespace == "main" ? "" : (exp.Namespace + ".");
@@ -134,12 +142,19 @@ public sealed class PackageCompilation {
                     em.ImplFunctionName = fnName;
                     em.IsStaticNoSuspend = true;
                 }
+                if (!em.IsVirtual && !em.IsAbstract && pure.ContainsKey(fnName)) {
+                    em.ImplFunctionName = fnName;
+                    em.IsPureIr = true;
+                }
+                if (!em.IsVirtual && !em.IsAbstract && spec.ContainsKey(fnName)) { em.IsSpeculatableIr = true; }
             }
         }
         for (int k = 0; k < exp.FunctionCount; k++) {
             ExportedFunc ef = exp.Functions[k];
             string fnName = nsPrefix + ef.Name;
             if (safe.ContainsKey(fnName)) { ef.IsStaticNoSuspend = true; }
+            if (pure.ContainsKey(fnName)) { ef.IsPureIr = true; }
+            if (spec.ContainsKey(fnName)) { ef.IsSpeculatableIr = true; }
         }
     }
 

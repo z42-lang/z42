@@ -66,6 +66,8 @@ public sealed class ImportedSymbols {
     public string SelfPkg;
     public bool   EnforceDeclaredDeps;
     public StrMap StaticNoSuspend;
+    public StrMap StaticPure;
+    public StrMap StaticSpeculatable;
     public ImportedSymbols() {
         this.Constraints = new StrMap();
         this.ImplOrigins = new StrMap();
@@ -86,6 +88,8 @@ public sealed class ImportedSymbols {
         this.EnumConsts = new StrMap();
         this.DelegatesByFqn = new StrMap();
         this.StaticNoSuspend = new StrMap();
+        this.StaticPure = new StrMap();
+        this.StaticSpeculatable = new StrMap();
     }
 }
 
@@ -318,16 +322,17 @@ public static partial class ImportedSymbolLoader {
         Parallel.ForThreads(0, fill.GroupCount, (int index) => { fill.Run(index); }, ParallelConfig.Jobs(fill.GroupCount));
     }
 
-    // _fillClass 在 Parallel.ForThreads 中跨线程并发执行，共享表 StaticNoSuspend 必须在主线程收集阶段填充。
+    // _fillClass 在 Parallel.ForThreads 中跨线程并发执行，共享表 StaticNoSuspend / StaticPure / StaticSpeculatable 必须在主线程收集阶段填充。
     private static void _importClassStaticNoSuspend(ImportedSymbols r, Z42ClassType ct, ExportedClass cl) {
         if (cl.UnionCases != null || cl.MethodCount == 0) { return; }
         string ownerFqn = ct.Fqn();
         int i = 0;
         while (i < cl.MethodCount) {
             ExportedMethod m = cl.Methods[i];
-            if (m.IsStaticNoSuspend) {
-                r.StaticNoSuspend.Put(ownerFqn + "." + m.Name, "1");
-            }
+            string fn = ownerFqn + "." + m.Name;
+            if (m.IsStaticNoSuspend) { r.StaticNoSuspend.Put(fn, "1"); }
+            if (m.IsPureIr) { r.StaticPure.Put(fn, "1"); }
+            if (m.IsSpeculatableIr) { r.StaticSpeculatable.Put(fn, "1"); }
             i = i + 1;
         }
     }
@@ -385,8 +390,10 @@ public static partial class ImportedSymbolLoader {
                 while (j < me.ParamCount) { ps[j] = ImportedSymbolLoader._resolve(r, me.Params[j].TypeName, etps, etpc); j = j + 1; }
                 var sig = new Z42FuncType(ps, me.ParamCount, ImportedSymbolLoader._resolve(r, me.ReturnType, etps, etpc));
                 sig.ParamsFrom = me.ParamsFrom;
-                if (me.IsStaticNoSuspend && me.ImplFunctionName != null && me.ImplFunctionName != "") {
-                    r.StaticNoSuspend.Put(me.ImplFunctionName, "1");
+                if (me.ImplFunctionName != null && me.ImplFunctionName != "") {
+                    if (me.IsStaticNoSuspend) { r.StaticNoSuspend.Put(me.ImplFunctionName, "1"); }
+                    if (me.IsPureIr) { r.StaticPure.Put(me.ImplFunctionName, "1"); }
+                    if (me.IsSpeculatableIr) { r.StaticSpeculatable.Put(me.ImplFunctionName, "1"); }
                 }
                 ImportedSymbolLoader._fillParamMeta(sig, me.Params, me.ParamCount, me.RefInfoKnown, me.RetIsNullable, me.ReturnTupleNames);   // PR6：跨包默认值/ caller
                 ImportedSymbolLoader._fillAsyncMeta(sig, me.Params, me.ParamCount, me.IsAsync, me.RetIsAsyncDelegate, me.RetIsNoSuspendDelegate);
@@ -599,6 +606,7 @@ private static string _fqTrimTypeArgs(string fq) {
                     ft = sig;
                 }
                 FieldSymbol fsym = new FieldSymbol(fd.Name, fd.Visibility, ft, fd.IsStatic, ct.Name());
+                fsym.IsImported = true;
                 if (fd.StorageTypeName != null && IrUnionSignature.IsStorageName(fd.StorageTypeName)) {
                     fsym.RequiredUnionType = ft is Z42ArrayType
                         ? fd.TypeName.Substring(0, fd.TypeName.Length - 2) : fd.TypeName;
@@ -606,6 +614,11 @@ private static string _fqTrimTypeArgs(string fq) {
                 fsym.IsDeprecated = fd.IsDeprecated; fsym.DeprecationMsg = fd.DeprecationMsg;
                 fsym.IsNullable = fd.IsNullable;
                 fsym.IsReadonly = fd.IsReadonly;
+                if (fd.IsConst) {
+                    fsym.IsConst = true;
+                    ConstValue cv = new ConstBlobReader(fd.ConstBlob, null).ReadScalar(ft);
+                    if (cv != null) { fsym.ConstVal = cv.DeclaredAs(ft); }
+                }
                 int expOff = 0;
                 if (!fd.IsStatic && cl.StructLayoutSpec != ""
                     && HandlerRegistry.LookupExplicitOffsetInSpec(cl.StructLayoutSpec, fd.Name, ref expOff)) {

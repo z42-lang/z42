@@ -6,8 +6,8 @@ namespace Std.Encoding;
 /// 严格校验：非法字符 / 长度非 4 倍数 / padding 超过 2 个抛 `Std.FormatException`。
 
 public static class Base64 {
-    private static byte[] _alpha = Utf8.GetBytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
-    private static byte[] _digits = AsciiDecoder.Table(Base64._alpha, null);
+    private static readonly byte[] _alpha = Utf8.GetBytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+    private static readonly byte[] _digits = AsciiDecoder.Table(Base64._alpha, null);
 
     /// 返回 byteCount 个字节编码后的 ASCII 字节数，包含末尾填充。
     /// @throws ArgumentOutOfRangeException 输入为负或结果超出 int 范围。

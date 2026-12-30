@@ -12,14 +12,14 @@ using Std.Encoding;
 public static class Blake3 {
     // ── Constants ────────────────────────────────────────────────────────────
 
-    static int CHUNK_SIZE  = 1024;   // bytes per leaf chunk
-    static int BLOCK_SIZE  = 64;     // bytes per compression block
-    static int OUT_LEN     = 32;     // default output bytes
+    private const int CHUNK_SIZE  = 1024;   // bytes per leaf chunk
+    private const int BLOCK_SIZE  = 64;     // bytes per compression block
+    private const int OUT_LEN     = 32;     // default output bytes
     // Domain-separation flags (BLAKE3 spec §2):
-    static int FLAG_CHUNK_START = 1;
-    static int FLAG_CHUNK_END   = 2;
-    static int FLAG_PARENT      = 4;
-    static int FLAG_ROOT        = 8;
+    private const int FLAG_CHUNK_START = 1;
+    private const int FLAG_CHUNK_END   = 2;
+    private const int FLAG_PARENT      = 4;
+    private const int FLAG_ROOT        = 8;
 
     // The continuation block and chaining key occupy disjoint ranges. Both
     // must remain intact when output extends beyond the initial 64 bytes.
@@ -383,7 +383,7 @@ public static class Blake3 {
     // P = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
     // perf：SIGMA 置换是编译期常量——静态初始化时构建一次，之后每轮压缩读取共享数组
     // （此前每次 _compress 都重建，4KB 输入上约 64× 开销）。sigma 在轮循环中只读。
-    static int[] _SIGMA = Blake3._sigma();
+    private static readonly int[] _SIGMA = Blake3._sigma();
 
     internal static int[] _sigma() {
         int[] s = new int[7 * 16];

@@ -133,7 +133,7 @@ public static class Sha512 {
         Sha512._compress(h, block, offset, new long[80]);
     }
 
-    static long[] _K = Sha512._roundConstants();
+    private static readonly long[] _K = Sha512._roundConstants();
 
     static void _compress(long[] h, byte[] block, int offset, long[] w) {
         long[] k = Sha512._K;

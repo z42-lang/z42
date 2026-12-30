@@ -1,0 +1,54 @@
+namespace Wave3ConstReadonlyPureTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.Optimization;
+
+void _assertFieldHoisted(string source, int opts, string fieldToken, bool expectedHoisted) {
+    string ir = IrDump.DumpFuncOpt(source, "F", opts);
+    int body = ir.IndexOf("\nbody_");
+    Assert.True(body > 0);
+    bool beforeBody = ir.Substring(0, body).IndexOf(fieldToken) >= 0;
+    bool insideBody = ir.Substring(body).IndexOf(fieldToken) >= 0;
+    if (expectedHoisted) {
+        Assert.True(beforeBody && !insideBody);
+    } else {
+        Assert.True(!beforeBody && insideBody);
+    }
+}
+
+[Test]
+void test_licm_hoists_non_this_readonly_for_objnew_prederef_and_header_prefix() {
+    string localNewSrc = "class Box { public readonly int Scale; public Box(int s) { this.Scale = s; } } "
+        + "int F(int n) { Box b = new Box(7); int s = 0; for (int i = 0; i < n; i++) { s = s + b.Scale; } return s; }";
+    _assertFieldHoisted(localNewSrc, Opt.Licm | Opt.ReadonlyLoad, ".Scale", true);
+
+    string preDerefSrc = "class Box { public readonly int Len; public readonly int Scale; } "
+        + "int F(Box b, int n) { if (b.Len < 0) { return -1; } int s = 0; for (int i = 0; i < n; i++) { s = s + b.Scale; } return s; }";
+    _assertFieldHoisted(preDerefSrc, Opt.All, ".Scale", true);
+
+    string headerPrefixSrc = "class Box { public readonly int Limit; } "
+        + "int F(Box b) { int i = 0; while (i < b.Limit) { i = i + 1; } return i; }";
+    _assertFieldHoisted(headerPrefixSrc, Opt.All, ".Limit", true);
+}
+
+[Test]
+void test_licm_does_not_speculate_undereferenced_non_this_readonly_on_zero_trip_loop() {
+    string zeroTripSrc = "class Box { public readonly int Scale; } "
+        + "int F(Box b, int n) { int s = 0; for (int i = 0; i < n; i++) { s = s + b.Scale; } return s; }";
+    _assertFieldHoisted(zeroTripSrc, Opt.All, ".Scale", false);
+}
+
+[Test]
+void test_ir_const_fold_folds_constant_string_length_and_byte_length() {
+    string src = "namespace Std; "
+        + "class String { public int Length { get { return 0; } } public int ByteLength { get { return 0; } } } "
+        + "int Chars() { string s = \"a—b\"; return s.Length; } "
+        + "int Bytes() { string s = \"a—b\"; return s.ByteLength; }";
+    string charsIr = IrDump.DumpFuncOpt(src, "Std.Chars", Opt.CopyProp | Opt.ConstFold);
+    string bytesIr = IrDump.DumpFuncOpt(src, "Std.Bytes", Opt.CopyProp | Opt.ConstFold);
+    Assert.False(charsIr.Contains("get_Length"));
+    Assert.Contains("const.i64 3", charsIr);
+    Assert.False(bytesIr.Contains("get_ByteLength"));
+    Assert.Contains("const.i64 5", bytesIr);
+}

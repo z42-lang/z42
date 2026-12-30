@@ -1,0 +1,57 @@
+namespace Z42cSemanticsCollectTests;
+
+using Z42.Syntax;
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.Core;
+using Std.Harness;
+
+[Test]
+void test_const_cross_class_forward_and_cross_cu_references() {
+    var table = collectScoped(
+        "class B { public const int Y = A.X + 2; } "
+        + "class A { public const int X = 40; }");
+    var fb = table.GetClass("B").Fields.Get("Y") as FieldSymbol;
+    Assert.Equal(true, fb != null && fb.IsConst && fb.ConstVal != null);
+    Assert.Equal(42L, fb.ConstVal.IntVal);
+
+    var cross = pmergeTable(
+        "namespace N;\npublic class B { public const int Y = A.X * 3 + 1; }",
+        "namespace N;\npublic class A { public const int X = 7; }");
+    var fCross = cross.GetClass("N.B").Fields.Get("Y") as FieldSymbol;
+    Assert.Equal(true, fCross != null && fCross.IsConst && fCross.ConstVal != null);
+    Assert.Equal(22L, fCross.ConstVal.IntVal);
+}
+
+[Test]
+void test_const_enum_casts_and_string_byte_length() {
+    var table = collectScoped(
+        "enum Mode { Slow = 2, Fast = 5 } "
+        + "class C { "
+        + "    public const int Code = (int)Mode.Fast * 10 + (int)Mode.Slow; "
+        + "    public const byte Mask = (byte)0x12F; "
+        + "    public const int Chars = \"a—b\".Length; "
+        + "    public const int Bytes = \"a—b\".ByteLength; "
+        + "}");
+    var c = table.GetClass("C");
+    Assert.Equal(52L, (c.Fields.Get("Code") as FieldSymbol).ConstVal.IntVal);
+    Assert.Equal(47L, (c.Fields.Get("Mask") as FieldSymbol).ConstVal.IntVal);
+    Assert.Equal(3L, (c.Fields.Get("Chars") as FieldSymbol).ConstVal.IntVal);
+    Assert.Equal(5L, (c.Fields.Get("Bytes") as FieldSymbol).ConstVal.IntVal);
+}
+
+[Test]
+void test_const_cycle_and_mutable_ref_report_e0419() {
+    var cyc = pmergeDiags(
+        "namespace N;\npublic class A { public const int X = B.Y + 1; }",
+        "namespace N;\npublic class B { public const int Y = A.X + 1; }");
+    Assert.Equal(true, hasCode(cyc, "E0419"));
+
+    var selfCyc = FrontEnd.Check("class A { public const int X = X + 1; }", "<input>", null).Diags;
+    Assert.Equal(true, hasCode(selfCyc, "E0419"));
+
+    var nonConst = FrontEnd.Check(
+        "class A { public static readonly int S = 3; public const int X = S + 1; }",
+        "<input>", null).Diags;
+    Assert.Equal(true, hasCode(nonConst, "E0419"));
+}

@@ -60,6 +60,7 @@ public sealed class ExportedMethod {
         this.IsAsync = false; this.IsPassthroughAsync = false; this.RetIsAsyncDelegate = false;
         this.IsNoSuspend = false; this.IsInferredAsync = false;
         this.RetIsNoSuspendDelegate = false; this.IsStaticNoSuspend = false;
+        this.IsPureIr = false; this.IsSpeculatableIr = false;
     }
     public bool RefInfoKnown;   // record-ref-in-signature：本方法的 ref 信息是否写全了
                                 // （`$RefSig` 完备性标记）。假 = 旧包，**不知道**，非「全非 ref」。
@@ -74,6 +75,8 @@ public sealed class ExportedMethod {
     public bool IsInferredAsync;
     public bool RetIsNoSuspendDelegate;
     public bool IsStaticNoSuspend;
+    public bool IsPureIr;
+    public bool IsSpeculatableIr;
 }
 
 public sealed class ExportedField {
@@ -99,8 +102,11 @@ public sealed class ExportedField {
         this.Name = name; this.TypeName = typeName; this.Visibility = visibility; this.IsStatic = isStatic;
         this.IsDeprecated = false; this.DeprecationMsg = "";
         this.IsNullable = false; this.IsAsyncDelegate = false; this.StorageTypeName = "";
-        this.IsNoSuspendDelegate = false;
+        this.IsNoSuspendDelegate = false; this.IsReadonly = false;
+        this.IsConst = false; this.ConstBlob = "";
     }
+    public bool   IsConst;
+    public string ConstBlob;
 }
 
 public sealed class ExportedClass {
@@ -284,6 +290,7 @@ public sealed class ExportedFunc {
         this.IsAsync = false; this.IsPassthroughAsync = false; this.RetIsAsyncDelegate = false;
         this.IsNoSuspend = false; this.IsInferredAsync = false;
         this.RetIsNoSuspendDelegate = false; this.IsStaticNoSuspend = false;
+        this.IsPureIr = false; this.IsSpeculatableIr = false;
     }
     public bool RefInfoKnown;   // record-ref-in-signature：本方法的 ref 信息是否写全了
                                 // （`$RefSig` 完备性标记）。假 = 旧包，**不知道**，非「全非 ref」。
@@ -297,6 +304,8 @@ public sealed class ExportedFunc {
     public bool IsInferredAsync;
     public bool RetIsNoSuspendDelegate;
     public bool IsStaticNoSuspend;
+    public bool IsPureIr;
+    public bool IsSpeculatableIr;
 }
 
 public sealed class ExportedDelegate {

@@ -15,7 +15,7 @@ internal sealed class SpeculationWorklist {
     private int[] _queue;
     private int _tail;
 
-    private SpeculationWorklist(IrModule m, StrMap spec, int[] bodyState) {
+    private SpeculationWorklist(IrModule m, StrMap spec, int[] bodyState, StrMap extSpec) {
         this._module = m; this._spec = spec;
         this._names = new StrIndex();
         this._pending = new int[m.FuncCount];
@@ -29,11 +29,11 @@ internal sealed class SpeculationWorklist {
         }
         int cap = SpeculationWorklist._edgeCapacity(m, spec, bodyState);
         this._callers = new int[cap]; this._next = new int[cap];
-        this._build(bodyState);
+        this._build(bodyState, extSpec);
     }
 
-    public static StrMap Finish(IrModule m, StrMap spec, int[] bodyState) {
-        var graph = new SpeculationWorklist(m, spec, bodyState);
+    public static StrMap Finish(IrModule m, StrMap spec, int[] bodyState, StrMap extSpec = null) {
+        var graph = new SpeculationWorklist(m, spec, bodyState, extSpec);
         int fi = 0;
         while (fi < m.FuncCount) {
             if (bodyState[fi] == 1 && graph._pending[fi] == 0) { graph._publish(fi); }
@@ -83,7 +83,7 @@ internal sealed class SpeculationWorklist {
         return count;
     }
 
-    private void _build(int[] bodyState) {
+    private void _build(int[] bodyState, StrMap extSpec) {
         int fi = 0; int edge = 0;
         while (fi < this._module.FuncCount) {
             IrFunction f = this._module.Functions[fi];
@@ -95,7 +95,7 @@ internal sealed class SpeculationWorklist {
                     while (ii < block.InstrCount) {
                         if (block.Instrs[ii] is CallInstr) {
                             string name = (block.Instrs[ii] as CallInstr).Func;
-                            if (!this._spec.ContainsKey(name)) {
+                            if (!this._spec.ContainsKey(name) && (extSpec == null || !extSpec.ContainsKey(name))) {
                                 this._pending[fi] = this._pending[fi] + 1;
                                 int callee = this._names.Get(name);
                                 if (callee >= 0) {

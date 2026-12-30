@@ -13,12 +13,15 @@ internal sealed class IrFunctionPasses {
     private IIrFunctionPass[] _passes;
     private int _count;
 
-    public IrFunctionPasses(int bits, PureTable table, NoSuspendTable noSuspend) {
+    public IrFunctionPasses(int bits, PureTable table, NoSuspendTable noSuspend,
+                            string[] stringPool = null, int stringCount = 0) {
         this._bits = bits;
         this._table = table;
         this._passes = new IIrFunctionPass[5];
-        if (Opt.Has(bits, Opt.CopyProp) || Opt.Has(bits, Opt.ConstFold)) { this._add(new SimplifyPass()); }
-        if (Opt.Has(bits, Opt.DeadBranch)) { this._add(new BranchPass()); }
+        if (Opt.Has(bits, Opt.CopyProp) || Opt.Has(bits, Opt.ConstFold)) {
+            this._add(new SimplifyPass(stringPool, stringCount));
+        }
+        if (Opt.Has(bits, Opt.DeadBranch)) { this._add(new BranchPass(stringPool, stringCount)); }
         bool shared = Opt.Has(bits, Opt.ReadonlyLoad) || Opt.Has(bits, Opt.PureCall);
         if (shared || Opt.Has(bits, Opt.Licm)) { this._add(new LicmPass(noSuspend)); }
         if (shared || Opt.Has(bits, Opt.Cse)) { this._add(new CsePass()); }
@@ -40,11 +43,11 @@ internal sealed class IrFunctionPasses {
     }
 
     // 复制传播先暴露常量。折叠产生新拷贝时才需要再次传播。
-    public static void Simplify(IrFunction f, int optSet) {
+    public static void Simplify(IrFunction f, int optSet, string[] stringPool = null, int stringCount = 0) {
         bool copy = Opt.Has(optSet, Opt.CopyProp);
         if (copy) { IrCopyProp.Run(f); }
         if (!Opt.Has(optSet, Opt.ConstFold)) { return; }
-        bool emittedCopy = IrConstFold.Run(f);
+        bool emittedCopy = IrConstFold.Run(f, stringPool, stringCount);
         if (copy && emittedCopy) {
             IrCopyProp.Run(f);
         }
@@ -52,17 +55,23 @@ internal sealed class IrFunctionPasses {
 }
 
 internal sealed class SimplifyPass : IIrFunctionPass {
+    private string[] _pool;
+    private int _poolCount;
+    public SimplifyPass(string[] pool, int poolCount) { this._pool = pool; this._poolCount = poolCount; }
     public void Run(IrAnalysisManager analysis, int bits, PureTable table) {
-        IrFunctionPasses.Simplify(analysis.Function, bits);
+        IrFunctionPasses.Simplify(analysis.Function, bits, this._pool, this._poolCount);
         analysis.InstructionsChanged();
     }
 }
 
 internal sealed class BranchPass : IIrFunctionPass {
+    private string[] _pool;
+    private int _poolCount;
+    public BranchPass(string[] pool, int poolCount) { this._pool = pool; this._poolCount = poolCount; }
     public void Run(IrAnalysisManager analysis, int bits, PureTable table) {
         if (IrDeadBranch.RunChanged(analysis.Function)) {
             analysis.GraphChanged();
-            IrFunctionPasses.Simplify(analysis.Function, bits);
+            IrFunctionPasses.Simplify(analysis.Function, bits, this._pool, this._poolCount);
         }
     }
 }

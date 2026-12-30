@@ -16,7 +16,7 @@ internal sealed class PurityDemotionWorklist {
     private int[] _queue;
     private int _tail;
 
-    private PurityDemotionWorklist(IrModule m, StrMap pure, bool[] active) {
+    private PurityDemotionWorklist(IrModule m, StrMap pure, bool[] active, StrMap extPure) {
         this._module = m; this._active = active; this._pure = pure;
         // The input set is never mutated here, so its hash slots are stable name IDs.
         int cap = pure.Capacity();
@@ -32,11 +32,11 @@ internal sealed class PurityDemotionWorklist {
         }
         int edges = PurityDemotionWorklist._edgeCapacity(m, active);
         this._callers = new int[edges]; this._next = new int[edges];
-        this._build();
+        this._build(extPure);
     }
 
-    public static StrMap Finish(IrModule m, StrMap pure, bool[] active) {
-        var graph = new PurityDemotionWorklist(m, pure, active);
+    public static StrMap Finish(IrModule m, StrMap pure, bool[] active, StrMap extPure = null) {
+        var graph = new PurityDemotionWorklist(m, pure, active, extPure);
         bool[] used = pure.UsedArr();
         int slot = 0;
         while (slot < used.Length) {
@@ -99,7 +99,7 @@ internal sealed class PurityDemotionWorklist {
         return count;
     }
 
-    private void _build() {
+    private void _build(StrMap extPure) {
         int edge = 0; int fi = 0;
         while (fi < this._module.FuncCount) {
             if (this._active[fi]) {
@@ -108,11 +108,14 @@ internal sealed class PurityDemotionWorklist {
                     IrBlock block = this._module.Functions[fi].Blocks[bi]; int ii = 0;
                     while (ii < block.InstrCount) {
                         if (block.Instrs[ii] is CallInstr) {
-                            int callee = this._pure.Find((block.Instrs[ii] as CallInstr).Func);
+                            string fn = (block.Instrs[ii] as CallInstr).Func;
+                            int callee = this._pure.Find(fn);
                             if (callee >= 0) {
                                 this._callers[edge] = fi; this._next[edge] = this._heads[callee];
                                 this._heads[callee] = edge + 1; edge = edge + 1;
-                            } else { this._invalidate(fi); }
+                            } else if (extPure == null || !extPure.ContainsKey(fn)) {
+                                this._invalidate(fi);
+                            }
                         }
                         ii = ii + 1;
                     }

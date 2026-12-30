@@ -11,13 +11,13 @@ internal enum JsonWriteState {
 /// 窗口满后可提前写出部分文档。调用方必须以 Finish 结束，负责关闭底层流。
 /// 顺序、参数或流错误均使实例失效，不能重试或回滚。不要并发、重入或交替写底层流。
 public sealed class JsonTokenWriter {
-    private StreamBufferWriter _output;
+    private readonly StreamBufferWriter _output;
     private byte[] _window;
     private int _offset;
-    private JsonWriteState[] _stack = new JsonWriteState[257];
+    private readonly JsonWriteState[] _stack = new JsonWriteState[257];
     private int _depth;
     private bool _blocked;
-    private byte[] _scan = new byte[1024];
+    private readonly byte[] _scan = new byte[1024];
 
     /// 使用可写的目标流和固定容量的输出窗口（字节数必须为正）。
     public JsonTokenWriter(Stream destination, int capacity = 4096) {
