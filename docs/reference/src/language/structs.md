@@ -182,11 +182,53 @@ void Main() {
 struct 的 `:` 后只能写接口。显式声明类基类型、继承一个 struct，或显式继承
 `Std.ValueType` 都会报 `E0504`。
 
+## 只读结构体与只读成员
+
+在 `struct` 声明前加 `readonly` 可声明不可变值类型：所有实例字段必须标记 `readonly`，实例自动属性不得包含 `set` 访问器，构造器之外修改任何实例成员均报告 `E0415`。
+
+在普通可变 `struct` 中，也可以单独将不会修改自身状态的实例方法、属性或 `get` 访问器标记为 `readonly`：
+
+```z42
+public readonly struct Vec2 {
+    public readonly double X;
+    public readonly double Y;
+    public Vec2(double x, double y) { X = x; Y = y; }
+    public double LengthSq() => X * X + Y * Y;
+}
+
+public struct Counter {
+    public int Value;
+    public readonly int Peek() => Value;          // 只读方法：修改 this.Value 会报 E0415
+    public void Increment() { Value = Value + 1; }
+}
+```
+
+在 `readonly` 实例成员内部直接给 `this` 的字段或属性赋值报告 `E0415`；若调用本结构体的非 `readonly` 实例方法，则在副本上执行，不修改当前 `this`。此外，无论是否显式标注 `readonly`，只要被调函数在任何路径上都不修改某个按值传入的 `struct` 形参，优化器都会自动改用零拷贝只读别名传参。
+
 ## 内存布局
 
 `struct` 默认采用 `LayoutKind.Sequential`：实例字段（含自动属性后备存储）按声明顺序排布，遵循各自的自然对齐并在末尾补齐到整体对齐的整数倍。
 
 可通过 `[StructLayout]` 切换为紧凑重排（`Auto`）、C 联合体（`CUnion`）或显式字节偏移（`Explicit` + `[FieldOffset(n)]`），并指定 `Pack`、`Align`、`Size`。含有重叠字段（`CUnion` 或字段区间相交的 `Explicit`）的 `struct` 仅允许非托管值字段，其默认 `ValueType.Equals` 与 `GetHashCode` 按底层字节载荷整体比较与哈希。完整规则与诊断码见[自定义 Attribute 与反射](attributes.md#控制内存布局structlayout-与-fieldoffset)。
+
+### 定长内联数组 `[InlineArray(N)]`
+
+在仅含**单个非静态实例字段**的 `struct` 上标注 `[InlineArray(N)]`（`N >= 1`），可将元素类型 `T` 在结构体内连续重复排布 `N` 份，总大小与对齐等于 `N` 个连续 `T` 槽位，零独立堆数组头开销：
+
+```z42
+[InlineArray(4)]
+public struct Buffer4<T> {
+    private T _element0;
+}
+
+var buf = default(Buffer4<int>);
+buf[0] = 10;
+buf[3] = 40;
+int sum = buf[0] + buf[3];   // 50
+```
+
+- 支持编译期常量或运行期 `int` 下标读写 `buf[i]`（越界抛 `IndexOutOfRangeException`）、`foreach (var x in buf)` 遍历，以及在可寻址存储上取引用（如数组元素或对象字段上的内联缓冲）。
+- 若 `N <= 0`、实参不是整数常量、贴在非 `struct` 声明或与 `Explicit` / `CUnion` 混用报告 `E0921`；若结构体实例字段数不等于 1 报告 `E0922`。
 
 ## 限制与已知缺口
 
