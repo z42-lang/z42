@@ -28,6 +28,21 @@ class View : IView {
     public int ReadStored() { return Stored.Last.X; }
 }
 
+interface IBoxedRow {
+    Row Bare { get; }
+    Row Named { get; }
+}
+
+class BoxedRow : IBoxedRow {
+    public Row Bare { get; }
+    public Row Named { get; }
+
+    public BoxedRow(Row first, Row second) {
+        Bare = first;
+        this.Named = second;
+    }
+}
+
 int Next(ref int calls) { return calls++; }
 
 void Main() {
@@ -55,6 +70,14 @@ void Main() {
     IView view = v;
     Assert.Equal(11, view.Current.Last.X);
     Assert.Equal(3, v.Reads);
+
+    var boxed = new BoxedRow(f.Stored, copy);
+    Assert.Equal(5, boxed.Bare.First.X);
+    Assert.Equal(11, boxed.Bare.Last.X);
+    Assert.Equal(17, boxed.Named.Last.X);
+    IBoxedRow iboxed = boxed;
+    Assert.Equal(11, iboxed.Bare.Last.X);
+    Assert.Equal(17, iboxed.Named.Last.X);
 
     Row[] rows = [v.Stored];
     int calls = 0;
