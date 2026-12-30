@@ -5,7 +5,7 @@ namespace Std.Encoding;
 /// 字母表 `0-9A-V`（A=10 … V=31），打包与 padding 规则同 `Base32`。字母表按序，
 /// 因此编码串字典序与原字节自然序一致——如 DNS NSEC3 场景适用。`Decode` 只接受大写。
 public static class Base32Hex {
-    private static Base32Codec _codec = new Base32Codec("0123456789ABCDEFGHIJKLMNOPQRSTUV", "base32hex", false);
+    private static readonly Base32Codec _codec = new Base32Codec("0123456789ABCDEFGHIJKLMNOPQRSTUV", "base32hex", false);
 
     /// 返回 byteCount 个字节编码后的 ASCII 字节数，包含末尾填充。
     /// @throws ArgumentOutOfRangeException 输入为负或结果超出 int 范围。

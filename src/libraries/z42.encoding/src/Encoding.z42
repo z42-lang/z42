@@ -25,8 +25,8 @@ namespace Std.Encoding;
 
 /// 严格的 UTF-8、UTF-16 和 UTF-32 文本编解码器，字节序由工厂方法指定。
 public class Encoding {
-    private int _unitSize;
-    private bool _bigEndian;
+    private readonly int _unitSize;
+    private readonly bool _bigEndian;
 
     /// 构造编码实例；`kind` 参数当前不影响行为（始终 UTF-8），请用 `Encoding.GetUtf8()` 而非手动 new。
     public Encoding(int kind) {

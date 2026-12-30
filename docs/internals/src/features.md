@@ -205,14 +205,14 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 ### 不可变性做在字段上，不做在局部变量上
 
 `readonly` 字段：只能在声明类的实例构造器里（经 `this.<field>`）或字段初始化器赋值，
-其它位置赋值报 **E0415**。`const` 是编译期常量。
+其它位置赋值（含跨包消费方）报 **E0415**。`const` 是无存储的编译期常量，与 `readonly` 均随包元数据跨 `.zpkg` 导出。
 
-它是**字段槽位**不可变，不深冻被引用的对象——与 C# `readonly` 同义。
+它是**字段槽位**不可变，不深冻被引用的对象——与 C# `readonly` 同义。优化器据此对同包与跨包 `readonly` 字段执行块内 CSE，并在接收者非空可证或位于循环头必执行前缀时外提循环不变读取。
 
-**已知边界**：跨 zpkg 导入的 readonly（要 zbc / zpkg 格式 bump）、非 `this` 接收者的
-循环不变外提（要非空分析）、`readonly struct` 都还没有。
+**已知边界**：`readonly struct` 尚未实现。
 
-→ [readonly 字段](https://z42-lang.github.io/z42/reference/language/readonly-fields.html)；
+→ [readonly 字段](https://z42-lang.github.io/z42/reference/language/readonly-fields.html)、
+[const 编译期常量](https://z42-lang.github.io/z42/reference/language/const.html)；
 优化侧见[优化管线](runtime/optimization-pipeline.md)
 
 ## 九、并发
@@ -408,5 +408,5 @@ List / Dictionary 字面量。
 - hot reload 的 VM 实现（设计页在，`src/` 里零命中）
 - AOT 后端（cranelift-object）
 - VM 组件化 / stdlib 树摇
-- 跨 zpkg 导入的 `readonly`（要格式 bump）、`readonly struct`
+- `readonly struct`
 - init-only 属性（`[Record]` 解构声明 `Point(x, y) = p` 与 `with` 非破坏性更新已落地，见语言参考）

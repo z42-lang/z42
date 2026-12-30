@@ -73,6 +73,29 @@ public sealed class ConstBlobReader {
         return content;
     }
 
+    // 标量 ConstBlob → ConstValue（供跨包 `$Const` 字段导入还原，避免再走 AST 重绑）。
+    public ConstValue ReadScalar(Z42Type declaredType) {
+        if (this._s == null || this._pos >= this._s.Length) { return null; }
+        char tag = this._s.CharAt(this._pos); this._pos = this._pos + 1;
+        Z42Type it = declaredType != null ? declaredType : Z42ClassType.Builtin("int");
+        if (tag == 'n') { return ConstValue.Null(); }
+        if (tag == 'b') {
+            if (this._pos >= this._s.Length) { return null; }
+            char b = this._s.CharAt(this._pos); this._pos = this._pos + 1;
+            return ConstValue.Bool(b == '1');
+        }
+        if (tag == 'i') { return ConstValue.Int(NumericLiteral.ParseInteger(this._readSeg()), it); }
+        if (tag == 'c') { return ConstValue.Char(NumericLiteral.ParseInteger(this._readSeg())); }
+        if (tag == 'f') { return ConstValue.Float(BitConverter.DoubleToBits(Convert.ToDouble(this._readSeg()))); }
+        if (tag == 's') { return ConstValue.Str(this._readSeg()); }
+        if (tag == 'e') {
+            this._readSeg();
+            this._readSeg();
+            return ConstValue.Int(NumericLiteral.ParseInteger(this._readSeg()), it);
+        }
+        return null;
+    }
+
     // 反转 Lexer.DecodeString：解码值 → 带引号原始词素。
     public static string _escapeRaw(string s) {
         string r = "\"";

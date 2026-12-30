@@ -52,15 +52,11 @@ class D {
 
 - readonly 是**引用不可变的字段槽**：字段本身构造后不再被赋值。它不深度冻结所指对象
   （若字段是引用类型，被指对象的内部仍可变——与 C# `readonly` 一致）。
-- 优化收益（同模块）：一个方法反复读自己的 readonly 字段时，
-  - **块内 CSE**：`this.x + this.x` 只读一次；
-  - **LICM**：循环体内 `this.x`（接收者 `this` 恒非空）提到 pre-header，每次进循环只读一次。
-  - 实测热循环 interp **~1.87×**（`src/libraries/z42.core/benches/readonly_field_bench.z42`）。
+- **跨包契约保持**：实例与 `static readonly` 字段随包元数据导出只读标记，消费包在构造器外写入导入的 `readonly` 字段同样触发 `E0415`，并享受与同模块一致的只读加载优化。
+- **优化收益**：方法反复读取同模块或导入类型的 `readonly` 实例字段时，
+  - **块内 CSE**：同一稳定接收者上的 `obj.x + obj.x` 只读一次；
+  - **LICM**：当循环不变接收者已证明非空（如实例方法中的 `this`、支配 pre-header 的新建或已解引用对象）或读取位于循环头首个出口分支前的必执行纯前缀中（不改变零次迭代的空引用异常时机）时，`obj.x` 外提到 pre-header，每次进入循环只读一次。
 
-## 当前边界（Deferred）
+## 不支持
 
-- **跨 zpkg 导入字段**：v1 只识别**同模块**声明的 readonly（跨包需 zbc/zpkg 格式 bump 把 readonly
-  位写进字段元数据）——导入字段保守当作非 readonly（不误优化，只是少优化）。
-- **非 `this` 接收者的 LICM 外提**（形参 / 局部变量的 readonly 字段读）：需非空 / 支配分析证明无
-  NPE 时机漂移，留待非空类型系统。
-- `readonly struct` / `readonly` 参数：各自独立特性。
+- `readonly struct` 类型级只读契约与只读引用形参属于独立特性。

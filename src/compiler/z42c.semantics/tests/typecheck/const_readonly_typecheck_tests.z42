@@ -1,0 +1,40 @@
+namespace Z42cSemanticsTypeCheckTests;
+
+using Z42.Semantics;
+using Std.Harness;
+
+[Test]
+void test_local_const_and_attr_args_accept_cross_class_enum_and_strlen() {
+    string src = "namespace Std; "
+        + "class Attribute { } "
+        + "class String { public int Length { get; } public int ByteLength { get; } } "
+        + "enum Kind { A = 3, B = 7 } "
+        + "class TagAttribute : Attribute { public int V; public TagAttribute(int v) { this.V = v; } } "
+        + "class Defs { public const int Base = 10; public const string Label = \"a—b\"; } "
+        + "[Tag(Defs.Base + (int)Kind.B + Defs.Label.ByteLength)] "
+        + "class Use { "
+        + "    public const int Expected = Defs.Base + (int)Kind.A + Defs.Label.Length + 4; "
+        + "    int Compute(int x) { "
+        + "        const int K = Defs.Base + (int)Kind.A + Defs.Label.Length; "
+        + "        const int K2 = K + 4; "
+        + "        switch (x) { case Use.Expected: return K2; default: return 0; } "
+        + "    } "
+        + "}";
+    Assert.Equal(0, SemanticDump.ErrorCount(src));
+    Assert.Contains("(case (static-get Use.Expected :int))", SemanticDump.DumpBody(src, "Use.Compute"));
+
+    string badLocalSrc = "class C { int M(int x) { const int Bad = x; return Bad; } }";
+    Assert.Equal(true, SemanticDump.HasErrorCode(badLocalSrc, "E0419"));
+}
+
+[Test]
+void test_derived_constructor_cannot_write_base_readonly_field() {
+    string src = "class Base { "
+        + "    public readonly int X; "
+        + "    public Base(int x) { this.X = x; } "
+        + "} "
+        + "class Derived : Base { "
+        + "    public Derived(int x) : base(x) { this.X = x + 1; } "
+        + "}";
+    Assert.Equal(true, SemanticDump.HasErrorCode(src, "E0415"));
+}

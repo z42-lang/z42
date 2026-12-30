@@ -4,13 +4,13 @@ namespace Std.Encoding;
 ///
 /// 每个实例按顺序使用。窗口边界可以落在码元或代理对内部，接收方可用 Utf16Decoder 拼接。
 public sealed class Utf16Encoder {
-    private bool _le;
+    private readonly bool _le;
     private string _text;
     private bool _ascii;
     private int _position;
     private int _remaining;
     // 仅当最后一个标量放不下时，暂存其尚未写出的后缀。
-    private byte[] _spill = new byte[4];
+    private readonly byte[] _spill = new byte[4];
     private int _first;
     private int _limit;
 

@@ -2,10 +2,10 @@ namespace Std.Encoding;
 
 // 三种字母表共用 5 字节与 8 个数字间的转换。表只在构造时写入。
 internal sealed class Base32Codec {
-    private byte[] _alpha;
-    private byte[] _digits;
-    private string _name;
-    private bool _crockford;
+    private readonly byte[] _alpha;
+    private readonly byte[] _digits;
+    private readonly string _name;
+    private readonly bool _crockford;
 
     internal Base32Codec(string alphabet, string name, bool crockford) {
         this._name = name;

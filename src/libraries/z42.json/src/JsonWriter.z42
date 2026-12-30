@@ -3,7 +3,7 @@ using Std.Buffers;
 
 /// JSON 序列化器（紧凑或缩进）。
 public sealed class JsonWriter {
-    private bool _pretty;
+    private readonly bool _pretty;
 
     /// `pretty=true` 输出换行 + 两空格缩进，否则单行紧凑格式。
     public JsonWriter(bool pretty) {
@@ -18,10 +18,10 @@ public sealed class JsonWriter {
 }
 
 internal sealed class JsonKeyShape {
-    internal string[] _keys;
-    internal byte[] _bytes;
-    internal int[] _off;
-    internal int[] _len;
+    internal readonly string[] _keys;
+    internal readonly byte[] _bytes;
+    internal readonly int[] _off;
+    internal readonly int[] _len;
     internal JsonKeyShape(string[] keys, byte[] bytes, int[] off, int[] len) {
         this._keys = keys; this._bytes = bytes; this._off = off; this._len = len;
     }
@@ -34,7 +34,7 @@ internal sealed class JsonWriteBuffer {
     private byte[] _buf;
     private int _pos;
     private byte[] _tmp;
-    private bool _pretty;
+    private readonly bool _pretty;
     private int _depth;
     private bool _deferNullQuoted;
     private bool _sawNullQuoted;

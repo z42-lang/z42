@@ -112,8 +112,7 @@ public sealed partial class SymbolCollector {
         GlobalPrelude.InjectGlobalAliases(table, cus, cuCount, this);
         c = 0;
         while (c < cuCount) { this._stub._passBindTypeBases(table, cus[c]); c = c + 1; }
-        c = 0;
-        while (c < cuCount) { this._member._passMembers(table, cus[c]); c = c + 1; }
+        this._member._collectAllMembers(table, cus, cuCount);
         c = 0;
         while (c < cuCount) { this._stub._bindUnionPayloads(table, cus[c]); c = c + 1; }
         if (table.FirstUnionDeclaration != null) {

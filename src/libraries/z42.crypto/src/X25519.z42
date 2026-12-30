@@ -12,7 +12,7 @@ public static class X25519 {
     // ── Constants ────────────────────────────────────────────────────────────
 
     /// Curve25519 基点 u 坐标（RFC 7748 §4.1）。
-    public static int U_BASE = 9;
+    public const int U_BASE = 9;
 
     // ── Public API ───────────────────────────────────────────────────────────
 
