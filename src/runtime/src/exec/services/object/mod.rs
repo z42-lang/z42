@@ -330,13 +330,7 @@ unsafe extern "C" fn load_fn(
 unsafe extern "C" fn mk_closure(
     thread: ThreadHandle,
     module: ModuleHandle,
-    baked_id: u32,
-    token_ptr: *const c_void,
-    fn_name: AbiStr,
-    regs_ptr: *const AbiValue,
-    regs_len: usize,
-    cap_indices_ptr: *const u32,
-    cap_indices_len: usize,
+    req: *const z42_rs::engine::services::AbiMkClosureReq,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
@@ -345,9 +339,22 @@ unsafe extern "C" fn mk_closure(
     let Some(module) = (unsafe { module_ref(module) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let z42_rs::engine::services::AbiMkClosureReq {
+        baked_id,
+        _pad: _,
+        token_ptr,
+        fn_name,
+        regs_ptr,
+        regs_len,
+        cap_indices_ptr,
+        cap_indices_len,
+    } = *req;
     let name = unsafe { abi_str(fn_name) }.unwrap_or("<invalid>");
     let fn_id = if baked_id != UNRESOLVED {
         FnId(baked_id)

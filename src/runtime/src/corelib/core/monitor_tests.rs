@@ -145,7 +145,7 @@ fn try_enter_fails_while_held_by_this_thread() {
 fn contended_enter_serialises_two_threads() {
     let c = ctx();
     let (_h, m) = new_monitor(&c);
-    let core = Arc::clone(&c.core);
+    let core = c.core_arc();
     let counter = Arc::new(AtomicU64::new(0));
     let mut workers = Vec::new();
     for _ in 0..4 {
@@ -173,7 +173,7 @@ fn contended_enter_serialises_two_threads() {
 fn wait_releases_and_reacquires() {
     let c = ctx();
     let (h, m) = new_monitor(&c);
-    let core = Arc::clone(&c.core);
+    let core = c.core_arc();
     // 阶段：0 初始 → 1 worker 已持有并在 wait → 2 主线程已 enter 过（证明 wait 放开了）
     //      → 3 worker 从 wait 返回
     let stage = Arc::new(AtomicU64::new(0));
@@ -208,7 +208,7 @@ fn two_waiters_do_not_spin_against_each_other() {
     // 都进入 wait 之后，**没有任何 exit** 的安静期里它们不该被唤醒；空转实现会是成千上万次。
     let c = ctx();
     let (h, m) = new_monitor(&c);
-    let core = Arc::clone(&c.core);
+    let core = c.core_arc();
     let released = Arc::new(AtomicU64::new(0));
     let wakeups = Arc::new(AtomicU64::new(0));
     let woke = Arc::new(AtomicU64::new(0));
@@ -252,7 +252,7 @@ fn blocked_enter_is_parked_for_gc() {
     // 字节码 safepoint。判据直接看 park 计数：阻塞期间 == 1，拿到锁后回到 0。
     let c = ctx();
     let (_h, m) = new_monitor(&c);
-    let core = Arc::clone(&c.core);
+    let core = c.core_arc();
     assert!(m.try_enter());                      // 主线程持有，让 worker 必须阻塞
     let m2 = Arc::clone(&m);
     let core2 = Arc::clone(&core);
@@ -287,7 +287,7 @@ fn uncontended_enter_does_not_park() {
 fn waiting_thread_is_parked_for_gc() {
     let c = ctx();
     let (h, m) = new_monitor(&c);
-    let core = Arc::clone(&c.core);
+    let core = c.core_arc();
     let go = Arc::new(AtomicU64::new(0));
     let m2 = Arc::clone(&m);
     let core2 = Arc::clone(&core);
@@ -328,7 +328,7 @@ fn a_collection_completes_while_a_thread_is_blocked_in_enter() {
     let c = ctx();
     let (h, _m) = new_monitor(&c);
     builtin_monitor_enter(&c, &[h]).unwrap();
-    let core = Arc::clone(&c.core);
+    let core = c.core_arc();
     let done = Arc::new(AtomicU64::new(0));
     let done2 = Arc::clone(&done);
     let worker = std::thread::spawn(move || {
@@ -354,7 +354,7 @@ fn a_collection_completes_while_a_thread_waits_on_the_monitor() {
     let c = ctx();
     let (h, _m) = new_monitor(&c);
     let root = c.heap().pin_root(h);
-    let core = Arc::clone(&c.core);
+    let core = c.core_arc();
     let go = Arc::new(AtomicU64::new(0));
     let go2 = Arc::clone(&go);
     let worker = std::thread::spawn(move || {
@@ -407,7 +407,7 @@ fn timed_wait_requires_owner_and_can_expire() {
 fn timed_wait_is_parked_collectible_and_notified() {
     let c = ctx();
     let (_h, m) = new_monitor(&c);
-    let core = Arc::clone(&c.core);
+    let core = c.core_arc();
     let other_core = Arc::clone(&core);
     let other_monitor = Arc::clone(&m);
     let released = Arc::new(AtomicU64::new(0));

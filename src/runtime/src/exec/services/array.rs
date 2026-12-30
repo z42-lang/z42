@@ -5,7 +5,7 @@ use core::ffi::c_void;
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
 use z42_rs::engine::layout::NativeFrame;
 use z42_rs::engine::services::ArrayService;
-use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
+use z42_abi::types::{AbiValue, ThreadHandle};
 
 use crate::exec::ops::object as objops;
 use crate::object::{ElemType, ElemTypeInfo, Value};
@@ -29,27 +29,33 @@ fn array_literal_values<'a>(
     Ok(elems.iter().map(|&r| regs[r as usize]))
 }
 
-#[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn array_new(
     thread: ThreadHandle,
-    size_val: AbiValue,
-    elem_tag: u8,
-    stack_alloc: u8,
-    frame_id_ptr: *mut u32,
-    elem_type_raw: *const c_void,
-    tp_index: i32,
-    tp_kind: u8,
-    owner: AbiStr,
-    mta: AbiOpaqueSpan,
-    recv0: *const AbiValue,
+    req: *const z42_rs::engine::services::AbiArrayNewReq,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let z42_rs::engine::services::AbiArrayNewReq {
+        size_val,
+        elem_tag,
+        stack_alloc,
+        tp_kind,
+        _pad: _,
+        tp_index,
+        frame_id_ptr,
+        elem_type_raw,
+        owner,
+        mta,
+        recv0,
+    } = *req;
     let raw_et = if elem_type_raw.is_null() {
         ElemType::empty()
     } else {
@@ -87,26 +93,32 @@ unsafe extern "C" fn array_new(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn array_new_lit(
     thread: ThreadHandle,
-    regs_ptr: *const AbiValue,
-    regs_len: usize,
-    elems_ptr: *const u32,
-    elems_len: usize,
-    stack_alloc: u8,
-    frame_id_ptr: *mut u32,
-    elem_type_raw: *const c_void,
-    mta: AbiOpaqueSpan,
-    recv0: *const AbiValue,
+    req: *const z42_rs::engine::services::AbiArrayNewLitReq,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let z42_rs::engine::services::AbiArrayNewLitReq {
+        regs_ptr,
+        regs_len,
+        elems_ptr,
+        elems_len,
+        stack_alloc,
+        _pad: _,
+        frame_id_ptr,
+        elem_type_raw,
+        mta,
+        recv0,
+    } = *req;
     let regs: &[Value] = if regs_ptr.is_null() || regs_len == 0 {
         &[]
     } else {

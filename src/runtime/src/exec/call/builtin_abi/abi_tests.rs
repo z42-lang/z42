@@ -265,7 +265,7 @@ fn wait_until(mut cond: impl FnMut() -> bool) -> bool {
 fn a_blocking_builtin_lets_a_collection_run_while_it_waits() {
     for name in ["__test_abi_sleep", "__test_abi_prepared"] {
         let ctx = VmContext::new();
-        let core = Arc::clone(&ctx.core);
+        let core = ctx.core_arc();
         let sleeper = std::thread::spawn(move || {
             let w = VmContext::new_with_core(core);
             crate::exec::call::builtin_dispatch::exec_builtin_value(&w, name, &[Value::I64(1500)]).unwrap()

@@ -141,7 +141,7 @@ fn named_function_prefers_the_entry_module_then_packages() {
     let ctx = crate::vm::VmContext::with_module(module);
     ctx.loader().install_lazy_loader(None, 0);
     let loaded = Arc::new(function("Pkg.Run"));
-    ctx.core.loader.lazy_loader.write().as_mut().unwrap()
+    ctx.core().loader().lazy_loader.write().as_mut().unwrap()
         .insert_function("Pkg.Run".to_string(), Arc::clone(&loaded));
 
     let NamedFunction::Entry(f) = ctx.loader().resolve_function("Entry.Run").unwrap() else {

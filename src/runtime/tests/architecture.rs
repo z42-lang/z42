@@ -716,15 +716,12 @@ fn core_root_imports_do_not_hide_cross_file_dependencies() {
 
 #[test]
 fn vm_state_fields_stay_private_outside_named_exceptions() {
-    // Retire entries as their consumers migrate. A count alone would allow
-    // exposing a different field or widening pub(crate) to pub unnoticed.
-    let expected: BTreeSet<_> = [
-        "VmContext.core",
-        "VmCore.heap", "VmCore.runtime", "VmCore.loader",
-    ].into_iter().map(|field| format!("pub(crate) {field}")).collect();
     let actual: BTreeSet<_> = production().into_iter()
         .flat_map(|(_, refs)| refs.exposed_state).collect();
-    assert_eq!(actual, expected, "borrow VM state via domain accessors and remove retired exceptions");
+    assert!(
+        actual.is_empty(),
+        "borrow VM state via domain accessors instead of exposing fields: {actual:?}"
+    );
 }
 
 #[test]
@@ -1339,18 +1336,13 @@ const MAX_PRODUCTION_FILE_LINES: usize = 1000;
 /// - Listed files must not grow past their recorded cap.
 /// - Once a listed file is split to `<= MAX_PRODUCTION_FILE_LINES`, remove it from this list.
 const LEGACY_LARGE_FILES: &[(&str, usize)] = &[
-    ("crates/z42-interp/src/exec/bytecode/call_ic.rs", 1040),
     ("crates/z42-interp/src/exec/bytecode/dispatch.rs", 1340),
     ("crates/z42-interp/src/exec/bytecode/prepare.rs", 1620),
     ("crates/z42-interp/src/exec/fast_mem.rs", 1370),
-    ("crates/z42-interp/src/exec/instr/call.rs", 1080),
     ("crates/z42-jit/src/translate/array.rs", 1390),
     ("crates/z42-jit/src/translate/call.rs", 1920),
     ("crates/z42-jit/src/translate/hoist.rs", 1640),
     ("crates/z42-jit/src/translate/mod.rs", 1530),
-    ("crates/z42-jit/src/translate/object.rs", 1060),
-    ("crates/z42-rs/src/engine/scalar.rs", 1160),
-    ("src/exec/ir_lower/mod.rs", 1060),
 ];
 
 #[test]
@@ -1498,4 +1490,101 @@ fn local_type_tag_scanner_catches_magic_constants() {
             .is_empty()
     );
 }
+
+const MAX_DOMAIN_SERVICE_EXTERN_C_PARAMS: usize = 8;
+
+/// Cranelift JIT direct-bound `*_frame` callbacks emitted inline by native codegen without an
+/// intermediate Rust wrapper; all other Rust-to-Rust `extern "C"` domain service callbacks must
+/// pack wide call sites into `#[repr(C)]` `Abi*Req` descriptors (`<= 8` parameters).
+const JIT_DIRECT_BOUND_WIDE_SERVICE_FNS: &[&str] = &[
+    "ArrayService::array_new_frame",
+    "DispatchService::vcall_mta_frame",
+    "ObjectService::obj_new_frame",
+];
+
+fn find_domain_service_extern_c_arities(src: &str) -> Vec<(String, usize)> {
+    let parsed = syn::parse_file(src).expect("parse Rust source");
+    let mut out = Vec::new();
+    for item in &parsed.items {
+        let syn::Item::Struct(item_struct) = item else { continue };
+        let struct_name = item_struct.ident.to_string();
+        for field in &item_struct.fields {
+            let Some(field_ident) = &field.ident else { continue };
+            let syn::Type::BareFn(bare_fn) = &field.ty else { continue };
+            let is_extern_c = bare_fn.abi.as_ref().is_some_and(|abi| {
+                abi.name.as_ref().is_none_or(|lit| lit.value() == "C")
+            });
+            if is_extern_c {
+                out.push((format!("{struct_name}::{field_ident}"), bare_fn.inputs.len()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn domain_service_extern_c_signatures_stay_within_param_budget() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let services_dir = root.join("crates/z42-rs/src/engine/services");
+    let allowed_wide: BTreeSet<&str> = JIT_DIRECT_BOUND_WIDE_SERVICE_FNS.iter().copied().collect();
+    let mut seen_wide = BTreeSet::new();
+    let mut violations = Vec::new();
+
+    for entry in std::fs::read_dir(&services_dir).expect("read engine/services").flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+        if is_test_file(&rel) {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).unwrap();
+        for (qual_name, arity) in find_domain_service_extern_c_arities(&src) {
+            if arity > MAX_DOMAIN_SERVICE_EXTERN_C_PARAMS {
+                if allowed_wide.contains(qual_name.as_str()) {
+                    seen_wide.insert(qual_name);
+                } else {
+                    violations.push(format!(
+                        "{rel}: `{qual_name}` has {arity} parameters (> {MAX_DOMAIN_SERVICE_EXTERN_C_PARAMS}); pack operands into a `#[repr(C)]` `Abi*Req` descriptor"
+                    ));
+                }
+            } else if allowed_wide.contains(qual_name.as_str()) {
+                violations.push(format!(
+                    "{rel}: `{qual_name}` now has {arity} <= {MAX_DOMAIN_SERVICE_EXTERN_C_PARAMS} parameters; remove from JIT_DIRECT_BOUND_WIDE_SERVICE_FNS"
+                ));
+            }
+        }
+    }
+
+    for &exempt in JIT_DIRECT_BOUND_WIDE_SERVICE_FNS {
+        if !seen_wide.contains(exempt) {
+            violations.push(format!(
+                "`{exempt}` listed in JIT_DIRECT_BOUND_WIDE_SERVICE_FNS but not found with > {MAX_DOMAIN_SERVICE_EXTERN_C_PARAMS} parameters"
+            ));
+        }
+    }
+
+    violations.sort();
+    assert!(
+        violations.is_empty(),
+        "Domain service `extern \"C\"` arity violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn domain_service_arity_scanner_counts_extern_c_bare_fns() {
+    let sample = r#"
+        pub struct DemoService {
+            pub narrow: unsafe extern "C" fn(a: u32, b: u64) -> u8,
+            pub rust_fn: fn(a: u32, b: u32, c: u32),
+        }
+    "#;
+    assert_eq!(
+        find_domain_service_extern_c_arities(sample),
+        vec![("DemoService::narrow".to_string(), 2)]
+    );
+}
+
 

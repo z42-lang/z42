@@ -6,6 +6,39 @@ use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus, Interfa
 use crate::engine::layout::NativeFrame;
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
 
+/// Request descriptor for [`ArrayService::array_new`], fitting the `extern "C"` call into 3 registers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiArrayNewReq {
+    pub size_val: AbiValue,
+    pub elem_tag: u8,
+    pub stack_alloc: u8,
+    pub tp_kind: u8,
+    pub _pad: u8,
+    pub tp_index: i32,
+    pub frame_id_ptr: *mut u32,
+    pub elem_type_raw: *const c_void,
+    pub owner: AbiStr,
+    pub mta: AbiOpaqueSpan,
+    pub recv0: *const AbiValue,
+}
+
+/// Request descriptor for [`ArrayService::array_new_lit`], fitting the `extern "C"` call into 3 registers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiArrayNewLitReq {
+    pub regs_ptr: *const AbiValue,
+    pub regs_len: usize,
+    pub elems_ptr: *const u32,
+    pub elems_len: usize,
+    pub stack_alloc: u8,
+    pub _pad: [u8; 7],
+    pub frame_id_ptr: *mut u32,
+    pub elem_type_raw: *const c_void,
+    pub mta: AbiOpaqueSpan,
+    pub recv0: *const AbiValue,
+}
+
 /// Core-side managed array allocation, element access, length, and raw data pointer primitives.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -13,29 +46,12 @@ pub struct ArrayService {
     pub header: ApiHeader,
     pub array_new: unsafe extern "C" fn(
         thread: ThreadHandle,
-        size_val: AbiValue,
-        elem_tag: u8,
-        stack_alloc: u8,
-        frame_id_ptr: *mut u32,
-        elem_type_raw: *const c_void,
-        tp_index: i32,
-        tp_kind: u8,
-        owner: AbiStr,
-        mta: AbiOpaqueSpan,
-        recv0: *const AbiValue,
+        req: *const AbiArrayNewReq,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
     pub array_new_lit: unsafe extern "C" fn(
         thread: ThreadHandle,
-        regs_ptr: *const AbiValue,
-        regs_len: usize,
-        elems_ptr: *const u32,
-        elems_len: usize,
-        stack_alloc: u8,
-        frame_id_ptr: *mut u32,
-        elem_type_raw: *const c_void,
-        mta: AbiOpaqueSpan,
-        recv0: *const AbiValue,
+        req: *const AbiArrayNewLitReq,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
     pub array_get: unsafe extern "C" fn(
@@ -125,6 +141,6 @@ pub struct ArrayService {
 }
 unsafe impl ComponentInterface for ArrayService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.array.v1");
-    const VERSION: u32 = 5;
+    const VERSION: u32 = 6;
 }
 

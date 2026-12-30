@@ -361,13 +361,14 @@ pub fn forward_of(ctx: &VmContext, module: &Module, f: &Function) -> Option<u32>
 #[cold]
 #[inline(never)]
 fn compute_forward(ctx: &VmContext, module: &Module, f: &Function) -> Option<u32> {
-    let v = match builtin_forward(f, ctx.core.runtime.builtins) {
-        Some(id) if id < FRAMED => Some(if ctx.core.runtime.builtins.folds_frameless(id) { id } else { id | FRAMED }),
+    let builtins = ctx.core().runtime().builtins;
+    let v = match builtin_forward(f, builtins) {
+        Some(id) if id < FRAMED => Some(if builtins.folds_frameless(id) { id } else { id | FRAMED }),
         Some(_) => None,
         // A chained forward folds only to a frameless builtin: a framed one would need
         // the inner wrapper's `Function` on every call.
-        None => chained_forward(f, |name| probe(ctx, module, name, |f| builtin_forward(f, ctx.core.runtime.builtins)).flatten())
-            .filter(|&id| id < FRAMED && ctx.core.runtime.builtins.folds_frameless(id)),
+        None => chained_forward(f, |name| probe(ctx, module, name, |f| builtin_forward(f, builtins)).flatten())
+            .filter(|&id| id < FRAMED && builtins.folds_frameless(id)),
     };
     f.forward.set(v);
     v
@@ -441,7 +442,7 @@ fn run_framed<'m>(
         // The exception is built (and its trace taken) while the wrapper's frame is
         // still on the stack — no synthesized rows needed.
         Err(fault) => Err(FoldFault(Box::new(Failure::Raised(crate::exec::call::builtin_abi::error::raise(
-            ctx, module(), ctx.core.runtime.builtins.name(id, "?"), *fault, &[]))))),
+            ctx, module(), ctx.core().runtime().builtins.name(id, "?"), *fault, &[]))))),
     }
 }
 
@@ -463,7 +464,7 @@ impl FoldFault {
             Failure::Raised(r) => r,
             Failure::Unraised { id, fault } => {
                 let rows = wrapper_rows(ctx, module, wrapper);
-                crate::exec::call::builtin_abi::error::raise(ctx, module, ctx.core.runtime.builtins.name(id, "?"), *fault, &rows)
+                crate::exec::call::builtin_abi::error::raise(ctx, module, ctx.core().runtime().builtins.name(id, "?"), *fault, &rows)
             }
         }
     }

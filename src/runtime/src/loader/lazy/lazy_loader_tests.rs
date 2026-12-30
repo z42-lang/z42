@@ -873,13 +873,13 @@ fn vm_core_registers_entry_functions_and_the_loader_appends() {
         module.func_index.insert(n.to_string(), i);
     }
     let ctx = crate::vm::VmContext::with_module(module);
-    let funcs = Arc::clone(&ctx.core.runtime.funcs);
+    let funcs = Arc::clone(&ctx.core().runtime().funcs);
     assert_eq!(funcs.entry_len(), 2);
     assert_eq!(funcs.id_of("Entry.Helper$0"), Some(FnId(1)));
     assert_eq!(ctx.module().unwrap().functions[1].id.get(), Some(FnId(1)));
 
     ctx.loader().install_lazy_loader(None, 0);
-    ctx.core.loader.lazy_loader.write().as_mut().unwrap()
+    ctx.core().loader().lazy_loader.write().as_mut().unwrap()
         .register_loaded_program(ll_zpkg_with_functions("Lazy", "lazy", &["Lazy.F$0"]))
         .expect("register lazy pkg");
     assert_eq!(funcs.len(), 3);
@@ -892,7 +892,7 @@ fn namespace_swap_retires_warm_function_names_in_every_view_but_keeps_ids() {
     let ctx = crate::vm::VmContext::with_module(ll_empty_module("Entry"));
     let sibling = crate::vm::VmContext::new_with_core(Arc::clone(ctx.core()));
     ctx.loader().install_lazy_loader(None, 0);
-    let register = || ctx.core.loader.lazy_loader.write().as_mut().unwrap()
+    let register = || ctx.core().loader().lazy_loader.write().as_mut().unwrap()
         .register_loaded_program(ll_zpkg_with_functions("Lazy", "lazy", &["Lazy.F$0"])).unwrap();
     register();
     let old = ctx.loader().try_lookup_function("Lazy.F$0").unwrap();
@@ -903,7 +903,7 @@ fn namespace_swap_retires_warm_function_names_in_every_view_but_keeps_ids() {
     let new = sibling.loader().try_lookup_function("Lazy.F$0").unwrap();
     assert_ne!(new.id.get(), Some(id));
     assert!(Arc::ptr_eq(&new, &ctx.loader().try_lookup_function("Lazy.F$0").unwrap()));
-    assert!(std::ptr::eq(ctx.core.runtime.funcs.get(id).unwrap(), Arc::as_ptr(&old)));
+    assert!(std::ptr::eq(ctx.core().runtime().funcs.get(id).unwrap(), Arc::as_ptr(&old)));
     sibling.loader().uninstall_lazy_loader();
     assert!(ctx.loader().try_lookup_function("Lazy.F$0").is_none());
 }

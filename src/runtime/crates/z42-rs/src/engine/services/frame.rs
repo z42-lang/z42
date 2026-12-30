@@ -206,17 +206,7 @@ pub struct FrameService {
     pub capture_suspend: unsafe extern "C" fn(
         thread: ThreadHandle,
         func: FuncHandle,
-        block: u32,
-        instr: u32,
-        dst: u32,
-        is_await_task: u8,
-        args_ptr: *const u32,
-        args_len: usize,
-        regs_ptr: *const AbiValue,
-        regs_len: usize,
-        mta: AbiOpaqueSpan,
-        refs: *const z42_abi::types::AbiRefWriteback,
-        refs_len: usize,
+        req: *const AbiCaptureSuspendReq,
     ) -> ComponentStatus,
     /// Push or initialize a contiguous per-thread register-slab chunk with at least `min_slots`
     /// slots. Returns `0` when the base chunk was initialized (kept hot across top-level calls;
@@ -229,8 +219,27 @@ pub struct FrameService {
     /// of `func` (`[u64::MAX; 2]` scans all `0..len`).
     pub set_jit_gc_root_mask: unsafe extern "C" fn(func: FuncHandle, mask_lo: u64, mask_hi: u64),
 }
+
+/// Request descriptor for [`FrameService::capture_suspend`], fitting the `extern "C"` call into 3 registers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiCaptureSuspendReq {
+    pub block: u32,
+    pub instr: u32,
+    pub dst: u32,
+    pub is_await_task: u8,
+    pub _pad: [u8; 3],
+    pub args_ptr: *const u32,
+    pub args_len: usize,
+    pub regs_ptr: *const AbiValue,
+    pub regs_len: usize,
+    pub mta: AbiOpaqueSpan,
+    pub refs: *const z42_abi::types::AbiRefWriteback,
+    pub refs_len: usize,
+}
+
 unsafe impl ComponentInterface for FrameService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.frame.v1");
-    const VERSION: u32 = 6;
+    const VERSION: u32 = 7;
 }
 

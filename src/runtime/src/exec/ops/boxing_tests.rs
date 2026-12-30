@@ -23,7 +23,7 @@ pub(crate) fn register_struct(ctx: &VmContext, name: &str, size: usize, refs: &[
         visibility: 0,
         cold: Some(Box::new(TypeDescCold { struct_layout: Some(Arc::new(layout)), ..Default::default() })),
     });
-    ctx.core.loader.lazy_loader.write().as_mut().unwrap().insert_type(name.to_string(), Arc::clone(&td));
+    ctx.core().loader().lazy_loader.write().as_mut().unwrap().insert_type(name.to_string(), Arc::clone(&td));
     td
 }
 

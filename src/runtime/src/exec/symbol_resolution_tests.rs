@@ -196,7 +196,7 @@ fn vm_with_types() -> std::pin::Pin<Box<VmContext>> {
             ..Default::default()
         }),
     ];
-    if let Some(l) = vm.core.loader.lazy_loader.write().as_mut() {
+    if let Some(l) = vm.core().loader().lazy_loader.write().as_mut() {
         for td in types { l.insert_type(td.name.clone(), td); }
     }
     vm
@@ -272,7 +272,7 @@ fn assert_zero_box(v: Value, type_name: &str) {
 }
 
 fn unresolved_was_recorded(vm: &VmContext, name: &str) -> bool {
-    vm.core.loader.lazy_loader.read().as_ref().is_some_and(|l| l.known_unresolved_type_ro(name))
+    vm.core().loader().lazy_loader.read().as_ref().is_some_and(|l| l.known_unresolved_type_ro(name))
 }
 
 #[test]
@@ -363,7 +363,7 @@ fn method_struct_allocation_uses_the_callers_declaration() {
     let vm = VmContext::new();
     vm.loader().install_lazy_loader(None, 0);
     let other = type_desc("Plugin.Point", 0, TypeDescCold::default());
-    vm.core.loader.lazy_loader.write().as_mut().unwrap().insert_type(other.name.clone(), other);
+    vm.core().loader().lazy_loader.write().as_mut().unwrap().insert_type(other.name.clone(), other);
     let mut caller = empty_module();
     let td = two_int_struct("Plugin.Point");
     caller.type_registry.insert(td.name.clone(), td);

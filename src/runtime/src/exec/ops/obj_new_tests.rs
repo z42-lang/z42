@@ -66,13 +66,13 @@ fn module(name: &str, functions: Vec<Function>, types: Vec<Arc<TypeDesc>>) -> Mo
 
 fn register_lazy_fn(ctx: &VmContext, f: Function) -> Arc<Function> {
     let f = Arc::new(f);
-    let mut state = ctx.core.loader.lazy_loader.write();
+    let mut state = ctx.core().loader().lazy_loader.write();
     assert!(state.as_mut().unwrap().insert_function(f.name.clone(), Arc::clone(&f)));
     f
 }
 
 fn register_lazy_type(ctx: &VmContext, td: &Arc<TypeDesc>) {
-    let mut state = ctx.core.loader.lazy_loader.write();
+    let mut state = ctx.core().loader().lazy_loader.write();
     state.as_mut().unwrap().insert_type(td.name.clone(), Arc::clone(td));
 }
 
@@ -115,7 +115,7 @@ fn lazy_class_and_ctor_are_cached_by_identity() {
 
     // Fresh loader name space, seen from a context without a per-ctx lookup cache.
     ctx.loader().install_lazy_loader(None, 0);
-    let ctx2 = VmContext::new_with_core(Arc::clone(&ctx.core));
+    let ctx2 = VmContext::new_with_core(ctx.core_arc());
     assert!(ctx2.loader().try_lookup_function("Pkg.Foo..ctor$0").is_none());
     assert!(ctx2.loader().try_lookup_type("Pkg.Foo").is_none());
     let s = site_for((&ctx2).funcs(), &entry, Some(&site));
@@ -174,7 +174,7 @@ fn interp_obj_new_hits_the_site_cache() {
     };
     run(&ctx);
     ctx.loader().install_lazy_loader(None, 0);
-    let ctx2 = VmContext::new_with_core(Arc::clone(&ctx.core));
+    let ctx2 = VmContext::new_with_core(ctx.core_arc());
     run(&ctx2);
 }
 

@@ -63,6 +63,7 @@ mod counted_loop_ext;
 mod counted_loop_wave3;
 mod dispatch;
 mod dispatch_helpers;
+mod obj_new_ic;
 mod op;
 mod self_rec;
 #[cfg(feature = "opcode-profile")]

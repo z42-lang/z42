@@ -838,18 +838,25 @@ fn dispatch_vcall_resets_top_frame_pc_on_exit() {
         frame_id: 0,
         method_type_args: AbiOpaqueSpan::EMPTY,
     };
+    let req = z42_rs::engine::services::AbiVCallReq {
+        dst: 0,
+        obj: 0,
+        caller_offset: 0x99,
+        _pad: 0,
+        method: z42_abi::types::AbiStr {
+            ptr: b"Missing".as_ptr(),
+            len: 7,
+        },
+        args_ptr: core::ptr::null(),
+        argc: 0,
+        ic_ptr: core::ptr::null(),
+        mta: AbiOpaqueSpan::EMPTY,
+    };
     let rc = unsafe {
         ((*dispatch_ptr).vcall_frame)(
             &mut frame,
             (vm.as_ref().get_ref() as *const VmContext).cast(),
-            0,
-            0,
-            b"Missing".as_ptr(),
-            7,
-            core::ptr::null(),
-            0,
-            core::ptr::null(),
-            0x99,
+            &req,
         )
     };
     assert_eq!(rc, 1, "null receiver vcall throws");

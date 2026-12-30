@@ -141,7 +141,7 @@ fn concurrent_writers_never_tear_and_stay_rooted_across_collections() {
     }).collect();
     for h in workers { h.join().expect("worker"); }
     assert!(stop.load(Ordering::Acquire));
-    assert!(core.heap.stats().gc_cycles > 0, "collections ran during the race");
+    assert!(core.heap().stats().gc_cycles > 0, "collections ran during the race");
 }
 
 /// The offsets and encodings JIT-compiled `StaticGet` / `StaticSet` use (`jit::translate::static_field`)
@@ -176,7 +176,7 @@ fn jit_layout_matches_the_accessors() {
     c.mark_barrier_ready(0x1234_5678);
     assert_eq!(raw32(c, StaticCell::JIT_READY_OFFSET), 0x1234_5678);
     assert!(c.barrier_ready(0x1234_5678));
-    let reg = &ctx.core.runtime.cctors;
+    let reg = &ctx.core().runtime().cctors;
     assert_eq!(unsafe { (*reg.barrier_epoch_ptr()).load(Ordering::Relaxed) }, reg.barrier_epoch());
 }
 

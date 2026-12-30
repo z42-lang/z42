@@ -24,7 +24,7 @@ fn fields(mut td: Arc<TypeDesc>, names: &[&str]) -> Arc<TypeDesc> {
 }
 
 fn publish(ctx: &VmContext, td: &Arc<TypeDesc>) {
-    let mut loader = ctx.core.loader.lazy_loader.write();
+    let mut loader = ctx.core().loader().lazy_loader.write();
     let loader = loader.as_mut().unwrap();
     loader.insert_type(td.name.clone(), td.clone());
     loader.publish_types();
