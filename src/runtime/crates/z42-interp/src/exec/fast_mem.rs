@@ -971,8 +971,15 @@ unsafe fn try_array_set_ref_hdr(
     if idx_u64 >= (size >> 3) as u64 {
         return false;
     }
+    // Small ref arrays (`<= 2048` bytes, matching Core's `CARD_THRESHOLD_BYTES`)
+    // are uncarded and use the object-level `REMEMBERED_BIT` directly, so once
+    // remembered they can elide repeated old->young write-barrier slow calls.
     let Some(word) = (unsafe {
-        try_pack_ref_word_for_store::<false>(layout, ir, hdr, val_tag, val_payload)
+        if size <= 2048 {
+            try_pack_ref_word_for_store::<true>(layout, ir, hdr, val_tag, val_payload)
+        } else {
+            try_pack_ref_word_for_store::<false>(layout, ir, hdr, val_tag, val_payload)
+        }
     }) else {
         return false;
     };

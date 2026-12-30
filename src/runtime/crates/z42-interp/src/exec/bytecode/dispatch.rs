@@ -1147,6 +1147,7 @@ impl Program {
                     ii,
                 } => {
                     let returns = matches!(unsafe { *pc }, BcOp::CallRet { .. });
+                    try_batch!(2, !returns && matches!(unsafe { *pc.add(1) }, BcOp::AddImmCmpJumpI64 { yes_pc, .. } if usize::from(yes_pc) == unsafe { pc.offset_from_unsigned(code_base) }), |budget| super::counted_loop_call::try_batch_call_fast_loop(layout, &self.call_fasts, regs, code_base, code_len, pc, dst, site, budget));
                     let hit = self.call_fasts.get(usize::from(site)).is_some_and(|cf| {
                         let mono = cf.mono.load(Ordering::Acquire);
                         mono != MONO_EMPTY
