@@ -93,10 +93,9 @@ impl LazyMemberBodies {
         let mut func = stub.clone();
         func.blocks = body.blocks;
         func.branch_targets = body.branch_targets;
-        func.max_reg = body
-            .max_written_reg
-            .max(func.param_count.saturating_sub(1) as u32)
-            + 1;
+        let max_param = crate::ir::physical_param_count(func.param_count, func.method_flags)
+            .saturating_sub(1) as u32;
+        func.max_reg = body.max_written_reg.max(max_param) + 1;
         if !body.exception_table.is_empty() {
             func.cold_mut().exception_table = body.exception_table.into_boxed_slice();
         }

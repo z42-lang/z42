@@ -21,7 +21,7 @@ pub use class::{
     METHOD_FLAG_SEALED, METHOD_FLAG_SHARED_FLOAT_STRUCT_EQUALS, METHOD_FLAG_SRET,
     METHOD_FLAG_VIRTUAL,
 };
-pub use function::{BasicBlock, ExceptionEntry, Function, FunctionCold};
+pub use function::{physical_param_count, BasicBlock, ExceptionEntry, Function, FunctionCold};
 pub use insn::{
     ArrayNewInsn, ArrayNewLitInsn, AsCastInsn, BuiltinInsn, CallInsn, CallNativeInsn,
     FieldGetInsn, FieldSetInsn, IsInstanceInsn, LoadFieldAddrInsn, LoadFnInsn, MkClosInsn,

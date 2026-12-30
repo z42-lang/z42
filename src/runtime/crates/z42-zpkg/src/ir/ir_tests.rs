@@ -110,6 +110,44 @@ fn reg_file_len_empty_is_one() {
 }
 
 #[test]
+fn reg_file_len_counts_hidden_sret_parameter_slot() {
+    // SRET leaf struct factory (`param_count = 2` for `%0`, `%1` plus hidden sret
+    // destination at `%2`): after allocation elision the body only writes through
+    // `base: %2` via `StructFieldSetPrim` (`written_reg() == None`), so `reg_file_len`
+    // must count `%2` via `METHOD_FLAG_SRET` -> COUNT = 3 (`max_reg` index = 2).
+    let mut f = fn_with_block_sizes(&[0]);
+    f.param_count = 2;
+    f.method_flags = super::METHOD_FLAG_SRET;
+    f.blocks[0].instructions.push(Instruction::StructFieldSetPrim(Box::new(
+        super::StructFieldSetInsn {
+            base: 2,
+            root_type: "Demo.Vec2".into(),
+            path: Box::new([0]),
+            kind: 1,
+            val: 0,
+        },
+    )));
+    f.blocks[0].instructions.push(Instruction::StructFieldSetPrim(Box::new(
+        super::StructFieldSetInsn {
+            base: 2,
+            root_type: "Demo.Vec2".into(),
+            path: Box::new([1]),
+            kind: 1,
+            val: 1,
+        },
+    )));
+    assert_eq!(f.reg_file_len(), 3);
+    f.prepare();
+    assert_eq!(f.max_reg, 3);
+
+    // Zero logical params with `METHOD_FLAG_SRET` still reserves `%0` (COUNT = 1).
+    let mut zero_arg_sret = fn_with_block_sizes(&[0]);
+    zero_arg_sret.param_count = 0;
+    zero_arg_sret.method_flags = super::METHOD_FLAG_SRET;
+    assert_eq!(zero_arg_sret.reg_file_len(), 1);
+}
+
+#[test]
 fn code_offset_roundtrip() {
     // Packed encoding: offset = (block << 16) | instr.
     let f = fn_with_block_sizes(&[2, 1, 3]);

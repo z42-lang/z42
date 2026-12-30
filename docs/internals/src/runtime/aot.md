@@ -91,8 +91,8 @@ JIT 在线降级（`exec::ir_lower`）运行于活的 `VmContext` 内，可直�
 
 #### aot-future-toolchain-integration: 顶层 `z42 build` / `z42 publish` / `z42 export ios` 自动编排离线 AOT
 
-- **来源**：AOT 机制一期落地边界
-- **触发原因**：一期在运行时宿主提供完整的 `z42vm --compile-aot` 离线编译能力、`compile_aot_package` Rust API 与动态侧车/静态归档双形态装载，保持顶层托管工具链命令面最小化
+- **来源**：AOT 机制职责边界
+- **触发原因**：运行时宿主提供完整的 `z42vm --compile-aot` 离线编译能力、`compile_aot_package` Rust API 与动态侧车/静态归档双形态装载，保持顶层托管工具链命令面最小化
 - **前置依赖**：`z42vm --compile-aot` 与 `z42_aot_register_static` 跨平台稳定运行
 - **触发条件**：为 `z42 export ios` 或桌面发布管线接入一键预编译全部应用与标准库 `.zpkg` 并自动生成 `z42_aot_register_static` 胶水代码时实施
 - **当前 workaround**：构建 `.zpkg` 后调用 `z42vm --compile-aot <pkg.zpkg> [--target <rid>] [--emit shared|staticlib|obj]` 生成侧车或静态库，静态宿主在初始化前调用 `z42_aot_register_static` 登记
