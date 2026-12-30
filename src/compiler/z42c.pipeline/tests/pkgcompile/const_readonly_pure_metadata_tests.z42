@@ -1,0 +1,202 @@
+namespace Z42cPipelinePkgCompileTests;
+
+using Std.Harness;
+using Std.IO;
+using Z42.IR;
+using Z42.Package;
+using Z42.Pipeline;
+
+string _dumpCompiledFunc(CompileArtifacts art, string suffix) {
+    for (int mi = 0; mi < art.Cms.Length; mi++) {
+        IrModule m = art.Cms[mi].Module;
+        if (m == null) { continue; }
+        for (int fi = 0; fi < m.FuncCount; fi++) {
+            IrFunction fn = m.Functions[fi];
+            if (fn.Name == suffix || fn.Name.EndsWith("." + suffix) || fn.Name.Contains("." + suffix + "$")) {
+                return fn.Dump();
+            }
+        }
+    }
+    Assert.Fail("missing function " + suffix);
+    return "";
+}
+
+string[] _prependDir(string first, string[] rest) {
+    string[] all = new string[rest.Length + 1];
+    all[0] = first;
+    for (int i = 0; i < rest.Length; i++) { all[i + 1] = rest[i]; }
+    return all;
+}
+
+CompileArtifacts _compileWithDep(string src, string name, string dep, string[] dirs, bool isRelease) {
+    CompileInputs cin = _inputs(src, "lib");
+    cin.Name = name;
+    cin.IsRelease = isRelease;
+    cin.LibsDirs = dirs;
+    cin.LibsDirsN = dirs.Length;
+    cin.DeclaredDeps = new string[]{dep};
+    cin.DepCount = 1;
+    return PackageCompile.Compile(cin);
+}
+
+string _stageDepZpkg(string prodSrc, string pkgName, string subDir, string[] baseDirs) {
+    CompileInputs prodIn = _inputs(prodSrc, "lib");
+    prodIn.Name = pkgName;
+    prodIn.IsRelease = true;
+    prodIn.LibsDirs = baseDirs;
+    prodIn.LibsDirsN = baseDirs.Length;
+    CompileArtifacts prodArt = PackageCompile.Compile(prodIn);
+    Assert.Equal(0, prodArt.ErrorCount);
+    string tmpDir = Path.Join(_tmpRoot(), subDir);
+    Directory.Create(tmpDir);
+    string zpkgPath = Path.Join(tmpDir, pkgName + ".zpkg");
+    File.WriteAllBytes(zpkgPath, ZpkgWriter.WritePacked(prodArt.Z, true).ToBytes());
+    return zpkgPath;
+}
+
+[Test]
+void test_cross_package_const_inlines_across_packed_zpkg_and_rejects_write() {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    if (libs == "") { return; }
+    string[] baseDirs = _depDirs(libs);
+    string prodSrc = "namespace DemoConsts;\n"
+        + "public static class Defs {\n"
+        + "    public const int Magic = 42;\n"
+        + "    public const long MinVal = -9223372036854775808L;\n"
+        + "    public const bool Enabled = true;\n"
+        + "    public const string Prefix = \"z42—\";\n"
+        + "}\n";
+    string zpkgPath = _stageDepZpkg(prodSrc, "demo.consts", "wave3-crosspkg-consts", baseDirs);
+    try {
+        string[] allDirs = _prependDir(Path.GetDirectoryName(zpkgPath), baseDirs);
+        string okSrc = "namespace ConsumerConsts;\n"
+            + "using DemoConsts;\n"
+            + "public class TagAttribute : Std.Attribute { public int V; public TagAttribute(int v) { this.V = v; } }\n"
+            + "[Tag(Defs.Magic + Defs.Prefix.ByteLength)]\n"
+            + "public static class Use {\n"
+            + "    public const int Derived = Defs.Magic + 8;\n"
+            + "    public static int Eval(int x = Defs.Magic) {\n"
+            + "        const int Local = Use.Derived;\n"
+            + "        long lo = Defs.MinVal;\n"
+            + "        string s = Defs.Prefix;\n"
+            + "        int sl = s.Length + s.ByteLength;\n"
+            + "        if (!Defs.Enabled || lo >= 0L || sl != 10) { return -1; }\n"
+            + "        switch (x) {\n"
+            + "            case Defs.Magic: return Local;\n"
+            + "            default: return x;\n"
+            + "        }\n"
+            + "    }\n"
+            + "}\n";
+        CompileArtifacts okArt = _compileWithDep(okSrc, "consumer.consts.ok", "demo.consts", allDirs, true);
+        Assert.Equal(0, okArt.ErrorCount);
+        string evalIr = _dumpCompiledFunc(okArt, "Eval");
+        Assert.False(evalIr.Contains("static_get"));
+        Assert.False(evalIr.Contains("get_Length"));
+        Assert.False(evalIr.Contains("get_ByteLength"));
+
+        string badWriteSrc = "namespace ConsumerConstsBad;\nusing DemoConsts;\nvoid Bad() { Defs.Magic = 7; }\n";
+        CompileArtifacts badArt = _compileWithDep(badWriteSrc, "consumer.consts.bad", "demo.consts", allDirs, false);
+        Assert.True(badArt.ErrorCount > 0 && _cmsHasCode(badArt, "E0418"));
+    } finally {
+        if (File.Exists(zpkgPath)) { File.Delete(zpkgPath); }
+    }
+}
+
+[Test]
+void test_cross_package_readonly_enforces_e0415_and_enables_consumer_licm() {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    if (libs == "") { return; }
+    string[] baseDirs = _depDirs(libs);
+    string prodSrc = "namespace DemoRo;\n"
+        + "public class Config {\n"
+        + "    public readonly int Scale;\n"
+        + "    public static readonly int GlobalScale = 3;\n"
+        + "    public Config(int s) { this.Scale = s; }\n"
+        + "}\n";
+    string zpkgPath = _stageDepZpkg(prodSrc, "demo.ro", "wave3-crosspkg-ro", baseDirs);
+    try {
+        string[] allDirs = _prependDir(Path.GetDirectoryName(zpkgPath), baseDirs);
+
+        CompileArtifacts badInst = _compileWithDep(
+            "namespace RoBad1;\nusing DemoRo;\nvoid Bad(Config c) { c.Scale = 9; }\n",
+            "ro.bad1", "demo.ro", allDirs, false);
+        Assert.True(_cmsHasCode(badInst, "E0415"));
+
+        CompileArtifacts badStat = _compileWithDep(
+            "namespace RoBad2;\nusing DemoRo;\nvoid Bad() { Config.GlobalScale = 9; }\n",
+            "ro.bad2", "demo.ro", allDirs, false);
+        Assert.True(_cmsHasCode(badStat, "E0415"));
+
+        CompileArtifacts badSub = _compileWithDep(
+            "namespace RoBad3;\nusing DemoRo;\npublic class Sub : Config { public Sub() : base(1) { this.Scale = 2; } }\n",
+            "ro.bad3", "demo.ro", allDirs, false);
+        Assert.True(_cmsHasCode(badSub, "E0415"));
+
+        CompileArtifacts okLoop = _compileWithDep(
+            "namespace RoOk;\nusing DemoRo;\n"
+            + "public static class LoopUse {\n"
+            + "    public static int Sum(Config c, int n) {\n"
+            + "        if (c.Scale < 0) { return 0; }\n"
+            + "        int s = 0;\n"
+            + "        for (int i = 0; i < n; i++) { s = s + c.Scale; }\n"
+            + "        return s;\n"
+            + "    }\n"
+            + "}\n",
+            "ro.ok", "demo.ro", allDirs, true);
+        Assert.Equal(0, okLoop.ErrorCount);
+        string ir = _dumpCompiledFunc(okLoop, "Sum");
+        int body = ir.IndexOf("\nbody_");
+        Assert.True(body > 0);
+        Assert.Equal(-1, ir.Substring(body).IndexOf(".Scale"));
+    } finally {
+        if (File.Exists(zpkgPath)) { File.Delete(zpkgPath); }
+    }
+}
+
+[Test]
+void test_cross_package_pure_and_speculatable_summaries_enable_cse_and_guarded_licm() {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    if (libs == "") { return; }
+    string[] baseDirs = _depDirs(libs);
+    string prodSrc = "namespace DemoPure;\n"
+        + "public sealed class Box { public readonly int K; public Box(int k) { this.K = k; } }\n"
+        + "public static class PureLib {\n"
+        + "    public static int PureMath(int x) { return (x * 3 + 1) ^ (x + 7); }\n"
+        + "    public static int ReadRo(Box b) { return b.K + 1; }\n"
+        + "}\n";
+    string zpkgPath = _stageDepZpkg(prodSrc, "demo.pure", "wave3-crosspkg-pure", baseDirs);
+    try {
+        string[] allDirs = _prependDir(Path.GetDirectoryName(zpkgPath), baseDirs);
+        string useSrc = "namespace ConsumerPure;\nusing DemoPure;\n"
+            + "public static class Use {\n"
+            + "    public static int Cse(Box b, int x) {\n"
+            + "        return PureLib.PureMath(x) + PureLib.PureMath(x) + PureLib.ReadRo(b) + PureLib.ReadRo(b);\n"
+            + "    }\n"
+            + "    public static int ZeroTripLoop(Box? b, int x, int n) {\n"
+            + "        int s = 0;\n"
+            + "        for (int i = 0; i < n; i++) { s = s + PureLib.PureMath(x) + PureLib.ReadRo(b); }\n"
+            + "        return s;\n"
+            + "    }\n"
+            + "}\n";
+        CompileArtifacts useArt = _compileWithDep(useSrc, "consumer.pure", "demo.pure", allDirs, true);
+        Assert.Equal(0, useArt.ErrorCount);
+
+        string cseIr = _dumpCompiledFunc(useArt, "Cse");
+        int firstMath = cseIr.IndexOf("PureMath");
+        Assert.True(firstMath >= 0);
+        Assert.Equal(-1, cseIr.Substring(firstMath + 8).IndexOf("PureMath"));
+        int firstRo = cseIr.IndexOf("ReadRo");
+        Assert.True(firstRo >= 0);
+        Assert.Equal(-1, cseIr.Substring(firstRo + 6).IndexOf("ReadRo"));
+
+        string loopIr = _dumpCompiledFunc(useArt, "ZeroTripLoop");
+        int body = loopIr.IndexOf("\nbody_");
+        int mathPos = loopIr.IndexOf("PureMath");
+        int roPos = loopIr.IndexOf("ReadRo");
+        Assert.True(body > 0 && mathPos >= 0 && roPos >= 0);
+        Assert.True(mathPos < body);
+        Assert.True(roPos > body);
+    } finally {
+        if (File.Exists(zpkgPath)) { File.Delete(zpkgPath); }
+    }
+}

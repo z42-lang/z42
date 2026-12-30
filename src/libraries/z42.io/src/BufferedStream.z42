@@ -5,13 +5,13 @@ using Std.Collections;
 /// 把小的读 / 写批量化成对内层流大操作的 Stream 包装；单缓冲，同一时刻只服务读或写。
 public class BufferedStream : Stream {
     // 单缓冲同一时刻只能处于一种模式。
-    private static int MODE_IDLE    = 0;
-    private static int MODE_READING = 1;
-    private static int MODE_WRITING = 2;
+    private const int MODE_IDLE    = 0;
+    private const int MODE_READING = 1;
+    private const int MODE_WRITING = 2;
 
-    private Stream _inner;
+    private readonly Stream _inner;
     private byte[] _buf;
-    private int    _bufSize;
+    private readonly int    _bufSize;
     private int    _mode;
     // 读模式：_readPos = 第一个未消费字节，_readLen = 缓冲内总字节数。
     // 写模式：_writeLen = 待推给内层流的字节数（总是从缓冲 0 起）。

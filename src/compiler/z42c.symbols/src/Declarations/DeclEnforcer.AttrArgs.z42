@@ -152,15 +152,11 @@ public sealed partial class DeclEnforcer {
             ArrayRepeatExpr ar = e as ArrayRepeatExpr;
             return this._acIsConst(t, ar.Value, cls) && this._acIsConst(t, ar.Count, cls);
         }
-        // `A.B`：enum 成员，或 A 类的 `const` 字段。可变静态字段落到这里被拒 —— 这正是
-        // 本门要挡的那一格（`[Num(K.Mutable)]`）。
+        if (e is CastExpr) {
+            return this._acIsConst(t, (e as CastExpr).E, cls);
+        }
         if (e is MemberExpr) {
-            MemberExpr m = e as MemberExpr;
-            if (!(m.Target is IdentExpr)) { return false; }   // 更深的链不认
-            string owner = (m.Target as IdentExpr).Name;
-            string oek = t.EnumKey(owner);
-            if (oek != null && t.EnumConsts.ContainsKey(oek + "." + m.Name)) { return true; }
-            return DeclEnforcer._acIsConstField(t, owner, m.Name);
+            return this._acIsConstMember(t, e as MemberExpr, cls);
         }
         // 裸名：同类内的 `const` 字段（`[Num(MAX)]` 写在声明 MAX 的那个类里）。
         if (e is IdentExpr) {
@@ -170,13 +166,22 @@ public sealed partial class DeclEnforcer {
         return false;
     }
 
-    // `owner` 类上名为 `field` 的字段是否是 `const`（IsConst 由 MemberCollector._collectConstField
-    // 置位，同时存下 ConstVal）。类/字段查不到 → false。
+    // `A.B` / `Ns.A.B`：enum 成员、类的 `const` 字段，或常量字符串的 `.Length` / `.ByteLength`。
+    private bool _acIsConstMember(SymbolTable t, MemberExpr m, string cls) {
+        string owner = ConstEval.DottedPath(m.Target);
+        if (owner != null) {
+            string oek = t.EnumKey(owner);
+            if (oek == null && t.EnumTypes.ContainsKey(owner)) { oek = owner; }
+            if (oek != null && t.EnumConsts.ContainsKey(oek + "." + m.Name)) { return true; }
+            if (DeclEnforcer._acIsConstField(t, owner, m.Name)) { return true; }
+        }
+        return (m.Name == "Length" || m.Name == "ByteLength") && this._acIsConst(t, m.Target, cls);
+    }
+
     private static bool _acIsConstField(SymbolTable t, string owner, string field) {
-        // `t` 是本 CU 作用域的视图：类名按作用域解析（外围 ns → FQN → using → prelude），不撞短名表的赢家。
-        if (!t.HasClass(owner)) { return false; }
-        Z42ClassType ct = t.GetClass(owner);
-        if (ct == null) { return false; }
+        Z42ClassType ct = t.ClassesByFqn.Get(owner) as Z42ClassType;
+        if (ct == null && t.HasClass(owner)) { ct = t.GetClass(owner); }
+        if (ct == null || ct.Fields == null) { return false; }
         object fo = ct.Fields.Get(field);
         if (!(fo is FieldSymbol)) { return false; }
         return (fo as FieldSymbol).IsConst;

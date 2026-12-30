@@ -4,7 +4,7 @@ namespace Std.Encoding;
 ///
 /// 每个实例按顺序使用。失败时保留调用前的状态，可以重试整个失败块或 Reset。
 public sealed class Utf32Decoder {
-    private bool _le;
+    private readonly bool _le;
     private int _bits;
     private int _pending;
 

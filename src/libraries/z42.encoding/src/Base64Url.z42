@@ -3,8 +3,8 @@ namespace Std.Encoding;
 /// URL 与文件名安全 Base64（RFC 4648 §5）。
 /// 使用 `-` 和 `_`，编码不带填充，解码允许省略部分或全部末尾填充。
 public static class Base64Url {
-    private static byte[] _alpha = Utf8.GetBytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
-    private static byte[] _digits = AsciiDecoder.Table(Base64Url._alpha, null);
+    private static readonly byte[] _alpha = Utf8.GetBytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
+    private static readonly byte[] _digits = AsciiDecoder.Table(Base64Url._alpha, null);
 
     /// 返回 byteCount 个字节编码后的 ASCII 字节数，不含填充。
     /// @throws ArgumentOutOfRangeException 输入为负或结果超出 int 范围。

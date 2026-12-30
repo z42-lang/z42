@@ -9,6 +9,19 @@ namespace Z42.Symbols;
 using Z42.Syntax;
 using Z42.IR;
 
+public sealed class ConstVisit {
+    public string Key;
+    public ConstVisit Next;
+    public ConstVisit(string key, ConstVisit next) { this.Key = key; this.Next = next; }
+    public static bool Has(ConstVisit cur, string key) {
+        while (cur != null) {
+            if (cur.Key == key) { return true; }
+            cur = cur.Next;
+        }
+        return false;
+    }
+}
+
 public static class ConstEval {
     // 与普通表达式绑定共享字面量类型。显式后缀优先，无后缀才按值域定宽。
     public static Z42Type IntLiteralType(string text, long value) {
@@ -25,42 +38,142 @@ public static class ConstEval {
         return Z42ClassType.Builtin("int");
     }
 
-    // 求值 e；env = 当前作用域已定义 const（裸名，及 `Class.FIELD` 限定名）→ ConstValue。
-    // 返回 ConstValue 或 null（非常量）。
     public static ConstValue Eval(Expr e, StrMap env) {
+        return ConstEval.Eval(e, env, null, "", null);
+    }
+
+    // 求值 e；env = 当前作用域已定义局部/类 const → ConstValue；syms 可选供跨类/跨包 const、枚举成员与显式转换求值。
+    public static ConstValue Eval(Expr e, StrMap env, SymbolTable syms, string enclosingClass = "", ConstVisit visiting = null) {
         if (e is IntLitExpr) {
             string text = (e as IntLitExpr).Value;
             long value = NumericLiteral.ParseInteger(text);
             return ConstValue.Int(value, ConstEval.IntLiteralType(text, value));
         }
-        if (e is BoolLitExpr)  { return ConstValue.Bool((e as BoolLitExpr).Value); }
-        if (e is CharLitExpr)  { return ConstValue.Char((long)(int)(e as CharLitExpr).Value); }
-        if (e is FloatLitExpr) { return ConstValue.Float(BitConverter.DoubleToBits(Convert.ToDouble(DeclFacts._stripFloatSuffix((e as FloatLitExpr).Value)))); }
-        if (e is StringLitExpr){ return ConstValue.Str(Lexer.DecodeString((e as StringLitExpr).Raw)); }
-        if (e is NullLitExpr)  { return ConstValue.Null(); }
-        if (e is IdentExpr)    { return ConstEval._lookup(env, (e as IdentExpr).Name); }
-        if (e is MemberExpr)   { return ConstEval._evalMember(e as MemberExpr, env); }
-        if (e is UnaryExpr)    { return ConstEval._evalUnary(e as UnaryExpr, env); }
-        if (e is BinaryExpr)   { return ConstEval._evalBinary(e as BinaryExpr, env); }
+        if (e is BoolLitExpr)   { return ConstValue.Bool((e as BoolLitExpr).Value); }
+        if (e is CharLitExpr)   { return ConstValue.Char((long)(int)(e as CharLitExpr).Value); }
+        if (e is FloatLitExpr)  { return ConstValue.Float(BitConverter.DoubleToBits(Convert.ToDouble(DeclFacts._stripFloatSuffix((e as FloatLitExpr).Value)))); }
+        if (e is StringLitExpr) { return ConstValue.Str(Lexer.DecodeString((e as StringLitExpr).Raw)); }
+        if (e is NullLitExpr)   { return ConstValue.Null(); }
+        if (e is IdentExpr)     { return ConstEval._evalIdent((e as IdentExpr).Name, env, syms, enclosingClass, visiting); }
+        if (e is MemberExpr)    { return ConstEval._evalMember(e as MemberExpr, env, syms, enclosingClass, visiting); }
+        if (e is UnaryExpr)     { return ConstEval._evalUnary(e as UnaryExpr, env, syms, enclosingClass, visiting); }
+        if (e is BinaryExpr)    { return ConstEval._evalBinary(e as BinaryExpr, env, syms, enclosingClass, visiting); }
+        if (e is CastExpr)      { return ConstEval._evalCast(e as CastExpr, env, syms, enclosingClass, visiting); }
         return null;
     }
 
     private static ConstValue _lookup(StrMap env, string key) {
+        if (env == null) { return null; }
         object o = env.Get(key);
         if (o == null) { return null; }
         return o as ConstValue;
     }
 
-    // `Class.FIELD`（target 为裸标识符）→ 查限定名。更深的成员链 v1 不支持。
-    private static ConstValue _evalMember(MemberExpr m, StrMap env) {
-        if (m.Target is IdentExpr) {
-            return ConstEval._lookup(env, (m.Target as IdentExpr).Name + "." + m.Name);
+    private static ConstValue _evalIdent(string name, StrMap env, SymbolTable syms, string enclosingClass, ConstVisit visiting) {
+        ConstValue local = ConstEval._lookup(env, name);
+        if (local != null) { return local; }
+        if (syms != null && enclosingClass != "") {
+            Z42ClassType ct = ConstEval._findClass(syms, enclosingClass);
+            if (ct != null && ct.Fields != null) {
+                FieldSymbol fs = ct.Fields.Get(name) as FieldSymbol;
+                if (fs != null && fs.IsConst) { return ConstEval._evalFieldSymbol(ct, fs, visiting); }
+            }
         }
         return null;
     }
 
-    private static ConstValue _evalUnary(UnaryExpr u, StrMap env) {
-        return ConstEval.ApplyUnary(u.Op, ConstEval.Eval(u.Operand, env));
+    public static string DottedPath(Expr e) {
+        if (e is IdentExpr) { return (e as IdentExpr).Name; }
+        if (e is MemberExpr) {
+            MemberExpr m = e as MemberExpr;
+            string pre = ConstEval.DottedPath(m.Target);
+            if (pre != null) { return pre + "." + m.Name; }
+        }
+        return null;
+    }
+
+    private static Z42ClassType _findClass(SymbolTable syms, string name) {
+        Z42ClassType ct = syms.ClassesByFqn.Get(name) as Z42ClassType;
+        if (ct != null) { return ct; }
+        if (syms.HasClass(name)) { return syms.GetClass(name); }
+        return null;
+    }
+
+    // `Class.FIELD` / `Ns.Class.FIELD` / `Enum.Member` / 常量字符串 `.Length` 与 `.ByteLength`。
+    private static ConstValue _evalMember(MemberExpr m, StrMap env, SymbolTable syms, string enclosingClass, ConstVisit visiting) {
+        if (m.Target is IdentExpr) {
+            ConstValue hit = ConstEval._lookup(env, (m.Target as IdentExpr).Name + "." + m.Name);
+            if (hit != null) { return hit; }
+        }
+        string ownerPath = ConstEval.DottedPath(m.Target);
+        if (ownerPath != null && syms != null) {
+            string ek = syms.EnumKey(ownerPath);
+            if (ek == null && syms.EnumTypes.ContainsKey(ownerPath)) { ek = ownerPath; }
+            if (ek != null) {
+                StrBox sb = syms.EnumConsts.Get(ek + "." + m.Name) as StrBox;
+                if (sb != null) {
+                    return ConstValue.Int(NumericLiteral.ParseInteger(sb.Value), Z42ClassType.Builtin("int"));
+                }
+            }
+            Z42ClassType owner = ConstEval._findClass(syms, ownerPath);
+            if (owner != null && owner.Fields != null) {
+                FieldSymbol fs = owner.Fields.Get(m.Name) as FieldSymbol;
+                if (fs != null && fs.IsConst) { return ConstEval._evalFieldSymbol(owner, fs, visiting); }
+            }
+        }
+        if (m.Name == "Length" || m.Name == "ByteLength") {
+            ConstValue recv = ConstEval.Eval(m.Target, env, syms, enclosingClass, visiting);
+            if (recv != null && recv.Kind == ConstValue.KStr) {
+                int n = m.Name == "ByteLength" ? recv.StrVal.ByteLength : recv.StrVal.Length;
+                return ConstValue.Int((long)n, Z42ClassType.Builtin("int"));
+            }
+        }
+        return null;
+    }
+
+    internal static ConstValue _evalFieldSymbol(Z42ClassType owner, FieldSymbol fs, ConstVisit visiting) {
+        if (fs == null || !fs.IsConst) { return null; }
+        if (fs.ConstVal != null) { return fs.ConstVal; }
+        if (fs.ConstDecl == null || !fs.ConstDecl.HasInit) { return null; }
+        string key = (owner != null ? owner.Fqn() : fs.ContainingTypeName) + "." + fs.Name;
+        if (ConstVisit.Has(visiting, key)) { return null; }
+        SymbolTable scope = fs.ConstScope;
+        ConstValue cv = ConstEval.Eval(fs.ConstDecl.Init, null, scope, owner != null ? owner.Name() : fs.ContainingTypeName, new ConstVisit(key, visiting));
+        if (cv == null) { return null; }
+        cv = cv.DeclaredAs(fs.FieldType);
+        fs.ConstVal = cv;
+        return cv;
+    }
+
+    private static ConstValue _evalCast(CastExpr ce, StrMap env, SymbolTable syms, string enclosingClass, ConstVisit visiting) {
+        ConstValue inner = ConstEval.Eval(ce.E, env, syms, enclosingClass, visiting);
+        if (inner == null) { return null; }
+        Z42Type dst = syms != null ? syms.ResolveType(ce.Type) : null;
+        if (dst == null && ce.Type is NamedType) { dst = Z42ClassType.Builtin((ce.Type as NamedType).Name); }
+        string p = TypeFacts._asPrimName(dst);
+        if (p == "" && dst != null && TypeFacts.IsEnum(dst)) { p = "int"; dst = Z42ClassType.Builtin("int"); }
+        if (inner.Kind == ConstValue.KInt || inner.Kind == ConstValue.KChar) {
+            long v = inner.IntVal;
+            if (p == "byte")   { return ConstValue.Int(v & 255L, dst); }
+            if (p == "sbyte")  { long b = v & 255L; return ConstValue.Int(b >= 128L ? b - 256L : b, dst); }
+            if (p == "short")  { long s = v & 65535L; return ConstValue.Int(s >= 32768L ? s - 65536L : s, dst); }
+            if (p == "ushort") { return ConstValue.Int(v & 65535L, dst); }
+            if (p == "int")    { return ConstValue.Int((long)(int)v, dst); }
+            if (p == "uint")   { return ConstValue.Int(v & 4294967295L, dst); }
+            if (p == "long" || p == "ulong") { return ConstValue.Int(v, dst); }
+            if (p == "char")   { return ConstValue.Char(v & 2097151L); }
+            if (p == "double" || p == "float") { return ConstValue.Float(BitConverter.DoubleToBits((double)v)); }
+        } else if (inner.Kind == ConstValue.KFloat) {
+            double dv = BitConverter.DoubleFromBits(inner.IntVal);
+            if (p == "double" || p == "float") { return inner; }
+            if (p == "int")  { return ConstValue.Int((long)(int)dv, dst); }
+            if (p == "long") { return ConstValue.Int((long)dv, dst); }
+        }
+        return null;
+    }
+
+    private static ConstValue _evalUnary(UnaryExpr u, StrMap env, SymbolTable syms, string enclosingClass, ConstVisit visiting) {
+        return ConstEval.ApplyUnary(u.Op, ConstEval.Eval(u.Operand, env, syms, enclosingClass, visiting));
     }
 
     public static ConstValue ApplyUnary(string op, ConstValue o) {
@@ -78,10 +191,10 @@ public static class ConstEval {
         return null;
     }
 
-    private static ConstValue _evalBinary(BinaryExpr b, StrMap env) {
-        ConstValue l = ConstEval.Eval(b.Left, env);
+    private static ConstValue _evalBinary(BinaryExpr b, StrMap env, SymbolTable syms, string enclosingClass, ConstVisit visiting) {
+        ConstValue l = ConstEval.Eval(b.Left, env, syms, enclosingClass, visiting);
         if (l == null) { return null; }
-        ConstValue r = ConstEval.Eval(b.Right, env);
+        ConstValue r = ConstEval.Eval(b.Right, env, syms, enclosingClass, visiting);
         return ConstEval.ApplyBinary(b.Op, l, r);
     }
 

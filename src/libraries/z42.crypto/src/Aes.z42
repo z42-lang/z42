@@ -6,8 +6,8 @@ namespace Std.Crypto;
 /// key 长度决定变体：16 字节 = AES-128，24 字节 = AES-192，32 字节 = AES-256。
 public static class Aes {
     // perf-stdlib-hot-paths：S-box / 逆 S-box 只建一次（此前每轮 SubBytes / 每次密钥扩展都 new int[256] + 256 次赋值）。
-    static int[] _SBOX = Aes._sbox();
-    static int[] _INV_SBOX = Aes._invSbox();
+    private static readonly int[] _SBOX = Aes._sbox();
+    private static readonly int[] _INV_SBOX = Aes._invSbox();
     // ── Public API ───────────────────────────────────────────────────────
 
     /// 加密一个 16 字节块。

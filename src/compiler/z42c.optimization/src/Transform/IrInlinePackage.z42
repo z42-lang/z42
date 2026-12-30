@@ -8,7 +8,8 @@ using Z42.IR;
 // produce identical packaged IR.
 internal static class IrInlinePackage {
 
-    public static void Run(IrModule[] mods, int count, int optSet, StrMap externalNoSuspend) {
+    public static void Run(IrModule[] mods, int count, int optSet, StrMap externalNoSuspend,
+                           StrMap externalPure = null, StrMap externalSpec = null) {
         if (mods == null || count <= 1 || !Opt.Has(optSet, Opt.Inline)) { return; }
         IrModule[] origMods = new IrModule[count];
         for (int i = 0; i < count; i++) { origMods[i] = mods[i]; }
@@ -45,7 +46,7 @@ internal static class IrInlinePackage {
                 if (pkgNoSuspend == null && IrInlinePackage._needsNoSuspend(optSet)) {
                     pkgNoSuspend = IrInlinePackage._buildPkgNoSuspend(origMods, count, externalNoSuspend);
                 }
-                IrInlinePackage._cleanupModified(clonedMod, modified, optSet, pkgNoSuspend);
+                IrInlinePackage._cleanupModified(clonedMod, modified, optSet, pkgNoSuspend, externalPure, externalSpec);
                 mods[mi] = clonedMod;
             }
         }
@@ -94,11 +95,13 @@ internal static class IrInlinePackage {
         return merged;
     }
 
-    private static void _cleanupModified(IrModule mod, bool[] modified, int optSet, StrMap pkgNoSuspend) {
-        PureTable pureTable = Opt.Has(optSet, Opt.PureCall) ? IrPureFunctionTable.Compute(mod) : null;
+    private static void _cleanupModified(IrModule mod, bool[] modified, int optSet, StrMap pkgNoSuspend,
+                                         StrMap externalPure, StrMap externalSpec) {
+        PureTable pureTable = Opt.Has(optSet, Opt.PureCall)
+            ? IrPureFunctionTable.Compute(mod, externalPure, externalSpec) : null;
         NoSuspendTable noSuspend = IrInlinePackage._needsNoSuspend(optSet)
             ? IrNoSuspendTable.Compute(mod, pkgNoSuspend) : null;
-        IrFunctionPasses passes = new IrFunctionPasses(optSet, pureTable, noSuspend);
+        IrFunctionPasses passes = new IrFunctionPasses(optSet, pureTable, noSuspend, mod.StringPool, mod.StringCount);
         bool compact = Opt.Has(optSet, Opt.CompactRegs);
         for (int fi = 0; fi < mod.FuncCount; fi++) {
             if (!modified[fi]) { continue; }

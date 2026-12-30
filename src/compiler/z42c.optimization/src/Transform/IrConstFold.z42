@@ -13,16 +13,27 @@ internal sealed class IrConstFold {
         }
     }
 
-    // 建 int 常量表（单赋值 ConstI64）→ 前向扫，两操作数皆常量的运算/比较就地折成 Const 指令，
+    // 建 int 常量表（单赋值 ConstI64）及可选字符串常量表 → 前向扫，折叠常量算术/比较与常量字符串长度，
     // 并把折出的新 const 登记回表（前向传播链式 const）。返回是否由代数恒等式产出了 CopyInstr。
-    public static bool Run(IrFunction f) {
+    public static bool Run(IrFunction f, string[] stringPool = null, int stringCount = 0) {
         int[] defs = IrRegCounts.Defs(f);
-        bool[] cint = new bool[f.MaxReg + 2];
-        long[] cval = new long[f.MaxReg + 2];
+        int cap = f.MaxReg + 2;
+        bool[] cint = new bool[cap];
+        long[] cval = new long[cap];
+        int[] cstr = null;
         for (int bi = 0; bi < f.BlockCount; bi++) {
             IrBlock blk = f.Blocks[bi];
             for (int ii = 0; ii < blk.InstrCount; ii++) {
-                IrConstFold._record(blk.Instrs[ii], f.ParamCount, defs, cint, cval);
+                IrInstr ins = blk.Instrs[ii];
+                IrConstFold._record(ins, f.ParamCount, defs, cint, cval);
+                if (stringPool != null && ins is ConstStrInstr) {
+                    ConstStrInstr cs = ins as ConstStrInstr;
+                    int sd = cs.Dst.Id;
+                    if (sd >= f.ParamCount && sd < cap && defs[sd] == 1 && cs.Idx >= 1 && cs.Idx < stringCount) {
+                        if (cstr == null) { cstr = new int[cap]; }
+                        cstr[sd] = cs.Idx;
+                    }
+                }
             }
         }
 
@@ -33,6 +44,9 @@ internal sealed class IrConstFold {
             for (int ii = 0; ii < blk.InstrCount; ii++) {
                 IrInstr ins = blk.Instrs[ii];
                 IrInstr folded = IrOptInfo.TryConstFold(ins, cint, cval);
+                if (folded == null && cstr != null) {
+                    folded = IrConstFold._tryFoldStrLen(ins, cstr, stringPool);
+                }
                 if (folded == null) { continue; }
                 folded.LineRef = ins.LineRef;
                 blk.Instrs[ii] = folded;
@@ -41,5 +55,40 @@ internal sealed class IrConstFold {
             }
         }
         return emittedCopy;
+    }
+
+    private static IrInstr _tryFoldStrLen(IrInstr ins, int[] cstr, string[] stringPool) {
+        if (ins is CallInstr) {
+            CallInstr c = ins as CallInstr;
+            if (c.ArgCount == 1 && (c.Func == "Std.String.get_Length" || c.Func == "Std.String.get_ByteLength")) {
+                int rid = c.Args[0].Id;
+                if (rid >= 0 && rid < cstr.Length && cstr[rid] > 0) {
+                    string s = stringPool[cstr[rid]];
+                    int len = c.Func == "Std.String.get_ByteLength" ? s.ByteLength : s.Length;
+                    return new ConstI64Instr(c.Dst, len.ToString());
+                }
+            }
+        } else if (ins is VCallInstr) {
+            VCallInstr vc = ins as VCallInstr;
+            if (vc.ArgCount == 0 && (vc.Method == "get_Length" || vc.Method == "get_ByteLength")) {
+                int rid = vc.Obj.Id;
+                if (rid >= 0 && rid < cstr.Length && cstr[rid] > 0) {
+                    string s = stringPool[cstr[rid]];
+                    int len = vc.Method == "get_ByteLength" ? s.ByteLength : s.Length;
+                    return new ConstI64Instr(vc.Dst, len.ToString());
+                }
+            }
+        } else if (ins is BuiltinInstr) {
+            BuiltinInstr bi = ins as BuiltinInstr;
+            if (bi.ArgCount == 1 && (bi.Name == "__str_length" || bi.Name == "__str_byte_length")) {
+                int rid = bi.Args[0].Id;
+                if (rid >= 0 && rid < cstr.Length && cstr[rid] > 0) {
+                    string s = stringPool[cstr[rid]];
+                    int len = bi.Name == "__str_byte_length" ? s.ByteLength : s.Length;
+                    return new ConstI64Instr(bi.Dst, len.ToString());
+                }
+            }
+        }
+        return null;
     }
 }

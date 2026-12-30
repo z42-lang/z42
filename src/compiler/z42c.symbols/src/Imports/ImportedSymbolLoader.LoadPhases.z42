@@ -254,9 +254,9 @@ public static partial class ImportedSymbolLoader {
                 SymbolTable.NoteNsInto(r.FuncOriginAll, fzBase, em.Namespace + "#" + pkgName);
             }
             string fzFqn = SymbolTable.QualOf(em.Namespace, fz.Name);
-            if (fz.IsStaticNoSuspend) {
-                r.StaticNoSuspend.Put(fzFqn, "1");
-            }
+            if (fz.IsStaticNoSuspend) { r.StaticNoSuspend.Put(fzFqn, "1"); }
+            if (fz.IsPureIr) { r.StaticPure.Put(fzFqn, "1"); }
+            if (fz.IsSpeculatableIr) { r.StaticSpeculatable.Put(fzFqn, "1"); }
             if (!r.FunctionsByFqn.ContainsKey(fzFqn)) {
                 string[] ftps = ImportedSymbolLoader._tpsWith(new string[0], 0, fz.TypeParams);
                 int ftpc = ftps.Length;

@@ -12,8 +12,8 @@ namespace Std.Collections;
 /// Assert.False(live[64]);
 /// ```
 public sealed class BitSet {
-    private long[] _words;
-    private int _length;
+    private readonly long[] _words;
+    private readonly int _length;
 
     /// 创建可容纳 length 个位的空集合。负长度抛 ArgumentOutOfRangeException。
     public BitSet(int length) {

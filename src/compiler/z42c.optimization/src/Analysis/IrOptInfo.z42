@@ -201,7 +201,8 @@ public sealed class IrOptInfo {
             CallInstr c = ins as CallInstr;
             if (Opt.Has(optSet, Opt.PureCall) && pureTable != null && pureTable.IsPure(c.Func)
                 && IrOptInfo._dstOk(c.Dst, defs, paramCount) && IrOptInfo._argsStable(c.Args, c.ArgCount, defs, paramCount)) {
-                return "call|" + c.Func + IrOptInfo._argIds(c.Args, c.ArgCount);
+                return "call|" + c.Func + IrOptInfo._typeArgsKey(c.MethodTypeArgs, c.MethodTypeArgCount)
+                    + "|t" + c.Dst.Type.ToString() + IrOptInfo._argIds(c.Args, c.ArgCount);
             }
             return null;
         }
@@ -292,6 +293,16 @@ public sealed class IrOptInfo {
         int i = 0;
         while (i < argCount) { s = s + "|" + args[i].Id.ToString(); i = i + 1; }
         return s;
+    }
+    private static string _typeArgsKey(string[] mta, int count) {
+        if (count <= 0 || mta == null) { return ""; }
+        string s = "<";
+        for (int i = 0; i < count; i++) {
+            if (i > 0) { s = s + ","; }
+            string a = mta[i] != null ? mta[i] : "";
+            s = s + a.Length.ToString() + ":" + a;
+        }
+        return s + ">";
     }
 
     // 写计数：counts[DstId] += 1（copy-prop 需 defs[t]==1 判 t 单赋值）。

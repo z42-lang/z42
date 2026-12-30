@@ -3,9 +3,9 @@ namespace Std.IO;
 /// Seek 的 origin 参数常量（int 常量而非 enum）。
 public static class SeekOrigin {
     /// 偏移相对流的开头。
-    public static int Begin   = 0;
+    public const int Begin   = 0;
     /// 偏移相对当前位置。
-    public static int Current = 1;
+    public const int Current = 1;
     /// 偏移相对流的末尾（负值往回定位）。
-    public static int End     = 2;
+    public const int End     = 2;
 }

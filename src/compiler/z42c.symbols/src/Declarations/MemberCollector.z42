@@ -286,7 +286,6 @@ public sealed class MemberCollector {
         // 全 mangle」，键仅依赖**声明序 + 是否已见过该名**（emit-期 `emittedInst` tracker，见下），不再依赖兄弟集
         // 预扫描（旧的 seenInst/ovldInst/arityDup 三档：unique-bare / arity-`Name$arity` / type-overload 全 mangle
         // 已删——那套让「加一个重载 → 既有方法 rekey」，正是要根治的漂移源）。静态非虚仍恒全 mangle（下方）。
-        StrMap classConstEnv = new StrMap();   // add-const-keyword：按声明序累积同类 const（裸名 + `Class.名`），供后续 const 初始化器引用
         // add-user-conversions ②：本类转换运算符 (源→目标) → "implicit"/"explicit"，声明期冲突检测（E0440）。
         // 须在注册时检测——真重复会在 ct.Methods 里静默覆盖，事后扫 ct.Methods 抓不到。
         StrMap convSeen = new StrMap();
@@ -329,7 +328,7 @@ public sealed class MemberCollector {
                 fsym.IsNullable = (fd.Type is NullableType);   // define-null-check-marks：`string? X;` → 读出即受检
                 fsym.IsReadonly = Mod.Has(fd.ModFlags, Mod.Readonly);   // add-readonly-fields-opt：本地字段 readonly → 优化提示
                 fsym.IsExtern = Mod.Has(fd.ModFlags, Mod.Extern);
-                if (fconst) { this._collectConstField(fd, fsym, c.Name, classConstEnv); }   // add-const-keyword：求值 + 登记 ConstVal + 诊断
+                if (fconst) { this._registerConstField(fd, fsym, table); }
                 MemberCollector._applyFieldDeclDirectives(c.Members[j], fd, fsym);
                 ct.Fields.Put(fd.Name, fsym);
 
@@ -606,37 +605,97 @@ public sealed class MemberCollector {
             && table.Implements(owner.Fqn(), "Std.INumber");
     }
 
-    // add-const-keyword：const 字段求值 + 登记 ConstVal + 诊断。fsym.IsConst 置位；求值成功 →
-    // 存 ConstVal 并把值加进 classConstEnv（裸名 + `Class.名`），供后续同类 const 初始化器引用。
-    private void _collectConstField(FieldDecl fd, FieldSymbol fsym, string className, StrMap classConstEnv) {
+    internal void _collectAllMembers(SymbolTable table, CompilationUnit[] cus, int cuCount) {
+        for (int c = 0; c < cuCount; c++) {
+            this._passMembers(table, cus[c]);
+        }
+        this._passEvalConsts(table, cus, cuCount);
+    }
+
+    private void _registerConstField(FieldDecl fd, FieldSymbol fsym, SymbolTable scopedTable) {
         fsym.IsConst = true;
+        fsym.ConstDecl = fd;
+        fsym.ConstScope = scopedTable;
         if (!fd.HasInit) {
             this._sc.Diags.Error(DiagnosticCodes.ConstNeedsInit,
                 "const field `" + fd.Name + "` must have an initializer", fd.Span);
-            return;
         }
-        ConstValue cv = ConstEval.Eval(fd.Init, classConstEnv);
-        if (cv == null) {
-            if (this._isPureRef(fd.Init)) {
-                this._sc.Diags.Error(DiagnosticCodes.ConstExprBadRef,
-                    "const expression can only reference already-defined const values", fd.Span);
-            } else {
-                this._sc.Diags.Error(DiagnosticCodes.ConstNotConstantInit,
-                    "const field `" + fd.Name + "` initializer must be a compile-time constant", fd.Span);
-            }
-            return;
-        }
-        cv = cv.DeclaredAs(fsym.FieldType);
-        fsym.ConstVal = cv;
-        classConstEnv.Put(fd.Name, cv);
-        classConstEnv.Put(className + "." + fd.Name, cv);
     }
 
-    // add-const-keyword：初始化器顶层是否为「裸标识符 / Class.成员」纯引用（决定 BadRef vs NotConstant 诊断）。
-    private bool _isPureRef(Expr e) {
+    // 全包字段符号齐备后统一求值 const 字段：支持跨类 / 跨文件 / 跨包 const 与枚举引用，循环引用报 E0419。
+    private void _passEvalConsts(SymbolTable rootTable, CompilationUnit[] cus, int cuCount) {
+        for (int ci = 0; ci < cuCount; ci++) {
+            CompilationUnit cu = cus[ci];
+            string ns = cu.HasNamespace ? cu.Namespace : "";
+            for (int di = 0; di < cu.DeclCount; di++) {
+                Decl d = this._sc._unwrap(cu.Decls[di]);
+                if (!(d is ClassDecl)) { continue; }
+                ClassDecl c = d as ClassDecl;
+                Z42ClassType ct = rootTable.LocalClassOf(ns, c);
+                if (ct == null || ct.Fields == null) { continue; }
+                for (int mi = 0; mi < c.MemberCount; mi++) {
+                    Decl mem = this._sc._unwrap(c.Members[mi]);
+                    if (!(mem is FieldDecl)) { continue; }
+                    FieldDecl fd = mem as FieldDecl;
+                    if (!Mod.Has(fd.ModFlags, Mod.Const) || !fd.HasInit) { continue; }
+                    FieldSymbol fsym = ct.Fields.Get(fd.Name) as FieldSymbol;
+                    if (fsym == null || fsym.ConstDecl != fd) { continue; }
+                    ConstValue cv = ConstEval._evalFieldSymbol(ct, fsym, null);
+                    if (cv == null) {
+                        if (MemberCollector._isBadConstRef(fd.Init)) {
+                            this._sc.Diags.Error(DiagnosticCodes.ConstExprBadRef,
+                                "const expression can only reference non-cyclic const values", fd.Span);
+                        } else {
+                            this._sc.Diags.Error(DiagnosticCodes.ConstNotConstantInit,
+                                "const field `" + fd.Name + "` initializer must be a compile-time constant", fd.Span);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 仅由字面量、一元/二元/强转与符号引用构成的表达式求值失败时，根因必为非 const 或循环引用（E0419）。
+    private static bool _isBadConstRef(Expr e) {
+        return MemberCollector._isConstRefExpr(e) && MemberCollector._containsSymRef(e);
+    }
+
+    private static bool _isConstRefExpr(Expr e) {
+        if (e == null) { return false; }
         if (e is IdentExpr) { return true; }
-        if (e is MemberExpr) { return (e as MemberExpr).Target is IdentExpr; }
+        if (e is MemberExpr) {
+            MemberExpr m = e as MemberExpr;
+            if (ConstEval.DottedPath(m.Target) != null) { return true; }
+            return (m.Name == "Length" || m.Name == "ByteLength") && MemberCollector._isConstRefExpr(m.Target);
+        }
+        if (e is IntLitExpr || e is FloatLitExpr || e is StringLitExpr || e is CharLitExpr || e is BoolLitExpr || e is NullLitExpr) {
+            return true;
+        }
+        if (e is UnaryExpr) {
+            UnaryExpr u = e as UnaryExpr;
+            return (u.Op == "-" || u.Op == "+" || u.Op == "!" || u.Op == "~") && MemberCollector._isConstRefExpr(u.Operand);
+        }
+        if (e is BinaryExpr) {
+            BinaryExpr b = e as BinaryExpr;
+            return MemberCollector._isConstRefExpr(b.Left) && MemberCollector._isConstRefExpr(b.Right);
+        }
+        if (e is CastExpr) { return MemberCollector._isConstRefExpr((e as CastExpr).E); }
         return false;
     }
 
+    private static bool _containsSymRef(Expr e) {
+        if (e == null) { return false; }
+        if (e is IdentExpr) { return true; }
+        if (e is MemberExpr) {
+            MemberExpr m = e as MemberExpr;
+            return ConstEval.DottedPath(m.Target) != null || MemberCollector._containsSymRef(m.Target);
+        }
+        if (e is UnaryExpr) { return MemberCollector._containsSymRef((e as UnaryExpr).Operand); }
+        if (e is BinaryExpr) {
+            BinaryExpr b = e as BinaryExpr;
+            return MemberCollector._containsSymRef(b.Left) || MemberCollector._containsSymRef(b.Right);
+        }
+        if (e is CastExpr) { return MemberCollector._containsSymRef((e as CastExpr).E); }
+        return false;
+    }
 }

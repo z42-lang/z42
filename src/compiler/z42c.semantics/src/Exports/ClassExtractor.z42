@@ -124,59 +124,53 @@ internal static class ClassExtractor {
         //    mergedFields = new Dict(base.Fields) ∪ own。z42c Fields 是 hashed StrMap 不可按序迭代，
         //    故走 Z42ClassType.OwnField* 有序元数据 + base 链（imported/Object 祖先 OwnFieldCount=0 → 不贡献，
         //    imported base 字段继承延后；syntax base 均本地）。G18。
-        int ci = chainLen - 1;          // 反向：topmost 祖先先
-        while (ci >= 0) {
+        for (int ci = chainLen - 1; ci >= 0; ci--) {
             Z42ClassType anc = chain[ci];
-            int fi = 0;
-            while (fi < anc.OwnFieldCount) {
-                // OwnFieldNames 包含：普通实例字段（原名）+ auto-property 后备字段（__prop_X）。
-                // 镜像 C# ct.Fields 全量导出（不过滤 __prop_X）。
-                if (o.Count == o.Items.Length) {
-                    ExportedField[] b = new ExportedField[o.Items.Length * 2];
-                    int k = 0; while (k < o.Count) { b[k] = o.Items[k]; k = k + 1; }
-                    o.Items = b;
+            for (int fi = 0; fi < anc.OwnFieldCount; fi++) {
+                string fname = anc.OwnFieldNames[fi];
+                FieldSymbol instFs = anc.Fields.Get(fname) as FieldSymbol;
+                if (instFs == null && fname.StartsWith("__prop_")) {
+                    instFs = anc.Fields.Get(fname.Substring(7, fname.Length - 7)) as FieldSymbol;
                 }
-                ExportedField instEfz = new ExportedField(anc.OwnFieldNames[fi], anc.OwnFieldSpellings[fi], anc.OwnFieldVis[fi], false);
-                FieldSymbol instFs = anc.Fields.Get(anc.OwnFieldNames[fi]) as FieldSymbol;
-                if (instFs == null && anc.OwnFieldNames[fi].StartsWith("__prop_")) {
-                    instFs = anc.Fields.Get(anc.OwnFieldNames[fi].Substring(7, anc.OwnFieldNames[fi].Length - 7)) as FieldSymbol;
-                }
-                instEfz.IsAsyncDelegate = instFs != null && (instFs.FieldType is Z42FuncType) && (instFs.FieldType as Z42FuncType).IsAsync;
-                instEfz.IsInferredAsyncDelegate = instEfz.IsAsyncDelegate && (instFs.FieldType as Z42FuncType).IsInferredAsync;
-                instEfz.IsNoSuspendDelegate = instFs != null && (instFs.FieldType is Z42FuncType) && (instFs.FieldType as Z42FuncType).IsNoSuspend;
-                o.Items[o.Count] = instEfz;
-                o.Count = o.Count + 1;
-                fi = fi + 1;
+                ClassExtractor._pushExportedField(o, fname, anc.OwnFieldSpellings[fi], anc.OwnFieldVis[fi], false, false, instFs);
             }
-            ci = ci - 1;
         }
-        // ── static 字段：本类自有（声明序；C# StaticFields 段不做继承合并）──
-        int j = 0;
-        while (j < c.MemberCount) {
+        // ── static 与非私有 const 字段：本类自有（声明序；C# StaticFields 段不做继承合并）──
+        for (int j = 0; j < c.MemberCount; j++) {
             Decl mem = ExportedTypeExtractor._unwrap(c.Members[j]);
-            if (mem is FieldDecl) {
-                FieldDecl fd = mem as FieldDecl;
-                if (Mod.Has(fd.ModFlags, Mod.Static)) {
-                    FieldSymbol fs = ct.Fields.Get(fd.Name) as FieldSymbol;
-                    string tn = "unknown";
-                    string vis = "internal";
-                    if (fs != null) { tn = TypeNameResolver._resolvedTypeName(fs.FieldType); vis = fs.Visibility; }
-                    if (o.Count == o.Items.Length) {
-                        ExportedField[] b = new ExportedField[o.Items.Length * 2];
-                        int k = 0; while (k < o.Count) { b[k] = o.Items[k]; k = k + 1; }
-                        o.Items = b;
-                    }
-                    ExportedField statEfz = new ExportedField(fd.Name, tn, vis, true);
-                    statEfz.IsAsyncDelegate = fs != null && (fs.FieldType is Z42FuncType) && (fs.FieldType as Z42FuncType).IsAsync;
-                    statEfz.IsInferredAsyncDelegate = statEfz.IsAsyncDelegate && (fs.FieldType as Z42FuncType).IsInferredAsync;
-                    statEfz.IsNoSuspendDelegate = fs != null && (fs.FieldType is Z42FuncType) && (fs.FieldType as Z42FuncType).IsNoSuspend;
-                    o.Items[o.Count] = statEfz;
-                    o.Count = o.Count + 1;
-                }
-            }
-            j = j + 1;
+            if (!(mem is FieldDecl)) { continue; }
+            FieldDecl fd = mem as FieldDecl;
+            bool isConst = Mod.Has(fd.ModFlags, Mod.Const);
+            bool isStatic = Mod.Has(fd.ModFlags, Mod.Static);
+            if (!isStatic && !isConst) { continue; }
+            FieldSymbol fs = ct != null ? (ct.Fields.Get(fd.Name) as FieldSymbol) : null;
+            if (isConst && (fs == null || fs.ConstVal == null || fs.Visibility == "private")) { continue; }
+            string tn = fs != null ? TypeNameResolver._resolvedTypeName(fs.FieldType) : "unknown";
+            string vis = fs != null ? fs.Visibility : "internal";
+            ClassExtractor._pushExportedField(o, fd.Name, tn, vis, true, isConst, fs);
         }
         return o;
+    }
+
+    private static void _pushExportedField(ExtractedFields o, string name, string tn, string vis,
+                                           bool isStatic, bool isConst, FieldSymbol fs) {
+        if (o.Count == o.Items.Length) {
+            ExportedField[] b = new ExportedField[o.Items.Length * 2];
+            for (int k = 0; k < o.Count; k++) { b[k] = o.Items[k]; }
+            o.Items = b;
+        }
+        ExportedField efz = new ExportedField(name, tn, vis, isStatic);
+        efz.IsReadonly = fs != null && fs.IsReadonly;
+        if (isConst && fs != null) {
+            efz.IsConst = true;
+            string blob = ConstBlob._encodeScalar(fs.ConstVal);
+            efz.ConstBlob = blob != null ? blob : "";
+        }
+        efz.IsAsyncDelegate = fs != null && (fs.FieldType is Z42FuncType) && (fs.FieldType as Z42FuncType).IsAsync;
+        efz.IsInferredAsyncDelegate = efz.IsAsyncDelegate && (fs.FieldType as Z42FuncType).IsInferredAsync;
+        efz.IsNoSuspendDelegate = fs != null && (fs.FieldType is Z42FuncType) && (fs.FieldType as Z42FuncType).IsNoSuspend;
+        o.Items[o.Count] = efz;
+        o.Count = o.Count + 1;
     }
 
     // ── 单个祖先的实例方法合并（base 链自 topmost → self 逐层调用）───────────────────

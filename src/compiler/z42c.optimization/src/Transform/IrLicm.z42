@@ -88,6 +88,8 @@ public sealed class IrLicm {
         int fixedParams = IrOptInfo.FixedParamCount(f);
         bool[] defInLoop = IrLicm._computeDefInLoop(f, cfg, h, inLoop, rc);
         StrMap loopWrittenFields = hasExc ? null : IrLicm._collectLoopWrittenFields(f, n, inLoop);
+        bool[] nonNullAtPh = (!hasExc && !hasSuspend && Opt.Has(optSet, Opt.ReadonlyLoad))
+            ? IrLicm._computeNonNullAtPh(f, cfg, order, ph, inLoop, defsGlobal, fixedParams, rc) : null;
         bool ordinary = Opt.Has(optSet, Opt.Licm);
         bool[] invariantReg = new bool[rc];
         IrInstr[] hoist = new IrInstr[8];
@@ -107,7 +109,7 @@ public sealed class IrLicm {
                     bool hoistThis = d >= fixedParams && d < rc && defsGlobal[d] == 1
                         && ((ordinary && ins.IsPure() && IrLicm._operandsExternal(ins, defInLoop, rc))
                             || (!hasExc && ordinary && headerPrefixPure && IrLicm._isInvariantArrayLength(ins, defInLoop, rc))
-                            || (!hasExc && !hasSuspend && IrLicm._isHoistableReadonlyFget(ins, f, optSet, defInLoop, rc, loopWrittenFields))
+                            || (!hasExc && !hasSuspend && IrLicm._isHoistableReadonlyFget(ins, f, optSet, defInLoop, rc, loopWrittenFields, headerPrefixPure, nonNullAtPh))
                             || (!hasExc && !hasSuspend && IrLicm._isHoistablePureCall(ins, optSet, pureTable, defInLoop, rc)));
                     if (hoistThis) {
                         invariantReg[d] = true;
@@ -166,18 +168,79 @@ public sealed class IrLicm {
         return d >= 0 && d < rc && invariantReg[d];
     }
 
-    // add-readonly-fields-opt：readonly FieldGet 是否可安全外提（不经 IsPure，独立判定）。
-    //   ReadonlyLoad 开 + fg.Readonly + 实例方法接收者 this（reg0，恒非空→无 NPE 时机漂移）+
-    //   循环体内该字段无 field_set（值不变）+ Obj 循环外定义（循环不变）。params/locals 接收者留 Deferred。
-    private static bool _isHoistableReadonlyFget(IrInstr ins, IrFunction f, int optSet, bool[] defInLoop, int rc, StrMap loopWrittenFields) {
+    // readonly FieldGet 安全外提判据：
+    //   ReadonlyLoad 开 + fg.Readonly + 循环体内该字段无 field_set + Obj 循环外定义（循环不变）+
+    //   无零迭代 NPE 时机漂移：① 实例方法 `this`（reg0 恒非空）；② 循环头必执行纯前缀（零迭代也必然求值）；
+    //   ③ 接收者在支配 pre-header 的基本块中已证明非空（单定义 `ObjNew` 或稳定寄存器已被 `FieldGet`/`FieldSet`/`VCall` 解引用）。
+    private static bool _hasThisReg0(IrFunction f) {
+        if (f.IsStatic || f.ParamCount <= 0) { return false; }
+        if (f.ParamNames != null && f.ParamNames.Length > 0) { return f.ParamNames[0] == "this"; }
+        return f.LocalVarCount > 0 && f.LocalVars != null && f.LocalVars[0].RegId == 0 && f.LocalVars[0].Name == "this";
+    }
+
+    private static bool _isHoistableReadonlyFget(IrInstr ins, IrFunction f, int optSet, bool[] defInLoop, int rc,
+                                                 StrMap loopWrittenFields, bool headerPrefixPure, bool[] nonNullAtPh) {
         if (!Opt.Has(optSet, Opt.ReadonlyLoad)) { return false; }
         if (!(ins is FieldGetInstr)) { return false; }
         FieldGetInstr fg = ins as FieldGetInstr;
         if (!fg.Readonly) { return false; }
-        if (f.IsStatic) { return false; }               // 静态方法无 this → reg0 是形参，可空
-        if (fg.Obj.Id != 0) { return false; }           // 接收者必须是 this（reg0）
         if (loopWrittenFields.ContainsKey(fg.Field)) { return false; }
-        return IrLicm._operandsExternal(ins, defInLoop, rc);
+        if (!IrLicm._operandsExternal(ins, defInLoop, rc)) { return false; }
+        int objId = fg.Obj.Id;
+        if (objId == 0 && IrLicm._hasThisReg0(f)) { return true; }
+        if (headerPrefixPure) { return true; }
+        return nonNullAtPh != null && objId >= 0 && objId < rc && nonNullAtPh[objId];
+    }
+
+    // 仅在循环内确实存在非 `this` 的 readonly FieldGet 时按需扫描支配 pre-header 的块。
+    // 函数无异常表（`!hasExc`），且目标寄存器单定义（或未重写形参），故支配块内的分配或解引用在 pre-header 末尾恒成立。
+    private static bool[] _computeNonNullAtPh(IrFunction f, LoopCfg cfg, int[] order, int ph, bool[] inLoop,
+                                              int[] defsGlobal, int fixedParams, int rc) {
+        bool hasThis = IrLicm._hasThisReg0(f);
+        bool need = false;
+        for (int b = 0; b < cfg.N && !need; b++) {
+            if (!inLoop[b]) { continue; }
+            IrBlock lb = f.Blocks[b];
+            for (int i = 0; i < lb.InstrCount; i++) {
+                FieldGetInstr fg = lb.Instrs[i] as FieldGetInstr;
+                if (fg != null && fg.Readonly && (!hasThis || fg.Obj.Id != 0)) { need = true; break; }
+            }
+        }
+        if (!need) { return null; }
+        bool[] nonNull = new bool[rc];
+        if (hasThis && rc > 0) { nonNull[0] = true; }
+        for (int k = 0; k < cfg.N; k++) {
+            int b = order[k];
+            if (!IrLoopUtil.DomHas(cfg, ph, b)) { continue; }
+            IrBlock db = f.Blocks[b];
+            for (int ii = 0; ii < db.InstrCount; ii++) {
+                IrInstr ins = db.Instrs[ii];
+                if (ins is ObjNewInstr) {
+                    int dst = (ins as ObjNewInstr).Dst.Id;
+                    if (dst >= fixedParams && dst < rc && defsGlobal[dst] == 1) { nonNull[dst] = true; }
+                } else if (ins is CopyInstr) {
+                    CopyInstr cp = ins as CopyInstr;
+                    int cd = cp.Dst.Id;
+                    int cs = cp.Src.Id;
+                    if (cd >= fixedParams && cd < rc && defsGlobal[cd] == 1 && cs >= 0 && cs < rc && nonNull[cs]) {
+                        nonNull[cd] = true;
+                    }
+                } else if (ins is FieldGetInstr) {
+                    IrLicm._markStableDeref(nonNull, (ins as FieldGetInstr).Obj.Id, defsGlobal, fixedParams, rc);
+                } else if (ins is FieldSetInstr) {
+                    IrLicm._markStableDeref(nonNull, (ins as FieldSetInstr).Obj.Id, defsGlobal, fixedParams, rc);
+                } else if (ins is VCallInstr) {
+                    IrLicm._markStableDeref(nonNull, (ins as VCallInstr).Obj.Id, defsGlobal, fixedParams, rc);
+                }
+            }
+        }
+        return nonNull;
+    }
+
+    private static void _markStableDeref(bool[] nonNull, int regId, int[] defsGlobal, int fixedParams, int rc) {
+        if (regId < 0 || regId >= rc) { return; }
+        bool stable = (regId < fixedParams && defsGlobal[regId] == 0) || (regId >= fixedParams && defsGlobal[regId] == 1);
+        if (stable) { nonNull[regId] = true; }
     }
 
     // add-pure-call-opt：纯函数调用是否可安全外提（不经 IsPure，独立判定）。
