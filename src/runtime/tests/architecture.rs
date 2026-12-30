@@ -1344,7 +1344,6 @@ const LEGACY_LARGE_FILES: &[(&str, usize)] = &[
     ("crates/z42-interp/src/exec/bytecode/prepare.rs", 1620),
     ("crates/z42-interp/src/exec/fast_mem.rs", 1370),
     ("crates/z42-interp/src/exec/instr/call.rs", 1080),
-    ("crates/z42-jit/src/translate/analysis.rs", 1220),
     ("crates/z42-jit/src/translate/array.rs", 1390),
     ("crates/z42-jit/src/translate/call.rs", 1920),
     ("crates/z42-jit/src/translate/hoist.rs", 1640),

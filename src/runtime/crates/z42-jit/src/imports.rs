@@ -87,6 +87,11 @@ pub(crate) struct HelperIds {
     pub struct_copy_dynamic: FuncId,
     pub struct_field_get_prim: FuncId,
     pub struct_field_set_prim: FuncId,
+    pub load_local_addr: FuncId,
+    pub load_elem_addr: FuncId,
+    pub load_field_addr: FuncId,
+    pub pin_ptr: FuncId,
+    pub unpin_ptr: FuncId,
 }
 
 pub(crate) struct ArithImports {
@@ -215,6 +220,11 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         struct_copy_dynamic: decl!("jit_struct_copy_dynamic", [ptr, ptr, i32t, i32t], [i8t]),
         struct_field_get_prim: decl!("jit_struct_field_get_prim", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, i8t, ptr], [i8t]),
         struct_field_set_prim: decl!("jit_struct_field_set_prim", [ptr, ptr, i32t, ptr, i64t, ptr, i64t, i8t, ptr, i32t], [i8t]),
+        load_local_addr: decl!("jit_load_local_addr", [ptr, ptr, i32t, i32t], [i8t]),
+        load_elem_addr: decl!("jit_load_elem_addr", [ptr, ptr, i32t, i32t, i32t, i32t], [i8t]),
+        load_field_addr: decl!("jit_load_field_addr", [ptr, ptr, i32t, i32t, ptr, i64t, i32t], [i8t]),
+        pin_ptr: decl!("jit_pin_ptr", [ptr, ptr, i32t, i32t, i32t], [i8t]),
+        unpin_ptr: decl!("jit_unpin_ptr", [ptr, ptr, i32t, i32t], [i8t]),
     })
 }
 

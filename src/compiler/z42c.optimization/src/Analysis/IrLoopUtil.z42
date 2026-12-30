@@ -33,20 +33,22 @@ public sealed class LoopCfg {
 
 public sealed class IrLoopUtil {
 
-    // 建 CFG（后继 / 前驱 / 支配）。返回 null 若 <2 块（无循环可能）或有异常表（CFG 不含异常边）。
+    // 建 CFG（后继 / 前驱 / 支配）。返回 null 若 <2 块（无循环可能）或有异常表（未建模异常边的调用方用此入口）。
     public static LoopCfg BuildCfg(IrFunction f) {
+        if (f.ExcCount != 0) { return null; }
+        return IrLoopUtil.BuildCfgWithExceptions(f);
+    }
+
+    // 建含异常隐式边（[TryStart, TryEnd) → CatchLabel）的完整前驱/支配 CFG，供异常感知的 IrLicm 使用。
+    public static LoopCfg BuildCfgWithExceptions(IrFunction f) {
         int n = f.BlockCount;
         if (n < 2) { return null; }
-        if (f.ExcCount != 0) { return null; }
-        // 小函数保留直接扫描，较大函数按标签建立 first-wins 索引。
         StrIndex labels = null;
-        if (n >= 128) {
+        if (n >= 128 || f.ExcCount > 0) {
             labels = new StrIndex();
-            // 逆序写入，最早的块覆盖同名标签，保持线性扫描的 first-wins。
             int li = n - 1;
             while (li >= 0) { labels.Put(f.Blocks[li].Label, li); li = li - 1; }
         }
-        // ① 后继（s0/s1；-1=无）
         int[] s0 = new int[n];
         int[] s1 = new int[n];
         int b = 0;
@@ -66,11 +68,15 @@ public sealed class IrLoopUtil {
         }
         LoopCfg cfg = new LoopCfg();
         cfg.N = n; cfg.S0 = s0; cfg.S1 = s1;
-        IrLoopUtil._buildPreds(cfg);
-        if (n >= 128) {
-            cfg.DW = 0;
-            cfg.Dom = IrLoopUtil._domIntervals(cfg);
-            return cfg;
+        if (f.ExcCount == 0) {
+            IrLoopUtil._buildPreds(cfg);
+            if (n >= 128) {
+                cfg.DW = 0;
+                cfg.Dom = IrLoopUtil._domIntervals(cfg);
+                return cfg;
+            }
+        } else {
+            IrLoopUtil._buildPredsWithExceptions(f, cfg, labels);
         }
         int dw = (n + 15) / 16;
         cfg.DW = dw;
@@ -103,6 +109,73 @@ public sealed class IrLoopUtil {
             b = b + 1;
         }
         cfg.PredOff = off; cfg.Preds = preds;
+    }
+
+    // 合并正常终结子后继与异常表保护区间 [TryStart, TryEnd) → CatchLabel 隐式边（同源目标去重）。
+    private static void _buildPredsWithExceptions(IrFunction f, LoopCfg cfg, StrIndex labels) {
+        int n = cfg.N;
+        int ec = f.ExcCount;
+        int[] ts = new int[ec];
+        int[] te = new int[ec];
+        int[] ch = new int[ec];
+        int e = 0;
+        while (e < ec) {
+            IrExcEntry ex = f.ExcTable[e];
+            ts[e] = IrLoopUtil._cfgBlockIndex(f, labels, ex.TryStart);
+            int endIdx = IrLoopUtil._cfgBlockIndex(f, labels, ex.TryEnd);
+            te[e] = endIdx < 0 ? n : endIdx;
+            ch[e] = IrLoopUtil._cfgBlockIndex(f, labels, ex.CatchLabel);
+            e = e + 1;
+        }
+        int[] off = new int[n + 1];
+        int b = 0;
+        while (b < n) {
+            int a = cfg.S0[b]; int c = cfg.S1[b];
+            if (a >= 0 && a < n) { off[a + 1] = off[a + 1] + 1; }
+            if (c >= 0 && c < n && c != a) { off[c + 1] = off[c + 1] + 1; }
+            e = 0;
+            while (e < ec) {
+                int h = ch[e];
+                if (h >= 0 && h < n && ts[e] >= 0 && b >= ts[e] && b < te[e] && h != a && h != c
+                    && !IrLoopUtil._seenExcTarget(ts, te, ch, e, b, h)) {
+                    off[h + 1] = off[h + 1] + 1;
+                }
+                e = e + 1;
+            }
+            b = b + 1;
+        }
+        b = 0;
+        while (b < n) { off[b + 1] = off[b + 1] + off[b]; b = b + 1; }
+        int[] preds = new int[off[n]];
+        int[] cursor = new int[n];
+        b = 0;
+        while (b < n) { cursor[b] = off[b]; b = b + 1; }
+        b = 0;
+        while (b < n) {
+            int a = cfg.S0[b]; int c = cfg.S1[b];
+            if (a >= 0 && a < n) { preds[cursor[a]] = b; cursor[a] = cursor[a] + 1; }
+            if (c >= 0 && c < n && c != a) { preds[cursor[c]] = b; cursor[c] = cursor[c] + 1; }
+            e = 0;
+            while (e < ec) {
+                int h = ch[e];
+                if (h >= 0 && h < n && ts[e] >= 0 && b >= ts[e] && b < te[e] && h != a && h != c
+                    && !IrLoopUtil._seenExcTarget(ts, te, ch, e, b, h)) {
+                    preds[cursor[h]] = b; cursor[h] = cursor[h] + 1;
+                }
+                e = e + 1;
+            }
+            b = b + 1;
+        }
+        cfg.PredOff = off; cfg.Preds = preds;
+    }
+
+    private static bool _seenExcTarget(int[] ts, int[] te, int[] ch, int limit, int b, int target) {
+        int i = 0;
+        while (i < limit) {
+            if (ch[i] == target && ts[i] >= 0 && b >= ts[i] && b < te[i]) { return true; }
+            i = i + 1;
+        }
+        return false;
     }
 
     // ③ 自然循环 header 集合（回边目标 h：某边 b→h 且 h 支配 b）。

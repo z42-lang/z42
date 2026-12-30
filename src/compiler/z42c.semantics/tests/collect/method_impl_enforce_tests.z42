@@ -20,12 +20,14 @@ int miCount(string src) {
 void test_options_ok() {
     Assert.Equal(0, miCount("class C { [MethodImpl(MethodImplOptions.NoInlining)] static int F() { return 1; } }"));
     Assert.Equal(0, miCount("[MethodImpl(MethodImplOptions.NoOptimization)] int G() { return 1; }"));
+    Assert.Equal(0, miCount("[MethodImpl(MethodImplOptions.AggressiveInlining)] int A() { return 1; }"));
     Assert.Equal(0, miCount("[MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)] int H() { return 1; }"));
 }
 
 [Test]
-void test_unknown_option() {
-    Assert.Equal(1, miCount("[MethodImpl(MethodImplOptions.AggressiveInlining)] int F() { return 1; }"));
+void test_unknown_or_conflicting_option() {
+    Assert.Equal(1, miCount("[MethodImpl(MethodImplOptions.Synchronized)] int F() { return 1; }"));
+    Assert.Equal(1, miCount("[MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveInlining)] int F() { return 1; }"));
     Assert.Equal(1, miCount("[MethodImpl(MethodImplOptions.NoInlining | 4)] int F() { return 1; }"));
 }
 

@@ -50,6 +50,7 @@ mod static_field;
 
 mod control;
 mod analysis;
+mod frame_masks;
 mod liveness;
 mod reg_var;
 mod predicates;
@@ -58,6 +59,7 @@ mod emit_fc;
 
 use control::*;
 use analysis::*;
+use frame_masks::*;
 use reg_var::*;
 use predicates::*;
 use emit_int::*;
@@ -254,6 +256,11 @@ pub(crate) fn translate_function(
     const F_GET_BOOL: u128 = 1 << 62;
     const F_THROW: u128 = 1 << 63;
     const F_EXCEPTIONS: u128 = 1 << 64;
+    const F_LOAD_LOCAL_ADDR: u128 = 1 << 65;
+    const F_LOAD_ELEM_ADDR: u128 = 1 << 66;
+    const F_LOAD_FIELD_ADDR: u128 = 1 << 67;
+    const F_PIN_PTR: u128 = 1 << 68;
+    const F_UNPIN_PTR: u128 = 1 << 69;
 
     if !exceptions.is_empty() {
         need |= F_EXCEPTIONS;
@@ -342,6 +349,11 @@ pub(crate) fn translate_function(
             IrInsn::MethodStructAlloc { .. } => F_METHOD_STRUCT,
             IrInsn::MethodDefault { .. } => F_METHOD_DEFAULT,
             IrInsn::Convert { .. } => F_CONVERT,
+            IrInsn::LoadLocalAddr { .. } => F_LOAD_LOCAL_ADDR,
+            IrInsn::LoadElemAddr { .. } => F_LOAD_ELEM_ADDR,
+            IrInsn::LoadFieldAddr { .. } => F_LOAD_FIELD_ADDR,
+            IrInsn::PinPtr { .. } => F_PIN_PTR,
+            IrInsn::UnpinPtr { .. } => F_UNPIN_PTR,
             _ => 0,
         };
     }
@@ -408,92 +420,18 @@ pub(crate) fn translate_function(
         .iter()
         .map(|b| matches!(b.terminator, z42_rs::engine::ir::IrTerm::Throw { .. }))
         .collect();
-    let mut direct_call_candidates = 0usize;
-    let mut max_calls_in_block = 0usize;
-    let mut has_hot_direct_call = false;
-    if (need & (F_CALL | F_VCALL | F_OBJ_NEW)) != 0 && cfg!(target_pointer_width = "64") {
-        for (bi, blk) in blocks.iter().enumerate() {
-            if is_throw_block[bi] {
-                continue;
-            }
-            let start = blk.insns_start as usize;
-            let end = start + blk.insns_len as usize;
-            let mut blk_calls = 0usize;
-            for insn in &insns[start..end] {
-                match *insn {
-                    IrInsn::Call { dst, site } => {
-                        let cs = call_sites[site as usize];
-                        let args_slice = unsafe { cs.args.as_slice() };
-                        if cs.mta.len == 0
-                            && cs.direct_reader.entry.is_null()
-                            && cs.str_intrinsic == z42_rs::engine::ir::IrStrIntrinsic::None
-                            && args_slice.len() <= 8
-                            && dst <= func.max_reg
-                            && args_slice.iter().all(|&r| r <= func.max_reg)
-                        {
-                            direct_call_candidates += 1;
-                            blk_calls += 1;
-                            if in_loop[bi] || unsafe { cs.func.as_str() } == func_name {
-                                has_hot_direct_call = true;
-                            }
-                        }
-                    }
-                    IrInsn::VCall { dst, obj, site } => {
-                        let vs = vcall_sites[site as usize];
-                        let args_slice = unsafe { vs.args.as_slice() };
-                        if vs.mta.len == 0
-                            && vs.str_intrinsic == z42_rs::engine::ir::IrStrIntrinsic::None
-                            && !vs.ic_ptr.is_null()
-                            && args_slice.len() <= 7
-                            && dst <= func.max_reg
-                            && obj <= func.max_reg
-                            && args_slice.iter().all(|&r| r <= func.max_reg)
-                        {
-                            direct_call_candidates += 1;
-                            blk_calls += 1;
-                            if in_loop[bi] {
-                                has_hot_direct_call = true;
-                            }
-                        }
-                    }
-                    IrInsn::ObjNew { dst, site } => {
-                        if let IrAuxSite::ObjNew {
-                            args,
-                            object_args_raw,
-                            site_ptr,
-                            ctor_known,
-                            stack_alloc,
-                            ..
-                        } = aux_sites[site as usize]
-                        {
-                            let args_slice = unsafe { args.as_slice() };
-                            if object_args_raw.is_null()
-                                && !site_ptr.is_null()
-                                && stack_alloc == 0
-                                && (ctor_known & 2) == 0
-                                && args_slice.len() <= 7
-                                && dst <= func.max_reg
-                                && args_slice.iter().all(|&r| r <= func.max_reg)
-                            {
-                                direct_call_candidates += 1;
-                                if in_loop[bi] {
-                                    has_hot_direct_call = true;
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if blk_calls > max_calls_in_block {
-                max_calls_in_block = blk_calls;
-            }
-        }
-    }
-    let allow_non_loop_direct_calls = direct_call_candidates <= 4
-        || (direct_call_candidates <= 12 && max_calls_in_block <= 2);
-    let enable_direct_call_ic = cfg!(target_pointer_width = "64")
-        && (has_hot_direct_call || (allow_non_loop_direct_calls && direct_call_candidates > 0));
+    let (enable_direct_call_ic, allow_non_loop_direct_calls) = should_enable_direct_call_ic(
+        (need & (F_CALL | F_VCALL | F_OBJ_NEW)) != 0,
+        func_name,
+        func.max_reg,
+        blocks,
+        &in_loop,
+        &is_throw_block,
+        insns,
+        call_sites,
+        vcall_sites,
+        aux_sites,
+    );
 
     let hr_call = imp_if!(F_CALL, helper_ids.call);
     let hr_call_append = imp_if!(F_CALL, helper_ids.call_append);
@@ -542,6 +480,7 @@ pub(crate) fn translate_function(
     );
     let reg_reads = compute_reg_reads(
         func.max_reg as usize,
+        first_local,
         blocks,
         insns,
         call_sites,
@@ -550,6 +489,7 @@ pub(crate) fn translate_function(
     );
     let (reg_defs, reg_uses) = compute_reg_counts(
         func.max_reg as usize,
+        first_local,
         blocks,
         insns,
         exceptions,
@@ -660,6 +600,11 @@ pub(crate) fn translate_function(
     let hr_struct_copy_dynamic = imp_if!(F_STRUCT_COPY_DYN, helper_ids.struct_copy_dynamic);
     let hr_struct_field_get_prim = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_prim);
     let hr_struct_field_set_prim = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_prim);
+    let hr_load_local_addr = imp_if!(F_LOAD_LOCAL_ADDR, helper_ids.load_local_addr);
+    let hr_load_elem_addr = imp_if!(F_LOAD_ELEM_ADDR, helper_ids.load_elem_addr);
+    let hr_load_field_addr = imp_if!(F_LOAD_FIELD_ADDR, helper_ids.load_field_addr);
+    let hr_pin_ptr = imp_if!(F_PIN_PTR, helper_ids.pin_ptr);
+    let hr_unpin_ptr = imp_if!(F_UNPIN_PTR, helper_ids.unpin_ptr);
     let hr_get_bool = imp_if!(F_GET_BOOL, helper_ids.get_bool);
     let hr_throw = imp_if!(F_THROW, helper_ids.throw);
     let hr_install_catch = imp_if!(F_EXCEPTIONS, helper_ids.install_catch);
@@ -728,6 +673,8 @@ pub(crate) fn translate_function(
     } else {
         None
     };
+    let (addr_taken_regs, may_hold_ref) =
+        analysis::compute_ref_and_addr_regs(func.max_reg as usize, insns);
     let dom_int_consts = DominatingIntConsts::compute(
         reg_types,
         func.max_reg as usize,
@@ -1070,6 +1017,11 @@ pub(crate) fn translate_function(
                 hr_struct_copy_dynamic,
                 hr_struct_field_get_prim,
                 hr_struct_field_set_prim,
+                hr_load_local_addr,
+                hr_load_elem_addr,
+                hr_load_field_addr,
+                hr_pin_ptr,
+                hr_unpin_ptr,
                 hr_get_bool,
                 hr_throw,
                 hr_install_catch,
@@ -1087,6 +1039,7 @@ pub(crate) fn translate_function(
                 hr_check_safepoint_slow,
                 hr_fatal_pending,
                 bool_mem_needed: &bool_mem_needed,
+                may_hold_ref: &may_hold_ref,
                 dom_int_consts: &dom_int_consts,
                 block_int_consts: &mut block_int_consts,
                 pending_br_cond: None,
@@ -1281,14 +1234,14 @@ pub(crate) fn translate_function(
                     | IrInsn::MethodTypeArg { .. }
                     | IrInsn::LoadMethodWitness { .. }
                     | IrInsn::MethodStructAlloc { .. }
-                    | IrInsn::MethodDefault { .. } => cx.tr_structs(instr)?,
-
-                    IrInsn::LoadLocalAddr { .. }
+                    | IrInsn::MethodDefault { .. }
+                    | IrInsn::LoadLocalAddr { .. }
                     | IrInsn::LoadElemAddr { .. }
                     | IrInsn::LoadFieldAddr { .. }
-                    | IrInsn::CallNativeVtable { .. }
                     | IrInsn::PinPtr { .. }
-                    | IrInsn::UnpinPtr { .. } => {
+                    | IrInsn::UnpinPtr { .. } => cx.tr_structs(instr)?,
+
+                    IrInsn::CallNativeVtable { .. } => {
                         return Err(format!(
                             "JIT: unsupported baseline-only opcode in `{func_name}`"
                         ));
@@ -1318,7 +1271,9 @@ pub(crate) fn translate_function(
                     }
                     let idx = dst as usize;
                     if let Some(slot) = cx.block_int_consts.get_mut(idx) {
-                        *slot = if reg_types.get(idx).copied().is_some_and(IrType::is_integer) {
+                        *slot = if !addr_taken_regs.get(idx).copied().unwrap_or(false)
+                            && reg_types.get(idx).copied().is_some_and(IrType::is_integer)
+                        {
                             match *instr {
                                 IrInsn::ConstI32 { val, .. } => Some(val as i64),
                                 IrInsn::ConstI64 { val, .. } => Some(val),

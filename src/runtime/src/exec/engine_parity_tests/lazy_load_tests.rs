@@ -57,10 +57,15 @@ fn compiled_count(vm: &VmContext) -> u64 {
     vm.core().diagnostics().snapshot(vm.core().threads()).jit_methods_compiled
 }
 
-/// An untranslatable function (`LoadLocalAddr` is interp-only).
+/// An untranslatable function (`CallNativeVtable` is interp-only).
 fn interp_only_fn(name: &str) -> Function {
     let mut f = empty_fn(name);
-    f.blocks[0].instructions = vec![crate::zpkg::ir::Instruction::LoadLocalAddr { dst: 0, slot: 0 }];
+    f.blocks[0].instructions = vec![crate::zpkg::ir::Instruction::CallNativeVtable {
+        dst: 0,
+        recv: 0,
+        vtable_slot: 0,
+        args: Box::new([]),
+    }];
     f
 }
 

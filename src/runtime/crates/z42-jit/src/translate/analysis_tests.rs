@@ -452,12 +452,31 @@ fn struct_copy_marks_dst_as_read() {
         insns_len: 2,
         terminator: IrTerm::RetVoid,
     }];
-    let reads = compute_reg_reads(4, &blocks, &insns, &[], &[], &[]);
+    let reads = compute_reg_reads(4, 0, &blocks, &insns, &[], &[], &[]);
     assert!(reads[0], "StructCopy must mark dst as read");
     assert!(reads[1], "StructCopy must mark src as read");
     assert!(reads[2], "StructCopyDynamic must mark dst as read");
     assert!(reads[3], "StructCopyDynamic must mark src as read");
     assert!(!reads[4], "unused register must remain unread");
+}
+
+#[test]
+fn written_param_slot_is_marked_read_for_ref_writeback() {
+    let insns = [
+        IrInsn::ConstI64 { dst: 1, val: 42 },
+        IrInsn::ConstI64 { dst: 2, val: 99 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVoid,
+    }];
+    let reads = compute_reg_reads(2, 2, &blocks, &insns, &[], &[], &[]);
+    let (_, uses) = compute_reg_counts(2, 2, &blocks, &insns, &[], &[], &[], &[]);
+    assert!(!reads[0], "unwritten, unread param stays unread");
+    assert!(reads[1], "mutated param slot must be treated as live-out for ref writeback");
+    assert_eq!(uses[1], 1);
+    assert!(!reads[2], "unreferenced local remains dead");
 }
 
 
@@ -588,7 +607,7 @@ fn local_null_and_gc_masks_distinguish_dead_def_prim_temp_and_gc_live_slots() {
     }];
     let promoted = vec![false; rt.len()];
     let bool_mem_needed = vec![true; rt.len()];
-    let reg_reads = compute_reg_reads(10, &blocks, &insns, &call_sites, &[], &[]);
+    let reg_reads = compute_reg_reads(10, 1, &blocks, &insns, &call_sites, &[], &[]);
 
     let (null_mask, gc_mask) = compute_local_null_and_gc_masks(
         &rt,

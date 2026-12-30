@@ -132,8 +132,7 @@ fn resolve_class_slow(
                 return Err(exc);
             }
             let fallback = if ctx.funcs().is_entry(module) {
-                ctx.type_queries()
-                    .cached_entry_fallback(ctx.types(), module, class_name)
+                ctx.types().cached_entry_fallback(module, class_name)
             } else {
                 Arc::new(make_fallback_type_desc(module, class_name))
             };

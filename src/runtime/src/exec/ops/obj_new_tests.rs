@@ -261,6 +261,25 @@ fn fallback_ctor_preparation_does_not_settle_a_later_declaration() {
     );
 }
 
+#[test]
+fn entry_fallback_is_shared_by_workers_until_namespace_reload() {
+    let ctx = VmContext::with_module(module("Entry", vec![], vec![]));
+    ctx.loader().install_lazy_loader(None, 0);
+    let worker = VmContext::new_with_core(Arc::clone(ctx.core()));
+    let entry = ctx.module().unwrap();
+    let resolve = |vm: &VmContext| resolve_class(vm, entry, "Local", None).unwrap();
+    let before = ctx.types().len();
+    let old = resolve(&ctx);
+    assert!(Arc::ptr_eq(&old, &resolve(&worker)));
+    assert_eq!(ctx.types().len(), before + 1);
+    ctx.loader().install_lazy_loader(None, 0);
+    let new = resolve(&worker);
+    assert_ne!(old.id, new.id);
+    assert!(Arc::ptr_eq(&new, &resolve(&ctx)));
+    assert_eq!(ctx.types().len(), before + 2);
+    assert!(ctx.types().is_current(&old));
+}
+
 /// Neither a fallback nor a descriptor whose base never merged enters the site cache.
 #[test]
 fn fallback_and_unmerged_descriptors_are_not_cached() {

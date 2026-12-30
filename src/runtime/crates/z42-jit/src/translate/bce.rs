@@ -346,6 +346,13 @@ pub(super) fn compute_bce_loops(
         if pre_slice[len_pos..]
             .iter()
             .any(|i| i.written_reg() == Some(bound_arr))
+            || insns.iter().any(|i| {
+                matches!(
+                    *i,
+                    IrInsn::LoadLocalAddr { slot, .. }
+                        if slot == bound_arr || slot == idx_reg || slot == len_reg
+                )
+            })
         {
             continue;
         }
