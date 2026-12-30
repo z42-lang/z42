@@ -24,17 +24,18 @@ mod frame;
 mod object;
 mod structs;
 
-pub use array::ArrayService;
+pub use array::{AbiArrayNewLitReq, AbiArrayNewReq, ArrayService};
 pub use codegen::CodegenService;
 pub use dispatch::{
-    AbiCallForwardReq, AbiIndirectBoxedReq, AbiJitFuncInfo, AbiLoweredIr, DispatchService,
-    PinOpKind,
+    AbiCallForwardReq, AbiCallNativeReq, AbiIndirectBoxedReq, AbiJitFuncInfo, AbiLoweredIr,
+    AbiVCallReq, DispatchService, PinOpKind,
 };
 pub use frame::{
-    AbiFrameStack, AbiRegBuffer, AbiVmFrame, FrameService, ABI_FRAME_NATIVE_TAG, ABI_FRAME_REGS_TAG,
+    ABI_FRAME_NATIVE_TAG, ABI_FRAME_REGS_TAG, AbiCaptureSuspendReq, AbiFrameStack, AbiRegBuffer,
+    AbiVmFrame, FrameService,
 };
-pub use object::{AbiObjNewReq, AbiTypeOpReq, ObjectService, TypeOpKind};
-pub use structs::{RefOpKind, StructService};
+pub use object::{AbiMkClosureReq, AbiObjNewReq, AbiTypeOpReq, ObjectService, TypeOpKind};
+pub use structs::{AbiRefOpReq, RefOpKind, StructService};
 
 use z42_abi::component::{ComponentInterface, ComponentStatus};
 pub use z42_abi::component::VmInfoService;

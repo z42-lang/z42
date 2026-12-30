@@ -44,19 +44,23 @@ fn test_vcall(
     };
     let mut out_callee = std::ptr::null();
     let mut out_this = AbiValue::NULL;
+    let req = z42_rs::engine::services::AbiVCallReq {
+        dst,
+        obj,
+        caller_offset: 0,
+        _pad: 0,
+        method: AbiStr::from_str(method),
+        args_ptr: args.as_ptr(),
+        argc: args.len(),
+        ic_ptr: ic.map_or(std::ptr::null(), |c| (c as *const VCallIc).cast()),
+        mta: AbiOpaqueSpan { ptr: call_mta.as_ptr().cast(), len: call_mta.len() },
+    };
     let rc = unsafe {
         (svc.vcall_interp)(
             &mut nf,
             (ctx as *const VmContext).cast(),
             (module as *const Module).cast(),
-            dst,
-            obj,
-            AbiStr::from_str(method),
-            args.as_ptr(),
-            args.len(),
-            ic.map_or(std::ptr::null(), |c| (c as *const VCallIc).cast()),
-            0,
-            AbiOpaqueSpan { ptr: call_mta.as_ptr().cast(), len: call_mta.len() },
+            &req,
             &mut out_callee,
             &mut out_this,
         )
@@ -256,7 +260,7 @@ fn virtual_walk_stops_on_cycles_without_caching_a_miss() {
 
 fn register_lazy(ctx: &VmContext, f: Function) -> Arc<Function> {
     let f = Arc::new(f);
-    let mut state = ctx.core.loader.lazy_loader.write();
+    let mut state = ctx.core().loader().lazy_loader.write();
     assert!(state.as_mut().unwrap().insert_function(f.name.clone(), Arc::clone(&f)));
     f
 }
@@ -349,7 +353,7 @@ fn interp_vcall_hits_the_pic_for_a_lazy_target() {
     // Fresh name space, seen from a context without a per-ctx lookup cache (shares the
     // core, so the same `FuncTable`): `Pkg.Foo.Run$0` no longer resolves by name.
     ctx.loader().install_lazy_loader(None, 0);
-    let ctx2 = VmContext::new_with_core(Arc::clone(&ctx.core));
+    let ctx2 = VmContext::new_with_core(ctx.core_arc());
     assert!(ctx2.loader().try_lookup_function("Pkg.Foo.Run$0").is_none());
     let mut regs = [Value::Null; 4];
     regs[0] = obj;

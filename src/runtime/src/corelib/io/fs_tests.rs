@@ -183,7 +183,7 @@ fn a_collection_completes_while_a_thread_is_blocked_in_a_file_read() {
     let fifo_s = fifo.to_str().unwrap().to_string();
 
     // Path read: `open` of a FIFO blocks until a writer appears.
-    let core = std::sync::Arc::clone(&c.core);
+    let core = c.core_arc();
     let path = fifo_s.clone();
     let reader = std::thread::spawn(move || {
         let w = VmContext::new_with_core(core);
@@ -204,7 +204,7 @@ fn a_collection_completes_while_a_thread_is_blocked_in_a_file_read() {
 
     // Handle read: blocked in `read` on an open FIFO, outside the handle-table lock.
     let mut writer_end = None;
-    let core = std::sync::Arc::clone(&c.core);
+    let core = c.core_arc();
     let path = fifo_s.clone();
     let opener = std::thread::spawn(move || {
         let w = VmContext::new_with_core(core);

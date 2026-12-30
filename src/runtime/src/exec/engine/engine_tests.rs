@@ -86,19 +86,19 @@ fn tier_registry_race_publishes_one_owner_and_reclaims_losers() {
 #[test]
 fn worker_contexts_share_their_vm_tier_and_refresh_only_at_entry() {
     let a = VmContext::new(); let b = VmContext::new();
-    let worker = VmContext::new_with_core(a.core.clone());
+    let worker = VmContext::new_with_core(a.core_arc());
     assert!(current_tier(&a).is_none());
     assert!(current_tier(&b).is_none());
     assert!(current_tier(&worker).is_none());
     let backend = ProbeTier { id: 5, dropped: Arc::new(AtomicUsize::new(0)) };
-    assert!(a.core.exec().engines.install_tier(ActiveTier::new(backend)).is_ok());
-    assert!(b.core.exec().engines.tier().is_none());
+    assert!(a.core().exec().engines.install_tier(ActiveTier::new(backend)).is_ok());
+    assert!(b.core().exec().engines.tier().is_none());
     refresh_tier(&a);
     refresh_tier(&b);
     assert!(current_tier(&b).is_none());
     #[cfg(feature = "jit")]
     assert!(current_tier(&worker).is_none(), "pre-existing context refreshes at its bottom frame push");
-    let core = a.core.clone();
+    let core = a.core_arc();
     let id = std::thread::spawn(move || {
         let ctx = VmContext::new_with_core(core);
         current_tier(&ctx).unwrap().backend::<ProbeTier>().unwrap().id

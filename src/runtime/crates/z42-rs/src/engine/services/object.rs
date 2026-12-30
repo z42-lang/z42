@@ -234,17 +234,26 @@ pub struct ObjectService {
     pub mk_closure: unsafe extern "C" fn(
         thread: ThreadHandle,
         module: ModuleHandle,
-        baked_id: u32,
-        token_ptr: *const c_void,
-        fn_name: AbiStr,
-        regs_ptr: *const AbiValue,
-        regs_len: usize,
-        cap_indices_ptr: *const u32,
-        cap_indices_len: usize,
+        req: *const AbiMkClosureReq,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
 }
+
+/// Request descriptor for [`ObjectService::mk_closure`], fitting the `extern "C"` call into 4 registers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiMkClosureReq {
+    pub baked_id: u32,
+    pub _pad: u32,
+    pub token_ptr: *const c_void,
+    pub fn_name: AbiStr,
+    pub regs_ptr: *const AbiValue,
+    pub regs_len: usize,
+    pub cap_indices_ptr: *const u32,
+    pub cap_indices_len: usize,
+}
+
 unsafe impl ComponentInterface for ObjectService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.obj.v1");
-    const VERSION: u32 = 7;
+    const VERSION: u32 = 8;
 }

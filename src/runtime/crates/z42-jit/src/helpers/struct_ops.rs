@@ -148,17 +148,12 @@ pub(crate) unsafe extern "C" fn jit_load_local_addr(
     }
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        (rt.services.structs.ref_op)(
-            ctx,
-            rt.module,
+        let mut req = z42_rs::engine::services::AbiRefOpReq::new(
             z42_rs::engine::services::RefOpKind::LoadLocalAddr,
             &mut (*frame).frame_id,
-            AbiValue::NULL,
-            AbiValue::NULL,
-            slot,
-            AbiStr::EMPTY,
-            &mut out,
-        )
+        );
+        req.slot_or_idx = slot;
+        (rt.services.structs.ref_op)(ctx, rt.module, &req, &mut out)
     };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
@@ -187,17 +182,13 @@ pub(crate) unsafe extern "C" fn jit_load_elem_addr(
     let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        (rt.services.structs.ref_op)(
-            ctx,
-            rt.module,
+        let mut req = z42_rs::engine::services::AbiRefOpReq::new(
             z42_rs::engine::services::RefOpKind::LoadElemAddr,
             &mut (*frame).frame_id,
-            av,
-            iv,
-            0,
-            AbiStr::EMPTY,
-            &mut out,
-        )
+        );
+        req.a = av;
+        req.b = iv;
+        (rt.services.structs.ref_op)(ctx, rt.module, &req, &mut out)
     };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
@@ -225,20 +216,16 @@ pub(crate) unsafe extern "C" fn jit_load_field_addr(
     let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        (rt.services.structs.ref_op)(
-            ctx,
-            rt.module,
+        let mut req = z42_rs::engine::services::AbiRefOpReq::new(
             z42_rs::engine::services::RefOpKind::LoadFieldAddr,
             &mut (*frame).frame_id,
-            ov,
-            AbiValue::NULL,
-            0,
-            AbiStr {
-                ptr: name_ptr,
-                len: name_len as usize,
-            },
-            &mut out,
-        )
+        );
+        req.a = ov;
+        req.name = AbiStr {
+            ptr: name_ptr,
+            len: name_len as usize,
+        };
+        (rt.services.structs.ref_op)(ctx, rt.module, &req, &mut out)
     };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };

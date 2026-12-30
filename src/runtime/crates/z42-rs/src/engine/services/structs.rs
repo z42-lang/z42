@@ -123,17 +123,41 @@ pub struct StructService {
     pub ref_op: unsafe extern "C" fn(
         thread: ThreadHandle,
         module: ModuleHandle,
-        op: RefOpKind,
-        frame_id_ptr: *mut u32,
-        a: AbiValue,
-        b: AbiValue,
-        slot_or_idx: u32,
-        name: AbiStr,
+        req: *const AbiRefOpReq,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
 }
+
+/// Request descriptor for [`StructService::ref_op`], fitting the `extern "C"` call into 4 registers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiRefOpReq {
+    pub op: RefOpKind,
+    pub _pad: [u8; 3],
+    pub slot_or_idx: u32,
+    pub frame_id_ptr: *mut u32,
+    pub a: AbiValue,
+    pub b: AbiValue,
+    pub name: AbiStr,
+}
+
+impl AbiRefOpReq {
+    #[inline]
+    pub const fn new(op: RefOpKind, frame_id_ptr: *mut u32) -> Self {
+        Self {
+            op,
+            _pad: [0; 3],
+            slot_or_idx: 0,
+            frame_id_ptr,
+            a: AbiValue::NULL,
+            b: AbiValue::NULL,
+            name: AbiStr::EMPTY,
+        }
+    }
+}
+
 unsafe impl ComponentInterface for StructService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.struc.v1");
-    const VERSION: u32 = 5;
+    const VERSION: u32 = 6;
 }
 

@@ -531,7 +531,7 @@ fn a_new_context_waits_out_a_stop_the_world_pause() {
 
     let registered = Arc::new(AtomicBool::new(false));
     let worker = {
-        let core = Arc::clone(&primary.core);
+        let core = primary.core_arc();
         let registered = Arc::clone(&registered);
         std::thread::spawn(move || {
             let ctx = VmContext::new_with_core(core);

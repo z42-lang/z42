@@ -26,19 +26,19 @@ pub(crate) unsafe extern "C" fn jit_array_new_lit(
     }
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        (rt.services.array.array_new_lit)(
-            ctx,
-            regs.as_ptr(),
-            regs.len(),
+        let req = z42_rs::engine::services::AbiArrayNewLitReq {
+            regs_ptr: regs.as_ptr(),
+            regs_len: regs.len(),
             elems_ptr,
-            elem_cnt,
-            0,
-            &mut (*frame).frame_id,
-            et,
-            (*frame).method_type_args,
-            frame_recv0(frame),
-            &mut out,
-        )
+            elems_len: elem_cnt,
+            stack_alloc: 0,
+            _pad: [0; 7],
+            frame_id_ptr: &mut (*frame).frame_id,
+            elem_type_raw: et,
+            mta: (*frame).method_type_args,
+            recv0: frame_recv0(frame),
+        };
+        (rt.services.array.array_new_lit)(ctx, &req, &mut out)
     };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };

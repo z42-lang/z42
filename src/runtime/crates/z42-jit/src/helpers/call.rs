@@ -709,26 +709,22 @@ pub(crate) unsafe extern "C" fn jit_native_module(
     let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
     let regs = unsafe { frame_regs(frame) };
     let mut out = AbiValue::NULL;
-    let st = unsafe {
-        (rt.services.dispatch.call_native)(
-            ctx,
-            rt.module,
-            AbiStr {
-                ptr: module_ptr,
-                len: module_len,
-            },
-            AbiStr::EMPTY,
-            AbiStr {
-                ptr: name_ptr,
-                len: name_len,
-            },
-            regs.as_ptr(),
-            regs.len(),
-            args_ptr,
-            argc,
-            &mut out,
-        )
+    let req = z42_rs::engine::services::AbiCallNativeReq {
+        mod_name: AbiStr {
+            ptr: module_ptr,
+            len: module_len,
+        },
+        type_name: AbiStr::EMPTY,
+        symbol: AbiStr {
+            ptr: name_ptr,
+            len: name_len,
+        },
+        regs_ptr: regs.as_ptr(),
+        regs_len: regs.len(),
+        arg_indices_ptr: args_ptr,
+        arg_indices_len: argc,
     };
+    let st = unsafe { (rt.services.dispatch.call_native)(ctx, rt.module, &req, &mut out) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
@@ -758,21 +754,21 @@ pub(crate) unsafe extern "C" fn jit_capture_direct_suspend(
             } else {
                 wbs.as_ptr()
             };
-            (rt.services.frame.capture_suspend)(
-                ctx,
-                core::ptr::null(),
-                block_idx,
-                instr_idx,
+            let req = z42_rs::engine::services::AbiCaptureSuspendReq {
+                block: block_idx,
+                instr: instr_idx,
                 dst,
-                2,
-                core::ptr::null(),
-                0,
-                regs.as_ptr(),
-                regs.len(),
+                is_await_task: 2,
+                _pad: [0; 3],
+                args_ptr: core::ptr::null(),
+                args_len: 0,
+                regs_ptr: regs.as_ptr(),
+                regs_len: regs.len(),
                 mta,
-                refs_ptr,
-                wbs.len(),
-            )
+                refs: refs_ptr,
+                refs_len: wbs.len(),
+            };
+            (rt.services.frame.capture_suspend)(ctx, core::ptr::null(), &req)
         })
     };
     if st == ComponentStatus::SUSPENDED {

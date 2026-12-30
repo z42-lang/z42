@@ -385,7 +385,7 @@ pub fn request_gc_pause(ctx: &VmContext) -> Option<GcPauseGuard<'_>> {
         if ctx.core().threads().parked_count.load(Ordering::SeqCst) >= need {
             break;
         }
-        poke_safepoints(&ctx.core);
+        poke_safepoints(ctx.core());
         ctx.core().threads().gc_phase_cv.wait_for(&mut phase, REPOKE_INTERVAL);
     }
     ctx.core().threads().set_gc_phase_locked(&mut phase, GcPhase::Marking);
