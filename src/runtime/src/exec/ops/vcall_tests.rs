@@ -870,9 +870,9 @@ fn erased_interface_slots_follow_the_published_definition() {
     ctx.types().publish(&published);
 
     let closed = object(&ctx, "Demo.Box<int>", "Other", "Demo.Box.Other");
-    assert_eq!(resolve_iface_slot(&ctx, &caller, &closed, "Demo.I#Get", true).as_deref(), Some("Current"));
+    assert_eq!(resolve_iface_slot::<true>(&ctx, &caller, &closed, "Demo.I#Get").as_deref(), Some("Current"));
     let own = object(&ctx, "Demo.Box<int>", "Demo.I#Get", "Demo.Box.Local");
-    assert_eq!(resolve_iface_slot(&ctx, &caller, &own, "Demo.I#Get", true).as_deref(), Some("Demo.I#Get"));
+    assert_eq!(resolve_iface_slot::<true>(&ctx, &caller, &own, "Demo.I#Get").as_deref(), Some("Demo.I#Get"));
 }
 
 #[cfg(feature = "interp")]
@@ -972,5 +972,55 @@ fn shared_slots_require_a_declared_member_and_compatible_override() {
         if child_flags == 0 {
             assert!(target.bind_virtual(&caller, &td, "Run").unwrap_err().contains("Ambiguous"));
         }
+    }
+}
+
+#[test]
+fn receiver_slot_precedes_definition_and_exact_only_skips_erasure() {
+    let ctx = VmContext::new();
+    let mut caller = module("Caller", vec![]);
+    let key = "Demo.IFoo<string>#Get";
+    let erased = "Demo.IFoo#Get";
+    let Value::Object(def) = object(&ctx, "Demo.Box", key, "Demo.Box.Current") else { panic!() };
+    caller.type_registry.insert("Demo.Box".into(), Arc::new(def.type_desc().clone()));
+    let closed = object(&ctx, "Demo.Box<int>", erased, "Demo.Box.Local");
+    assert_eq!(resolve_iface_slot::<true>(&ctx, &caller, &closed, key).as_deref(), Some(erased));
+    assert_eq!(resolve_iface_slot::<false>(&ctx, &caller, &closed, key).as_deref(), Some(key));
+    let both = w_object(&ctx, &[(key, 1), (erased, 0)]);
+    assert_eq!(resolve_iface_slot::<true>(&ctx, &caller, &both, key).as_deref(), Some("Get$1$string"));
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_interface_slots() {
+    use std::hint::black_box;
+    let ctx = VmContext::new();
+    let mut caller = w_module();
+    let key = "Demo.IFoo<Demo.Box<int>,string>#Get";
+    let erased = "Demo.IFoo#Get";
+    let Value::Object(def) = object(&ctx, "Demo.Box", erased, "Demo.Box.Get") else { panic!() };
+    caller.type_registry.insert("Demo.Box".into(), Arc::new(def.type_desc().clone()));
+    let closed = object(&ctx, "Demo.Box<int>", "Other", "Demo.Box.Other");
+    let exact = w_object(&ctx, &[(key, 1), (erased, 0)]);
+    let fallback = w_object(&ctx, &[(erased, 0)]);
+    for (label, obj, slot, allow, expected) in [
+        ("exact", &exact, key, true, Some("Get$1$string")),
+        ("erased", &fallback, key, true, Some("Get")),
+        ("definition", &closed, key, true, Some(erased)),
+        ("missing", &fallback, "Demo.IMissing<int>#Get", true, None),
+        ("plain", &fallback, erased, true, Some("Get")),
+        ("strict", &fallback, key, false, None),
+    ] {
+        let probe = || if black_box(allow) {
+            resolve_iface_slot::<true>(&ctx, &caller, black_box(obj), black_box(slot))
+        } else {
+            resolve_iface_slot::<false>(&ctx, &caller, black_box(obj), black_box(slot))
+        };
+        assert_eq!(probe().as_deref(), expected);
+        let start = std::time::Instant::now();
+        for _ in 0..500_000 {
+            black_box(probe());
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 2_000.0);
     }
 }
