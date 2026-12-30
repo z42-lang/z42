@@ -146,13 +146,7 @@ pub fn resolve_frame_vcall<'a>(
                 }
             }
         }
-        let key = if crate::zpkg::index::type_param_markers::has_markers(&bound) {
-            format!("{interface}#{member}")
-        } else {
-            let mut owner = crate::zpkg::index::type_names::canonical_arg(&format!("{interface}<{bound}>"));
-            owner.insert(interface.len() + 1, '@');
-            format!("{owner}#{member}")
-        };
+        let key = template_slot_key(interface, &bound, member);
         let resolved = resolve_vcall(ctx, module, obj_val, &key, arity, None)?;
         // Only a function that takes the resolved-against value itself is remembered: a throw,
         // a value computed here, or a scalar split out of a box is answered per call, as before.
@@ -218,6 +212,23 @@ pub fn resolve_vcall<'a>(
         }
     };
     resolve_checked_vcall(ctx, module, obj_val, method, arity, ic)
+}
+
+// Keep key construction out of the cached dispatch path.
+#[inline(never)]
+fn template_slot_key(interface: &str, bound: &str, member: &str) -> String {
+    let closed = !crate::zpkg::index::type_param_markers::has_markers(bound);
+    let extra = if closed { bound.len() + 3 } else { 0 };
+    let mut key = String::with_capacity(interface.len() + extra + 1 + member.len());
+    key.push_str(interface);
+    if closed {
+        key.push_str("<@");
+        crate::zpkg::index::type_names::append_canonical_args(bound, &mut key);
+        key.push('>');
+    }
+    key.push('#');
+    key.push_str(member);
+    key
 }
 
 /// Keep the member suffix (including '#') verbatim. A legacy retry can

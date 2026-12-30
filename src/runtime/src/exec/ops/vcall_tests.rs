@@ -1152,3 +1152,49 @@ fn projected_slot_borrows_identical_keys_and_preserves_the_member_suffix() {
     assert_eq!(projected_slot_key(method, interface, "例.容器", &mut scratch), "例.容器#取值$1$string");
     assert_eq!(scratch.capacity(), capacity);
 }
+
+#[test]
+fn template_slot_normalizes_nested_and_multiple_arguments_before_lookup() {
+    let ctx = VmContext::with_module(w_module());
+    let entry = ctx.module().unwrap();
+    let obj = w_object(&ctx, &[("例.接口<@Pair<int,string[]>,long?>#Get", 1), ("例.接口#Get", 0)]);
+    let site = "例.接口<@$mta:0,$mta:1>#Get";
+    let args = [Arc::from("Pair<Std.Int32, str[]>"), Arc::from("i64?")];
+    let call = |args: &[Arc<str>]| resolve_frame_vcall(&ctx, entry, &obj, site, 1, None, args, None).unwrap();
+    assert_eq!(target_name(&call(&args)), "Demo.W.Get$1$string");
+    assert_eq!(target_name(&call(&[])), "Demo.W.Get");
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_template_keys() {
+    use std::hint::black_box;
+    const N: usize = 200_000;
+    let ctx = VmContext::with_module(w_module());
+    let entry = ctx.module().unwrap();
+    let obj = w_object(&ctx, &[
+        ("Demo.IFoo<@int>#Get", 1), ("Demo.IFoo<@Pair<int,string[]>>#Get", 1),
+        ("Demo.IFoo<@int,long>#Get", 1), ("Demo.IFoo#Get", 1),
+    ]);
+    let site = "Demo.IFoo<@$mta:0>#Get";
+    for (label, method, args, cached) in [
+        ("plain", site, vec!["int"], false),
+        ("alias", site, vec!["Std.Int32"], false),
+        ("nested", site, vec!["Pair<i32, str[]>"], false),
+        ("multi", "Demo.IFoo<@$mta:0,$mta:1>#Get", vec!["int", "i64"], false),
+        ("unbound", site, vec![], false),
+        ("hit", site, vec!["int"], true),
+    ] {
+        let args: Vec<Arc<str>> = args.into_iter().map(Arc::from).collect();
+        let ic = VCallIc::for_template_site();
+        let probe = || resolve_frame_vcall(
+            &ctx, entry, &obj, black_box(method), 1, cached.then_some(&ic), black_box(&args), None,
+        ).unwrap();
+        assert_eq!(target_name(&probe()), "Demo.W.Get$1$string");
+        let start = std::time::Instant::now();
+        for _ in 0..N {
+            black_box(probe());
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 1e9 / N as f64);
+    }
+}
