@@ -126,15 +126,17 @@ pub(crate) fn is_open_type_arg_name(name: &str) -> bool {
 }
 
 /// `"a,B<c,d>,e"` → `["a", "B<c,d>", "e"]` (commas nested in `<…>` do not split).
-pub(crate) fn split_top_level_args(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
+/// Keep common arities inline. Collect before nominal probes so an arity
+/// mismatch cannot trigger package loading. Larger lists spill without a limit.
+fn split_top_level_args(s: &str) -> smallvec::SmallVec<[&str; 4]> {
+    let mut out = smallvec::SmallVec::new();
     let mut depth = 0usize;
     let mut start = 0usize;
-    for (i, ch) in s.char_indices() {
+    for (i, ch) in s.bytes().enumerate() {
         match ch {
-            '<' => depth += 1,
-            '>' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
+            b'<' => depth += 1,
+            b'>' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
                 out.push(s[start..i].trim());
                 start = i + 1;
             }
@@ -215,3 +217,6 @@ pub(crate) fn top_level_arg_count(args: &str) -> usize {
     n
 }
 
+#[cfg(test)]
+#[path = "isa_tests.rs"]
+mod isa_tests;
