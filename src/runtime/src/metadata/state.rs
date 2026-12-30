@@ -162,7 +162,6 @@ struct RetiredQueries {
     _arrays: QueryMemo<(usize, u32, u32), ElemType>,
     _elem_modes: QueryMemo<usize, CachedElemMode>,
     _target_keys: TargetKeyMemo,
-    _entry_fallbacks: rustc_hash::FxHashMap<usize, Bindings<crate::object::TypeDesc>>,
 }
 
 /// Per-thread front caches contain only complete, stable lookup answers.
@@ -259,8 +258,6 @@ pub(crate) struct TypeQueries {
     elem_mode_memo: parking_lot::Mutex<QueryMemo<usize, CachedElemMode>>,
     /// Per-thread target-name → `TypeId` key memo for dynamic generic `is` / `as` targets.
     target_key_memo: parking_lot::Mutex<TargetKeyMemo>,
-    /// Cached entry-module synthetic/merged fallback descriptors (`module_addr -> class_name -> Arc<TypeDesc>`).
-    entry_fallbacks: parking_lot::Mutex<rustc_hash::FxHashMap<usize, Bindings<crate::object::TypeDesc>>>,
 }
 
 impl TypeQueries {
@@ -274,14 +271,12 @@ impl TypeQueries {
             elem_kind_cache: ElemKindCache::new(),
             elem_mode_memo: Default::default(),
             target_key_memo: Default::default(),
-            entry_fallbacks: Default::default(),
         }
     }
 
     fn invalidate_all(&self) -> RetiredQueries {
         // Advance the generation before clearing the other tables. A miss may
         // re-enter the loader, so publication checks it under the table lock.
-        let fallbacks = std::mem::take(&mut *self.entry_fallbacks.lock());
         RetiredQueries {
             _instances: self.instances.detach(),
             _subclasses: QueryMemo::detach(&self.subclass_memo, || self.isa_cache.clear()),
@@ -289,7 +284,6 @@ impl TypeQueries {
             _arrays: QueryMemo::detach(&self.array_elem_memo, || {}),
             _elem_modes: QueryMemo::detach(&self.elem_mode_memo, || self.elem_kind_cache.clear()),
             _target_keys: QueryMemo::detach(&self.target_key_memo, || {}),
-            _entry_fallbacks: fallbacks,
         }
     }
 }
@@ -572,38 +566,6 @@ impl TypeQueries {
             QueryMemo::publish(memo, raw_elem, mode.clone());
         }
         Some(mode)
-    }
-
-    /// Reuse a slot-registered `Arc<TypeDesc>` for an entry-module synthetic/merged fallback class
-    /// without pinning `ObjNewSite::class` or inserting into `TypeTable`'s name lookup maps.
-    pub(crate) fn cached_entry_fallback(
-        &self,
-        types: &TypeTable,
-        module: &Module,
-        class_name: &str,
-    ) -> Arc<crate::object::TypeDesc> {
-        let module_addr = core::ptr::from_ref(module) as usize;
-        if let Some(td) = self
-            .entry_fallbacks
-            .lock()
-            .get(&module_addr)
-            .and_then(|m| m.get(class_name))
-            .cloned()
-        {
-            return td;
-        }
-        let generation = self.instances.generation();
-        let built = types.register_fallback(super::dispatch::make_fallback_type_desc(module, class_name));
-        let mut guard = self.entry_fallbacks.lock();
-        if generation == self.instances.generation() {
-            let entry = guard
-                .entry(module_addr)
-                .or_default()
-                .entry(class_name.into())
-                .or_insert_with(|| Arc::clone(&built));
-            return Arc::clone(entry);
-        }
-        built
     }
 
     #[cfg(test)]

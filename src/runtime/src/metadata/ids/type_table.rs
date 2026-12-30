@@ -41,7 +41,7 @@
 //! descriptor's contents.
 
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::FxHashMap;
@@ -57,6 +57,9 @@ struct TypeSlot {
     desc: AtomicPtr<TypeDesc>,
 }
 
+/// A VM has one entry module. Keep its fallback bindings separate from declared names.
+pub(crate) type EntryFallbacks = FxHashMap<Box<str>, Arc<OnceLock<Arc<TypeDesc>>>>;
+
 /// See the module doc.
 #[derive(Default)]
 pub struct TypeTable {
@@ -70,6 +73,7 @@ pub struct TypeTable {
     reg_epoch: AtomicUsize,
     /// Entry-module FQ name → id (immutable after construction; lock-free reads).
     entry_by_name: FxHashMap<Box<str>, TypeId>,
+    entry_fallbacks: Mutex<EntryFallbacks>,
     /// Lazily-published FQ name → id (first-wins; cleared by `reset_lazy_names`).
     lazy_by_name: RwLock<FxHashMap<Box<str>, TypeId>>,
     /// Target names that named no registered type when first keyed → reserved id.
@@ -211,9 +215,39 @@ impl TypeTable {
         true
     }
 
+    /// Only called for the VM's entry module, after normal name lookup missed.
+    pub(crate) fn cached_entry_fallback(&self, module: &Module, name: &str) -> Arc<TypeDesc> {
+        self.entry_fallback_with(name, || {
+            crate::metadata::dispatch::make_fallback_type_desc(module, name)
+        })
+    }
+
+    fn entry_fallback_with(&self, name: &str, build: impl FnOnce() -> TypeDesc) -> Arc<TypeDesc> {
+        let cell = {
+            let mut map = self.entry_fallbacks.lock();
+            if let Some(cell) = map.get(name) {
+                if let Some(td) = cell.get() {
+                    return Arc::clone(td);
+                }
+                Arc::clone(cell)
+            } else {
+                let cell = Arc::new(OnceLock::new());
+                map.insert(name.into(), Arc::clone(&cell));
+                cell
+            }
+        };
+        // Construction, registration and waiting all happen outside the map lock.
+        // A late initializer can only fill the cell it obtained before a reload.
+        Arc::clone(cell.get_or_init(|| self.register_fallback(build())))
+    }
+
+    pub(crate) fn detach_entry_fallbacks(&self) -> EntryFallbacks {
+        std::mem::take(&mut *self.entry_fallbacks.lock())
+    }
+
     /// Assign a fresh resolved `TypeId` to an entry-module fallback descriptor and retain it
     /// in `slots` / `own` without publishing into `entry_by_name` or `lazy_by_name`.
-    pub(crate) fn register_fallback(&self, mut desc: TypeDesc) -> Arc<TypeDesc> {
+    fn register_fallback(&self, mut desc: TypeDesc) -> Arc<TypeDesc> {
         let id = TypeId(alloc_type_id_block(1));
         desc.id = id;
         let td = Arc::new(desc);
