@@ -65,7 +65,11 @@ fn link_type() -> Arc<TypeDesc> {
         field_index: z42_zpkg::NameIndex::new(),
         vtable: Vec::new(),
         owner_assembly: Default::default(), vtable_index: z42_zpkg::NameIndex::new(),
-        cold: Some(Box::new(TypeDescCold { composed_object_layout: Some(layout), ..Default::default() })),
+        cold: Some({
+            let mut cold = Box::new(TypeDescCold::default());
+            cold.composed_object_layout = Some(layout);
+            cold
+        }),
         id: TypeId::UNRESOLVED,
     })
 }

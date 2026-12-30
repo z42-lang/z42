@@ -436,16 +436,27 @@ pub(super) unsafe fn exec_leaf_memory(
                 return StepResult::InternalError;
             };
             frame.ensure_reg(dst);
-            unsafe {
-                (engine.services.structs.struct_alloc_frame)(
-                    &mut frame.native,
-                    thread,
-                    dst,
-                    type_name.ptr,
-                    type_name.len,
-                    size,
-                    site_ptr,
-                );
+            if site_ptr.is_null()
+                || unsafe {
+                    (engine.services.structs.struct_alloc_cached_frame)(
+                        &mut frame.native,
+                        thread,
+                        dst,
+                        site_ptr,
+                    )
+                } != 0
+            {
+                unsafe {
+                    (engine.services.structs.struct_alloc_frame)(
+                        &mut frame.native,
+                        thread,
+                        dst,
+                        type_name.ptr,
+                        type_name.len,
+                        size,
+                        site_ptr,
+                    );
+                }
             }
             StepResult::Continue
         }
@@ -480,6 +491,21 @@ pub(super) unsafe fn exec_leaf_memory(
             else {
                 return StepResult::InternalError;
             };
+            frame.ensure_reg(dst);
+            if !cache_ptr.is_null()
+                && unsafe {
+                    (engine.services.structs.struct_field_get_cached_frame)(
+                        &mut frame.native,
+                        thread,
+                        dst,
+                        base,
+                        kind,
+                        cache_ptr,
+                    )
+                } == 0
+            {
+                return StepResult::Continue;
+            }
             let bv = get_reg!(engine, thread, func, block_idx, instr_idx, frame, base);
             let mut out = AbiValue::NULL;
             let st = unsafe {
@@ -504,6 +530,20 @@ pub(super) unsafe fn exec_leaf_memory(
             else {
                 return StepResult::InternalError;
             };
+            if !cache_ptr.is_null()
+                && unsafe {
+                    (engine.services.structs.struct_field_set_cached_frame)(
+                        &mut frame.native,
+                        thread,
+                        base,
+                        val,
+                        kind,
+                        cache_ptr,
+                    )
+                } == 0
+            {
+                return StepResult::Continue;
+            }
             let bv = get_reg!(engine, thread, func, block_idx, instr_idx, frame, base);
             let vv = get_reg!(engine, thread, func, block_idx, instr_idx, frame, val);
             let st = unsafe {

@@ -342,3 +342,36 @@ fn class_with_no_struct_fields_has_empty_inline_layout() {
     assert_eq!(inline.size, 0);
     assert!(struct_field_fq(&r, "Demo.Plain", "id").is_none());
 }
+
+#[test]
+fn validated_caches_per_type_desc_without_poisoning_on_error() {
+    use std::cell::Cell;
+
+    // 1. Mismatched delivered layout returns Err and leaves OnceLock empty.
+    let bad = struct_td("Demo.Bad", &[("x", "int"), ("y", "int")], layout(12, &[]));
+    let r_bad = resolver(vec![bad.clone()]);
+    assert!(validated(&bad, &r_bad).is_err());
+    assert!(bad.cold.as_ref().unwrap().named_struct_layout.get().is_none());
+
+    // 2. Valid layout computes once; subsequent calls hit TypeDescCold::named_struct_layout
+    //    without invoking the type resolver again.
+    let p = struct_td(
+        "Demo.P",
+        &[("x", "int"), ("y", "int"), ("tag", "str")],
+        layout(16, &[8]),
+    );
+    let base_r = resolver(vec![p.clone()]);
+    let calls = Cell::new(0usize);
+    let counting = |name: &str| {
+        calls.set(calls.get() + 1);
+        base_r(name)
+    };
+    let first = validated(&p, &counting).unwrap().unwrap();
+    assert_eq!(first.size, 16);
+    let first_calls = calls.get();
+    assert!(first_calls >= 1);
+
+    let second = validated(&p, &counting).unwrap().unwrap();
+    assert_eq!(calls.get(), first_calls, "cached hit must not touch resolver");
+    assert!(std::ptr::eq(first, second));
+}
