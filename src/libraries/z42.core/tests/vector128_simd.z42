@@ -1,0 +1,131 @@
+namespace Z42CoreVector128SimdTests;
+
+using Std.Harness;
+using Std.Numerics;
+
+[Test]
+void test_vector128_creation_and_element_access() {
+    Vector128<byte> z = Vector128<byte>.Zero;
+    Assert.Equal((ulong)0, z.LowerBits);
+    Assert.Equal((ulong)0, z.UpperBits);
+
+    Vector128<byte> ones = Vector128<byte>.AllBitsSet;
+    Assert.Equal((ulong)(-1L), ones.LowerBits);
+    Assert.Equal((ulong)(-1L), ones.UpperBits);
+    Assert.Equal((uint)0xFFFF, Vector128.ExtractMostSignificantBits(ones));
+
+    Vector128<int> v4 = Vector128.Create(-10, 20, -30, 40);
+    Assert.Equal(-10, Vector128.GetElement(v4, 0));
+    Assert.Equal(20, Vector128.GetElement(v4, 1));
+    Assert.Equal(-30, Vector128.GetElement(v4, 2));
+    Assert.Equal(40, Vector128.GetElement(v4, 3));
+    Assert.Equal((uint)5, Vector128.ExtractMostSignificantBits(v4)); // lanes 0 and 2 negative -> 0b0101 == 5
+
+    Vector128<int> v4Mod = Vector128.WithElement(v4, 2, 99);
+    Assert.Equal(99, Vector128.GetElement(v4Mod, 2));
+    Assert.Equal(40, Vector128.GetElement(v4Mod, 3));
+
+    Vector128<double> vd = Vector128.Create(1.5, -2.5);
+    Assert.Equal(1.5, Vector128.GetElement(vd, 0));
+    Assert.Equal(-2.5, Vector128.GetElement(vd, 1));
+    Assert.Equal((uint)2, Vector128.ExtractMostSignificantBits(vd));
+}
+
+[Test]
+void test_vector128_load_store_and_utf8() {
+    string text = "0123456789ABCDEF!";
+    Vector128<byte> v = Vector128.LoadUtf8(text, 0);
+    Assert.Equal((byte)'0', Vector128.GetElement(v, 0));
+    Assert.Equal((byte)'F', Vector128.GetElement(v, 15));
+
+    Vector128<byte> vSpan = Vector128.Load(text.AsUtf8Bytes().Slice(1));
+    Assert.Equal((byte)'1', Vector128.GetElement(vSpan, 0));
+    Assert.Equal((byte)'!', Vector128.GetElement(vSpan, 15));
+
+    byte[] dst = new byte[20];
+    Vector128.Store(vSpan, dst, 2);
+    Assert.Equal((byte)'1', dst[2]);
+    Assert.Equal((byte)'!', dst[17]);
+
+    Vector128<byte> vReload = Vector128.Load(dst, 2);
+    Assert.True(vReload.Equals(vSpan));
+}
+
+[Test]
+void test_vector128_byte_arithmetic_compare_shift_and_shuffle() {
+    Vector128<byte> a = Vector128.Create(
+        (byte)0, (byte)1, (byte)127, (byte)128, (byte)255, (byte)10, (byte)20, (byte)30,
+        (byte)40, (byte)50, (byte)60, (byte)70, (byte)80, (byte)90, (byte)100, (byte)200
+    );
+    Vector128<byte> b = Vector128.Create((byte)10);
+
+    Vector128<byte> sum = Vector128.Add(a, b);
+    Assert.Equal((byte)10, Vector128.GetElement(sum, 0));
+    Assert.Equal((byte)9, Vector128.GetElement(sum, 4)); // 255 + 10 wraps to 9
+
+    Vector128<byte> diff = Vector128.Subtract(a, b);
+    Assert.Equal((byte)246, Vector128.GetElement(diff, 0)); // 0 - 10 wraps to 246
+    Assert.Equal((byte)0, Vector128.GetElement(diff, 5));
+
+    // Unsigned vs Signed LessThan on 127 (0x7F) vs 128 (0x80 == -128 signed)
+    Vector128<byte> c128 = Vector128.Create((byte)128);
+    Vector128<byte> ltU = Vector128.LessThan(a, c128);
+    Assert.Equal((byte)0xFF, Vector128.GetElement(ltU, 2)); // 127 < 128 unsigned
+    Assert.Equal((byte)0x00, Vector128.GetElement(ltU, 4)); // 255 < 128 false unsigned
+
+    Vector128<byte> ltS = Vector128.LessThanSigned(a, Vector128<byte>.Zero);
+    Assert.Equal((byte)0x00, Vector128.GetElement(ltS, 2)); // 127 >= 0
+    Assert.Equal((byte)0xFF, Vector128.GetElement(ltS, 3)); // -128 < 0
+    Assert.Equal((byte)0xFF, Vector128.GetElement(ltS, 4)); // -1 < 0
+
+    // Lane-isolated byte shifts (must not bleed across byte boundaries)
+    Vector128<byte> shl = Vector128.ShiftLeft(Vector128.Create((byte)0x81), 1);
+    Assert.Equal((byte)0x02, Vector128.GetElement(shl, 0));
+    Assert.Equal((byte)0x02, Vector128.GetElement(shl, 7));
+    Assert.Equal((byte)0x02, Vector128.GetElement(shl, 8));
+
+    Vector128<byte> shr = Vector128.ShiftRightLogical(Vector128.Create((byte)0x81), 1);
+    Assert.Equal((byte)0x40, Vector128.GetElement(shr, 0));
+    Assert.Equal((byte)0x40, Vector128.GetElement(shr, 9));
+
+    // Shuffle with valid indices (reverse) and out-of-range indices (>= 16 -> zeroed)
+    Vector128<byte> idx = Vector128.Create(
+        (byte)15, (byte)14, (byte)2, (byte)16, (byte)128, (byte)255, (byte)0, (byte)1,
+        (byte)8, (byte)9, (byte)10, (byte)11, (byte)17, (byte)5, (byte)6, (byte)7
+    );
+    Vector128<byte> shuf = Vector128.Shuffle(a, idx);
+    Assert.Equal((byte)200, Vector128.GetElement(shuf, 0));
+    Assert.Equal((byte)100, Vector128.GetElement(shuf, 1));
+    Assert.Equal((byte)127, Vector128.GetElement(shuf, 2));
+    Assert.Equal((byte)0, Vector128.GetElement(shuf, 3));   // index 16 -> 0
+    Assert.Equal((byte)0, Vector128.GetElement(shuf, 4));   // index 128 -> 0
+    Assert.Equal((byte)0, Vector128.GetElement(shuf, 5));   // index 255 -> 0
+    Assert.Equal((byte)1, Vector128.GetElement(shuf, 7));
+    Assert.Equal((byte)0, Vector128.GetElement(shuf, 12));  // index 17 -> 0
+}
+
+[Test]
+void test_vector128_int32_ops_and_hot_jit_loop() {
+    Vector128<int> x = Vector128.Create(1, -2, 300000, -400000);
+    Vector128<int> y = Vector128.Create(10, 20, -3, -4);
+    Vector128<int> prod = Vector128.Multiply(x, y);
+    Assert.Equal(10, Vector128.GetElement(prod, 0));
+    Assert.Equal(-40, Vector128.GetElement(prod, 1));
+    Assert.Equal(-900000, Vector128.GetElement(prod, 2));
+    Assert.Equal(1600000, Vector128.GetElement(prod, 3));
+
+    // Hot loop exercising Tier-1 & Tier-2 Cranelift SIMD intrinsics end-to-end
+    string sample = "   \"hello_world_simd_scan_test\"   ";
+    int quoteHits = 0;
+    Vector128<byte> qVec = Vector128.Create((byte)'"');
+    Vector128<int> acc32 = Vector128.Create(1, 2, 3, 4);
+    Vector128<int> step32 = Vector128.Create(3, 5, 7, 11);
+    for (int i = 0; i < 3000; i = i + 1) {
+        Vector128<byte> chunk = Vector128.LoadUtf8(sample, 0);
+        uint mask = Vector128.ExtractMostSignificantBits(Vector128.Equals(chunk, qVec));
+        quoteHits = quoteHits + BitOperations.PopCount(mask);
+        acc32 = Vector128.Add(Vector128.Multiply(acc32, step32), Vector128.Create(i));
+    }
+    Assert.Equal(3000, quoteHits); // byte index 3 is '"'
+    Assert.True(Vector128.GetElement(acc32, 0) != 0 || Vector128.GetElement(acc32, 1) != 0);
+}

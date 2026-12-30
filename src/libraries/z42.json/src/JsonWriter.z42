@@ -1,4 +1,5 @@
 namespace Std.Json;
+using Std.Buffers;
 
 /// JSON 序列化器（紧凑或缩进）。
 public sealed class JsonWriter {
@@ -479,7 +480,7 @@ internal sealed class JsonWriteBuffer {
                     if (p + worst > buf.Length) { this._pos = p; this.GrowFor(worst); buf = this._buf; }
                     buf[p] = (byte)34; p = p + 1;
                     for (int sj = 0; sj < blen; sj++) {
-                        int c = (int)s[sj];
+                        int c = (int)s.ByteAt(sj);
                         if (c >= 32 && c != 34 && c != 92) { buf[p] = (byte)c; p = p + 1; }
                         else if (c == 10) { buf[p] = (byte)92; buf[p + 1] = (byte)110; p = p + 2; }
                         else { p = JsonWriteBuffer.WriteEscapeChar(buf, p, c); }
@@ -602,7 +603,7 @@ internal sealed class JsonWriteBuffer {
             }
             return;
         }
-        this.PutQuotedEscaped(s);
+        this.PutQuotedEscaped(s, s.ByteLength, firstEscape);
         int p = this._pos;
         if (pretty) {
             if (p + 2 > this._buf.Length) { this.GrowFor(2); }
@@ -635,7 +636,7 @@ internal sealed class JsonWriteBuffer {
             return;
         }
         if (blen == 1) {
-            int c = (int)s[0];
+            int c = (int)s.ByteAt(0);
             if (c >= 32 && c != 34 && c != 92 && c < 128) {
                 int p1 = this._pos;
                 if (p1 + 3 > this._buf.Length) { this.GrowFor(3); }
@@ -646,7 +647,7 @@ internal sealed class JsonWriteBuffer {
                 this._pos = p1 + 3;
                 return;
             }
-            this.PutQuotedEscaped(s);
+            this.PutQuotedEscaped(s, 1, 0);
             return;
         }
         if (blen <= 32 && s.Length == blen) {
@@ -657,7 +658,7 @@ internal sealed class JsonWriteBuffer {
             buf[pos] = (byte)34;
             pos = pos + 1;
             for (int i = 0; i < blen; i++) {
-                int c = (int)s[i];
+                int c = (int)s.ByteAt(i);
                 if (c >= 32 && c != 34 && c != 92) { buf[pos] = (byte)c; pos = pos + 1; }
                 else if (c == 10) { buf[pos] = (byte)92; buf[pos + 1] = (byte)110; pos = pos + 2; }
                 else { pos = JsonWriteBuffer.WriteEscapeChar(buf, pos, c); }
@@ -677,55 +678,69 @@ internal sealed class JsonWriteBuffer {
             this._pos = pos + blen + 2;
             return;
         }
-        this.PutQuotedEscaped(s);
+        this.PutQuotedEscaped(s, blen, firstEscape);
     }
 
-    private void PutQuotedEscaped(string s) {
-        int blen = s.ByteLength;
+    private void PutQuotedEscaped(string s, int blen, int firstEscape) {
+        int rem = blen - firstEscape;
         byte[] tmp = this._tmp;
-        if (tmp == null || tmp.Length < blen) {
+        if (tmp == null || tmp.Length < rem) {
             int cap = 128;
-            while (cap < blen) { cap = cap * 2; }
+            while (cap < rem) { cap = cap * 2; }
             tmp = new byte[cap];
             this._tmp = tmp;
         }
-        s.CopyUtf8To(0, tmp, 0, blen);
-        // 含转义的最坏膨胀为每字节 6 字节（\u00XX），一次性预留免循环内扩容检查。
-        int worst = blen * 6 + 2;
+        s.CopyUtf8To(firstEscape, tmp, 0, rem);
+        int worst = firstEscape + rem * 6 + 2;
         if (this._pos + worst > this._buf.Length) { this.GrowFor(worst); }
         byte[] buf = this._buf;
-        byte[] hex = JsonWriteBuffer._hexDigits;
         int pos = this._pos;
         buf[pos] = 34;
-        pos++;
-        for (int i = 0; i < blen; i++) {
-            byte b = tmp[i];
-            if (b >= 32 && b != 34 && b != 92) {
-                buf[pos] = b;
-                pos++;
-            } else if (b == 34) {
-                buf[pos] = 92; buf[pos + 1] = 34; pos = pos + 2;
-            } else if (b == 92) {
-                buf[pos] = 92; buf[pos + 1] = 92; pos = pos + 2;
-            } else if (b == 10) {
-                buf[pos] = 92; buf[pos + 1] = 110; pos = pos + 2;
-            } else if (b == 13) {
-                buf[pos] = 92; buf[pos + 1] = 114; pos = pos + 2;
-            } else if (b == 9) {
-                buf[pos] = 92; buf[pos + 1] = 116; pos = pos + 2;
-            } else if (b == 8) {
-                buf[pos] = 92; buf[pos + 1] = 98; pos = pos + 2;
-            } else if (b == 12) {
-                buf[pos] = 92; buf[pos + 1] = 102; pos = pos + 2;
-            } else {
-                buf[pos] = 92; buf[pos + 1] = 117; buf[pos + 2] = 48; buf[pos + 3] = 48;
-                buf[pos + 4] = hex[b >> 4];
-                buf[pos + 5] = hex[b & 15];
-                pos = pos + 6;
+        pos = pos + 1;
+        if (firstEscape > 0) {
+            s.CopyUtf8To(0, buf, pos, firstEscape);
+            pos = pos + firstEscape;
+        }
+        long m80 = (0x80808080L << 32) | 0x80808080L;
+        int i = 0;
+        while (i + 8 <= rem) {
+            long w = BinaryPrimitives.ReadInt64LittleEndian(tmp, i);
+            long q = w ^ 0x2222222222222222L;
+            long sl = w ^ 0x5C5C5C5C5C5C5C5CL;
+            long hits = (((w - 0x2020202020202020L) & ~w)
+                | ((q - 0x0101010101010101L) & ~q)
+                | ((sl - 0x0101010101010101L) & ~sl)) & m80;
+            if (hits == 0L) {
+                BinaryPrimitives.WriteInt64LittleEndian(buf, pos, w);
+                pos = pos + 8;
+                i = i + 8;
+                continue;
             }
+            break;
+        }
+        while (i < rem) {
+            byte b = tmp[i];
+            if (b >= 32 && b != 34 && b != 92) { buf[pos] = b; pos = pos + 1; }
+            else { pos = JsonWriteBuffer._escapeSlowByte(buf, pos, b); }
+            i = i + 1;
         }
         buf[pos] = 34;
         this._pos = pos + 1;
+    }
+
+    private static int _escapeSlowByte(byte[] buf, int pos, byte b) {
+        if (b == 34) { buf[pos] = 92; buf[pos + 1] = 34; return pos + 2; }
+        if (b == 92) { buf[pos] = 92; buf[pos + 1] = 92; return pos + 2; }
+        if (b == 10) { buf[pos] = 92; buf[pos + 1] = 110; return pos + 2; }
+        if (b == 13) { buf[pos] = 92; buf[pos + 1] = 114; return pos + 2; }
+        if (b == 9)  { buf[pos] = 92; buf[pos + 1] = 116; return pos + 2; }
+        if (b == 8)  { buf[pos] = 92; buf[pos + 1] = 98; return pos + 2; }
+        if (b == 12) { buf[pos] = 92; buf[pos + 1] = 102; return pos + 2; }
+        byte[] hex = JsonWriteBuffer._hexDigits;
+        buf[pos] = 92; buf[pos + 1] = 117; buf[pos + 2] = 48; buf[pos + 3] = 48;
+        buf[pos + 4] = hex[b >> 4];
+        buf[pos + 5] = hex[b & 15];
+        return pos + 6;
     }
 
     private static string[] MakeEscapes() {

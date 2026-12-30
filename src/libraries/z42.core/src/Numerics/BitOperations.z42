@@ -1,0 +1,139 @@
+namespace Std.Numerics;
+
+/// 硬件级整数位运算原语与 2 的幂辅助方法。
+///
+/// 计数、循环移位和字节序反转直接对应现代 CPU 的标量位操作指令，在解释器与
+/// Cranelift JIT 下对全部输入（含 `0` 与负移位计数）均具有确定且一致的结果。
+public static class BitOperations {
+    /// 返回 32 位无符号整数的前导零位数（输入为 `0` 时返回 `32`）。
+    [Native("__bitops_lzcnt32")]
+    public static extern int LeadingZeroCount(uint value);
+
+    /// 返回 64 位无符号整数的前导零位数（输入为 `0` 时返回 `64`）。
+    [Native("__bitops_lzcnt64")]
+    public static extern int LeadingZeroCount(ulong value);
+
+    /// 返回 32 位无符号整数的尾随零位数（输入为 `0` 时返回 `32`）。
+    [Native("__bitops_tzcnt32")]
+    public static extern int TrailingZeroCount(uint value);
+
+    /// 返回 32 位有符号整数的尾随零位数（输入为 `0` 时返回 `32`）。
+    public static int TrailingZeroCount(int value) {
+        return BitOperations.TrailingZeroCount((uint)value);
+    }
+
+    /// 返回 64 位无符号整数的尾随零位数（输入为 `0` 时返回 `64`）。
+    [Native("__bitops_tzcnt64")]
+    public static extern int TrailingZeroCount(ulong value);
+
+    /// 返回 64 位有符号整数的尾随零位数（输入为 `0` 时返回 `64`）。
+    public static int TrailingZeroCount(long value) {
+        return BitOperations.TrailingZeroCount((ulong)value);
+    }
+
+    /// 返回 32 位无符号整数中置 `1` 的总位数（汉明重量）。
+    [Native("__bitops_popcnt32")]
+    public static extern int PopCount(uint value);
+
+    /// 返回 64 位无符号整数中置 `1` 的总位数（汉明重量）。
+    [Native("__bitops_popcnt64")]
+    public static extern int PopCount(ulong value);
+
+    /// 将 32 位无符号整数循环左移 `offset` 位（`offset` 按 `& 31` 掩码）。
+    [Native("__bitops_rotl32")]
+    public static extern uint RotateLeft(uint value, int offset);
+
+    /// 将 64 位无符号整数循环左移 `offset` 位（`offset` 按 `& 63` 掩码）。
+    [Native("__bitops_rotl64")]
+    public static extern ulong RotateLeft(ulong value, int offset);
+
+    /// 将 32 位无符号整数循环右移 `offset` 位（`offset` 按 `& 31` 掩码）。
+    [Native("__bitops_rotr32")]
+    public static extern uint RotateRight(uint value, int offset);
+
+    /// 将 64 位无符号整数循环右移 `offset` 位（`offset` 按 `& 63` 掩码）。
+    [Native("__bitops_rotr64")]
+    public static extern ulong RotateRight(ulong value, int offset);
+
+    /// 反转 8 位有符号整数的字节序（恒等返回）。
+    public static sbyte ReverseEndianness(sbyte value) {
+        return value;
+    }
+
+    /// 反转 8 位无符号整数的字节序（恒等返回）。
+    public static byte ReverseEndianness(byte value) {
+        return value;
+    }
+
+    /// 反转 16 位有符号整数的高低字节。
+    [Native("__bitops_bswap16s")]
+    public static extern short ReverseEndianness(short value);
+
+    /// 反转 16 位无符号整数的高低字节。
+    [Native("__bitops_bswap16u")]
+    public static extern ushort ReverseEndianness(ushort value);
+
+    /// 反转 32 位有符号整数的 4 字节顺序。
+    [Native("__bitops_bswap32s")]
+    public static extern int ReverseEndianness(int value);
+
+    /// 反转 32 位无符号整数的 4 字节顺序。
+    [Native("__bitops_bswap32u")]
+    public static extern uint ReverseEndianness(uint value);
+
+    /// 反转 64 位有符号整数的 8 字节顺序。
+    [Native("__bitops_bswap64")]
+    public static extern long ReverseEndianness(long value);
+
+    /// 反转 64 位无符号整数的 8 字节顺序。
+    [Native("__bitops_bswap64")]
+    public static extern ulong ReverseEndianness(ulong value);
+
+    /// 返回 `floor(log2(value))` 的整数部分；按约定 `Log2(0) == 0`。
+    public static int Log2(uint value) {
+        if (value == (uint)0) return 0;
+        return 31 - BitOperations.LeadingZeroCount(value);
+    }
+
+    /// 返回 `floor(log2(value))` 的整数部分；按约定 `Log2(0) == 0`。
+    public static int Log2(ulong value) {
+        if (value == (ulong)0) return 0;
+        return 63 - BitOperations.LeadingZeroCount(value);
+    }
+
+    /// 判断 32 位有符号整数是否为严格正的 2 的整数次幂。
+    public static bool IsPow2(int value) {
+        return value > 0 && (value & (value - 1)) == 0;
+    }
+
+    /// 判断 32 位无符号整数是否为严格正的 2 的整数次幂。
+    public static bool IsPow2(uint value) {
+        return value != (uint)0 && (value & (value - (uint)1)) == (uint)0;
+    }
+
+    /// 判断 64 位有符号整数是否为严格正的 2 的整数次幂。
+    public static bool IsPow2(long value) {
+        return value > 0L && (value & (value - 1L)) == 0L;
+    }
+
+    /// 判断 64 位无符号整数是否为严格正的 2 的整数次幂。
+    public static bool IsPow2(ulong value) {
+        return value != (ulong)0 && (value & (value - (ulong)1)) == (ulong)0;
+    }
+
+    /// 向上取不小于 `value` 的最小 2 的幂；输入为 `0` 或超出 `2^31` 时回绕返回 `0`。
+    public static uint RoundUpToPowerOf2(uint value) {
+        if (value <= (uint)1) return value;
+        int lz = BitOperations.LeadingZeroCount((uint)(value - (uint)1));
+        if (lz == 0) return (uint)0;
+        return (uint)((uint)1 << (32 - lz));
+    }
+
+    /// 向上取不小于 `value` 的最小 2 的幂；输入为 `0` 或超出 `2^63` 时回绕返回 `0`。
+    public static ulong RoundUpToPowerOf2(ulong value) {
+        if (value <= (ulong)1) return value;
+        int lz = BitOperations.LeadingZeroCount((ulong)(value - (ulong)1));
+        if (lz == 0) return (ulong)0;
+        return (ulong)((ulong)1 << (64 - lz));
+    }
+}

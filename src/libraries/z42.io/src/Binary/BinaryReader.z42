@@ -1,4 +1,5 @@
 namespace Std.IO.Binary;
+using Std.Buffers;
 using Std.Encoding;
 
 /// 在 Std.IO.Stream 之上提供定长整数、IEEE-754 浮点、varint 与 UTF-8 字符串的显式字节序异步读取。
@@ -127,24 +128,13 @@ public class BinaryReader {
     /// 读 2 字节小端 int16，符号扩展到 int。
     public int ReadInt16LE() {
         this._readScratch(2);
-        byte[] b = this._scratch;
-        int b0 = (int)b[0] & 0xFF;
-        int b1 = (int)b[1] & 0xFF;
-        int raw = b0 | (b1 << 8);
-        // 从 16 位符号扩展。
-        if ((raw & 0x8000) != 0) { return raw - 0x10000; }
-        return raw;
+        return (int)BinaryPrimitives.ReadInt16LittleEndian(this._scratch, 0);
     }
 
     /// 读 2 字节大端 int16，符号扩展到 int。
     public int ReadInt16BE() {
         this._readScratch(2);
-        byte[] b = this._scratch;
-        int b0 = (int)b[0] & 0xFF;
-        int b1 = (int)b[1] & 0xFF;
-        int raw = (b0 << 8) | b1;
-        if ((raw & 0x8000) != 0) { return raw - 0x10000; }
-        return raw;
+        return (int)BinaryPrimitives.ReadInt16BigEndian(this._scratch, 0);
     }
 
     // ── Int32 ────────────────────────────────────────────────
@@ -152,28 +142,13 @@ public class BinaryReader {
     /// 读 4 字节小端 int32。
     public int ReadInt32LE() {
         this._readScratch(4);
-        byte[] b = this._scratch;
-        long b0 = (long)((int)b[0] & 0xFF);
-        long b1 = (long)((int)b[1] & 0xFF);
-        long b2 = (long)((int)b[2] & 0xFF);
-        long b3 = (long)((int)b[3] & 0xFF);
-        long raw = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
-        // 从第 31 位符号扩展（z42 int 是 i64 的 i32 视图）。
-        if ((raw & 2147483648L) != 0L) { raw = raw - 4294967296L; }
-        return (int)raw;
+        return BinaryPrimitives.ReadInt32LittleEndian(this._scratch, 0);
     }
 
     /// 读 4 字节大端 int32。
     public int ReadInt32BE() {
         this._readScratch(4);
-        byte[] b = this._scratch;
-        long b0 = (long)((int)b[0] & 0xFF);
-        long b1 = (long)((int)b[1] & 0xFF);
-        long b2 = (long)((int)b[2] & 0xFF);
-        long b3 = (long)((int)b[3] & 0xFF);
-        long raw = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
-        if ((raw & 2147483648L) != 0L) { raw = raw - 4294967296L; }
-        return (int)raw;
+        return BinaryPrimitives.ReadInt32BigEndian(this._scratch, 0);
     }
 
     // ── Int64 ────────────────────────────────────────────────
@@ -181,31 +156,13 @@ public class BinaryReader {
     /// 读 8 字节小端 int64。
     public long ReadInt64LE() {
         this._readScratch(8);
-        byte[] b = this._scratch;
-        long lo = (long)((int)b[0] & 0xFF)
-            | ((long)((int)b[1] & 0xFF) << 8)
-            | ((long)((int)b[2] & 0xFF) << 16)
-            | ((long)((int)b[3] & 0xFF) << 24);
-        long hi = (long)((int)b[4] & 0xFF)
-            | ((long)((int)b[5] & 0xFF) << 8)
-            | ((long)((int)b[6] & 0xFF) << 16)
-            | ((long)((int)b[7] & 0xFF) << 24);
-        return lo | (hi << 32);
+        return BinaryPrimitives.ReadInt64LittleEndian(this._scratch, 0);
     }
 
     /// 读 8 字节大端 int64。
     public long ReadInt64BE() {
         this._readScratch(8);
-        byte[] b = this._scratch;
-        long hi = ((long)((int)b[0] & 0xFF) << 24)
-            | ((long)((int)b[1] & 0xFF) << 16)
-            | ((long)((int)b[2] & 0xFF) << 8)
-            | (long)((int)b[3] & 0xFF);
-        long lo = ((long)((int)b[4] & 0xFF) << 24)
-            | ((long)((int)b[5] & 0xFF) << 16)
-            | ((long)((int)b[6] & 0xFF) << 8)
-            | (long)((int)b[7] & 0xFF);
-        return (hi << 32) | lo;
+        return BinaryPrimitives.ReadInt64BigEndian(this._scratch, 0);
     }
 
     // 无符号与有符号整数共用线上位型、短读循环和 EOF 处理。

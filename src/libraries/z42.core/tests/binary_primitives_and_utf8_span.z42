@@ -1,0 +1,120 @@
+namespace Z42CoreBinaryPrimitivesAndUtf8SpanTests;
+
+using Std.Buffers;
+using Std.Harness;
+using Std.Runtime.InteropServices;
+
+[Test]
+void test_binary_primitives_array_roundtrip_unaligned() {
+    byte[] buf = new byte[32];
+    BinaryPrimitives.WriteInt16LittleEndian(buf, 1, (short)-12345);
+    BinaryPrimitives.WriteInt16BigEndian(buf, 3, (short)-12345);
+    BinaryPrimitives.WriteUInt16LittleEndian(buf, 5, (ushort)0xABCD);
+    BinaryPrimitives.WriteUInt16BigEndian(buf, 7, (ushort)0xABCD);
+
+    BinaryPrimitives.WriteInt32LittleEndian(buf, 9, -19088744);
+    BinaryPrimitives.WriteInt32BigEndian(buf, 13, -19088744);
+    BinaryPrimitives.WriteInt64LittleEndian(buf, 17, -81985529216486896L);
+    BinaryPrimitives.WriteUInt64BigEndian(buf, 24, (ulong)0x0123456789ABCDEFL);
+
+    Assert.Equal((short)-12345, BinaryPrimitives.ReadInt16LittleEndian(buf, 1));
+    Assert.Equal((short)-12345, BinaryPrimitives.ReadInt16BigEndian(buf, 3));
+    Assert.Equal((ushort)0xABCD, BinaryPrimitives.ReadUInt16LittleEndian(buf, 5));
+    Assert.Equal((ushort)0xABCD, BinaryPrimitives.ReadUInt16BigEndian(buf, 7));
+
+    Assert.Equal(-19088744, BinaryPrimitives.ReadInt32LittleEndian(buf, 9));
+    Assert.Equal(-19088744, BinaryPrimitives.ReadInt32BigEndian(buf, 13));
+    Assert.Equal(-81985529216486896L, BinaryPrimitives.ReadInt64LittleEndian(buf, 17));
+    Assert.Equal((ulong)0x0123456789ABCDEFL, BinaryPrimitives.ReadUInt64BigEndian(buf, 24));
+}
+
+[Test]
+void test_binary_primitives_spans_and_try_variants() {
+    byte[] buf = new byte[16];
+    Span<byte> sp = buf.AsSpan();
+    Assert.True(BinaryPrimitives.TryWriteUInt32LittleEndian(sp, (uint)0xDEADBEEFL));
+    Assert.True(BinaryPrimitives.TryWriteInt64BigEndian(sp.Slice(4), -42L));
+    Assert.False(BinaryPrimitives.TryWriteUInt64LittleEndian(sp.Slice(12), (ulong)1));
+
+    ReadOnlySpan<byte> ro = buf.AsReadOnlySpan();
+    uint u32 = (uint)0;
+    Assert.True(BinaryPrimitives.TryReadUInt32LittleEndian(ro, ref u32));
+    Assert.Equal((uint)0xDEADBEEFL, u32);
+
+    long i64 = 0L;
+    Assert.True(BinaryPrimitives.TryReadInt64BigEndian(ro.Slice(4), ref i64));
+    Assert.Equal(-42L, i64);
+
+    ulong u64 = (ulong)0;
+    Assert.False(BinaryPrimitives.TryReadUInt64LittleEndian(ro.Slice(10), ref u64));
+}
+
+[Test]
+void test_string_as_utf8_bytes_views_and_foreach() {
+    string s = "a好🎉z";
+    ReadOnlySpan<byte> utf8 = s.AsUtf8Bytes();
+    Assert.Equal(9, utf8.Length);
+    Assert.Equal((byte)0x61, utf8[0]);
+    Assert.Equal((byte)0xE5, utf8[1]);
+    Assert.Equal((byte)0x7A, utf8[8]);
+
+    int sum = 0;
+    int count = 0;
+    foreach (byte b in utf8) {
+        sum = sum + (int)b;
+        count = count + 1;
+    }
+    Assert.Equal(9, count);
+
+    byte[] copied = utf8.Slice(1, 7).ToArray();
+    Assert.Equal(7, copied.Length);
+    Assert.Equal((byte)0xE5, copied[0]);
+    Assert.Equal((byte)0x89, copied[6]);
+
+    ReadOnlySpan<byte> ascii = "ABCD1234EFGH5678".AsUtf8Bytes();
+    Assert.Equal((uint)0x44434241, BinaryPrimitives.ReadUInt32LittleEndian(ascii));
+    Assert.Equal((uint)0x41424344, BinaryPrimitives.ReadUInt32BigEndian(ascii));
+    Assert.Equal((ulong)0x3433323144434241L, BinaryPrimitives.ReadUInt64LittleEndian(ascii));
+}
+
+[Test]
+void test_native_marshal_create_span_zero_copy() {
+    IntPtr mem = NativeMemory.AllocZeroed((UIntPtr)16);
+    try {
+        Ptr<byte> p = new Ptr<byte>(mem);
+        Span<byte> sp = NativeMarshal.CreateSpan(p, 16);
+        BinaryPrimitives.WriteUInt64LittleEndian(sp, (ulong)0x1122334455667788L);
+        BinaryPrimitives.WriteUInt32BigEndian(sp.Slice(8), (uint)0xCAFEBABEL);
+
+        ReadOnlySpan<byte> ro = NativeMarshal.CreateReadOnlySpan(p, 16);
+        Assert.Equal((ulong)0x1122334455667788L, BinaryPrimitives.ReadUInt64LittleEndian(ro));
+        Assert.Equal((uint)0xCAFEBABEL, BinaryPrimitives.ReadUInt32BigEndian(ro.Slice(8)));
+
+        int sum = 0;
+        foreach (byte b in ro.Slice(0, 4)) {
+            sum = sum + (int)b;
+        }
+        Assert.Equal(0x88 + 0x77 + 0x66 + 0x55, sum);
+    } finally {
+        NativeMemory.Free(mem);
+    }
+}
+
+[Test]
+void test_binary_primitives_oob_after_hot_jit_loop() {
+    byte[] buf = new byte[16];
+    BinaryPrimitives.WriteUInt64LittleEndian(buf, 0, (ulong)0x0102030405060708L);
+    BinaryPrimitives.WriteUInt64LittleEndian(buf, 8, (ulong)0x1112131415161718L);
+    ulong acc = (ulong)0;
+    int caught = 0;
+    for (int i = 0; i < 2500; i = i + 1) {
+        int off = i == 2499 ? 10 : (i & 8);
+        try {
+            acc = acc ^ BinaryPrimitives.ReadUInt64LittleEndian(buf, off);
+        } catch (ArgumentOutOfRangeException e) {
+            caught = caught + 1;
+        }
+    }
+    Assert.Equal(1, caught);
+    Assert.True(acc != (ulong)0);
+}
