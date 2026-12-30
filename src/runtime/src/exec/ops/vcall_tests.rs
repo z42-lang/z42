@@ -1035,10 +1035,17 @@ fn projected_receiver(ctx: &VmContext, obj: Value, source: &str, legacy: &str) -
 #[test]
 fn projected_slot_keeps_the_original_legacy_owner_after_reprojection() {
     let ctx = VmContext::with_module(w_module());
+    let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
     let entry = ctx.module().unwrap();
     let obj = w_object(&ctx, &[("Demo.IFoo<string>#Get", 1), ("Demo.IFoo<@object>#Get", 0)]);
     let first = projected_receiver(&ctx, obj, "Demo.IFoo<@string>", "Demo.IFoo<string>");
-    let second = projected_receiver(&ctx, first, "Demo.IFoo<@object>", "Demo.IFoo<object>");
+    let heap = ctx.heap();
+    let view = crate::object::InterfaceRef::project(
+        heap, first, heap.alloc_str("Demo.IFoo<@object>"), heap.alloc_str("Demo.IFoo<object>"),
+        heap.alloc_str("Demo.IFoo<@dynamic>"),
+    ).unwrap();
+    assert!(view.matches_target("Demo.IFoo<@object>"));
+    let second = Value::InterfaceRef(view);
     for key in ["Demo.IFoo<@string>#Get", "Demo.IFoo<string>#Get", "Demo.IFoo<@object>#Get"] {
         let result = resolve_vcall(&ctx, entry, &second, key, 1, None).unwrap();
         assert_eq!(target_name(&result), "Demo.W.Get$1$string");
