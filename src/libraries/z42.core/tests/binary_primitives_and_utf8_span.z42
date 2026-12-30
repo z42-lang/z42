@@ -6,7 +6,7 @@ using Std.Runtime.InteropServices;
 
 [Test]
 void test_binary_primitives_array_roundtrip_unaligned() {
-    byte[] buf = new byte[32];
+    byte[] buf = new byte[34];
     BinaryPrimitives.WriteInt16LittleEndian(buf, 1, (short)-12345);
     BinaryPrimitives.WriteInt16BigEndian(buf, 3, (short)-12345);
     BinaryPrimitives.WriteUInt16LittleEndian(buf, 5, (ushort)0xABCD);
@@ -15,7 +15,7 @@ void test_binary_primitives_array_roundtrip_unaligned() {
     BinaryPrimitives.WriteInt32LittleEndian(buf, 9, -19088744);
     BinaryPrimitives.WriteInt32BigEndian(buf, 13, -19088744);
     BinaryPrimitives.WriteInt64LittleEndian(buf, 17, -81985529216486896L);
-    BinaryPrimitives.WriteUInt64BigEndian(buf, 24, (ulong)0x0123456789ABCDEFL);
+    BinaryPrimitives.WriteUInt64BigEndian(buf, 25, (ulong)0x0123456789ABCDEFL);
 
     Assert.Equal((short)-12345, BinaryPrimitives.ReadInt16LittleEndian(buf, 1));
     Assert.Equal((short)-12345, BinaryPrimitives.ReadInt16BigEndian(buf, 3));
@@ -25,7 +25,7 @@ void test_binary_primitives_array_roundtrip_unaligned() {
     Assert.Equal(-19088744, BinaryPrimitives.ReadInt32LittleEndian(buf, 9));
     Assert.Equal(-19088744, BinaryPrimitives.ReadInt32BigEndian(buf, 13));
     Assert.Equal(-81985529216486896L, BinaryPrimitives.ReadInt64LittleEndian(buf, 17));
-    Assert.Equal((ulong)0x0123456789ABCDEFL, BinaryPrimitives.ReadUInt64BigEndian(buf, 24));
+    Assert.Equal((ulong)0x0123456789ABCDEFL, BinaryPrimitives.ReadUInt64BigEndian(buf, 25));
 }
 
 [Test]

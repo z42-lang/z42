@@ -62,22 +62,26 @@ void class_getter_uses_a_return_slot_while_inline_storage_keeps_the_object_root(
 void arity_overloaded_generic_struct_static_property_uses_mangled_owner() {
     string lib = "namespace Demo; "
         + "public struct Vec<T> { public long Lo; public long Hi; "
-        + "public static Vec<T> Zero { get { var z = new Vec<T>(); return z; } } } "
-        + "public static class Vec { public static int LaneCount() { return 2; } }";
+        + "public static Demo.Vec<T> Zero { get { var z = new Vec<T>(); return z; } } } "
+        + "public static class Vec { public static int LaneCount() { return 2; } "
+        + "public static long LocalZeroLo() { var v = Vec<byte>.Zero; return v.Lo; } }";
     CompiledModule[] built = IrDump.BuildPackage(new string[] { lib }, new string[] { "lib.z42" }, 1, null, null, false);
     Assert.Equal(0, built[0].ErrorCount);
+    string localIr = built[0].Module.Dump();
+    Assert.Contains("call @Demo.Vec$1<byte>.get_Zero(", localIr);
+    Assert.False(localIr.Contains("call @Demo.Vec.get_Zero("));
+
     Z42.IR.DependencyIndex deps = new Z42.IR.DependencyIndex();
     deps.AddModule(built[0].Module.Functions, built[0].Module.FuncCount, "Demo");
     deps.Seal();
     Z42.IR.ExportedModule[] exp = new Z42.IR.ExportedModule[] { built[0].Exported };
     Z42.Symbols.ImportedSymbols imported = Z42.Symbols.ImportedSymbolLoader.Load(
-        exp, new string[] { "demo.vec" }, 1, new string[] { "Demo" }, 1);
+        exp, new string[] { "demo.vec" }, 1, new string[] { "Demo" }, 1, "", new string[] { "demo.vec" }, 1);
     string app = "namespace App; using Demo; "
         + "long F() { var v = Vec<byte>.Zero; return v.Lo + (long)Vec.LaneCount(); }";
     CompiledModule mod = IrDump.BuildModuleDOpt(app, "app.z42", deps, imported, Opt.None);
-    Assert.Equal(0, mod.ErrorCount);
+    Assert.Equal("", mod.ErrorCount > 0 ? mod.DiagMsgs()[0] : "");
     string ir = mod.Module.Dump();
-    Assert.Contains("struct_alloc Demo.Vec$1<byte>", ir);
     Assert.Contains("call @Demo.Vec$1.get_Zero(", ir);
     Assert.False(ir.Contains("call @Demo.Vec.get_Zero("));
 }

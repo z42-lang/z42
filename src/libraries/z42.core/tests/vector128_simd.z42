@@ -5,9 +5,11 @@ using Std.Numerics;
 
 [Test]
 void test_vector128_creation_and_element_access() {
-    Vector128<byte> z = Vector128<byte>.Zero;
+    var z = Vector128<byte>.Zero;
     Assert.Equal((ulong)0, z.LowerBits);
     Assert.Equal((ulong)0, z.UpperBits);
+    var seven = Vector128.Create((byte)7);
+    Assert.Equal((ulong)0x0707070707070707UL, seven.LowerBits);
 
     Vector128<byte> ones = Vector128<byte>.AllBitsSet;
     Assert.Equal((ulong)(-1L), ones.LowerBits);
