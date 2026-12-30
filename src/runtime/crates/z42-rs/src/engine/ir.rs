@@ -100,6 +100,18 @@ impl IrDirectFieldReader {
     };
 }
 
+/// Bit flags on [`IrCallSite::guarded_exclude`] recording which inline guarded-IC shapes
+/// have been statically ruled out for a known direct callee during IR lowering.
+/// `0` leaves all shapes eligible (unknown callee or synthetic test site).
+pub const GUARDED_EXCLUDE_APPEND: u8 = 1 << 0;
+pub const GUARDED_EXCLUDE_INDEX_GET: u8 = 1 << 1;
+pub const GUARDED_EXCLUDE_FIELD_GET: u8 = 1 << 2;
+pub const GUARDED_EXCLUDE_KEY_GET: u8 = 1 << 3;
+pub const GUARDED_EXCLUDE_ALL: u8 = GUARDED_EXCLUDE_APPEND
+    | GUARDED_EXCLUDE_INDEX_GET
+    | GUARDED_EXCLUDE_FIELD_GET
+    | GUARDED_EXCLUDE_KEY_GET;
+
 /// Out-of-line metadata for [`IrInsn::Call`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -113,7 +125,8 @@ pub struct IrCallSite {
     pub linear_offset: u32,
     pub has_forwarded_mta: u8,
     pub str_intrinsic: IrStrIntrinsic,
-    pub _pad: [u8; 6],
+    pub guarded_exclude: u8,
+    pub _pad: [u8; 5],
 }
 
 /// Out-of-line metadata for [`IrInsn::VCall`].

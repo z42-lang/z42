@@ -26,6 +26,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             && !site_ptr.is_null()
             && stack_alloc == 0
             && (ctor_known & 2) == 0
+            && (!args_slice.is_empty() || (ctor_known & 1) != 0)
             && args_slice.len() <= 7
             && dst <= self.max_reg
             && args_slice.iter().all(|&r| {

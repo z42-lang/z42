@@ -1054,8 +1054,8 @@ pub(super) fn emit_pure_loop_index_get_hoist(
 
     let cs = call_sites[site as usize];
     let args_slice = unsafe { cs.args.as_slice() };
-    if args_slice.len() != 2
-        || cs.mta.len != 0
+    if args_slice.len() != 2 || cs.mta.len != 0
+        || (cs.guarded_exclude & z42_rs::engine::ir::GUARDED_EXCLUDE_INDEX_GET) != 0
         || !cs.direct_reader.entry.is_null()
         || cs.str_intrinsic != z42_rs::engine::ir::IrStrIntrinsic::None
     {
@@ -1547,8 +1547,8 @@ pub(super) fn emit_pure_loop_append_hoist(
 
     let cs = call_sites[site as usize];
     let args_slice = unsafe { cs.args.as_slice() };
-    if args_slice.len() != 2
-        || cs.mta.len != 0
+    if args_slice.len() != 2 || cs.mta.len != 0
+        || (cs.guarded_exclude & z42_rs::engine::ir::GUARDED_EXCLUDE_APPEND) != 0
         || !cs.direct_reader.entry.is_null()
         || cs.str_intrinsic != z42_rs::engine::ir::IrStrIntrinsic::None
     {

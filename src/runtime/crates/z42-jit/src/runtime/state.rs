@@ -24,7 +24,7 @@ use super::services::ServiceBundle;
 
 const SLOT_UNTRIED: u8 = 0;
 const SLOT_REJECTED: u8 = 1;
-const DEFAULT_TIER2_MULTIPLIER: u32 = 32;
+const DEFAULT_TIER2_MULTIPLIER: u32 = 48;
 
 pub(crate) struct JitSlot {
     pub(super) entry: OnceLock<FnEntry>,

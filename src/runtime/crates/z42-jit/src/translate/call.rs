@@ -6,7 +6,84 @@ use super::*;
 use core::ffi::c_void;
 use z42_rs::engine::ir::{AbiOpaqueSpan, AbiStr, AbiU32Span, IrAuxSite, IrInsn};
 
+#[derive(Clone, Copy)]
+enum GuardedCallKind {
+    Append,
+    KeyGet,
+    IndexGet,
+    FieldGet,
+}
+
 impl<'a, 'b> TxCtx<'a, 'b> {
+    fn select_guarded_call_kind(
+        &self,
+        dst: u32,
+        cs: &z42_rs::engine::ir::IrCallSite,
+        args_slice: &[u32],
+    ) -> Option<GuardedCallKind> {
+        use z42_rs::engine::ir::{
+            IrType, GUARDED_EXCLUDE_APPEND, GUARDED_EXCLUDE_FIELD_GET, GUARDED_EXCLUDE_INDEX_GET,
+            GUARDED_EXCLUDE_KEY_GET,
+        };
+        if self.is_throw_block[self.block_idx]
+            || cs.mta.len != 0
+            || !cs.direct_reader.entry.is_null()
+            || !(1..=2).contains(&args_slice.len())
+            || args_slice
+                .iter()
+                .any(|&r| self.may_hold_ref.get(r as usize).copied().unwrap_or(false))
+            || !self
+                .reg_types
+                .get(args_slice[0] as usize)
+                .copied()
+                .is_none_or(|t| matches!(t, IrType::Unknown | IrType::Ref))
+        {
+            return None;
+        }
+        let dst_ty = self
+            .reg_types
+            .get(dst as usize)
+            .copied()
+            .unwrap_or(IrType::Unknown);
+        let dst_read = self.reg_reads.get(dst as usize).copied().unwrap_or(false);
+        if args_slice.len() == 2 {
+            if dst_ty == IrType::Void || !dst_read {
+                return ((cs.guarded_exclude & GUARDED_EXCLUDE_APPEND) == 0)
+                    .then_some(GuardedCallKind::Append);
+            }
+            let arg1_ty = self.reg_types.get(args_slice[1] as usize).copied();
+            if self.in_loop[self.block_idx]
+                && arg1_ty == Some(IrType::Str)
+                && matches!(dst_ty, IrType::Unknown | IrType::Ref)
+            {
+                return ((cs.guarded_exclude & GUARDED_EXCLUDE_KEY_GET) == 0)
+                    .then_some(GuardedCallKind::KeyGet);
+            }
+            let idx_type_ok = arg1_ty.is_none_or(|t| {
+                matches!(
+                    t,
+                    IrType::Unknown | IrType::I8 | IrType::I16 | IrType::I32 | IrType::I64
+                )
+            });
+            if idx_type_ok && (cs.guarded_exclude & GUARDED_EXCLUDE_INDEX_GET) == 0 {
+                return Some(GuardedCallKind::IndexGet);
+            }
+            return None;
+        }
+        // 1-arg call (`this`)
+        if self.in_loop[self.block_idx]
+            && dst_read
+            && matches!(
+                dst_ty,
+                IrType::Bool | IrType::I32 | IrType::I64 | IrType::F64 | IrType::Str
+            )
+            && (cs.guarded_exclude & GUARDED_EXCLUDE_FIELD_GET) == 0
+        {
+            return Some(GuardedCallKind::FieldGet);
+        }
+        None
+    }
+
     pub(super) fn tr_call(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
             IrInsn::Call { dst, site } => {
@@ -27,52 +104,25 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             cs.linear_offset,
                         );
                     });
-                } else if !self.is_throw_block[self.block_idx]
-                    && args_slice.len() == 2
-                    && cs.mta.len == 0
-                    && cs.direct_reader.entry.is_null()
-                    && args_slice
-                        .iter()
-                        .all(|&r| !self.may_hold_ref.get(r as usize).copied().unwrap_or(false))
-                    && self
-                        .reg_types
-                        .get(args_slice[0] as usize)
-                        .copied()
-                        .is_none_or(|t| matches!(t, z42_rs::engine::ir::IrType::Unknown | z42_rs::engine::ir::IrType::Ref))
-                {
-                    let dst_ty = self
-                        .reg_types
-                        .get(dst as usize)
-                        .copied()
-                        .unwrap_or(z42_rs::engine::ir::IrType::Unknown);
-                    let dst_read = self.reg_reads.get(dst as usize).copied().unwrap_or(false);
-                    if dst_ty == z42_rs::engine::ir::IrType::Void || !dst_read {
-                        self.emit_guarded_append_ic(
+                } else if let Some(kind) = self.select_guarded_call_kind(dst, &cs, args_slice) {
+                    match kind {
+                        GuardedCallKind::Append => self.emit_guarded_append_ic(
                             dst,
                             cs.func,
                             cs.args,
                             cs.method_id,
                             cs.token_ptr,
                             cs.linear_offset,
-                        );
-                    } else if self.in_loop[self.block_idx]
-                        && self.reg_types.get(args_slice[1] as usize).copied()
-                            == Some(z42_rs::engine::ir::IrType::Str)
-                        && matches!(
-                            dst_ty,
-                            z42_rs::engine::ir::IrType::Unknown | z42_rs::engine::ir::IrType::Ref
-                        )
-                    {
-                        self.emit_guarded_key_get_ic(
+                        ),
+                        GuardedCallKind::KeyGet => self.emit_guarded_key_get_ic(
                             dst,
                             cs.func,
                             cs.args,
                             cs.method_id,
                             cs.token_ptr,
                             cs.linear_offset,
-                        );
-                    } else {
-                        self.emit_guarded_index_get_ic(
+                        ),
+                        GuardedCallKind::IndexGet => self.emit_guarded_index_get_ic(
                             dst,
                             cs.func,
                             cs.args,
@@ -80,53 +130,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             cs.token_ptr,
                             cs.linear_offset,
                             None,
-                        );
+                        ),
+                        GuardedCallKind::FieldGet => self.emit_guarded_field_get_ic(
+                            dst,
+                            cs.func,
+                            cs.args,
+                            cs.method_id,
+                            cs.token_ptr,
+                            cs.linear_offset,
+                        ),
                     }
-                } else if !self.is_throw_block[self.block_idx]
-                    && self.in_loop[self.block_idx]
-                    && args_slice.len() == 1
-                    && cs.mta.len == 0
-                    && cs.direct_reader.entry.is_null()
-                    && !self
-                        .may_hold_ref
-                        .get(args_slice[0] as usize)
-                        .copied()
-                        .unwrap_or(false)
-                    && self
-                        .reg_types
-                        .get(args_slice[0] as usize)
-                        .copied()
-                        .is_none_or(|t| {
-                            matches!(
-                                t,
-                                z42_rs::engine::ir::IrType::Unknown
-                                    | z42_rs::engine::ir::IrType::Ref
-                            )
-                        })
-                    && self
-                        .reg_types
-                        .get(dst as usize)
-                        .copied()
-                        .is_some_and(|t| {
-                            matches!(
-                                t,
-                                z42_rs::engine::ir::IrType::Bool
-                                    | z42_rs::engine::ir::IrType::I32
-                                    | z42_rs::engine::ir::IrType::I64
-                                    | z42_rs::engine::ir::IrType::F64
-                                    | z42_rs::engine::ir::IrType::Str
-                            )
-                        })
-                    && self.reg_reads.get(dst as usize).copied().unwrap_or(false)
-                {
-                    self.emit_guarded_field_get_ic(
-                        dst,
-                        cs.func,
-                        cs.args,
-                        cs.method_id,
-                        cs.token_ptr,
-                        cs.linear_offset,
-                    );
                 } else if cs.mta.len == 0
                     && cs.direct_reader.entry.is_null()
                     && self.can_emit_direct_call_ic(dst, args_slice, cs.func)

@@ -2958,7 +2958,8 @@ fn non_loop_direct_call_ic_cap_enables_medium_dispatchers() {
                 linear_offset: i as u32,
                 has_forwarded_mta: 0,
                 str_intrinsic: IrStrIntrinsic::None,
-                _pad: [0; 6],
+                guarded_exclude: 0,
+                _pad: [0; 5],
             });
             insns.push(IrInsn::Call {
                 dst: 0,
