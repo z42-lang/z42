@@ -213,7 +213,7 @@ pub fn resolve_vcall<'a>(
     let method: &str = match iface_slot_method(method) {
         None => method,
         Some(bare) => {
-            slot_impl = resolve_iface_slot(ctx, module, obj_val, method, true);
+            slot_impl = resolve_iface_slot::<true>(ctx, module, obj_val, method);
             slot_impl.as_deref().unwrap_or(bare)
         }
     };
@@ -233,7 +233,7 @@ fn resolve_interface_ref_vcall<'a>(
         let source = view.source();
         if same_interface(source.as_str(), interface) {
             let key = format!("{source}#{member}");
-            if let Some(implementation) = resolve_iface_slot(ctx, module, &receiver, &key, false) {
+            if let Some(implementation) = resolve_iface_slot::<false>(ctx, module, &receiver, &key) {
                 return resolve_checked_vcall(ctx, module, &receiver, &implementation, arity, None);
             }
             // Older and open generic implementers can have only the ordinary
@@ -271,19 +271,21 @@ fn resolve_checked_vcall<'a>(
 /// key, then its erased form, on the receiver's type and then on its erased generic
 /// definition (instantiations whose descriptor carries no table of its own). `None` when the
 /// type has no matching slot.
-fn resolve_iface_slot(
-    ctx: &VmContext, module: &Module, obj_val: &Value, key: &str, allow_erased: bool,
+fn resolve_iface_slot<const ALLOW_ERASED: bool>(
+    ctx: &VmContext, module: &Module, obj_val: &Value, key: &str,
 ) -> Option<String> {
-    let erased = if allow_erased { erased_iface_slot_key(key) } else { None };
+    use crate::metadata::dispatch::iface_slot_implementation;
     let lookup = |name: &str| ctx.loader().resolve_module_type(module, name);
-    let probe = |td: &crate::object::TypeDesc| -> Option<String> {
-        crate::metadata::dispatch::iface_slot_implementation(td, key, erased.as_deref())
-    };
     let probe_with_def = |td: &crate::object::TypeDesc| -> Option<String> {
-        probe(td).or_else(|| {
-            let def = crate::object::TypeDesc::erased_definition_name(&td.name)?;
-            probe(&*lookup(def)?)
-        })
+        if let Some(hit) = iface_slot_implementation(td, key) {
+            return Some(hit.to_owned());
+        }
+        // Build the erased spelling once on a miss and reuse it for the definition.
+        let erased = if ALLOW_ERASED { erased_iface_slot_key(key) } else { None };
+        let fallback = |ty| erased.as_deref().and_then(|k| iface_slot_implementation(ty, k));
+        if let Some(hit) = fallback(td) { return Some(hit.to_owned()); }
+        let def = lookup(crate::object::TypeDesc::erased_definition_name(&td.name)?)?;
+        iface_slot_implementation(&def, key).or_else(|| fallback(&def)).map(str::to_owned)
     };
     match obj_val {
         Value::Object(rc) => probe_with_def(rc.type_desc()),

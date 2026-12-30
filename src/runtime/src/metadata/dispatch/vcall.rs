@@ -63,7 +63,10 @@ pub(crate) fn iface_slot_method_template(key: &str) -> Option<(&str, &str, &str)
 pub(crate) fn erased_iface_slot_key(key: &str) -> Option<String> {
     let hash = key.rfind('#')?;
     let lt = key[..hash].find('<')?;
-    Some(format!("{}{}", &key[..lt], &key[hash..]))
+    let mut erased = String::with_capacity(lt + (key.len() - hash));
+    erased.push_str(&key[..lt]);
+    erased.push_str(&key[hash..]);
+    Some(erased)
 }
 
 /// Fallback linear walk used when TypeDesc is missing (e.g. stdlib stubs).
@@ -84,11 +87,11 @@ pub(crate) fn resolve_virtual<'m>(module: &'m Module, class_name: &str, method: 
     bail!("VCall: no implementation of `{}` in hierarchy of `{}`", method, class_name)
 }
 
-/// The method key installed for an interface slot, exact form before erased form.
+/// The method key installed for one spelling of an interface slot.
 #[inline]
-pub(crate) fn iface_slot_implementation(
-    td: &crate::object::TypeDesc, key: &str, erased: Option<&str>,
-) -> Option<String> {
-    let at = |k: &str| td.vtable_index.get(k).and_then(|&slot| td.vtable.get(slot)).map(|(simple, _)| simple.clone());
-    at(key).or_else(|| erased.and_then(at))
+pub(crate) fn iface_slot_implementation<'a>(
+    td: &'a crate::object::TypeDesc, key: &str,
+) -> Option<&'a str> {
+    let slot = *td.vtable_index.get(key)?;
+    td.vtable.get(slot).map(|(simple, _)| simple.as_str())
 }
