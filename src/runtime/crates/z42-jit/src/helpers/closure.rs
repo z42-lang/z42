@@ -57,23 +57,20 @@ pub(crate) unsafe extern "C" fn jit_mk_clos(
     let rt = unsafe { jit_rt(ctx) };
     let regs = unsafe { frame_regs(frame) };
     let mut out = AbiValue::NULL;
-    let st = unsafe {
-        (rt.services.object.mk_closure)(
-            ctx,
-            rt.module,
-            baked,
-            tok,
-            AbiStr {
-                ptr: name_ptr,
-                len: name_len,
-            },
-            regs.as_ptr(),
-            regs.len(),
-            caps_ptr,
-            caps_len,
-            &mut out,
-        )
+    let req = z42_rs::engine::services::AbiMkClosureReq {
+        baked_id: baked,
+        _pad: 0,
+        token_ptr: tok,
+        fn_name: AbiStr {
+            ptr: name_ptr,
+            len: name_len,
+        },
+        regs_ptr: regs.as_ptr(),
+        regs_len: regs.len(),
+        cap_indices_ptr: caps_ptr,
+        cap_indices_len: caps_len,
     };
+    let st = unsafe { (rt.services.object.mk_closure)(ctx, rt.module, &req, &mut out) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0

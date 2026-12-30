@@ -7,6 +7,7 @@
 pub(crate) mod call;
 mod leaf_memory;
 mod leaf_scalar;
+pub(crate) mod obj_vcall;
 
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
@@ -22,10 +23,8 @@ use crate::runtime::{BaselineEngine, PreparedPlan};
 
 use super::{exec_function_from_receiver_regs, fast_mem, take_exception_or_fatal};
 pub(in crate::exec) use call::apply_call_outcome;
-use call::{
-    exec_builtin, exec_call, exec_call_indirect, exec_obj_new, exec_vcall_slow,
-    handle_call_suspended,
-};
+use call::{exec_builtin, exec_call, exec_call_indirect, handle_call_suspended};
+use obj_vcall::{exec_obj_new, exec_vcall_slow};
 
 pub(crate) enum StepResult {
     Continue,

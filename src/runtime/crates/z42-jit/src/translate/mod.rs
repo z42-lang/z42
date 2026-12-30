@@ -33,6 +33,7 @@ mod array_new;
 mod array_layout;
 #[cfg(target_pointer_width = "64")]
 mod object_layout;
+mod obj_new;
 mod object;
 mod structs;
 mod term;

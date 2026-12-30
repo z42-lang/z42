@@ -345,7 +345,7 @@ fn generic_reference_type_param_arrays_pack_as_ref_mode() {
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     vm.loader().install_lazy_loader(None, 0);
-    if let Some(loader) = vm.core.loader.lazy_loader.write().as_mut() {
+    if let Some(loader) = vm.core().loader().lazy_loader.write().as_mut() {
         loader.insert_type(user_class.name.clone(), user_class);
         loader.insert_type(user_enum.name.clone(), user_enum);
         loader.insert_type(list_td.name.clone(), Arc::clone(&list_td));

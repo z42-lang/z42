@@ -113,21 +113,19 @@ fn literal_alias_and_managed_index_failure_allow_subsequent_read() {
     let elems = [0u32];
     let mut arr = AbiValue::NULL;
     let mut frame_id = 0u32;
-    let st = unsafe {
-        (arr_svc().array_new_lit)(
-            thread,
-            regs.as_ptr(),
-            regs.len(),
-            elems.as_ptr(),
-            elems.len(),
-            0,
-            &mut frame_id,
-            ElemType::intern("int").as_raw().cast(),
-            AbiOpaqueSpan::EMPTY,
-            core::ptr::null(),
-            &mut arr,
-        )
+    let lit_req = z42_rs::engine::services::AbiArrayNewLitReq {
+        regs_ptr: regs.as_ptr(),
+        regs_len: regs.len(),
+        elems_ptr: elems.as_ptr(),
+        elems_len: elems.len(),
+        stack_alloc: 0,
+        _pad: [0; 7],
+        frame_id_ptr: &mut frame_id,
+        elem_type_raw: ElemType::intern("int").as_raw().cast(),
+        mta: AbiOpaqueSpan::EMPTY,
+        recv0: core::ptr::null(),
     };
+    let st = unsafe { (arr_svc().array_new_lit)(thread, &lit_req, &mut arr) };
     assert_eq!(st, ComponentStatus::OK);
 
     let st_set = unsafe {
@@ -151,22 +149,20 @@ fn array_new_invalid_size_raises_managed_exception() {
     let thread = (&*vm as *const VmContext).cast();
     let mut frame_id = 0u32;
     let mut out = AbiValue::NULL;
-    let st = unsafe {
-        (arr_svc().array_new)(
-            thread,
-            AbiValue::from_i64(-1),
-            0,
-            0,
-            &mut frame_id,
-            ElemType::intern("int").as_raw().cast(),
-            -1,
-            0,
-            AbiStr::EMPTY,
-            AbiOpaqueSpan::EMPTY,
-            core::ptr::null(),
-            &mut out,
-        )
+    let req = z42_rs::engine::services::AbiArrayNewReq {
+        size_val: AbiValue::from_i64(-1),
+        elem_tag: 0,
+        stack_alloc: 0,
+        tp_kind: 0,
+        _pad: 0,
+        tp_index: -1,
+        frame_id_ptr: &mut frame_id,
+        elem_type_raw: ElemType::intern("int").as_raw().cast(),
+        owner: AbiStr::EMPTY,
+        mta: AbiOpaqueSpan::EMPTY,
+        recv0: core::ptr::null(),
     };
+    let st = unsafe { (arr_svc().array_new)(thread, &req, &mut out) };
     assert_ne!(st, ComponentStatus::OK);
     assert!(vm.exec().take_exception().is_some());
 }

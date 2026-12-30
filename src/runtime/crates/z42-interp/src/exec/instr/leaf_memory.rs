@@ -63,20 +63,17 @@ pub(super) unsafe fn exec_leaf_memory(
                 return StepResult::InternalError;
             };
             let mut out = AbiValue::NULL;
-            let st = unsafe {
-                (engine.services.object.mk_closure)(
-                    thread,
-                    module,
-                    baked_id,
-                    token_ptr,
-                    fn_name,
-                    frame.regs().as_ptr(),
-                    frame.regs().len(),
-                    captures.ptr,
-                    captures.len,
-                    &mut out,
-                )
+            let req = z42_rs::engine::services::AbiMkClosureReq {
+                baked_id,
+                _pad: 0,
+                token_ptr,
+                fn_name,
+                regs_ptr: frame.regs().as_ptr(),
+                regs_len: frame.regs().len(),
+                cap_indices_ptr: captures.ptr,
+                cap_indices_len: captures.len,
             };
+            let st = unsafe { (engine.services.object.mk_closure)(thread, module, &req, &mut out) };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);
                 StepResult::Continue
@@ -104,22 +101,20 @@ pub(super) unsafe fn exec_leaf_memory(
                 AbiStr::EMPTY
             };
             let mut out = AbiValue::NULL;
-            let st = unsafe {
-                (engine.services.array.array_new)(
-                    thread,
-                    sz,
-                    elem_tag,
-                    stack_alloc,
-                    &mut frame.native.frame_id,
-                    array_type_raw,
-                    type_param_index,
-                    type_param_kind,
-                    owner,
-                    frame.native.method_type_args,
-                    frame.recv0_ptr(),
-                    &mut out,
-                )
+            let req = z42_rs::engine::services::AbiArrayNewReq {
+                size_val: sz,
+                elem_tag,
+                stack_alloc,
+                tp_kind: type_param_kind,
+                _pad: 0,
+                tp_index: type_param_index,
+                frame_id_ptr: &mut frame.native.frame_id,
+                elem_type_raw: array_type_raw,
+                owner,
+                mta: frame.native.method_type_args,
+                recv0: frame.recv0_ptr(),
             };
+            let st = unsafe { (engine.services.array.array_new)(thread, &req, &mut out) };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);
                 StepResult::Continue
@@ -137,21 +132,19 @@ pub(super) unsafe fn exec_leaf_memory(
                 return StepResult::InternalError;
             };
             let mut out = AbiValue::NULL;
-            let st = unsafe {
-                (engine.services.array.array_new_lit)(
-                    thread,
-                    frame.regs().as_ptr(),
-                    frame.regs().len(),
-                    elems.ptr,
-                    elems.len,
-                    stack_alloc,
-                    &mut frame.native.frame_id,
-                    array_type_raw,
-                    frame.native.method_type_args,
-                    frame.recv0_ptr(),
-                    &mut out,
-                )
+            let req = z42_rs::engine::services::AbiArrayNewLitReq {
+                regs_ptr: frame.regs().as_ptr(),
+                regs_len: frame.regs().len(),
+                elems_ptr: elems.ptr,
+                elems_len: elems.len,
+                stack_alloc,
+                _pad: [0; 7],
+                frame_id_ptr: &mut frame.native.frame_id,
+                elem_type_raw: array_type_raw,
+                mta: frame.native.method_type_args,
+                recv0: frame.recv0_ptr(),
             };
+            let st = unsafe { (engine.services.array.array_new_lit)(thread, &req, &mut out) };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);
                 StepResult::Continue
@@ -637,19 +630,12 @@ pub(super) unsafe fn exec_leaf_memory(
         IrInsn::LoadLocalAddr { dst, slot } => {
             frame.ensure_reg(slot);
             let mut out = AbiValue::NULL;
-            let st = unsafe {
-                (engine.services.structs.ref_op)(
-                    thread,
-                    module,
-                    RefOpKind::LoadLocalAddr,
-                    &mut frame.native.frame_id,
-                    AbiValue::NULL,
-                    AbiValue::NULL,
-                    slot,
-                    AbiStr::EMPTY,
-                    &mut out,
-                )
-            };
+            let mut req = z42_rs::engine::services::AbiRefOpReq::new(
+                RefOpKind::LoadLocalAddr,
+                &mut frame.native.frame_id,
+            );
+            req.slot_or_idx = slot;
+            let st = unsafe { (engine.services.structs.ref_op)(thread, module, &req, &mut out) };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);
                 StepResult::Continue
@@ -661,19 +647,13 @@ pub(super) unsafe fn exec_leaf_memory(
             let av = get_reg!(engine, thread, func, block_idx, instr_idx, frame, arr);
             let iv = get_reg!(engine, thread, func, block_idx, instr_idx, frame, idx);
             let mut out = AbiValue::NULL;
-            let st = unsafe {
-                (engine.services.structs.ref_op)(
-                    thread,
-                    module,
-                    RefOpKind::LoadElemAddr,
-                    &mut frame.native.frame_id,
-                    av,
-                    iv,
-                    0,
-                    AbiStr::EMPTY,
-                    &mut out,
-                )
-            };
+            let mut req = z42_rs::engine::services::AbiRefOpReq::new(
+                RefOpKind::LoadElemAddr,
+                &mut frame.native.frame_id,
+            );
+            req.a = av;
+            req.b = iv;
+            let st = unsafe { (engine.services.structs.ref_op)(thread, module, &req, &mut out) };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);
                 StepResult::Continue
@@ -685,19 +665,13 @@ pub(super) unsafe fn exec_leaf_memory(
             let field = unsafe { ir.strs()[name_idx as usize] };
             let ov = get_reg!(engine, thread, func, block_idx, instr_idx, frame, obj);
             let mut out = AbiValue::NULL;
-            let st = unsafe {
-                (engine.services.structs.ref_op)(
-                    thread,
-                    module,
-                    RefOpKind::LoadFieldAddr,
-                    &mut frame.native.frame_id,
-                    ov,
-                    AbiValue::NULL,
-                    0,
-                    field,
-                    &mut out,
-                )
-            };
+            let mut req = z42_rs::engine::services::AbiRefOpReq::new(
+                RefOpKind::LoadFieldAddr,
+                &mut frame.native.frame_id,
+            );
+            req.a = ov;
+            req.name = field;
+            let st = unsafe { (engine.services.structs.ref_op)(thread, module, &req, &mut out) };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);
                 StepResult::Continue
@@ -718,19 +692,17 @@ pub(super) unsafe fn exec_leaf_memory(
             };
             let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(&engine.services, thread, linear_offset) };
             let mut out = AbiValue::NULL;
+            let req = z42_rs::engine::services::AbiCallNativeReq {
+                mod_name,
+                type_name,
+                symbol,
+                regs_ptr: frame.regs().as_ptr(),
+                regs_len: frame.regs().len(),
+                arg_indices_ptr: args.ptr,
+                arg_indices_len: args.len,
+            };
             let st = unsafe {
-                (engine.services.dispatch.call_native)(
-                    thread,
-                    module,
-                    mod_name,
-                    type_name,
-                    symbol,
-                    frame.regs().as_ptr(),
-                    frame.regs().len(),
-                    args.ptr,
-                    args.len,
-                    &mut out,
-                )
+                (engine.services.dispatch.call_native)(thread, module, &req, &mut out)
             };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);

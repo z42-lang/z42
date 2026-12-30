@@ -3,7 +3,7 @@
 use core::ffi::c_void;
 
 use z42_rs::engine::layout::NativeFrame;
-use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
+use z42_abi::types::{AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
 use crate::exec::args::CallArgs;
 use crate::exec::ir_lower::lookup::fn_of;
@@ -472,31 +472,26 @@ unsafe fn vcall_frame_impl(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) unsafe extern "C" fn vcall_frame(
     frame: *mut NativeFrame,
     thread: ThreadHandle,
-    dst: u32,
-    obj: u32,
-    method_ptr: *const u8,
-    method_len: usize,
-    args_ptr: *const u32,
-    argc: usize,
-    ic_ptr: *const c_void,
-    caller_offset: u32,
+    req: *const z42_rs::engine::services::AbiVCallReq,
 ) -> u8 {
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return 1;
+    };
     unsafe {
         vcall_frame_impl(
             frame,
             thread,
-            dst,
-            obj,
-            method_ptr,
-            method_len,
-            args_ptr,
-            argc,
-            ic_ptr,
-            caller_offset,
+            req.dst,
+            req.obj,
+            req.method.ptr,
+            req.method.len,
+            req.args_ptr,
+            req.argc,
+            req.ic_ptr,
+            req.caller_offset,
             &[],
         )
     }
@@ -546,29 +541,35 @@ pub(super) unsafe extern "C" fn vcall_mta_frame(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) unsafe extern "C" fn vcall_interp(
     frame: *mut NativeFrame,
     thread: ThreadHandle,
     module: ModuleHandle,
-    dst: u32,
-    obj: u32,
-    method: AbiStr,
-    args_ptr: *const u32,
-    argc: usize,
-    ic_ptr: *const c_void,
-    caller_offset: u32,
-    mta: AbiOpaqueSpan,
+    req: *const z42_rs::engine::services::AbiVCallReq,
     out_callee: *mut FuncHandle,
     out_this: *mut AbiValue,
 ) -> u8 {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return 4;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return 4;
+    };
     let Some(module) = (unsafe { module_ref(module) }).or_else(|| active_module(ctx)) else {
         let _ = record_internal_error(ctx, anyhow::anyhow!("VCall: missing active module"));
         return 4;
     };
+    let z42_rs::engine::services::AbiVCallReq {
+        dst,
+        obj,
+        caller_offset,
+        _pad: _,
+        method,
+        args_ptr,
+        argc,
+        ic_ptr,
+        mta,
+    } = *req;
     let mta_slice = unsafe { opaque_mta(mta) };
     let method_str = unsafe { baked_str(method.ptr, method.len) };
     unsafe {

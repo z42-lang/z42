@@ -13,7 +13,7 @@ use z42_rs::engine::ir::IR_METHOD_FLAG_SRET;
 use z42_rs::engine::scalar::CmpOp;
 use z42_rs::engine::services::RefOpKind;
 use z42_abi::types::{
-    value_tag, AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiStr,
+    value_tag, AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind,
     AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
 };
 
@@ -493,19 +493,9 @@ unsafe fn copy_in_ref_param_cold(
     let idx = ref_val.payload as u32;
     let mut ref_fid = (ref_val.payload >> 32) as u32;
     let mut deref_val = AbiValue::NULL;
-    let st = unsafe {
-        (engine.services.structs.ref_op)(
-            thread,
-            module,
-            RefOpKind::CopyIn,
-            &mut ref_fid,
-            AbiValue::NULL,
-            AbiValue::NULL,
-            idx,
-            AbiStr::EMPTY,
-            &mut deref_val,
-        )
-    };
+    let mut req = z42_rs::engine::services::AbiRefOpReq::new(RefOpKind::CopyIn, &mut ref_fid);
+    req.slot_or_idx = idx;
+    let st = unsafe { (engine.services.structs.ref_op)(thread, module, &req, &mut deref_val) };
     if st != ComponentStatus::OK {
         return false;
     }
@@ -537,18 +527,11 @@ unsafe fn run_ref_writebacks_slow(
 ) -> bool {
     for &z42_abi::types::AbiRefWriteback { reg, idx, frame_id: mut ref_fid } in &frame.ref_writebacks {
         let final_val = frame.regs().get(reg as usize).copied().unwrap_or(AbiValue::NULL);
+        let mut req = z42_rs::engine::services::AbiRefOpReq::new(RefOpKind::WriteBack, &mut ref_fid);
+        req.slot_or_idx = idx;
+        req.a = final_val;
         let st = unsafe {
-            (engine.services.structs.ref_op)(
-                thread,
-                module,
-                RefOpKind::WriteBack,
-                &mut ref_fid,
-                final_val,
-                AbiValue::NULL,
-                idx,
-                AbiStr::EMPTY,
-                core::ptr::null_mut(),
-            )
+            (engine.services.structs.ref_op)(thread, module, &req, core::ptr::null_mut())
         };
         if st != ComponentStatus::OK {
             return false;

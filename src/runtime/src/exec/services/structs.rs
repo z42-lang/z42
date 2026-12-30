@@ -354,21 +354,27 @@ unsafe extern "C" fn box_struct_slot(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn ref_op(
     thread: ThreadHandle,
     module: ModuleHandle,
-    op: RefOpKind,
-    frame_id_ptr: *mut u32,
-    a: AbiValue,
-    b: AbiValue,
-    slot_or_idx: u32,
-    name: AbiStr,
+    req: *const z42_rs::engine::services::AbiRefOpReq,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let z42_rs::engine::services::AbiRefOpReq {
+        op,
+        _pad: _,
+        slot_or_idx,
+        frame_id_ptr,
+        a,
+        b,
+        name,
+    } = *req;
     let module_opt = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
     match op {
         RefOpKind::LoadLocalAddr => {

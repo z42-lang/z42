@@ -213,11 +213,11 @@ fn free_function_barrier_loads_no_package() {
         Vec::new(),
     );
     // Some type with a pending static constructor keeps the global gate open.
-    ctx.core.runtime.cctors.register("Other.C", "Other.C.$cctor");
+    ctx.core().runtime().cctors.register("Other.C", "Other.C.$cctor");
 
     let cell = crate::metadata::OwnerInitCell::default();
     assert!(ctx.initialization().ensure_callee_owner_init("Demo.Greet$1", &cell).is_ok());
-    let loaded = ctx.core.loader.lazy_loader.read().as_ref().map(|l| l.loaded_zpkgs.len());
+    let loaded = ctx.core().loader().lazy_loader.read().as_ref().map(|l| l.loaded_zpkgs.len());
     assert_eq!(loaded, Some(0), "the barrier for a free function must not load packages");
     assert!(matches!(cell.get(), Some(None)), "a free function is cached as exempt");
 }
@@ -235,15 +235,15 @@ fn owner_class_split() {
 fn static_barrier_caches_the_owner_answer_per_field_id() {
     let ctx = crate::vm::VmContext::new();
     // Some type with a pending static constructor keeps the global gate open.
-    ctx.core.runtime.cctors.register("Other.C", "Other.C.$cctor");
+    ctx.core().runtime().cctors.register("Other.C", "Other.C.$cctor");
     let other = ctx.statics().resolve("Demo.Holder.Other");
     let id = ctx.statics().resolve("Demo.Holder.Count");
     assert!(ctx.initialization().ensure_static_owner_init("Demo.Holder.Count", Some(id.0)).is_ok());
     use crate::metadata::statics::StaticOwner;
-    let owner = |id| ctx.core.runtime.statics.cell(id).map(|c| c.owner());
+    let owner = |id| ctx.core().runtime().statics.cell(id).map(|c| c.owner());
     assert!(matches!(owner(id), Some(StaticOwner::Exempt)), "owner without a cctor is cached as exempt");
     assert!(matches!(owner(other), Some(StaticOwner::Unknown)), "other ids stay unknown");
-    ctx.core.runtime.statics.forget_owners();
+    ctx.core().runtime().statics.forget_owners();
     assert!(matches!(owner(id), Some(StaticOwner::Unknown)), "a module reload forgets the answers");
 }
 
@@ -276,14 +276,14 @@ fn gc_pause_does_not_wait_for_a_thread_waiting_on_a_cctor() {
     use crate::vm::VmContext;
     let collector = VmContext::new();
     let core = collector.core_arc();
-    core.runtime.cctors.register("A.C", "A.C.$cctor");
-    assert!(claim(&core.runtime.cctors, "A.C").unwrap().is_some(), "收集者线程正在跑 A.C 的 cctor");
+    core.runtime().cctors.register("A.C", "A.C.$cctor");
+    assert!(claim(&core.runtime().cctors, "A.C").unwrap().is_some(), "收集者线程正在跑 A.C 的 cctor");
 
     let waiter = {
         let core = Arc::clone(&core);
         std::thread::spawn(move || {
             let w = VmContext::new_with_core(Arc::clone(&core));
-            claim_with(&core.runtime.cctors, "A.C", || crate::threads::safepoint::NativeParkGuard::enter(&w))
+            claim_with(&core.runtime().cctors, "A.C", || crate::threads::safepoint::NativeParkGuard::enter(&w))
         })
     };
     let start = std::time::Instant::now();
@@ -293,7 +293,7 @@ fn gc_pause_does_not_wait_for_a_thread_waiting_on_a_cctor() {
     }
     let pause = crate::threads::safepoint::request_gc_pause(&collector).expect("uncontended");
     drop(pause);
-    collector.core.runtime.cctors.finish("A.C", None);
+    collector.core().runtime().cctors.finish("A.C", None);
     assert_eq!(waiter.join().unwrap(), Ok(None));
 }
 
@@ -327,21 +327,21 @@ fn barrier_epoch_moves_on_every_invalidating_event() {
 fn static_field_barrier_records_only_a_settled_verdict() {
     let ctx = crate::vm::VmContext::new();
     let id = ctx.statics().resolve("Demo.Holder.Count");
-    let cell = || ctx.core.runtime.statics.cell(id).unwrap();
+    let cell = || ctx.core().runtime().statics.cell(id).unwrap();
     // No static constructor pending at all: settled.
     assert!(ctx.initialization().ensure_static_field_init("Demo.Holder.Count", Some(id.0)).is_ok());
-    assert!(cell().barrier_ready(ctx.core.runtime.cctors.barrier_epoch()));
+    assert!(cell().barrier_ready(ctx.core().runtime().cctors.barrier_epoch()));
     // A constructor registered elsewhere invalidates the record; the owner (no cctor) is exempt.
-    ctx.core.runtime.cctors.register("Other.C", "Other.C.$cctor");
-    assert!(!cell().barrier_ready(ctx.core.runtime.cctors.barrier_epoch()));
+    ctx.core().runtime().cctors.register("Other.C", "Other.C.$cctor");
+    assert!(!cell().barrier_ready(ctx.core().runtime().cctors.barrier_epoch()));
     assert!(ctx.initialization().ensure_static_field_init("Demo.Holder.Count", Some(id.0)).is_ok());
-    assert!(cell().barrier_ready(ctx.core.runtime.cctors.barrier_epoch()));
+    assert!(cell().barrier_ready(ctx.core().runtime().cctors.barrier_epoch()));
     // An explicit module (re)load forgets owners and verdicts.
     ctx.statics().forget_owners();
-    assert!(!cell().barrier_ready(ctx.core.runtime.cctors.barrier_epoch()));
+    assert!(!cell().barrier_ready(ctx.core().runtime().cctors.barrier_epoch()));
     // A site without a resolved id passes and records nothing.
     assert!(ctx.initialization().ensure_static_field_init("Demo.Holder.Count", None).is_ok());
-    assert!(!cell().barrier_ready(ctx.core.runtime.cctors.barrier_epoch()));
+    assert!(!cell().barrier_ready(ctx.core().runtime().cctors.barrier_epoch()));
     // A package initializer still to run (here: running on this thread, so the barrier passes
     // re-entrantly) is not settled.
     let m = Arc::new(crate::object::TypeDesc {
@@ -350,11 +350,11 @@ fn static_field_barrier_records_only_a_settled_verdict() {
         owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(), cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
-    ctx.core.runtime.cctors.register_module_init(&m, Arc::default());
-    ctx.core.runtime.cctors.register("Demo.$Module", "Demo.$Module.$init");
-    assert!(claim(&ctx.core.runtime.cctors, "Demo.$Module").unwrap().is_some());
+    ctx.core().runtime().cctors.register_module_init(&m, Arc::default());
+    ctx.core().runtime().cctors.register("Demo.$Module", "Demo.$Module.$init");
+    assert!(claim(&ctx.core().runtime().cctors, "Demo.$Module").unwrap().is_some());
     assert!(ctx.initialization().ensure_static_field_init("Demo.Holder.Count", Some(id.0)).is_ok());
-    assert!(!cell().barrier_ready(ctx.core.runtime.cctors.barrier_epoch()), "re-entrant pass is not settled");
+    assert!(!cell().barrier_ready(ctx.core().runtime().cctors.barrier_epoch()), "re-entrant pass is not settled");
 }
 
 /// `callee_barrier_settled` (the call-barrier twin of the static-field settle
@@ -369,7 +369,7 @@ fn callee_barrier_settled_tracks_the_same_events_as_the_epoch() {
     assert!(ctx.initialization().callee_barrier_settled(&owner));
     // A static constructor pending elsewhere + this callee's owner unresolved:
     // not settled (the full barrier resolves the owner cell first).
-    ctx.core.runtime.cctors.register("Other.C", "Other.C.$cctor");
+    ctx.core().runtime().cctors.register("Other.C", "Other.C.$cctor");
     assert!(!ctx.initialization().callee_barrier_settled(&owner));
     // Owner resolved to "no static constructor" (a free function's steady
     // state): exempt for good.
@@ -382,6 +382,6 @@ fn callee_barrier_settled_tracks_the_same_events_as_the_epoch() {
         owner_assembly: Default::default(), vtable_index: crate::zpkg::NameIndex::new(), cold: None,
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
-    ctx.core.runtime.cctors.register_module_init(&m, Arc::default());
+    ctx.core().runtime().cctors.register_module_init(&m, Arc::default());
     assert!(!ctx.initialization().callee_barrier_settled(&owner));
 }
