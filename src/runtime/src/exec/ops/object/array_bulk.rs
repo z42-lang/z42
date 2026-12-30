@@ -22,6 +22,7 @@ use crate::exec::ops::cast::{
     array_isa_in_registry, array_type_is_registered, bound_param_extra_isa, isa_object, isa_td, is_subclass_or_eq_td,
 };
 use crate::metadata::dispatch::{has_erased_array_type_argument, prim_isa, primitive_class_name};
+use crate::metadata::dispatch::isa::{open_store_matches, type_name_matches, unannotated};
 use crate::object::tokens::TypeKeyCell;
 use crate::object::{ArrayMode, ArrayObject, ElemType};
 use crate::object::Value;
@@ -63,10 +64,10 @@ pub(crate) fn copy_range(
             let array = dst.borrow();
             return copy_checked(ctx, src, si, dst, di, n, |v| check_untyped_store(ctx, &array, v));
         }
-        Plan::Checked => {
+        Plan::Checked { open } => {
             let key = TypeKeyCell::new();
             let target = type_name(&d.elem);
-            return copy_checked(ctx, src, si, dst, di, n, |v| check_reference(ctx, target, v, &key));
+            return copy_checked(ctx, src, si, dst, di, n, |v| check_reference(ctx, target, open, v, &key));
         }
     }
     crate::object::barrier_array_range(ctx.heap(), dst, di, n);
@@ -102,7 +103,7 @@ pub(crate) fn check_untyped_store(ctx: &VmContext, arr: &ArrayObject, v: &Value)
         None => {
             let elem = arr.element_type();
             if matches!(v, Value::Null) || accepts_any(ctx, &elem) { return Ok(()); }
-            check_reference(ctx, type_name(&elem), v, &TypeKeyCell::new())
+            check_reference(ctx, type_name(&elem), has_open_arguments(ctx, &elem), v, &TypeKeyCell::new())
         }
     }
 }
@@ -133,7 +134,7 @@ impl Shape {
     }
 }
 
-enum Plan { Direct, Box, Unbox, CheckedPrimitive, Checked }
+enum Plan { Direct, Box, Unbox, CheckedPrimitive, Checked { open: bool } }
 
 fn plan(ctx: &VmContext, s: &Shape, d: &Shape) -> OpResult<Plan> {
     let mismatch = || OpError::array_type_mismatch(s.kind(), d.kind());
@@ -156,14 +157,17 @@ fn plan(ctx: &VmContext, s: &Shape, d: &Shape) -> OpResult<Plan> {
         (Some(_), None) | (None, Some(_)) => Err(mismatch()),
         (None, None) if d.prim.is_some() => Ok(if s.prim == d.prim { Plan::Direct } else { Plan::CheckedPrimitive }),
         (None, None) if s.elem == d.elem || accepts_any(ctx, &d.elem) => Ok(Plan::Direct),
+        // Open positions cannot prove either an upcast or disjoint classes.
+        (None, None) if has_open_arguments(ctx, &d.elem) => Ok(Plan::Checked { open: true }),
         (None, None) if assignable_name(ctx, &s.elem, &d.elem) => Ok(Plan::Direct),
         (None, None) if !has_open_arguments(ctx, &s.elem) && known_class(ctx, &s.elem)
             && known_class(ctx, &d.elem) && !assignable_name(ctx, &d.elem, &s.elem) => Err(mismatch()),
-        (None, None) => Ok(Plan::Checked),
+        (None, None) => Ok(Plan::Checked { open: false }),
     }
 }
 
 fn type_name(name: &str) -> &str {
+    let name = unannotated(name);
     match name {
         "Object" => "Std.Object",
         "Array" => "Std.Array",
@@ -172,8 +176,9 @@ fn type_name(name: &str) -> &str {
 }
 
 fn accepts_any(ctx: &VmContext, name: &str) -> bool {
+    // T accepts anything. T[] still requires an array and Box<T> a Box.
     name.is_empty() || type_name(name) == "Std.Object"
-        || has_open_arguments(ctx, name)
+        || (!name.contains(['<', '[']) && has_open_arguments(ctx, name))
 }
 
 fn has_open_arguments(ctx: &VmContext, name: &str) -> bool {
@@ -182,10 +187,11 @@ fn has_open_arguments(ctx: &VmContext, name: &str) -> bool {
 }
 
 fn known_class(ctx: &VmContext, name: &str) -> bool {
-    if name.ends_with("[]") || matches!(type_name(name), "Std.String" | "Std.Object" | "Std.Array") {
+    let name = type_name(name);
+    if name.ends_with("[]") || matches!(name, "Std.String" | "Std.Object" | "Std.Array") {
         return true;
     }
-    lookup_desc(ctx, erased(type_name(name)))
+    lookup_desc(ctx, erased(name))
         .is_some_and(|td| td.class_flags & crate::zpkg::ir::CLASS_FLAG_INTERFACE == 0)
 }
 
@@ -208,15 +214,25 @@ fn assignable_name(ctx: &VmContext, src: &str, dst: &str) -> bool {
     ctx.module().is_some_and(|m| is_subclass_or_eq_td(ctx, &m.type_registry, src, dst))
 }
 
-fn check_reference(ctx: &VmContext, target: &str, value: &Value, key: &TypeKeyCell) -> OpResult<()> {
+fn check_reference(ctx: &VmContext, target: &str, open: bool, value: &Value, key: &TypeKeyCell) -> OpResult<()> {
+    let module = ctx.module().map(|m| m.as_ref());
+    let registered = |name: &str| array_type_is_registered(ctx, module, name);
     let matches = match value {
         Value::Null => true,
         Value::InterfaceRef(view) => view.matches_target(target),
-        Value::Array(a) => array_isa_in_registry(ctx, ctx.module().map(|module| module.as_ref()), &a.borrow().element_type(), target),
+        Value::Array(a) => {
+            let elem = a.borrow().element_type();
+            array_isa_in_registry(ctx, module, &elem, target)
+                || (open && target.strip_suffix("[]").is_some_and(|pattern| type_name_matches(pattern, &elem, &registered)))
+        }
         _ if prim_isa(value, target) => true,
         _ => ctx.module().is_some_and(|m| {
             let registry = &m.type_registry;
             match value {
+                Value::Object(o) | Value::BoxedStruct(o)
+                    if open && target.ends_with('>') && erased(target) == erased(&o.type_desc().name) => {
+                    open_store_matches(target, &o.type_desc().name, o.type_args(), &registered)
+                }
                 Value::Object(o) => isa_object(ctx, registry, o.type_desc(), o.type_args_handle(), target, key),
                 Value::BoxedStruct(b) => isa_td(ctx, registry, b.type_desc(), target, key),
                 _ => bound_param_extra_isa(ctx, registry, value, target)
@@ -233,13 +249,20 @@ fn check_reference(ctx: &VmContext, target: &str, value: &Value, key: &TypeKeyCe
 /// 元素类型为 `holder` 的引用数组能不能装 `strukt` 的装箱：`object` / 未知（Rust 合成的数组、
 /// 擦除的型参）/ 该 struct 实现的接口。`string` 与其它已知的类 → 不能。
 fn holds_box_of(ctx: &VmContext, holder: &str, strukt: &str) -> bool {
+    let holder = unannotated(holder);
+    if holder.ends_with("[]") { return false; }
     match holder {
         "" | "object" | "Std.Object" => return true,
         "string" | "Std.String" => return false,
         _ => {}
     }
-    let Some(m) = ctx.module() else { return true };
     let definition = erased(holder);
+    if definition != holder && has_open_arguments(ctx, holder) {
+        let registered = |name: &str| array_type_is_registered(ctx, ctx.module().map(|m| m.as_ref()), name);
+        if type_name_matches(holder, strukt, &registered) { return true; }
+        return ctx.module().is_some_and(|m| is_subclass_or_eq_td(ctx, &m.type_registry, strukt, holder));
+    }
+    let Some(m) = ctx.module() else { return true };
     let known = lookup_desc(ctx, holder).is_some()
         || (definition != holder && lookup_desc(ctx, definition).is_some());
     !known || crate::exec::ops::cast::is_subclass_or_eq_td(ctx, &m.type_registry, strukt, holder)

@@ -228,3 +228,76 @@ fn checked_copy_writes_the_validated_snapshot_after_source_changes() {
     ctx.heap().unpin_root(src_root);
     ctx.heap().unpin_root(dst_root);
 }
+
+#[test]
+fn nullable_string_copy_checks_values_before_overwriting_the_destination() {
+    let ctx = VmContext::new();
+    let heap = ctx.heap();
+    let values = vec![marker(&ctx, 7), Value::Str(heap.alloc_str("ok")), Value::Null];
+    let Value::Array(src) = heap.alloc_array(values) else { panic!() };
+    let structs = filled(&ctx, "Demo.S", 1);
+    for elem in ["string?", "Std.String?"] {
+        let Value::Array(dst) = heap.alloc_array_typed(elem, vec![Value::Null]) else { panic!() };
+        let error = copy_range(&ctx, &src, 0, &dst, 0, 1).unwrap_err();
+        assert_eq!(thrown(error).class, INVALID_CAST_EXC);
+        let error = copy_range(&ctx, &structs, 0, &dst, 0, 1).unwrap_err();
+        assert_eq!(thrown(error).class, ARRAY_TYPE_MISMATCH_EXC);
+        assert!(matches!(dst.borrow().get_boxed(0), Value::Null));
+        copy_range(&ctx, &src, 1, &dst, 0, 1).unwrap();
+        assert!(matches!(dst.borrow().get_boxed(0), Value::Str(_)));
+        copy_range(&ctx, &src, 2, &dst, 0, 1).unwrap();
+        assert!(matches!(dst.borrow().get_boxed(0), Value::Null));
+    }
+}
+
+#[test]
+fn open_elements_keep_their_outer_type_on_untyped_store() {
+    let ctx = VmContext::new();
+    let wrong = Value::Str(ctx.heap().alloc_str("wrong"));
+    for elem in ["T[]", "Demo.Box<T>", "$mta:0[]", "Demo.Box<$mta:0>"] {
+        let Value::Array(dst) = ctx.heap().alloc_array_typed(elem, vec![Value::Null]) else { panic!() };
+        let result = check_untyped_store(&ctx, &dst.borrow(), &wrong);
+        assert!(result.is_err(), "accepted a string as {elem}");
+        assert_eq!(thrown(result.unwrap_err()).class, INVALID_CAST_EXC);
+    }
+}
+
+#[test]
+fn open_elements_keep_their_outer_type_on_copy() {
+    let ctx = VmContext::new();
+    let heap = ctx.heap();
+    let structs = filled(&ctx, "Demo.S", 1);
+    let Value::Array(src) = heap.alloc_array(vec![Value::Str(heap.alloc_str("wrong"))]) else { panic!() };
+    for elem in ["Demo.Box<T>", "T[]", "Demo.Box<$mta:0>", "$mta:0[]"] {
+        let Value::Array(dst) = heap.alloc_array_typed(elem, vec![Value::Null]) else { panic!() };
+        let result = copy_range(&ctx, &src, 0, &dst, 0, 1);
+        assert!(result.is_err(), "copied a string into {elem}[]");
+        assert_eq!(thrown(result.unwrap_err()).class, INVALID_CAST_EXC);
+        let err = copy_range(&ctx, &structs, 0, &dst, 0, 1).unwrap_err();
+        assert_eq!(thrown(err).class, ARRAY_TYPE_MISMATCH_EXC);
+        assert!(matches!(dst.borrow().get_boxed(0), Value::Null));
+    }
+}
+
+#[test]
+fn open_array_copy_checks_the_entire_snapshot_and_accepts_matching_shapes() {
+    let ctx = VmContext::new();
+    let heap = ctx.heap();
+    let row = heap.alloc_array_typed("int", vec![Value::I64(1)]);
+    let wrong = Value::Str(heap.alloc_str("wrong"));
+    let Value::Array(src) = heap.alloc_array(vec![row, wrong]) else { panic!() };
+    for elem in ["T[]", "$mta:0[]", "$cta:0@Demo.Owner[]"] {
+        let Value::Array(dst) = heap.alloc_array_typed(elem, vec![Value::Null; 2]) else { panic!() };
+        check_untyped_store(&ctx, &dst.borrow(), &row).unwrap();
+        let err = copy_range(&ctx, &src, 0, &dst, 0, 2).unwrap_err();
+        assert_eq!(thrown(err).class, INVALID_CAST_EXC);
+        assert!(dst.borrow().iter_boxed().all(|v| matches!(v, Value::Null)));
+        copy_range(&ctx, &src, 0, &dst, 0, 1).unwrap();
+        assert!(matches!(dst.borrow().get_boxed(0), Value::Array(_)));
+    }
+    for elem in ["T", "$mta:0", "$cta:0@Demo.Owner"] {
+        let Value::Array(dst) = heap.alloc_array_typed(elem, vec![Value::Null; 2]) else { panic!() };
+        check_untyped_store(&ctx, &dst.borrow(), &wrong).unwrap();
+        copy_range(&ctx, &src, 0, &dst, 0, 2).unwrap();
+    }
+}

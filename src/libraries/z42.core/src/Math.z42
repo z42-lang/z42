@@ -178,4 +178,27 @@ public static class Math {
     [Native("__math_cbrt")]   public static extern double Cbrt(double x);
     /// 以 2 为底的对数。
     [Native("__math_log2")]   public static extern double Log2(double x);
+    /// 单次舍入融合乘加 `(x * y) + z`（IEEE-754 `fma`）。
+    [Native("__math_fma")]    public static extern double FusedMultiplyAdd(double x, double y, double z);
+    /// 返回两个 64 位无符号整数全 128 位乘积的高 64 位。
+    [Native("__math_umulh")]  public static extern ulong BigMulHigh(ulong a, ulong b);
+    /// 返回两个 64 位有符号整数全 128 位乘积的高 64 位。
+    [Native("__math_smulh")]  public static extern long BigMulHigh(long a, long b);
+
+    /// 计算两个 32 位有符号整数的完整 64 位乘积。
+    public static long BigMul(int a, int b) {
+        return (long)a * (long)b;
+    }
+
+    /// 计算两个 64 位无符号整数的完整 128 位乘积，低 64 位写入 `low`，返回高 64 位。
+    public static ulong BigMul(ulong a, ulong b, ref ulong low) {
+        low = (ulong)(a * b);
+        return Math.BigMulHigh(a, b);
+    }
+
+    /// 计算两个 64 位有符号整数的完整 128 位乘积，低 64 位写入 `low`，返回高 64 位。
+    public static long BigMul(long a, long b, ref long low) {
+        low = a * b;
+        return Math.BigMulHigh(a, b);
+    }
 }

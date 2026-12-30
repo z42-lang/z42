@@ -172,6 +172,10 @@ pub struct TypeDescCold {
     /// hand it to every blob it allocates without recomputing. `None` for
     /// non-struct types and structs whose module predates the block.
     pub struct_layout: Option<std::sync::Arc<StructTypeLayout>>,
+    /// Lazily-computed and three-layer-validated named field layout for boxed `FieldGet`,
+    /// reflection `FieldInfo.GetValue`/`SetValue`, and `ValueType.Equals`.
+    pub(crate) named_struct_layout:
+        std::sync::OnceLock<crate::object::named_struct_layout::ComputedLayout>,
     /// Context-free top-level float byte ranges for `Value::BoxedStruct` equality when
     /// `StructTypeLayout::float_field_ranges` (recursive, loader-populated) is still cold.
     pub top_float_field_ranges: std::sync::OnceLock<Box<[std::ops::Range<usize>]>>,

@@ -28,7 +28,9 @@
 //! @warning `Md5` / `Sha1` 只用于协议强制的旧系统互操作，新设计一律用 SHA-256 及以上。
 namespace Std.Crypto;
 
+using Std.Buffers;
 using Std.Encoding;
+using Std.Numerics;
 
 /// SHA-256 哈希（FIPS 180-4），纯脚本实现。
 ///
@@ -51,11 +53,7 @@ public static class Sha256 {
         byte[] digest = new byte[32];
         int i = 0;
         while (i < 8) {
-            long v = h[i];
-            digest[i * 4 + 0] = (byte)((v >> 24) & 0xFFL);
-            digest[i * 4 + 1] = (byte)((v >> 16) & 0xFFL);
-            digest[i * 4 + 2] = (byte)((v >> 8)  & 0xFFL);
-            digest[i * 4 + 3] = (byte)( v        & 0xFFL);
+            BinaryPrimitives.WriteUInt32BigEndian(digest, i * 4, (uint)h[i]);
             i = i + 1;
         }
         return digest;
@@ -122,15 +120,7 @@ public static class Sha256 {
         byte[] padded = new byte[totalLen];
         Array.CopyRange(data, fullLength, padded, 0, remaining);
         padded[remaining] = (byte)0x80;
-        int lenOffset = totalLen - 8;
-        padded[lenOffset + 0] = (byte)((bitLen >> 56) & 0xFFL);
-        padded[lenOffset + 1] = (byte)((bitLen >> 48) & 0xFFL);
-        padded[lenOffset + 2] = (byte)((bitLen >> 40) & 0xFFL);
-        padded[lenOffset + 3] = (byte)((bitLen >> 32) & 0xFFL);
-        padded[lenOffset + 4] = (byte)((bitLen >> 24) & 0xFFL);
-        padded[lenOffset + 5] = (byte)((bitLen >> 16) & 0xFFL);
-        padded[lenOffset + 6] = (byte)((bitLen >> 8)  & 0xFFL);
-        padded[lenOffset + 7] = (byte)( bitLen        & 0xFFL);
+        BinaryPrimitives.WriteInt64BigEndian(padded, totalLen - 8, bitLen);
         return padded;
     }
 
@@ -141,12 +131,7 @@ public static class Sha256 {
 
         int t = 0;
         while (t < 16) {
-            int o = offset + t * 4;
-            long b0 = (long)((int)block[o]     & 0xFF);
-            long b1 = (long)((int)block[o + 1] & 0xFF);
-            long b2 = (long)((int)block[o + 2] & 0xFF);
-            long b3 = (long)((int)block[o + 3] & 0xFF);
-            w[t] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+            w[t] = (long)BinaryPrimitives.ReadUInt32BigEndian(block, offset + t * 4);
             t = t + 1;
         }
         while (t < 64) {
@@ -191,7 +176,6 @@ public static class Sha256 {
     }
 
     static long _rotr(long x, int n) {
-        // The schedule and working state supply zero-extended 32-bit words.
-        return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFFL;
+        return (long)BitOperations.RotateRight((uint)x, n);
     }
 }

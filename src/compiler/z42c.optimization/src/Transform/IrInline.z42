@@ -410,6 +410,7 @@ public sealed class IrInline {
         }
         if (ins is CallInstr op) {
             if (op.MethodTypeArgCount != 0) { return false; }
+            if (IrInline._isCoreScalarIntrinsic(op.Func)) { return !callees.Defines(op.Func); }
             bool length = op.ArgCount == 1 && (op.Func == "Std.String.get_Length" || op.Func == "Std.String.get_ByteLength");
             bool search = (op.ArgCount == 2 || op.ArgCount == 3) && op.Func == "Std.String.IndexOfAnyAscii";
             return (length || search) && op.Args[0].Type == IrType.Str && !callees.Defines(op.Func);
@@ -417,6 +418,14 @@ public sealed class IrInline {
         if (ins is IsInstanceInstr ii) { return IrInline._isConcreteTarget(ii.ClassName); }
         if (ins is AsCastInstr ac) { return IrInline._isConcreteTarget(ac.ClassName); }
         return false;
+    }
+
+    private static bool _isCoreScalarIntrinsic(string fn) {
+        if (fn.StartsWith("Std.Numerics.BitOperations.")) { return true; }
+        if (fn.StartsWith("Std.Buffers.BinaryPrimitives.Read") || fn.StartsWith("Std.Buffers.BinaryPrimitives.Write")) {
+            return !fn.Contains("Span");
+        }
+        return fn.StartsWith("Std.Math.BigMul") || fn.StartsWith("Std.Math.FusedMultiplyAdd");
     }
 
     private static bool _isConcreteTarget(string target) {

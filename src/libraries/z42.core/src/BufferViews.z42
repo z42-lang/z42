@@ -1,10 +1,27 @@
 namespace Std.Buffers;
+using Std.Runtime.InteropServices;
 
-/// 数组的可写视图，切分后仍共享底层存储。
+/// 数组或堆外字节区间的可写视图，切分后仍共享底层存储。
 public struct Span<T> {
     private T[] _array;
     private int _start;
     private int _length;
+    private IntPtr _nativeBytePtr;
+
+    internal T[] RawArray { get { return this._array; } }
+    internal int RawStart { get { return this._start; } }
+    internal IntPtr RawBytePtr { get { return this._nativeBytePtr; } }
+
+    internal static Span<byte> FromBytePtr(IntPtr address, int length) {
+        if (length < 0) throw new ArgumentOutOfRangeException("length");
+        if (length == 0) return default(Span<byte>);
+        if (address.Equals(IntPtr.Zero)) throw new NullReferenceException("cannot create non-empty Span over null pointer");
+        Span<byte> s = default(Span<byte>);
+        s._nativeBytePtr = address;
+        s._start = 0;
+        s._length = length;
+        return s;
+    }
 
     /// 查看整个数组。
     public Span(T[] source) {
@@ -32,18 +49,33 @@ public struct Span<T> {
     /// 按相对于视图起点的下标访问元素。
     public T this[int index] {
         get {
-            if (index < 0 || index >= this._length) throw new IndexOutOfRangeException("span index out of range");
+            if ((uint)index >= (uint)this._length) throw new IndexOutOfRangeException("span index out of range");
+            if (!this._nativeBytePtr.Equals(IntPtr.Zero)) {
+                return (new Ptr<byte>(this._nativeBytePtr))[this._start + index];
+            }
             return this._array[this._start + index];
         }
         set {
-            if (index < 0 || index >= this._length) throw new IndexOutOfRangeException("span index out of range");
+            if ((uint)index >= (uint)this._length) throw new IndexOutOfRangeException("span index out of range");
+            if (!this._nativeBytePtr.Equals(IntPtr.Zero)) {
+                (new Ptr<byte>(this._nativeBytePtr))[this._start + index] = value;
+                return;
+            }
             this._array[this._start + index] = value;
         }
     }
 
-    /// 返回子视图，不会复制数组元素。
+    /// 返回子视图，不会复制底层元素。
     public Span<T> Slice(int start, int length) {
         if (start < 0 || length < 0 || start > this._length - length) throw new ArgumentOutOfRangeException("slice");
+        if (!this._nativeBytePtr.Equals(IntPtr.Zero)) {
+            if (length == 0) return default(Span<T>);
+            Span<T> sub = default(Span<T>);
+            sub._nativeBytePtr = this._nativeBytePtr;
+            sub._start = this._start + start;
+            sub._length = length;
+            return sub;
+        }
         if (this._array == null) return default(Span<T>);
         return new Span<T>(this._array, this._start + start, length);
     }
@@ -57,24 +89,69 @@ public struct Span<T> {
     /// 将当前区间浅复制到新数组。
     public T[] ToArray() {
         if (this._length == 0) return new T[0];
+        if (!this._nativeBytePtr.Equals(IntPtr.Zero)) {
+            T[] copy = new T[this._length];
+            Ptr<byte> p = new Ptr<byte>(this._nativeBytePtr);
+            for (int i = 0; i < this._length; i++) { copy[i] = p[this._start + i]; }
+            return copy;
+        }
         return (T[])Array.Snapshot(this._array, this._start, this._length);
     }
 
-    /// 创建共享同一数组区间的只读视图。
+    /// 创建共享同一底层区间的只读视图。
     public ReadOnlySpan<T> AsReadOnly() {
+        if (!this._nativeBytePtr.Equals(IntPtr.Zero)) {
+            ReadOnlySpan<T> ro = default(ReadOnlySpan<T>);
+            ro._initBytePtr(this._nativeBytePtr, this._start, this._length);
+            return ro;
+        }
         if (this._array == null) return default(ReadOnlySpan<T>);
         return new ReadOnlySpan<T>(this._array, this._start, this._length);
     }
 }
 
-/// 数组或字符串的只读视图，切分后仍共享底层存储。
+/// 数组、字符串（标量或 UTF-8 字节）或堆外字节区间的只读视图，切分后仍共享底层存储。
 public struct ReadOnlySpan<T> {
     private T[] _array;
     private int _start;
     private int _length;
     private string? _text;
+    private string? _utf8;
+    private IntPtr _nativeBytePtr;
 
-    /// 返回共享当前数组区间的只读视图，源数组的修改仍然可见。
+    internal T[] RawArray { get { return this._array; } }
+    internal int RawStart { get { return this._start; } }
+    internal string? RawUtf8 { get { return this._utf8; } }
+    internal IntPtr RawBytePtr { get { return this._nativeBytePtr; } }
+
+    internal void _initBytePtr(IntPtr address, int start, int length) {
+        this._nativeBytePtr = address;
+        this._start = start;
+        this._length = length;
+    }
+
+    internal static ReadOnlySpan<byte> FromUtf8(string text, int start, int length) {
+        if (text == null) throw new ArgumentNullException("text");
+        if (start < 0 || length < 0 || start > text.ByteLength - length) throw new ArgumentOutOfRangeException("span");
+        ReadOnlySpan<byte> s = default(ReadOnlySpan<byte>);
+        s._utf8 = text;
+        s._start = start;
+        s._length = length;
+        return s;
+    }
+
+    internal static ReadOnlySpan<byte> FromBytePtr(IntPtr address, int length) {
+        if (length < 0) throw new ArgumentOutOfRangeException("length");
+        if (length == 0) return default(ReadOnlySpan<byte>);
+        if (address.Equals(IntPtr.Zero)) throw new NullReferenceException("cannot create non-empty ReadOnlySpan over null pointer");
+        ReadOnlySpan<byte> s = default(ReadOnlySpan<byte>);
+        s._nativeBytePtr = address;
+        s._start = 0;
+        s._length = length;
+        return s;
+    }
+
+    /// 返回共享当前区间的只读视图，源存储的修改仍然可见。
     public ReadOnlySpan<T> AsReadOnly() { return this; }
 
     internal string? MaterializeText() {
@@ -117,18 +194,39 @@ public struct ReadOnlySpan<T> {
     /// 按相对于视图起点的下标访问元素。
     public T this[int index] {
         get {
-            if (index < 0 || index >= this._length) throw new IndexOutOfRangeException("span index out of range");
+            if ((uint)index >= (uint)this._length) throw new IndexOutOfRangeException("span index out of range");
+            string? utf8 = this._utf8;
+            if (utf8 != null) { return utf8.ByteAt(this._start + index); }
             string? text = this._text;
             if (text != null) { return text.CharAt(this._start + index); }
+            if (!this._nativeBytePtr.Equals(IntPtr.Zero)) {
+                return (new Ptr<byte>(this._nativeBytePtr))[this._start + index];
+            }
             return this._array[this._start + index];
         }
     }
 
-    /// 返回子视图，不会复制数组元素。
+    /// 返回子视图，不会复制底层元素。
     public ReadOnlySpan<T> Slice(int start, int length) {
         if (start < 0 || length < 0 || start > this._length - length) throw new ArgumentOutOfRangeException("slice");
+        string? utf8 = this._utf8;
+        if (utf8 != null) {
+            ReadOnlySpan<T> sub = default(ReadOnlySpan<T>);
+            sub._utf8 = utf8;
+            sub._start = this._start + start;
+            sub._length = length;
+            return sub;
+        }
         string? text = this._text;
         if (text != null) return new ReadOnlySpan<T>(text, this._start + start, length);
+        if (!this._nativeBytePtr.Equals(IntPtr.Zero)) {
+            if (length == 0) return default(ReadOnlySpan<T>);
+            ReadOnlySpan<T> sub = default(ReadOnlySpan<T>);
+            sub._nativeBytePtr = this._nativeBytePtr;
+            sub._start = this._start + start;
+            sub._length = length;
+            return sub;
+        }
         if (this._array == null) return default(ReadOnlySpan<T>);
         return new ReadOnlySpan<T>(this._array, this._start + start, length);
     }
@@ -142,10 +240,22 @@ public struct ReadOnlySpan<T> {
     /// 将当前区间浅复制到新数组。
     public T[] ToArray() {
         if (this._length == 0) return new T[0];
+        string? utf8 = this._utf8;
+        if (utf8 != null) {
+            byte[] bytes = new byte[this._length];
+            utf8.CopyUtf8To(this._start, bytes, 0, this._length);
+            return bytes;
+        }
         if (this._text != null) {
             T[] result = new T[this._length];
             for (int i = 0; i < this._length; i++) { result[i] = this[i]; }
             return result;
+        }
+        if (!this._nativeBytePtr.Equals(IntPtr.Zero)) {
+            T[] copy = new T[this._length];
+            Ptr<byte> p = new Ptr<byte>(this._nativeBytePtr);
+            for (int i = 0; i < this._length; i++) { copy[i] = p[this._start + i]; }
+            return copy;
         }
         return (T[])Array.Snapshot(this._array, this._start, this._length);
     }

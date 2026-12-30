@@ -30,7 +30,9 @@ public sealed class PureTable {
 
     public bool IsPure(string name) {
         if (name == null || name == "") { return false; }
-        return this._set.ContainsKey(name) || (this._extPure != null && this._extPure.ContainsKey(name));
+        return this._set.ContainsKey(name)
+            || (this._extPure != null && this._extPure.ContainsKey(name))
+            || IrPureFunctionTable.IsCoreIntrinsic(name);
     }
 
     public bool IsLocalPure(string name) {
@@ -39,7 +41,9 @@ public sealed class PureTable {
 
     public bool IsSpeculatable(string name) {
         if (name == null || name == "") { return false; }
-        return this._spec.ContainsKey(name) || (this._extSpec != null && this._extSpec.ContainsKey(name));
+        return this._spec.ContainsKey(name)
+            || (this._extSpec != null && this._extSpec.ContainsKey(name))
+            || IrPureFunctionTable.IsCoreIntrinsic(name);
     }
 
     public bool IsLocalSpeculatable(string name) {
@@ -48,6 +52,11 @@ public sealed class PureTable {
 }
 
 public sealed class IrPureFunctionTable {
+    private static readonly StrMap _coreIntrinsics = IrPureFunctionTable._buildCoreIntrinsics();
+
+    internal static bool IsCoreIntrinsic(string fn) {
+        return fn != null && fn != "" && IrPureFunctionTable._coreIntrinsics.ContainsKey(fn);
+    }
 
     public static PureTable Compute(IrModule m) {
         return IrPureFunctionTable.Compute(m, null, null);
@@ -87,6 +96,52 @@ public sealed class IrPureFunctionTable {
         }
         StrMap spec = IrPureFunctionTable._computeSpeculatable(m, pure, extSpec);
         return new PureTable(pure, spec, extPure, extSpec);
+    }
+
+    // `z42.core` 无副作用且永不抛异常的跨包静态数学/位运算原语（参数均为值类型，无 NPE/除零风险）。
+    private static StrMap _buildCoreIntrinsics() {
+        StrMap set = new StrMap();
+        IrPureFunctionTable._seedBitOpsIntrinsics(set);
+        IrPureFunctionTable._seedMathIntrinsics(set);
+        return set;
+    }
+
+    private static void _seedBitOpsIntrinsics(StrMap set) {
+        string[] names = new string[] {
+            "Std.Numerics.BitOperations.LeadingZeroCount", "Std.Numerics.BitOperations.LeadingZeroCount$1$uint",
+            "Std.Numerics.BitOperations.LeadingZeroCount$1$ulong", "Std.Numerics.BitOperations.TrailingZeroCount",
+            "Std.Numerics.BitOperations.TrailingZeroCount$1$uint", "Std.Numerics.BitOperations.TrailingZeroCount$1$int",
+            "Std.Numerics.BitOperations.TrailingZeroCount$1$ulong", "Std.Numerics.BitOperations.TrailingZeroCount$1$long",
+            "Std.Numerics.BitOperations.PopCount", "Std.Numerics.BitOperations.PopCount$1$uint",
+            "Std.Numerics.BitOperations.PopCount$1$ulong", "Std.Numerics.BitOperations.RotateLeft",
+            "Std.Numerics.BitOperations.RotateLeft$2$uint$int", "Std.Numerics.BitOperations.RotateLeft$2$ulong$int",
+            "Std.Numerics.BitOperations.RotateRight", "Std.Numerics.BitOperations.RotateRight$2$uint$int",
+            "Std.Numerics.BitOperations.RotateRight$2$ulong$int", "Std.Numerics.BitOperations.ReverseEndianness",
+            "Std.Numerics.BitOperations.ReverseEndianness$1$sbyte", "Std.Numerics.BitOperations.ReverseEndianness$1$byte",
+            "Std.Numerics.BitOperations.ReverseEndianness$1$short", "Std.Numerics.BitOperations.ReverseEndianness$1$ushort",
+            "Std.Numerics.BitOperations.ReverseEndianness$1$int", "Std.Numerics.BitOperations.ReverseEndianness$1$uint",
+            "Std.Numerics.BitOperations.ReverseEndianness$1$long", "Std.Numerics.BitOperations.ReverseEndianness$1$ulong",
+            "Std.Numerics.BitOperations.Log2", "Std.Numerics.BitOperations.Log2$1$uint",
+            "Std.Numerics.BitOperations.Log2$1$ulong", "Std.Numerics.BitOperations.IsPow2",
+            "Std.Numerics.BitOperations.IsPow2$1$int", "Std.Numerics.BitOperations.IsPow2$1$uint",
+            "Std.Numerics.BitOperations.IsPow2$1$long", "Std.Numerics.BitOperations.IsPow2$1$ulong",
+            "Std.Numerics.BitOperations.RoundUpToPowerOf2", "Std.Numerics.BitOperations.RoundUpToPowerOf2$1$uint",
+            "Std.Numerics.BitOperations.RoundUpToPowerOf2$1$ulong"
+        };
+        for (int i = 0; i < names.Length; i++) { set.Put(names[i], "1"); }
+    }
+
+    private static void _seedMathIntrinsics(StrMap set) {
+        string[] names = new string[] {
+            "Std.Math.FusedMultiplyAdd", "Std.Math.FusedMultiplyAdd$3$double$double$double",
+            "Std.Math.BigMulHigh", "Std.Math.BigMulHigh$2$ulong$ulong", "Std.Math.BigMulHigh$2$long$long",
+            "Std.Math.BigMul", "Std.Math.BigMul$2$int$int",
+            "Std.Math.Sqrt", "Std.Math.Floor", "Std.Math.Ceiling", "Std.Math.Round",
+            "Std.Math.Sin", "Std.Math.Cos", "Std.Math.Tan", "Std.Math.Atan2",
+            "Std.Math.Exp", "Std.Math.Log", "Std.Math.Log10", "Std.Math.Log2",
+            "Std.Math.Pow", "Std.Math.Cbrt"
+        };
+        for (int i = 0; i < names.Length; i++) { set.Put(names[i], "1"); }
     }
 
     // 包编译期摘要打标：仅对非虚具体函数（排除 virtual bit0 / abstract bit1 / NoInlining）标记 `$PureIr` 与 `$SpeculatableIr`。
@@ -192,7 +247,10 @@ public sealed class IrPureFunctionTable {
             while (ii < blk.InstrCount) {
                 if (blk.Instrs[ii] is CallInstr) {
                     string fn = (blk.Instrs[ii] as CallInstr).Func;
-                    if (!set.ContainsKey(fn) && (extSpec == null || !extSpec.ContainsKey(fn))) { return false; }
+                    if (!set.ContainsKey(fn) && (extSpec == null || !extSpec.ContainsKey(fn))
+                        && !IrPureFunctionTable.IsCoreIntrinsic(fn)) {
+                        return false;
+                    }
                 }
                 ii = ii + 1;
             }
@@ -259,7 +317,8 @@ public sealed class IrPureFunctionTable {
         if (ins is FieldGetInstr) { return (ins as FieldGetInstr).Readonly; }   // readonly 字段读确定
         if (ins is CallInstr) {
             string fn = (ins as CallInstr).Func;
-            return pure.ContainsKey(fn) || (extPure != null && extPure.ContainsKey(fn));
+            return pure.ContainsKey(fn) || (extPure != null && extPure.ContainsKey(fn))
+                || IrPureFunctionTable.IsCoreIntrinsic(fn);
         }
         return false;
     }

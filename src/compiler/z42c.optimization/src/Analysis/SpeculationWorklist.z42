@@ -95,7 +95,8 @@ internal sealed class SpeculationWorklist {
                     while (ii < block.InstrCount) {
                         if (block.Instrs[ii] is CallInstr) {
                             string name = (block.Instrs[ii] as CallInstr).Func;
-                            if (!this._spec.ContainsKey(name) && (extSpec == null || !extSpec.ContainsKey(name))) {
+                            if (!this._spec.ContainsKey(name) && (extSpec == null || !extSpec.ContainsKey(name))
+                                && !IrPureFunctionTable.IsCoreIntrinsic(name)) {
                                 this._pending[fi] = this._pending[fi] + 1;
                                 int callee = this._names.Get(name);
                                 if (callee >= 0) {

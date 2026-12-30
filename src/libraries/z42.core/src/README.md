@@ -11,7 +11,8 @@ z42 隐式 prelude 的源码。VM 启动时无条件加载；用户项目**不�
 | 路径 | 内容 |
 |------|------|
 | `Object.z42` / `ValueType.z42` / `Type.z42` / `TypeVisibility.z42` | 对象协议根类型；值类型的装箱基类；运行时类型对象（`typeof` 结果）；反射可见性枚举 |
-| `BufferViews.z42` | `Std.Buffers.Span<T>` 和 `ReadOnlySpan<T>` 共享数组或字符串区间，支持 `AsSpan` 和 `AsReadOnlySpan` |
+| `BufferViews.z42` / `Buffers/` | `Std.Buffers.Span<T>` 与 `ReadOnlySpan<T>`（共享托管数组、字符串字符或只读 UTF-8 字节区间、堆外 `Ptr<byte>` 字节区间），以及 `BinaryPrimitives` 大小端定宽整数读写原语 |
+| `Numerics/` | `Std.Numerics.BitOperations`（前导/尾随零计数、汉明重量、循环移位、字节序反转、2 的幂工具）与 `Vector128<T>` / `Vector128` 128 位可移植 SIMD 向量原语 |
 | `SequenceSlice.Text.z42` | 字符视图的比较、查找、裁剪及整数解析 |
 | `IntRange.z42` / `Interpolation.z42` | 整数范围遍历、数组和字符串的切片与倒数索引、插值数字格式 |
 | `Array.z42` | 所有 `T[]` 的基类（`sealed`）：`Length` / `Clone` / 反射式 `CreateInstance` / `GetValue` / `SetValue` + 静态算法（排序 / 查找 / 谓词 / 变换 / `AsReadOnly`），供反射式 serde |

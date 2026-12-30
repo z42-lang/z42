@@ -299,3 +299,14 @@ PRIM 数组的读写内联（`object::packed_array_data`）不变。
 - `static_field_tests` 逐例对照解释器：每种值形态、种类变化装箱、未赋值值类型字段补零、首次访问恰好跑一次静态构造器
   （含多线程并发首次访问）、静态构造器抛异常后每次访问都抛且不重跑、新登记的静态构造器 / 重跑代际让记录失效、
   标记中的引用写走 helper。
+
+## 位运算、显式字节序与 128 位 SIMD 原语内联
+
+> 代码：`src/runtime/crates/z42-jit/src/translate/num_intrinsics.rs`；解释器对应实现 `src/runtime/src/corelib/core/{bitops,math,simd128}.rs`。
+
+`z42.core` 中的纯数值硬件原语同时在 `IrInsn::Builtin`（同包内联或直接内建）和跨包 `IrInsn::Call`（命中无静态构造器属主的 `[Native]` 包装方法）两条路径上直接发射 Cranelift 原生指令，在 SSA 提升寄存器内完成求值，零 C-ABI 帮手调用：
+
+- **标量位运算与高位乘 / FMA**：`BitOperations`（`__bitops_lzcnt32/64`、`__bitops_tzcnt32/64`、`__bitops_popcnt32/64`、`__bitops_rotl32/64`、`__bitops_rotr32/64`、`__bitops_bswap16s/16u/32s/32u/64`）与 `Math`（`__math_fma`、`__math_umulh`、`__math_smulh`）直降 `clz` / `ctz` / `popcnt` / `rotl` / `rotr` / `bswap` / `fma` / `umulhi` / `smulhi`，严格遵守有符号窄整数符号扩展、无符号窄整数零扩展到 64 位的 `Value::I64` 载荷不变式。
+- **非对齐小端块读写（`BinaryPrimitives`）**：`__binprim_read_u{16,32,64}_le`、`__binprim_write_u{16,32,64}_le` 与 `__binprim_read_utf8_u64_le` 在内联校验句柄标签、打包 `ArrayMode::U8` 布局与单次 64 位无符号边界 `(u64)offset + W <= (u64)len` 后，直接在托管 `byte[]` 或字符串 UTF-8 数据首址执行单条非对齐小端加载/存储；`null`、非打包数组或越界统一跳入原慢路径 helper 抛出与解释器一致的异常。
+- **128 位可移植 SIMD（`Vector128`）**：`__simd128_*` 原语将两个 64 位车道拼装为 Cranelift `I8X16` / `I32X4` 向量，发射原生 `iadd` / `isub` / `imul` / `icmp` / `ishl` / `ushr` / `vhigh_bits`（`pmovmskb`）/ `swizzle`（索引 `>= 16` 置零，双引擎逐位一致）并拆回 64 位结果槽。
+

@@ -1,0 +1,157 @@
+namespace Z42CoreBitOperationsAndMathTests;
+
+using Std.Harness;
+using Std.Numerics;
+
+[Test]
+void test_leading_and_trailing_zero_count_32() {
+    Assert.Equal(32, BitOperations.LeadingZeroCount((uint)0));
+    Assert.Equal(31, BitOperations.LeadingZeroCount((uint)1));
+    Assert.Equal(30, BitOperations.LeadingZeroCount((uint)2));
+    Assert.Equal(0, BitOperations.LeadingZeroCount((uint)0x80000000L));
+    Assert.Equal(0, BitOperations.LeadingZeroCount((uint)0xFFFFFFFFL));
+
+    Assert.Equal(32, BitOperations.TrailingZeroCount((uint)0));
+    Assert.Equal(32, BitOperations.TrailingZeroCount(0));
+    Assert.Equal(0, BitOperations.TrailingZeroCount((uint)1));
+    Assert.Equal(0, BitOperations.TrailingZeroCount(-1));
+    Assert.Equal(3, BitOperations.TrailingZeroCount(-8));
+    Assert.Equal(31, BitOperations.TrailingZeroCount(-2147483648));
+}
+
+[Test]
+void test_leading_and_trailing_zero_count_64() {
+    ulong hiBit = (ulong)1 << 63;
+    ulong allOnes = (ulong)(-1L);
+    Assert.Equal(64, BitOperations.LeadingZeroCount((ulong)0));
+    Assert.Equal(63, BitOperations.LeadingZeroCount((ulong)1));
+    Assert.Equal(31, BitOperations.LeadingZeroCount((ulong)0x100000000L));
+    Assert.Equal(0, BitOperations.LeadingZeroCount(hiBit));
+    Assert.Equal(0, BitOperations.LeadingZeroCount(allOnes));
+
+    Assert.Equal(64, BitOperations.TrailingZeroCount((ulong)0));
+    Assert.Equal(64, BitOperations.TrailingZeroCount(0L));
+    Assert.Equal(0, BitOperations.TrailingZeroCount((ulong)1));
+    Assert.Equal(0, BitOperations.TrailingZeroCount(-1L));
+    Assert.Equal(32, BitOperations.TrailingZeroCount(0x100000000L));
+    Assert.Equal(63, BitOperations.TrailingZeroCount(long.MinValue));
+}
+
+[Test]
+void test_popcount_and_rotates() {
+    ulong alt64 = ((ulong)0xAAAAAAAAL << 32) | (ulong)0xAAAAAAAAL;
+    ulong allOnes64 = (ulong)(-1L);
+    Assert.Equal(0, BitOperations.PopCount((uint)0));
+    Assert.Equal(16, BitOperations.PopCount((uint)0x55555555));
+    Assert.Equal(32, BitOperations.PopCount((uint)0xFFFFFFFFL));
+
+    Assert.Equal(0, BitOperations.PopCount((ulong)0));
+    Assert.Equal(32, BitOperations.PopCount(alt64));
+    Assert.Equal(64, BitOperations.PopCount(allOnes64));
+
+    uint x32 = (uint)0x12345678;
+    Assert.Equal(x32, BitOperations.RotateLeft(x32, 0));
+    Assert.Equal(x32, BitOperations.RotateLeft(x32, 32));
+    Assert.Equal((uint)0x23456781, BitOperations.RotateLeft(x32, 4));
+    Assert.Equal((uint)0x81234567L, BitOperations.RotateRight(x32, 4));
+    Assert.Equal(BitOperations.RotateRight(x32, 5), BitOperations.RotateLeft(x32, -5));
+
+    ulong x64 = (ulong)0x0123456789ABCDEFL;
+    ulong x64RotL4 = ((ulong)0x12345678L << 32) | (ulong)0x9ABCDEF0L;
+    ulong x64RotR4 = ((ulong)0xF0123456L << 32) | (ulong)0x789ABCDEL;
+    Assert.Equal(x64, BitOperations.RotateLeft(x64, 0));
+    Assert.Equal(x64, BitOperations.RotateRight(x64, 64));
+    Assert.Equal(x64RotL4, BitOperations.RotateLeft(x64, 4));
+    Assert.Equal(x64RotR4, BitOperations.RotateRight(x64, 4));
+    Assert.Equal(BitOperations.RotateRight(x64, 13), BitOperations.RotateLeft(x64, -13));
+}
+
+[Test]
+void test_reverse_endianness_and_pow2_helpers() {
+    Assert.Equal((sbyte)-5, BitOperations.ReverseEndianness((sbyte)-5));
+    Assert.Equal((byte)0xAB, BitOperations.ReverseEndianness((byte)0xAB));
+    Assert.Equal((short)0x3412, BitOperations.ReverseEndianness((short)0x1234));
+    Assert.Equal((short)-256, BitOperations.ReverseEndianness((short)0x00FF));
+    Assert.Equal((ushort)0xCDAB, BitOperations.ReverseEndianness((ushort)0xABCD));
+    Assert.Equal(0x78563412, BitOperations.ReverseEndianness(0x12345678));
+    Assert.Equal((int)0xEFBEADDEL, BitOperations.ReverseEndianness((int)0xDEADBEEFL));
+    Assert.Equal((uint)0xEFBEADDEL, BitOperations.ReverseEndianness((uint)0xDEADBEEFL));
+    Assert.Equal(0x0807060504030201L, BitOperations.ReverseEndianness(0x0102030405060708L));
+    ulong uIn = ((ulong)0xFEDCBA98L << 32) | (ulong)0x76543210L;
+    ulong uOut = (ulong)0x1032547698BADCFEL;
+    Assert.Equal(uOut, BitOperations.ReverseEndianness(uIn));
+
+    Assert.Equal(0, BitOperations.Log2((uint)0));
+    Assert.Equal(0, BitOperations.Log2((uint)1));
+    Assert.Equal(9, BitOperations.Log2((uint)1023));
+    Assert.Equal(10, BitOperations.Log2((uint)1024));
+    Assert.Equal(31, BitOperations.Log2((uint)0xFFFFFFFFL));
+    Assert.Equal(0, BitOperations.Log2((ulong)0));
+    Assert.Equal(63, BitOperations.Log2((ulong)(-1L)));
+
+    Assert.False(BitOperations.IsPow2(0));
+    Assert.False(BitOperations.IsPow2(-2));
+    Assert.False(BitOperations.IsPow2(int.MinValue));
+    Assert.True(BitOperations.IsPow2(1));
+    Assert.True(BitOperations.IsPow2(1 << 30));
+    Assert.True(BitOperations.IsPow2((uint)0x80000000L));
+    Assert.False(BitOperations.IsPow2(long.MinValue));
+    Assert.True(BitOperations.IsPow2((ulong)1 << 63));
+
+    Assert.Equal((uint)0, BitOperations.RoundUpToPowerOf2((uint)0));
+    Assert.Equal((uint)1, BitOperations.RoundUpToPowerOf2((uint)1));
+    Assert.Equal((uint)8, BitOperations.RoundUpToPowerOf2((uint)5));
+    Assert.Equal((uint)0x80000000L, BitOperations.RoundUpToPowerOf2((uint)0x80000000L));
+    Assert.Equal((uint)0, BitOperations.RoundUpToPowerOf2((uint)0x80000001L));
+
+    ulong hi64 = (ulong)1 << 63;
+    Assert.Equal((ulong)0, BitOperations.RoundUpToPowerOf2((ulong)0));
+    Assert.Equal((ulong)16, BitOperations.RoundUpToPowerOf2((ulong)9));
+    Assert.Equal(hi64, BitOperations.RoundUpToPowerOf2(hi64));
+    Assert.Equal((ulong)0, BitOperations.RoundUpToPowerOf2((ulong)(hi64 + (ulong)1)));
+}
+
+[Test]
+void test_math_fma_and_bigmul() {
+    Assert.Equal(10.0, Math.FusedMultiplyAdd(2.0, 3.0, 4.0));
+    double p27 = Math.Pow(2.0, -27.0);
+    double p26 = Math.Pow(2.0, -26.0);
+    double p54 = Math.Pow(2.0, -54.0);
+    double a = 1.0 + p27;
+    Assert.Equal(p54, Math.FusedMultiplyAdd(a, a, -(1.0 + p26)));
+
+    Assert.Equal(4611686014132420609L, Math.BigMul(int.MaxValue, int.MaxValue));
+    Assert.Equal(2147483648L, Math.BigMul(int.MinValue, -1));
+
+    ulong uMax = (ulong)(-1L);
+    ulong uLow = (ulong)0;
+    ulong uHigh = Math.BigMul(uMax, uMax, ref uLow);
+    Assert.Equal((ulong)(-2L), uHigh);
+    Assert.Equal((ulong)1, uLow);
+
+    long sLow = 0L;
+    long sHigh = Math.BigMul(long.MinValue, long.MinValue, ref sLow);
+    Assert.Equal(0x4000000000000000L, sHigh);
+    Assert.Equal(0L, sLow);
+
+    long negLow = 0L;
+    long negHigh = Math.BigMul(-1L, 1L, ref negLow);
+    Assert.Equal(-1L, negHigh);
+    Assert.Equal(-1L, negLow);
+}
+
+[Test]
+void test_bitops_and_bigmul_hot_loop_jit_parity() {
+    ulong acc = ((ulong)0x9E3779B9L << 32) | (ulong)0x7F4A7C15L;
+    ulong mulK = ((ulong)0xBF58476DL << 32) | (ulong)0x1CE4E5B9L;
+    int popSum = 0;
+    for (int i = 0; i < 3000; i = i + 1) {
+        acc = BitOperations.RotateLeft(acc, i & 63) ^ BitOperations.ReverseEndianness((ulong)(i + 1));
+        ulong hi = Math.BigMulHigh(acc, mulK);
+        acc = acc ^ BitOperations.RotateRight(hi, 17);
+        popSum = popSum + BitOperations.PopCount((uint)acc) + BitOperations.LeadingZeroCount((uint)(i + 1))
+            - BitOperations.TrailingZeroCount(i + 1);
+    }
+    Assert.True(acc != (ulong)0);
+    Assert.True(popSum != 0);
+}

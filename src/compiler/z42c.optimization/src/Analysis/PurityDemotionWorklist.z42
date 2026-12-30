@@ -113,7 +113,8 @@ internal sealed class PurityDemotionWorklist {
                             if (callee >= 0) {
                                 this._callers[edge] = fi; this._next[edge] = this._heads[callee];
                                 this._heads[callee] = edge + 1; edge = edge + 1;
-                            } else if (extPure == null || !extPure.ContainsKey(fn)) {
+                            } else if ((extPure == null || !extPure.ContainsKey(fn))
+                                && !IrPureFunctionTable.IsCoreIntrinsic(fn)) {
                                 this._invalidate(fi);
                             }
                         }

@@ -1,4 +1,5 @@
 namespace Std.Runtime.InteropServices;
+using Std.Buffers;
 
 /// 管理双平面类的堆外句柄绑定与非托管映射尺寸查询。
 public static class NativeMarshal {
@@ -23,4 +24,18 @@ public static class NativeMarshal {
     /// `type` 为 `null` 时抛 `ArgumentNullException`；目标类型不含确定的堆外平面布局时抛 `ArgumentException`。
     [Native("__native_marshal_native_size_of")]
     public static extern int NativeSizeOf(Type type);
+
+    /// 在堆外字节指针 `pointer` 上构造长度为 `length` 的零拷贝可写 `Span<byte>`。
+    ///
+    /// `length < 0` 抛 `ArgumentOutOfRangeException`；`length > 0` 且 `pointer.IsNull` 抛 `NullReferenceException`。
+    public static Span<byte> CreateSpan(Ptr<byte> pointer, int length) {
+        return Span<byte>.FromBytePtr(pointer.Address, length);
+    }
+
+    /// 在堆外字节指针 `pointer` 上构造长度为 `length` 的零拷贝只读 `ReadOnlySpan<byte>`。
+    ///
+    /// `length < 0` 抛 `ArgumentOutOfRangeException`；`length > 0` 且 `pointer.IsNull` 抛 `NullReferenceException`。
+    public static ReadOnlySpan<byte> CreateReadOnlySpan(Ptr<byte> pointer, int length) {
+        return ReadOnlySpan<byte>.FromBytePtr(pointer.Address, length);
+    }
 }

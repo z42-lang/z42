@@ -192,6 +192,7 @@ impl Program {
                 }
 
                 let (op, absorbed) = lower_body_insn(
+                    ir,
                     insn,
                     types,
                     strs,
@@ -267,6 +268,7 @@ impl Program {
                         let ii = b_len - 2;
                         let insn = &body[ii];
                         let (body_op, absorbed) = lower_body_insn(
+                            ir,
                             insn,
                             types,
                             strs,

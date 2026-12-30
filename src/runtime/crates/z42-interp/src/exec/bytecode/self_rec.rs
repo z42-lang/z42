@@ -13,9 +13,7 @@ use z42_abi::types::{
     value_tag, AbiExecOutcome, AbiOutcomeKind, AbiValue, ModuleHandle, ThreadHandle,
 };
 use z42_rs::engine::ir::{IrFunction, IrInsn, IR_METHOD_FLAG_SRET};
-use z42_rs::engine::scalar::{
-    int_div, int_rem, int_result, shift_left, shift_right, uint_div, uint_rem,
-};
+use z42_rs::engine::scalar::int_result;
 use z42_rs::engine::services::{AbiFrameStack, AbiRegBuffer, AbiVmFrame, ABI_FRAME_REGS_TAG};
 
 use super::dispatch_helpers::{
@@ -778,19 +776,8 @@ impl Program {
                         let av = unsafe { reg_payload(regs, a) } as i64;
                         let bv = unsafe { reg_payload(regs, b) } as i64;
                         let res = match kind {
-                            BinKind::Div => (bv != 0 && !(av == i64::MIN && bv == -1))
-                                .then(|| int_div(av, bv)),
-                            BinKind::DivU => (bv != 0).then(|| uint_div(av, bv)),
-                            BinKind::Rem => (bv != 0 && !(av == i64::MIN && bv == -1))
-                                .then(|| int_rem(av, bv)),
-                            BinKind::RemU => (bv != 0).then(|| uint_rem(av, bv)),
-                            BinKind::BitAnd => Some(av & bv),
-                            BinKind::BitOr => Some(av | bv),
-                            BinKind::BitXor => Some(av ^ bv),
-                            BinKind::Shl => Some(shift_left(av, bv)),
-                            BinKind::Shr => Some(shift_right(av, bv, false)),
-                            BinKind::ShrU => Some(shift_right(av, bv, true)),
-                            _ => None,
+                            BinKind::Div | BinKind::Rem if av == i64::MIN && bv == -1 => None,
+                            _ => super::dispatch_helpers::eval_bin_i64_noncmp(kind, av, bv),
                         };
                         if let Some(r) = res {
                             unsafe { write_int_wrapped(regs, dst, wrap_i32, r) };
@@ -803,21 +790,18 @@ impl Program {
                 BcOp::Unary { kind, wrap_i32, dst, src } => {
                     let tag = unsafe { reg_tag(regs, src) };
                     let pay = unsafe { reg_payload(regs, src) };
-                    match (kind, tag) {
-                        (UnaryKind::Neg, value_tag::I64) => {
-                            unsafe { write_int_wrapped(regs, dst, wrap_i32, (pay as i64).wrapping_neg()) };
+                    if tag == value_tag::I64 {
+                        if let Some(r) = super::dispatch_helpers::eval_unary_i64(kind, pay as i64) {
+                            unsafe { write_int_wrapped(regs, dst, wrap_i32, r) };
                             pc = unsafe { pc.add(1) };
+                            continue;
                         }
-                        (UnaryKind::BitNot, value_tag::I64) => {
-                            unsafe { write_int_wrapped(regs, dst, wrap_i32, !(pay as i64)) };
-                            pc = unsafe { pc.add(1) };
-                        }
-                        (UnaryKind::Not, value_tag::BOOL) => {
-                            unsafe { write_reg_bool(regs, dst, pay == 0) };
-                            pc = unsafe { pc.add(1) };
-                        }
-                        _ => cold_step!(pc),
+                    } else if kind == UnaryKind::Not && tag == value_tag::BOOL {
+                        unsafe { write_reg_bool(regs, dst, pay == 0) };
+                        pc = unsafe { pc.add(1) };
+                        continue;
                     }
+                    cold_step!(pc);
                 }
                 BcOp::ConvertPrim { to_tag, dst, src } => {
                     let val = unsafe { *regs.add(usize::from(src)) };

@@ -1,4 +1,5 @@
 namespace Std.IO.Binary;
+using Std.Buffers;
 using Std.Encoding;
 
 /// 在 Std.IO.Stream 之上提供定长整数、IEEE-754 浮点、varint 与 UTF-8 字符串的显式字节序异步写入。
@@ -74,16 +75,14 @@ public class BinaryWriter {
     /// 写 2 字节小端 int16（高位按宽度截断）。
     public void WriteInt16LE(int v) {
         byte[] buf = this._scratch;
-        buf[0] = (byte)(v & 0xFF);
-        buf[1] = (byte)((v >> 8) & 0xFF);
+        BinaryPrimitives.WriteInt16LittleEndian(buf, 0, (short)v);
         this._stream.Write(buf, 0, 2);
     }
 
     /// 写 2 字节大端 int16（高位按宽度截断）。
     public void WriteInt16BE(int v) {
         byte[] buf = this._scratch;
-        buf[0] = (byte)((v >> 8) & 0xFF);
-        buf[1] = (byte)(v & 0xFF);
+        BinaryPrimitives.WriteInt16BigEndian(buf, 0, (short)v);
         this._stream.Write(buf, 0, 2);
     }
 
@@ -92,20 +91,14 @@ public class BinaryWriter {
     /// 写 4 字节小端 int32。
     public void WriteInt32LE(int v) {
         byte[] buf = this._scratch;
-        buf[0] = (byte)(v & 0xFF);
-        buf[1] = (byte)((v >> 8) & 0xFF);
-        buf[2] = (byte)((v >> 16) & 0xFF);
-        buf[3] = (byte)((v >> 24) & 0xFF);
+        BinaryPrimitives.WriteInt32LittleEndian(buf, 0, v);
         this._stream.Write(buf, 0, 4);
     }
 
     /// 写 4 字节大端 int32。
     public void WriteInt32BE(int v) {
         byte[] buf = this._scratch;
-        buf[0] = (byte)((v >> 24) & 0xFF);
-        buf[1] = (byte)((v >> 16) & 0xFF);
-        buf[2] = (byte)((v >> 8) & 0xFF);
-        buf[3] = (byte)(v & 0xFF);
+        BinaryPrimitives.WriteInt32BigEndian(buf, 0, v);
         this._stream.Write(buf, 0, 4);
     }
 
@@ -114,30 +107,14 @@ public class BinaryWriter {
     /// 写 8 字节小端 int64。
     public void WriteInt64LE(long v) {
         byte[] buf = this._scratch;
-        long mask = 255;
-        buf[0] = (byte)(int)(v & mask);
-        buf[1] = (byte)(int)((v >> 8) & mask);
-        buf[2] = (byte)(int)((v >> 16) & mask);
-        buf[3] = (byte)(int)((v >> 24) & mask);
-        buf[4] = (byte)(int)((v >> 32) & mask);
-        buf[5] = (byte)(int)((v >> 40) & mask);
-        buf[6] = (byte)(int)((v >> 48) & mask);
-        buf[7] = (byte)(int)((v >> 56) & mask);
+        BinaryPrimitives.WriteInt64LittleEndian(buf, 0, v);
         this._stream.Write(buf, 0, 8);
     }
 
     /// 写 8 字节大端 int64。
     public void WriteInt64BE(long v) {
         byte[] buf = this._scratch;
-        long mask = 255;
-        buf[0] = (byte)(int)((v >> 56) & mask);
-        buf[1] = (byte)(int)((v >> 48) & mask);
-        buf[2] = (byte)(int)((v >> 40) & mask);
-        buf[3] = (byte)(int)((v >> 32) & mask);
-        buf[4] = (byte)(int)((v >> 24) & mask);
-        buf[5] = (byte)(int)((v >> 16) & mask);
-        buf[6] = (byte)(int)((v >> 8) & mask);
-        buf[7] = (byte)(int)(v & mask);
+        BinaryPrimitives.WriteInt64BigEndian(buf, 0, v);
         this._stream.Write(buf, 0, 8);
     }
 
