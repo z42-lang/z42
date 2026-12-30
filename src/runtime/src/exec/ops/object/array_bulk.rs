@@ -22,6 +22,7 @@ use crate::exec::ops::cast::{
     array_isa_in_registry, array_type_is_registered, bound_param_extra_isa, isa_object, isa_td, is_subclass_or_eq_td,
 };
 use crate::metadata::dispatch::{has_erased_array_type_argument, prim_isa, primitive_class_name};
+use crate::metadata::dispatch::isa::unannotated;
 use crate::object::tokens::TypeKeyCell;
 use crate::object::{ArrayMode, ArrayObject, ElemType};
 use crate::object::Value;
@@ -164,6 +165,7 @@ fn plan(ctx: &VmContext, s: &Shape, d: &Shape) -> OpResult<Plan> {
 }
 
 fn type_name(name: &str) -> &str {
+    let name = unannotated(name);
     match name {
         "Object" => "Std.Object",
         "Array" => "Std.Array",
@@ -182,10 +184,11 @@ fn has_open_arguments(ctx: &VmContext, name: &str) -> bool {
 }
 
 fn known_class(ctx: &VmContext, name: &str) -> bool {
-    if name.ends_with("[]") || matches!(type_name(name), "Std.String" | "Std.Object" | "Std.Array") {
+    let name = type_name(name);
+    if name.ends_with("[]") || matches!(name, "Std.String" | "Std.Object" | "Std.Array") {
         return true;
     }
-    lookup_desc(ctx, erased(type_name(name)))
+    lookup_desc(ctx, erased(name))
         .is_some_and(|td| td.class_flags & crate::zpkg::ir::CLASS_FLAG_INTERFACE == 0)
 }
 
@@ -233,6 +236,7 @@ fn check_reference(ctx: &VmContext, target: &str, value: &Value, key: &TypeKeyCe
 /// 元素类型为 `holder` 的引用数组能不能装 `strukt` 的装箱：`object` / 未知（Rust 合成的数组、
 /// 擦除的型参）/ 该 struct 实现的接口。`string` 与其它已知的类 → 不能。
 fn holds_box_of(ctx: &VmContext, holder: &str, strukt: &str) -> bool {
+    let holder = unannotated(holder);
     match holder {
         "" | "object" | "Std.Object" => return true,
         "string" | "Std.String" => return false,
