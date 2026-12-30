@@ -148,3 +148,13 @@ void bench_aes_gcm_roundtrip_4k(Bencher b) {
         GC.KeepAlive(Aes.DecryptGcm(key, iv, aad, ct).Length);
     });
 }
+
+[Benchmark]
+void bench_chacha20_4k(Bencher b) {
+    byte[] key = _mkKey(32);
+    byte[] nonce = _mkKey(12);
+    byte[] msg = _mkPayload(4096);
+    b.iter(() => {
+        GC.KeepAlive(ChaCha20.Crypt(key, nonce, 1, msg).Length);
+    });
+}

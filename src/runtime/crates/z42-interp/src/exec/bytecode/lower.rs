@@ -5,6 +5,7 @@ use super::*;
 /// `absorbed_const_reg` is `Some(r)` iff `r` was embedded directly as an immediate
 /// and is never read from `regs[r]` on either fast or cold paths.
 pub(super) fn lower_body_insn(
+    ir: &IrFunction,
     insn: &IrInsn,
     types: &[IrType],
     strs: &[z42_abi::types::AbiStr],
@@ -460,13 +461,26 @@ pub(super) fn lower_body_insn(
             idx,
         },
         Call { dst, site } => {
-            if let Ok(site_u16) = u16::try_from(site) {
+            if let Some(op) = try_lower_num_call(ir, dst, site) {
+                op
+            } else if let Ok(site_u16) = u16::try_from(site) {
                 BcOp::Call {
                     dst: dst as u16,
                     site: site_u16,
                     block,
                     ii,
                 }
+            } else {
+                BcOp::ExecIr {
+                    block,
+                    ii,
+                    abs_insn,
+                }
+            }
+        }
+        Builtin { dst, site } => {
+            if let Some(op) = try_lower_num_builtin(ir, dst, site) {
+                op
             } else {
                 BcOp::ExecIr {
                     block,
@@ -515,4 +529,216 @@ pub(super) fn lower_body_insn(
         },
     };
     (op, None)
+}
+
+fn try_lower_num_builtin(ir: &IrFunction, dst: u32, site: u32) -> Option<BcOp> {
+    let dst = u16::try_from(dst).ok()?;
+    let z42_rs::engine::ir::IrAuxSite::Builtin { name, args, .. } =
+        *unsafe { ir.aux_sites() }.get(site as usize)?
+    else {
+        return None;
+    };
+    let s = unsafe { name.as_str() };
+    let a = unsafe { args.as_slice() };
+    let u = |k: UnaryKind| {
+        (a.len() == 1)
+            .then(|| u16::try_from(a[0]).ok())
+            .flatten()
+            .map(|src| BcOp::Unary { kind: k, wrap_i32: false, dst, src })
+    };
+    let b = |k: BinKind| {
+        if a.len() != 2 {
+            return None;
+        }
+        Some(BcOp::BinI64 {
+            kind: k,
+            wrap_i32: false,
+            dst,
+            a: u16::try_from(a[0]).ok()?,
+            b: u16::try_from(a[1]).ok()?,
+        })
+    };
+    match s {
+        "__bitops_lzcnt32" => u(UnaryKind::Lzcnt32),
+        "__bitops_lzcnt64" => u(UnaryKind::Lzcnt64),
+        "__bitops_tzcnt32" => u(UnaryKind::Tzcnt32),
+        "__bitops_tzcnt64" => u(UnaryKind::Tzcnt64),
+        "__bitops_popcnt32" => u(UnaryKind::Popcnt32),
+        "__bitops_popcnt64" => u(UnaryKind::Popcnt64),
+        "__bitops_bswap16s" => u(UnaryKind::Bswap16s),
+        "__bitops_bswap16u" => u(UnaryKind::Bswap16u),
+        "__bitops_bswap32s" => u(UnaryKind::Bswap32s),
+        "__bitops_bswap32u" => u(UnaryKind::Bswap32u),
+        "__bitops_bswap64" => u(UnaryKind::Bswap64),
+        "__bitops_rotl32" => b(BinKind::Rotl32),
+        "__bitops_rotl64" => b(BinKind::Rotl64),
+        "__bitops_rotr32" => b(BinKind::Rotr32),
+        "__bitops_rotr64" => b(BinKind::Rotr64),
+        "__math_umulh" => b(BinKind::Umulh),
+        "__math_smulh" => b(BinKind::Smulh),
+        "__binprim_read_u16_le" if a.len() == 2 => Some(BcOp::BinPrimRead {
+            kind: 0, dst, arr: u16::try_from(a[0]).ok()?, off: u16::try_from(a[1]).ok()?,
+        }),
+        "__binprim_read_u32_le" if a.len() == 2 => Some(BcOp::BinPrimRead {
+            kind: 4, dst, arr: u16::try_from(a[0]).ok()?, off: u16::try_from(a[1]).ok()?,
+        }),
+        "__binprim_read_u64_le" if a.len() == 2 => Some(BcOp::BinPrimRead {
+            kind: 8, dst, arr: u16::try_from(a[0]).ok()?, off: u16::try_from(a[1]).ok()?,
+        }),
+        "__binprim_write_u16_le" if a.len() == 3 => Some(BcOp::BinPrimWrite {
+            kind: 0, arr: u16::try_from(a[0]).ok()?, off: u16::try_from(a[1]).ok()?, val: u16::try_from(a[2]).ok()?,
+        }),
+        "__binprim_write_u32_le" if a.len() == 3 => Some(BcOp::BinPrimWrite {
+            kind: 2, arr: u16::try_from(a[0]).ok()?, off: u16::try_from(a[1]).ok()?, val: u16::try_from(a[2]).ok()?,
+        }),
+        "__binprim_write_u64_le" if a.len() == 3 => Some(BcOp::BinPrimWrite {
+            kind: 4, arr: u16::try_from(a[0]).ok()?, off: u16::try_from(a[1]).ok()?, val: u16::try_from(a[2]).ok()?,
+        }),
+        _ => None,
+    }
+}
+
+fn try_lower_num_call(ir: &IrFunction, dst: u32, site: u32) -> Option<BcOp> {
+    let dst = u16::try_from(dst).ok()?;
+    let cs = unsafe { ir.call_sites() }.get(site as usize)?;
+    if cs.mta.len != 0 {
+        return None;
+    }
+    let fn_name = unsafe { cs.func.as_str() };
+    if fn_name == unsafe { ir.name.as_str() } {
+        return None;
+    }
+    let a = unsafe { cs.args.as_slice() };
+    let u = |k: UnaryKind| {
+        (a.len() == 1)
+            .then(|| u16::try_from(a[0]).ok())
+            .flatten()
+            .map(|src| BcOp::Unary { kind: k, wrap_i32: false, dst, src })
+    };
+    let b = |k: BinKind| {
+        if a.len() != 2 {
+            return None;
+        }
+        Some(BcOp::BinI64 {
+            kind: k,
+            wrap_i32: false,
+            dst,
+            a: u16::try_from(a[0]).ok()?,
+            b: u16::try_from(a[1]).ok()?,
+        })
+    };
+    let rd = |kind: u8| {
+        if a.len() != 2 {
+            return None;
+        }
+        Some(BcOp::BinPrimRead {
+            kind,
+            dst,
+            arr: u16::try_from(a[0]).ok()?,
+            off: u16::try_from(a[1]).ok()?,
+        })
+    };
+    let wr = |kind: u8| {
+        if a.len() != 3 {
+            return None;
+        }
+        Some(BcOp::BinPrimWrite {
+            kind,
+            arr: u16::try_from(a[0]).ok()?,
+            off: u16::try_from(a[1]).ok()?,
+            val: u16::try_from(a[2]).ok()?,
+        })
+    };
+    match fn_name {
+        "Std.Numerics.BitOperations.LeadingZeroCount"
+        | "Std.Numerics.BitOperations.LeadingZeroCount$1$uint" => u(UnaryKind::Lzcnt32),
+        "Std.Numerics.BitOperations.LeadingZeroCount$1$ulong" => u(UnaryKind::Lzcnt64),
+        "Std.Numerics.BitOperations.TrailingZeroCount"
+        | "Std.Numerics.BitOperations.TrailingZeroCount$1$uint"
+        | "Std.Numerics.BitOperations.TrailingZeroCount$1$int" => u(UnaryKind::Tzcnt32),
+        "Std.Numerics.BitOperations.TrailingZeroCount$1$ulong"
+        | "Std.Numerics.BitOperations.TrailingZeroCount$1$long" => u(UnaryKind::Tzcnt64),
+        "Std.Numerics.BitOperations.PopCount"
+        | "Std.Numerics.BitOperations.PopCount$1$uint" => u(UnaryKind::Popcnt32),
+        "Std.Numerics.BitOperations.PopCount$1$ulong" => u(UnaryKind::Popcnt64),
+        "Std.Numerics.BitOperations.ReverseEndianness"
+        | "Std.Numerics.BitOperations.ReverseEndianness$1$sbyte" => u(UnaryKind::Bswap8s),
+        "Std.Numerics.BitOperations.ReverseEndianness$1$byte" => u(UnaryKind::Bswap8u),
+        "Std.Numerics.BitOperations.ReverseEndianness$1$short" => u(UnaryKind::Bswap16s),
+        "Std.Numerics.BitOperations.ReverseEndianness$1$ushort" => u(UnaryKind::Bswap16u),
+        "Std.Numerics.BitOperations.ReverseEndianness$1$int" => u(UnaryKind::Bswap32s),
+        "Std.Numerics.BitOperations.ReverseEndianness$1$uint" => u(UnaryKind::Bswap32u),
+        "Std.Numerics.BitOperations.ReverseEndianness$1$long"
+        | "Std.Numerics.BitOperations.ReverseEndianness$1$ulong" => u(UnaryKind::Bswap64),
+        "Std.Numerics.BitOperations.RotateLeft"
+        | "Std.Numerics.BitOperations.RotateLeft$2$uint$int" => b(BinKind::Rotl32),
+        "Std.Numerics.BitOperations.RotateLeft$2$ulong$int" => b(BinKind::Rotl64),
+        "Std.Numerics.BitOperations.RotateRight"
+        | "Std.Numerics.BitOperations.RotateRight$2$uint$int" => b(BinKind::Rotr32),
+        "Std.Numerics.BitOperations.RotateRight$2$ulong$int" => b(BinKind::Rotr64),
+        "Std.Math.BigMulHigh" | "Std.Math.BigMulHigh$2$ulong$ulong" => b(BinKind::Umulh),
+        "Std.Math.BigMulHigh$2$long$long" => b(BinKind::Smulh),
+        "Std.Math.BigMul" | "Std.Math.BigMul$2$int$int" => b(BinKind::BigMulI32),
+        "Std.Buffers.BinaryPrimitives.ReadUInt16LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadUInt16LittleEndian$2$byte[]$int"
+        | "Std.Buffers.BinaryPrimitives._readU16Le"
+        | "Std.Buffers.BinaryPrimitives._readU16Le$2$byte[]$int" => rd(0),
+        "Std.Buffers.BinaryPrimitives.ReadInt16LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadInt16LittleEndian$2$byte[]$int" => rd(1),
+        "Std.Buffers.BinaryPrimitives.ReadUInt16BigEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadUInt16BigEndian$2$byte[]$int" => rd(2),
+        "Std.Buffers.BinaryPrimitives.ReadInt16BigEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadInt16BigEndian$2$byte[]$int" => rd(3),
+        "Std.Buffers.BinaryPrimitives.ReadUInt32LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadUInt32LittleEndian$2$byte[]$int"
+        | "Std.Buffers.BinaryPrimitives._readU32Le"
+        | "Std.Buffers.BinaryPrimitives._readU32Le$2$byte[]$int" => rd(4),
+        "Std.Buffers.BinaryPrimitives.ReadInt32LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadInt32LittleEndian$2$byte[]$int" => rd(5),
+        "Std.Buffers.BinaryPrimitives.ReadUInt32BigEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadUInt32BigEndian$2$byte[]$int" => rd(6),
+        "Std.Buffers.BinaryPrimitives.ReadInt32BigEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadInt32BigEndian$2$byte[]$int" => rd(7),
+        "Std.Buffers.BinaryPrimitives.ReadUInt64LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadUInt64LittleEndian$2$byte[]$int"
+        | "Std.Buffers.BinaryPrimitives.ReadInt64LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadInt64LittleEndian$2$byte[]$int"
+        | "Std.Buffers.BinaryPrimitives._readU64Le"
+        | "Std.Buffers.BinaryPrimitives._readU64Le$2$byte[]$int" => rd(8),
+        "Std.Buffers.BinaryPrimitives.ReadUInt64BigEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadUInt64BigEndian$2$byte[]$int"
+        | "Std.Buffers.BinaryPrimitives.ReadInt64BigEndian"
+        | "Std.Buffers.BinaryPrimitives.ReadInt64BigEndian$2$byte[]$int" => rd(9),
+        "Std.Buffers.BinaryPrimitives.WriteUInt16LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteUInt16LittleEndian$3$byte[]$int$ushort"
+        | "Std.Buffers.BinaryPrimitives.WriteInt16LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteInt16LittleEndian$3$byte[]$int$short"
+        | "Std.Buffers.BinaryPrimitives._writeU16Le"
+        | "Std.Buffers.BinaryPrimitives._writeU16Le$3$byte[]$int$ushort" => wr(0),
+        "Std.Buffers.BinaryPrimitives.WriteUInt16BigEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteUInt16BigEndian$3$byte[]$int$ushort"
+        | "Std.Buffers.BinaryPrimitives.WriteInt16BigEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteInt16BigEndian$3$byte[]$int$short" => wr(1),
+        "Std.Buffers.BinaryPrimitives.WriteUInt32LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteUInt32LittleEndian$3$byte[]$int$uint"
+        | "Std.Buffers.BinaryPrimitives.WriteInt32LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteInt32LittleEndian$3$byte[]$int$int"
+        | "Std.Buffers.BinaryPrimitives._writeU32Le"
+        | "Std.Buffers.BinaryPrimitives._writeU32Le$3$byte[]$int$uint" => wr(2),
+        "Std.Buffers.BinaryPrimitives.WriteUInt32BigEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteUInt32BigEndian$3$byte[]$int$uint"
+        | "Std.Buffers.BinaryPrimitives.WriteInt32BigEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteInt32BigEndian$3$byte[]$int$int" => wr(3),
+        "Std.Buffers.BinaryPrimitives.WriteUInt64LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteUInt64LittleEndian$3$byte[]$int$ulong"
+        | "Std.Buffers.BinaryPrimitives.WriteInt64LittleEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteInt64LittleEndian$3$byte[]$int$long"
+        | "Std.Buffers.BinaryPrimitives._writeU64Le"
+        | "Std.Buffers.BinaryPrimitives._writeU64Le$3$byte[]$int$ulong" => wr(4),
+        "Std.Buffers.BinaryPrimitives.WriteUInt64BigEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteUInt64BigEndian$3$byte[]$int$ulong"
+        | "Std.Buffers.BinaryPrimitives.WriteInt64BigEndian"
+        | "Std.Buffers.BinaryPrimitives.WriteInt64BigEndian$3$byte[]$int$long" => wr(5),
+        _ => None,
+    }
 }

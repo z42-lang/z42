@@ -65,14 +65,14 @@ internal static class ViewBinding {
         return cmp;
     }
 
-    // 字符只读视图也可能持有字符串。未闭合的 T 同样不能假定是数组。
+    // 字符只读视图可能持有字符串；字节视图也可能持有 UTF-8 字符串或堆外指针。未闭合的 T 同样不能假定是数组。
     internal static bool CanIterateArray(Z42Type type, Z42Type element) {
         var v = type as Z42InstantiatedType;
         if (v == null || v.ArgCount != 1 || v.TypeArgs[0].CanonName() != element.CanonName()) return false;
         string name = v.Def.Fqn();
         if (name != "Std.Buffers.Span" && name != "Std.Buffers.ReadOnlySpan") return false;
         string e = element.CanonName();
-        return e == "int" || e == "long" || e == "byte" || e == "bool" || e == "double" || e == "float"
+        return e == "int" || e == "long" || e == "bool" || e == "double" || e == "float"
             || (e == "char" && name == "Std.Buffers.Span");
     }
 

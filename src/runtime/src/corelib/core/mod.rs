@@ -21,3 +21,5 @@ pub(crate) mod atomic;
 pub(crate) mod crypto;
 pub(crate) mod symavail;
 pub(crate) mod interop;
+pub(crate) mod bitops;
+pub(crate) mod simd128;

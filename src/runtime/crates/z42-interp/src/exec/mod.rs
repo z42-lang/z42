@@ -1,6 +1,7 @@
 //! Function invocation, async resume, dispatch loop, superinstructions, OSR, and unwinding.
 
 mod error;
+mod fast_binprim;
 mod fast_mem;
 mod fast_str;
 mod instr;

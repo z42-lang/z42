@@ -11,6 +11,8 @@
 | 能力 | 入口 |
 |------|------|
 | Object / ValueType / Enum / String / 数值 primitive（`struct int` 等） | `src/Object.z42` / `src/ValueType.z42` / `src/Enum.z42` / `src/String*.z42` / `src/Primitives/` |
+| 内存区间视图 `Span<T>` / `ReadOnlySpan<T>` 与显式字节序原语 `BinaryPrimitives`（namespace `Std.Buffers`） | `src/BufferViews.z42` / `src/Buffers/` |
+| 硬件位运算 `BitOperations` 与 128 位可移植 SIMD `Vector128<T>`（namespace `Std.Numerics`） | `src/Numerics/` |
 | 基础泛型集合 `List<T>` / `Dictionary<K,V>` / `HashSet<T>` / `ReadOnlyCollection<T>`（namespace `Std.Collections`） | `src/Collections/` |
 | 接口契约（`IEquatable` / `IComparable` / `IEnumerable` / `IBoxedStorage` / `INumber` 等） | `src/Protocols/` |
 | 标准异常族 | `src/Exceptions/` |

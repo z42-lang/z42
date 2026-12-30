@@ -13,8 +13,24 @@ internal static class AsciiDecoder {
     }
 
     internal static int FirstInvalid(string text, int count, byte[] table) {
-        // 合并连续四个 ASCII 字符的检查。合法值均小于 64，只有无效项会把结果置为 255。
-        // 遇到异常组时从该组开头逐个定位，保持首个错误字符和非 ASCII 诊断。
+        if (text.ByteLength == text.Length) {
+            int bi = 0;
+            while (bi <= count - 4) {
+                int a = (int)text.ByteAt(bi);
+                int b = (int)text.ByteAt(bi + 1);
+                int c = (int)text.ByteAt(bi + 2);
+                int d = (int)text.ByteAt(bi + 3);
+                if (((int)table[a] | (int)table[b] | (int)table[c] | (int)table[d]) == 255) break;
+                bi += 4;
+            }
+            while (bi < count) {
+                int b = (int)text.ByteAt(bi);
+                if ((int)table[b] == 255) return bi;
+                bi++;
+            }
+            return -1;
+        }
+        // 含非 ASCII 时退回标量下标定位，保持首个错误字符和非 ASCII 诊断位置完全一致。
         int i = 0;
         while (i <= count - 4) {
             int a = (int)text.CharAt(i);

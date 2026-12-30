@@ -70,6 +70,23 @@ public sealed partial class String : IComparable, IEquatable {
     /// 从索引 `start` 开始取 `length` 个 Unicode 标量，返回共享原字符串的只读视图。
     public ReadOnlySpan<char> AsReadOnlySpan(int start, int length) { return this.AsSpan(start, length); }
 
+    /// 返回共享底层 UTF-8 字节存储的零拷贝只读字节视图（长度为 `ByteLength`）。
+    public ReadOnlySpan<byte> AsUtf8Bytes() {
+        return ReadOnlySpan<byte>.FromUtf8(this, 0, this.ByteLength);
+    }
+
+    /// 从 UTF-8 字节偏移 `startByteIndex` 到末尾，返回共享原字符串存储的只读字节视图。
+    public ReadOnlySpan<byte> AsUtf8Bytes(int startByteIndex) {
+        int n = this.ByteLength;
+        if (startByteIndex < 0 || startByteIndex > n) throw new ArgumentOutOfRangeException("startByteIndex");
+        return ReadOnlySpan<byte>.FromUtf8(this, startByteIndex, n - startByteIndex);
+    }
+
+    /// 从 UTF-8 字节偏移 `startByteIndex` 起取 `byteCount` 个字节，返回共享原字符串存储的只读字节视图。
+    public ReadOnlySpan<byte> AsUtf8Bytes(int startByteIndex, int byteCount) {
+        return ReadOnlySpan<byte>.FromUtf8(this, startByteIndex, byteCount);
+    }
+
     /// 索引器：等价于 `CharAt(index)`。`foreach (char c in s)` 也经此迭代。
     public char this[int index] { get { return this.CharAt(index); } }
 
