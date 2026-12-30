@@ -122,8 +122,8 @@ JIT 侧不自带子类遍历：`jit_is_instance` / `jit_as_cast_checked` / `jit_
 目标本身带型参标记的站点（共享泛型体里的 `o is T`、`catch (Err<T>)`）不走这份键：目标每次从激活替换出来，配一个临时键。
 站点属于哪一种也记在同一个 `TypeKeyCell` 里（`is_dynamic`）：首次执行读一次目标拼写，之后一次原子读，
 不带标记的站点不再扫描目标名。替换出来的目标尽量不复制（`TypeParamEnv::substituted`）：整个名字就是一个标记时，
-取的就是实参本身的拼写——类级实参借用 `object::TypeArgs` 的驻留条目，方法级实参借用帧的实参列表；只有需要拼接的
-名字才新建 `String`。泛型 `Call` / `VCall` 站点的 `method_type_args` 在 IR 降级时同样驻留进 `object::TypeArgs`
+取的就是实参本身的拼写——类级实参借用 `object::TypeArgs` 的驻留条目，方法级实参借用帧的实参列表。复合名字在首次成功替换时才分配输出缓冲区。
+未绑定的标记原样保留，没有发生替换时直接借用原名。泛型 `Call` / `VCall` 站点的 `method_type_args` 在 IR 降级时同样驻留进 `object::TypeArgs`
 （`as_arc_slice` 与预解析的转发形态）：`$mta:0..k` 直接借用调用方帧的实参切片，同属主的连续 `$cta` 直接借用接收者驻留的
 `Arc<str>` 切片，复合模板替换后驻留并返回 `'static` 切片，`bind_forwarded_mta` 与 `vcall_mta_frame` 全程不分配逐次调用的堆句柄。
 

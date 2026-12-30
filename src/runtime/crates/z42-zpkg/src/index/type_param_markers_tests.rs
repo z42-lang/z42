@@ -49,3 +49,46 @@ fn substitute_cow_borrows_what_did_not_change() {
     assert_eq!(replaced, "Demo.Box<int>");
     assert!(matches!(replaced, Cow::Owned(_)));
 }
+
+#[test]
+fn mixed_substitutions_preserve_unresolved_spans_and_callback_order() {
+    let mut seen = Vec::new();
+    let result = substitute_cow("例$1<$mta:7,$mta:0$bad,$cta:2@例.类,$mta:7,$mta:0[]>尾$", |m| {
+        match m {
+            Marker::Method(i) => {
+                seen.push(i);
+                (i == 0).then_some(Cow::Borrowed("甲"))
+            }
+            Marker::Class { index, owner } => {
+                assert_eq!(owner, "例.类");
+                seen.push(index);
+                Some(Cow::Owned("乙".to_owned()))
+            }
+        }
+    });
+    assert_eq!(seen, [7, 0, 2, 7, 0]);
+    assert_eq!(result, "例$1<$mta:7,甲$bad,乙,$mta:7,甲[]>尾$");
+    let empty = substitute_cow("$mta:0$mta:1", |_| Some(Cow::Borrowed("")));
+    assert!(matches!(empty, Cow::Owned(s) if s.is_empty()));
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_substitute() {
+    use std::hint::black_box;
+    const N: usize = 500_000;
+    for (label, input) in [
+        ("plain", "Demo.Box"), ("arity", "Demo.Box$1"), ("unbound", "Demo.Box<$mta:5>"),
+        ("whole", "$mta:0"), ("nested", "Demo.Box<$mta:0>"), ("multi", "Pair<$mta:0,$mta:1[]>"),
+        ("mixed", "Pair<$mta:5,$cta:0@Demo.Box>"),
+    ] {
+        let start = std::time::Instant::now();
+        for _ in 0..N {
+            black_box(substitute_cow(black_box(input), |m| match m {
+                Marker::Method(5) => None,
+                _ => Some(Cow::Borrowed("int")),
+            }));
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 1e9 / N as f64);
+    }
+}
