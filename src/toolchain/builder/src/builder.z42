@@ -152,22 +152,22 @@ Inputs _initialInputs(ProjectManifest m, string[] extraDepDirs, int extraN, int 
     string[] acc = new string[0];
     // The dev target's resolved source paths take precedence over registered siblings.
     for (int i = 0; i < preferredN; i++) {
-        acc = _concat(acc, Path.Glob(extraDepDirs[i], "*.zpkg"));
+        acc = _concat(acc, _builderBinaries(extraDepDirs[i]));
     }
     int s = 0;
     while (s < WsSiblings.Count()) {
         string sd = WsSiblings.Dist(s);
         s = s + 1;
-        if (!_containsDir(extraDepDirs, extraN, sd)) { acc = _concat(acc, Path.Glob(sd, "*.zpkg")); }
+        if (!_containsDir(extraDepDirs, extraN, sd)) { acc = _concat(acc, _builderBinaries(sd)); }
     }
     string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
-    if (libs.Length > 0) { acc = _concat(acc, Path.Glob(libs, "*.zpkg")); }
+    if (libs.Length > 0) { acc = _concat(acc, _builderBinaries(libs)); }
     int k = preferredN;
     while (k < extraN) {
         string d = extraDepDirs[k];
         k = k + 1;
         if (d.Length == 0) { continue; }
-        acc = _concat(acc, Path.Glob(d, "*.zpkg"));
+        acc = _concat(acc, _builderBinaries(d));
     }
     if (acc.Length == 0) { return new Inputs("", "", new string[0]); }
     return new Inputs("", "", acc);
@@ -191,10 +191,10 @@ Inputs _initialInputs(ProjectManifest m, string extraDepDir) {
     if (libs.Length == 0 && extraDepDir.Length == 0) { return new Inputs("", "", new string[0]); }
     // 镜像 z42c CLI 的 Z42_LIBS 语义：整目录全部 zpkg 供扫（stdlib 恒可用——prelude/Std.IO
     // 无需在 app 的 toml 里显式声明；非 stdlib 依赖仍受 DepIndex 白名单约束，见 Z42cCompiler）。
-    string[] baseDeps = (libs.Length > 0) ? Path.Glob(libs, "*.zpkg") : new string[0];
+    string[] baseDeps = (libs.Length > 0) ? _builderBinaries(libs) : new string[0];
     if (extraDepDir.Length == 0) { return new Inputs("", "", baseDeps); }
     // 追加 extraDepDir 下的 zpkg（父包 dist）。
-    string[] extra = Path.Glob(extraDepDir, "*.zpkg");
+    string[] extra = _builderBinaries(extraDepDir);
     string[] all = new string[baseDeps.Length + extra.Length];
     int i = 0; while (i < baseDeps.Length) { all[i] = baseDeps[i]; i = i + 1; }
     int j = 0; while (j < extra.Length) { all[baseDeps.Length + j] = extra[j]; j = j + 1; }

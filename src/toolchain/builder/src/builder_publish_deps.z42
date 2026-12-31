@@ -50,7 +50,7 @@ void _pubPlanManagedDeps(string distDir, string projName, ZpkgInfo app, Deployme
     while (cursor < queue.Count) {
         string name = queue[cursor];
         cursor = cursor + 1;
-        if (!DeploymentCopies.IsRelativePath(name) || Path.GetFileName(name) != name || !name.EndsWith(".zpkg")) {
+        if (!DeploymentCopies.IsRelativePath(name) || Path.GetFileName(name) != name || !_builderBinary(name)) {
             throw new Exception("unsafe publish dependency: " + name);
         }
         if (!seen.TryAdd(name, "")) { continue; }
@@ -60,7 +60,7 @@ void _pubPlanManagedDeps(string distDir, string projName, ZpkgInfo app, Deployme
         if (!File.Exists(source)) { continue; }
         byte[] bytes = File.ReadAllBytes(source);
         ZpkgInfo info = ZpkgReader.Open(bytes, source);
-        if (info == null || info.Name + ".zpkg" != name) {
+        if (info == null || info.Name != Path.GetFileNameWithoutExtension(name)) {
             throw new Exception("cannot read publish dependency: " + source);
         }
         if (embedded) { _pubRequireEmbeddedPackage(info, source); }
@@ -92,7 +92,7 @@ void _pubVerifyPayload(string distDir, string payloadDir, string projName, strin
         string name = queue[cursor];
         bool isRoot = cursor == 0;
         cursor = cursor + 1;
-        if (!DeploymentCopies.IsRelativePath(name) || Path.GetFileName(name) != name || !name.EndsWith(".zpkg")) {
+        if (!DeploymentCopies.IsRelativePath(name) || Path.GetFileName(name) != name || !_builderBinary(name)) {
             throw new Exception("unsafe publish dependency: " + name);
         }
         if (!seen.TryAdd(name, "")) { continue; }
@@ -103,7 +103,7 @@ void _pubVerifyPayload(string distDir, string payloadDir, string projName, strin
             continue;
         }
         ZpkgInfo info = ZpkgReader.Open(File.ReadAllBytes(source), source);
-        if (info == null || info.Name + ".zpkg" != name) {
+        if (info == null || info.Name != Path.GetFileNameWithoutExtension(name)) {
             throw new Exception("invalid publish package: " + source);
         }
         string expected = isRoot && appFile.Length > 0 ? appFile : name;

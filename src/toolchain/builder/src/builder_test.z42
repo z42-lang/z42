@@ -81,7 +81,7 @@ int _runModule(DevTargetRequest r, string verb) {
     }
 
     // Already-compiled artifact → run as-is (dep closure resolved from VM search dirs).
-    if ((target.EndsWith(".zbc") || target.EndsWith(".zpkg")) && !Directory.Exists(target)) {
+    if ((target.EndsWith(".zbc") || _builderBinary(target)) && !Directory.Exists(target)) {
         string name = Path.GetFileNameWithoutExtension(target);
         return _runTestArtifactModes(target, format, name, modes, false, null, _junitFileFor(reportDir, name, false));
     }
@@ -546,7 +546,7 @@ int _runTestArtifactModes(string path, string format, string name, string[] mode
 
 int _runTestArtifact(string path, string format, string name, string execMode = "", bool isolate = false,
                      JsonValue targetReport = null, string junitFile = "") {
-    if (path.EndsWith(".zpkg") && File.Exists(path)) {
+    if (_builderBinary(path) && File.Exists(path)) {
         ZpkgInfo info;
         try { info = ZpkgReader.Open(File.ReadAllBytes(path), path); }
         catch (Exception e) { ConsoleError.WriteLine("z42b: cannot read " + path + ": " + e.Message); return 1; }
@@ -750,7 +750,7 @@ int _stageDeployable(string bundleDir, string agent, string libs, string destDir
     // libs/ — all flat stdlib zpkgs (every agent + case dep resolves from here).
     string libsOut = Path.Join(destDir, "libs"); Directory.Create(libsOut);
     foreach (var z in _sortedDir(libs)) {
-        if (!z.EndsWith(".zpkg")) { continue; }
+        if (!_builderBinary(z)) { continue; }
         File.Copy(Path.Join(libs, z), Path.Join(libsOut, z));
         files = _appendFileEntry(files, "/libs/" + z, "libs/" + z);
     }
