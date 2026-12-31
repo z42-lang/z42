@@ -40,7 +40,7 @@ sealed class RunOptions {
 void _printRunHelp() {
     Console.WriteLine("z42 run — build and run a project, example, or compiled app");
     Console.WriteLine("");
-    Console.WriteLine("usage: z42 run [options] [<file.z42> | <project-dir> | <manifest> | <app.zpkg>] [-- <program args>]");
+    Console.WriteLine("usage: z42 run [options] [<file.z42> | <project-dir> | <manifest> | <app.zbin> | <app.zpkg>] [-- <program args>]");
     Console.WriteLine("");
     Console.WriteLine("Without a target, the nearest z42.toml in the current directory or its parents is");
     Console.WriteLine("built (only what changed) and run.");
@@ -84,7 +84,7 @@ void _cmdRun(string[] rest) {
     if (opt.Rid != _hostRid()) {
         Environment.Exit(_runPlatform(opt)); return;
     }
-    if (opt.App.EndsWith(".z42") || opt.App.EndsWith(".zbc") || opt.App.EndsWith(".zpkg")) {
+    if (opt.App.EndsWith(".z42") || _isCompiledTarget(opt.App)) {
         if (!_loadLaunchSettings("", opt, new LaunchSettings())) { Environment.Exit(2); return; }
     }
     int resolveErr = 0;
@@ -157,7 +157,7 @@ int _validateRunOptions(RunOptions opt) {
         }
         return 0;
     }
-    if (opt.App.EndsWith(".zpkg") || opt.App.EndsWith(".zbc")) {
+    if (_isCompiledTarget(opt.App)) {
         if (opt.Bin.Length > 0 || opt.Example.Length > 0 || opt.Package.Length > 0 || opt.Release) {
             ConsoleError.WriteLine("z42 run: --bin / --example / --package / --release do not apply to a compiled artifact");
             return 2;
@@ -211,9 +211,13 @@ void _execRunVm(string app, RunOptions opt) {
     Environment.Exit(proc.Run().ExitCode);
 }
 
-// 待构建的源码目标：目录，或清单文件（`z42.toml` / `<name>.z42.toml`）。`.zpkg`/`.zbc` 直接运行。
+bool _isCompiledTarget(string path) {
+    return path.EndsWith(".zbin") || path.EndsWith(".zpkg") || path.EndsWith(".zbc");
+}
+
+// 待构建的源码目标：目录，或清单文件（`z42.toml` / `<name>.z42.toml`）。`.zbin`/`.zpkg`/`.zbc` 直接运行。
 bool _isSourceProject(string app) {
-    if (app.EndsWith(".zpkg") || app.EndsWith(".zbc")) { return false; }
+    if (_isCompiledTarget(app)) { return false; }
     if (app.EndsWith(".toml")) { return true; }
     return Directory.Exists(app);
 }

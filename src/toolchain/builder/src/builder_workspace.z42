@@ -67,7 +67,7 @@ bool _wsHasPotentialHooks(WorkspaceLayoutPlan plan) {
         ProjectManifest pm = ManifestLoader.Load(plan.Tomls[i]);
         if (pm.PluginCount > 0) { return true; }
         for (int d = 0; d < pm.DepCount; d++) {
-            if (pm.Deps[d].Path.EndsWith(".zpkg")) { return true; }
+            if (_builderBinary(pm.Deps[d].Path)) { return true; }
         }
     }
     return false;

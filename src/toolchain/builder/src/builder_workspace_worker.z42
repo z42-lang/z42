@@ -102,7 +102,7 @@ void _builderValidateWorkerInputs(WorkspaceLayoutPlan plan, int node, ProjectMan
         DepEntry de = pm.Deps[j]; j = j + 1;
         // `.zpkg` path 依赖是自带输入的预构建产物（deps-plugin-routing：读头分流——插件包走工具链、
         // 不进运行期解析域；与原 [plugins] .zpkg 预构建输入同一角色，不查成员表/Z42_LIBS）。
-        if (de.Path.Length > 0 && de.Path.EndsWith(".zpkg")) { continue; }
+        if (de.Path.Length > 0 && _builderBinary(de.Path)) { continue; }
         string name = de.Name;
         if (WorkspacePlan.IndexOfName(plan.Names, plan.Count, name) < 0 && !File.Exists(Path.Join(libs, name + ".zpkg"))) {
             throw new Exception("builder graph external dependencies must already be framework inputs: " + name);
@@ -171,7 +171,7 @@ Inputs _builderDomainInputs(WorkspaceCompileDomain domain) {
 
 // A framework/SDK directory may contain stale member copies. Only the owned primary is an input.
 string[] _builderExternalInputs(WorkspaceCompileDomain domain, string directory) {
-    string[] files = Path.Glob(directory, "*.zpkg");
+    string[] files = _builderBinaries(directory);
     string[] accepted = new string[files.Length];
     int count = 0; int i = 0;
     while (i < files.Length) {

@@ -449,7 +449,7 @@ string _pubResolveDepToml(string parentTomlPath, TomlValue parentToml, string de
     if (path.Length > 0) {
         string base = Path.GetDirectoryName(parentTomlPath);
         if (base.Length == 0) { base = "."; }
-        if (path.EndsWith(".zpkg") || path.EndsWith(".ZPKG")) { return ""; }
+        if (_builderBinary(path) || path.EndsWith(".ZPKG")) { return ""; }
         ManifestLocation dloc = ManifestLocator.FromArgument(Path.Join(base, path));
         if (dloc.Kind == ManifestLocateKind.Project) { return dloc.ManifestPath; }
         return "";   // declared path but no single project manifest there → conservative skip
@@ -465,7 +465,7 @@ string _pubDepPath(TomlValue toml, string name) {
     TomlValue pv = null;
     if (!toml.TryGet("dependencies", ref deps)) { return ""; }
     if (!deps.TryGet(name, ref d))              { return ""; }
-    if (d.TryGet("path", ref pv) && pv.IsString()) { return pv.AsString(); }
+    if ((d.TryGet("path", ref pv) || d.TryGet("source", ref pv)) && pv.IsString()) { return pv.AsString(); }
     return "";
 }
 

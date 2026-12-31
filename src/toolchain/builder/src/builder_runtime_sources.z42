@@ -22,7 +22,7 @@ bool[] _builderRuntimeSourceMask(ProjectManifest root, string rootDist, ClosureP
         ZpkgInfo info = ZpkgReader.Open(File.ReadAllBytes(path), path);
         if (info == null) { throw new Exception("cannot read runtime source package: " + path); }
         foreach (var file in ZpkgReader.ReadDependencies(info)) {
-            if (file.EndsWith(".zpkg")) { names.Add(Path.GetFileNameWithoutExtension(file)); }
+            if (_builderBinary(file)) { names.Add(Path.GetFileNameWithoutExtension(file)); }
         }
         foreach (var name in names) {
             string policy = _builderPrebuiltDeploy(manifest, name + ".zpkg");

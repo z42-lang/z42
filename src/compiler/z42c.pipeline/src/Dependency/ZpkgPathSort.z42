@@ -4,6 +4,7 @@
 namespace Z42.Pipeline;
 
 using Std.IO;
+using Std.Collections;
 
 internal static class ZpkgPathSort {
     // 多目录合并 + prelude-first（"0_"+name）+ Ordinal 排序（按 basename）。
@@ -11,26 +12,16 @@ internal static class ZpkgPathSort {
     // `tier`：解析**分档**（见 WsTier.z42）——成员 dist 只答成员包、外部档只答非成员包，外加
     // 「拓扑序在后的成员整个不可见」。null = 无分档也无隐藏（单包 / REPL / 单测），全可见。
     internal static string[] _sortedZpkgsMulti(string[] dirs, int dirCount, WsTier tier) {
-        // 第一遍：统计总数。
-        int total = 0;
+        // 每个目录只枚举一次，同一轮的计数和过滤共用快照。
+        var paths = new List<string>();
         int di = 0;
         while (di < dirCount) {
-            if (Directory.Exists(dirs[di])) { total = total + Path.Glob(dirs[di], "*.zpkg").Length; }   // 上界（含被分档挡掉的）
-            di = di + 1;
-        }
-        // 第二遍：合并到 flat 数组。
-        string[] paths = new string[total];
-        int pc = 0;
-        di = 0;
-        while (di < dirCount) {
             if (Directory.Exists(dirs[di])) {
-                string[] hits = Path.Glob(dirs[di], "*.zpkg");
-                int hi = 0;
-                while (hi < hits.Length) {
-                    if (tier == null || tier.Admits(di, Path.GetFileNameWithoutExtension(hits[hi]))) {
-                        paths[pc] = hits[hi]; pc = pc + 1;
+                foreach (string hit in Path.Glob(dirs[di], "*.z*")) {
+                    if (!hit.EndsWith(".zpkg") && !hit.EndsWith(".zbin")) { continue; }
+                    if (tier == null || tier.Admits(di, Path.GetFileNameWithoutExtension(hit))) {
+                        paths.Add(hit);
                     }
-                    hi = hi + 1;
                 }
             }
             di = di + 1;
@@ -38,13 +29,7 @@ internal static class ZpkgPathSort {
         // 同名包跨目录去重（first-wins）：某包同时在成员 dist 与 Z42_LIBS（外部 stdlib
         // 种子）出现时只扫一次，避免 DepIndex 重复 AddModule → 歧义键被 Seal 剔除。
         // 单目录调用方无重名（一目录不会有两份同名文件）→ 此步 no-op，Milestone 1 byte-identical 不变。
-        if (pc < total) {
-            string[] shrunk = new string[pc];
-            int si = 0;
-            while (si < pc) { shrunk[si] = paths[si]; si = si + 1; }
-            paths = shrunk;
-        }
-        return ZpkgPathSort._dedupByBasename(ZpkgPathSort._sortZpkgKeys(paths));
+        return ZpkgPathSort._dedupByBasename(ZpkgPathSort._sortZpkgKeys(paths.ToArray()));
     }
 
 

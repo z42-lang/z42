@@ -184,7 +184,7 @@ public sealed class ProjectManifest {
         if (d.EndsWith(".toml")) { d = Path.GetDirectoryName(d); }
         while (d.StartsWith("./")) { d = d.Substring(2); }
         while (d.EndsWith("/")) { d = d.Substring(0, d.Length - 1); }
-        if (d.Length == 0 || d == "." || d.StartsWith("/") || d.StartsWith("..") || d.EndsWith(".zpkg")) { return ""; }
+        if (d.Length == 0 || d == "." || d.StartsWith("/") || d.StartsWith("..") || d.EndsWith(".zpkg") || d.EndsWith(".zbin")) { return ""; }
         if (d.Length >= 2 && d.Substring(1, 1) == ":") { return ""; }   // Windows 盘符绝对路径
         return d;
     }

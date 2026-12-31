@@ -151,3 +151,58 @@ exit = 0
 tool = "check"
 absent = ["source-app/artifacts/release/dist/ncmid.zpkg", "source-app/artifacts/release/dist/ncleaf.zpkg", "source-app/artifacts/release/dist/ncleaf.zsym"]
 exists = ["source-app/artifacts/release/dist/ncmid.zsym"]
+
+# 同一工程切到显式 source → zbin，保留二进制依赖的文件名及其旧格式兄弟。
+[[step]]
+tool = "copy"
+from = "variants/source.toml"
+to = "source-app/z42.toml"
+
+[[step]]
+tool = "copy"
+from = "variants/direct.toml"
+to = "source-mid/z42.toml"
+
+[[step]]
+tool = "copy"
+from = "vendor/ncmid.zpkg"
+to = "vendor/ncmid.zbin"
+
+[[step]]
+tool = "remove"
+paths = ["vendor/ncmid.zpkg", "source-app/artifacts/release/dist/ncmid.zsym"]
+
+[[step]]
+args = ["build", "source-app/z42.toml", "--release"]
+libs = "libs"
+exit = 0
+exists = ["source-app/artifacts/release/dist/ncmid.zbin", "source-app/artifacts/release/dist/ncleaf.zpkg", "source-app/artifacts/release/dist/ncmid.zsym"]
+
+[[step]]
+tool = "remove"
+paths = ["source-app/artifacts/release/dist/ncmid.zbin"]
+
+[[step]]
+args = ["build", "source-app/z42.toml", "--release"]
+libs = "libs"
+exit = 0
+stdout_contains = ["no changes; preserved"]
+exists = ["source-app/artifacts/release/dist/ncmid.zbin"]
+
+[[step]]
+tool = "run"
+target = "source-app/artifacts/release/dist/nested-vendor.app.zpkg"
+libs = "libs"
+exit = 0
+stdout_equals = "leaf"
+
+[[step]]
+tool = "copy"
+from = "vendor/ncmid.zbin"
+to = "vendor/ncmid.zpkg"
+
+[[step]]
+args = ["build", "source-mid/z42.toml", "--release"]
+libs = "libs"
+exit = 1
+stderr_contains = ["conflicting runtime dependency files", "ncmid.zbin", "ncmid.zpkg"]

@@ -96,7 +96,7 @@ public static class DepScan {
                 // namespace 映射到 self.zpkg 而非被其他声明同 ns 的包抢占）
                 DepScan._addProviders(res, ZpkgReader.ReadNamespaces(z), basename);
                 // DepIndex 和 TSIG：排除 self（避免自引用；镜像 C# BuildDepIndex excludeName 语义）
-                if (basename != excludeZpkg) {
+                if (basename != excludeZpkg && basename != excludeName + ".zbin") {
                     // DepIndex：每模块 SIGS 签名（声明依赖过滤——镜像 C# BuildDepIndex allowedPkgs）
                     if (declaredCount == 0 || ZpkgPathSort._allowedForIndex(z.Name, declaredDeps, declaredCount)) {
                         // AddModule 仍每成员执行（按 declaredDeps 建各自过滤 index，不可跨成员共享）。
@@ -336,7 +336,7 @@ public static class DepScan {
 
     // basename "z42.io.zpkg" → 包名 "z42.io"（IsPrelude 判据）。
     private static string _nameOfBasename(string basename) {
-        if (basename.EndsWith(".zpkg")) { return basename.Substring(0, basename.Length - 5); }
+        if (basename.EndsWith(".zpkg") || basename.EndsWith(".zbin")) { return basename.Substring(0, basename.Length - 5); }
         return basename;
     }
 

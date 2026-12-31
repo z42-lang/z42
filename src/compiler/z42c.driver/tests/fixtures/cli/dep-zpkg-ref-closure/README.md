@@ -7,3 +7,4 @@
 - path 依赖的闭包见 `path-dep-closure`（z42c）与 `z42b-path-dep-closure`（z42b）。
 - `source-app → source-mid → vendor/ncmid.zpkg → vendor/ncleaf.zpkg` 验证源码成员的解析域随部署边传递。
   用例运行独立产物、删除 vendored 副本后走 preserved 重建，再检查不同来源同名包的诊断。切换为 `shared` 后确认旧包和符号副本被移除，手工替换的符号文件仍保留。
+- 显式 `source` → `zbin` 组合验证部署保留二进制文件名，且能沿 DEPS 继续加载旧后缀的间接依赖。

@@ -5,5 +5,5 @@ using Z42.Build;
 // Paths in a receipt and in an indexed package must stay relative to dist.
 bool _bundlePayloadRel(string rel) {
     return DeploymentCopies.IsRelativePath(rel)
-        && (rel.EndsWith(".zpkg") || rel.EndsWith(".zsym") || rel.EndsWith(".zbc"));
+        && (rel.EndsWith(".zpkg") || rel.EndsWith(".zbin") || rel.EndsWith(".zsym") || rel.EndsWith(".zbc"));
 }
