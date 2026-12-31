@@ -26,14 +26,18 @@ kind    = "exe"
 
 ```toml
 [dependencies]
+theme = { zpkg = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
 math = { source = "../math" }
 graphics = { zbin = "../vendor/graphics.zbin", deploy = "copy" }
 ```
 
+`zpkg` 指定已缓存分发包的完整 SHA-256。先运行 `z42 package add <归档>`，
+再用其输出运行 `z42 package restore <摘要>`，并将示例摘要替换成实际值。
+编译时按依赖名查找已恢复的托管库，编译器不联网。
 `source` 指向本地工程目录或工程清单。构建器按依赖顺序先构建该工程。
 `zbin` 指向已编译类库，文件主名和库名均须与依赖名一致。复制部署时保留原文件名并携带同名调试符号。
 同一直接依赖在搜索目录中同时存在同名的 `.zbin` 与旧版 `.zpkg` 时，构建会列出两个路径并报告冲突。
-每项依赖只能指定 `source`、`zbin`、`path` 中的一种，均相对于声明它的清单。此处不下载远程源码。
+每项依赖只能指定 `zpkg`、`source`、`zbin`、`path` 中的一种。相对路径以声明它的清单为基准。此处不下载远程源码。
 
 | `path` 指向 | 行为 |
 |---|---|

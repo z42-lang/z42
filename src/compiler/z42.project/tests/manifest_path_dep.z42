@@ -129,6 +129,9 @@ void _rejectLocal(string fields) {
 
 [Test]
 void test_local_reference_must_be_unambiguous() {
+    _rejectLocal("zpkg='abc'");
+    _rejectLocal("zpkg=42");
+    _rejectLocal("zpkg='abc',source='lib'");
     _rejectLocal("path='p',source='p'");
     _rejectLocal("source='p',zbin='foo.zbin'");
     _rejectLocal("zbin='foo.zpkg'");
@@ -136,4 +139,13 @@ void test_local_reference_must_be_unambiguous() {
     _rejectLocal("source='foo.zbin'");
     _rejectLocal("source=''");
     _rejectLocal("source='https://example.org/foo.git'");
+}
+
+[Test]
+void test_distribution_digest_points_at_offline_libraries() {
+    string id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    var m = ManifestLoader.ParseText(_manifestFor("consumer") + "[dependencies]\nfoo={zpkg='sha256:" + id + "'}\n");
+    Assert.Equal(0, m.UnknownKeys.Length);
+    Assert.True(m.Deps[0].Path.Replace("\\", "/").EndsWith("/packages/restored/" + id + "/foo.zpkg"));
+    Assert.Equal(0, PathDepPlan.Resolve("consumer.z42.toml", m).Count);
 }
