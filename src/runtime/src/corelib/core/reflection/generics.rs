@@ -238,7 +238,7 @@ fn resolve_class_type_arg(ctx: &VmContext, recv: &Value, idx: usize, owner: Opti
 /// The pure name-selection half of `builtin_class_type_arg`: `(receiver, index)`
 /// → the bound type-arg tag, or `None` for every degraded case.
 ///
-/// **Split out so the selection logic is unit-testable.** `build_type_ex`
+/// **Split out so the selection logic is unit-testable.** `build_type`
 /// degrades to `Value::Null` when `Std.Type` isn't loaded (no z42.core in Rust
 /// unit tests), so asserting on the builtin's *returned value* would compare
 /// `Null` against `Null` — a gate that can never fire. Asserting on the selected
