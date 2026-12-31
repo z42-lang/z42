@@ -118,10 +118,15 @@ public sealed class PackageArchive {
     // Pack only the selected release output. A workspace dist may contain unrelated projects.
     private static PackageArchive _project(string path) {
         var pm = ManifestLoader.Load(path);
-        if (pm.Project.Kind != "lib" || pm.ExeCount != 0) { throw new Exception("expected a library project"); }
         if (pm.NativeCount != 0 || pm.DepCount != 0) {
             throw new Exception("use a distribution directory for native files or explicit dependencies");
         }
+        return PackageArchive.Library(path, pm);
+    }
+
+    /// Select the primary managed library only. Its dependencies are deployed separately.
+    public static PackageArchive Library(string path, ProjectManifest pm) {
+        if (pm.Project.Kind != "lib" || pm.ExeCount != 0) { throw new Exception("expected a library project"); }
         string name = pm.Project.Name;
         _checkPath(name);
         if (Path.GetFileName(name) != name) { throw new Exception("invalid project name"); }
