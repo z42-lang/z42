@@ -13,11 +13,11 @@ fn method_markers_read_the_method_arguments() {
     let ctx = VmContext::new();
     let mta = mta_args(&["Demo.Entry", "int"]);
     let env = TypeParamEnv::new(&mta, None);
-    assert_eq!(env.substitute(&ctx, "Std.Collections.Dictionary<$mta:1,$mta:0>"),
+    assert_eq!(env.substituted(&ctx, "Std.Collections.Dictionary<$mta:1,$mta:0>"),
                "Std.Collections.Dictionary<int,Demo.Entry>");
     // Out of range / no receiver: the marker stays (reads as an open argument).
-    assert_eq!(env.substitute(&ctx, "Demo.Box<$mta:5>"), "Demo.Box<$mta:5>");
-    assert_eq!(env.substitute(&ctx, "Demo.Box<$cta:0@Demo.G>"), "Demo.Box<$cta:0@Demo.G>");
+    assert_eq!(env.substituted(&ctx, "Demo.Box<$mta:5>"), "Demo.Box<$mta:5>");
+    assert_eq!(env.substituted(&ctx, "Demo.Box<$cta:0@Demo.G>"), "Demo.Box<$cta:0@Demo.G>");
 }
 
 #[test]
