@@ -34,7 +34,7 @@ struct Cli {
     debug_port: Option<u16>,
     debug_timeout_ms: Option<u32>,
     debug_transport: Option<String>,
-    /// 要执行的字节码：`.zbc`（单文件）或 `.zpkg`（工程包）。自省命令下可省。
+    /// 要执行的字节码：`.zbc`（单文件）或 `.zbin`、`.zpkg`（工程包）。自省命令下可省。
     file: Option<String>,
     /// 入口函数名，覆盖 zpkg 里烤好的 `Entry`。
     entry: Option<String>,
@@ -84,7 +84,7 @@ impl Cli {
 Usage: z42vm [OPTIONS] [FILE] [ENTRY] [-- <ARGS>...]\n\
 \n\
 Arguments:\n\
-  [FILE]        要执行的字节码：`.zbc`（单文件）或 `.zpkg`（工程包）；自省命令下可省\n\
+  [FILE]        要执行的字节码：`.zbc`（单文件）或 `.zbin`、`.zpkg`（工程包）；自省命令下可省\n\
   [ENTRY]       入口函数名，覆盖 zpkg 里烤好的 `Entry`\n\
   [ARGS]...     传给被运行程序的参数（`--` 之后的一切）\n\
 \n\
@@ -576,7 +576,7 @@ fn log_libs(libs_dir: &Path) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                    if ext == "zpkg" || ext == "zbc" {
+                    if matches!(ext, "zpkg" | "zbin" | "zbc") {
                         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                             found.push(name.to_owned());
                         }
@@ -588,7 +588,7 @@ fn log_libs(libs_dir: &Path) {
                 tracing::info!("  stdlib module: {name}");
             }
             if found.is_empty() {
-                tracing::info!("  (no .zbc/.zpkg files found — stdlib not yet compiled)");
+                tracing::info!("  (no .zbc/.zbin/.zpkg files found — stdlib not yet compiled)");
             }
         }
         Err(e) => tracing::warn!("cannot read libs dir: {e}"),

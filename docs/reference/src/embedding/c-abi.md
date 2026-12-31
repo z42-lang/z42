@@ -263,7 +263,7 @@ Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host, Z42WriteSinkFn sink, voi
 
 | 请求类型 | 示例 |
 |---|---|
-| `Z42_FILE_KIND_ZPKG` | `z42.core.zpkg`、包依赖清单指定的 `.zpkg` |
+| `Z42_FILE_KIND_ZPKG` | `z42.core.zpkg`、包依赖清单指定的 `.zbin` 或 `.zpkg` |
 | `Z42_FILE_KIND_ZBC` | 依赖清单指定的 `.zbc` |
 | `Z42_FILE_KIND_RUNTIME_CONFIG` | `app.runtimeconfig.toml` |
 

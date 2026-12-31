@@ -75,6 +75,7 @@ pub(super) fn load_resolved_dependencies(
     let mut visited: HashSet<_> = loaded_names.iter().cloned().collect();
     if let Some(package_name) = &entry.package_name {
         visited.insert(format!("{package_name}.zpkg"));
+        visited.insert(format!("{package_name}.zbin"));
     }
     let mut programs = Vec::new();
     while let Some(name) = queue.pop_front() {

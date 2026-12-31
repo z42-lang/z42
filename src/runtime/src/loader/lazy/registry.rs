@@ -64,7 +64,7 @@ impl LazyLoader {
         for (name, program, _) in dependencies {
             // Another explicit load may have registered it while the resolver ran.
             if !self.loaded_zpkgs.contains(&name) {
-                self.register_loaded_program(program)?;
+                self.register_named_program(program.into(), Some(&name))?;
                 self.mark_zpkg_loaded_both(&name);
             }
         }
@@ -93,7 +93,7 @@ impl LazyLoader {
 
         let path_str = file_path.to_string_lossy().into_owned();
         let mut registration = Registration::from_file(&*self.vfs, &path_str)?;
-        if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(&registration.program) {
+        if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(&registration.program, Some(file_name)) {
             self.package_identities.insert(file_name.to_owned(), identity);
         }
 
@@ -171,7 +171,7 @@ impl LazyLoader {
                 self.search_dirs.push(dir);
             }
         }
-        self.register_loaded_program(module)
+        self.register_named_program(module, Some(path))
     }
 
     /// In-memory sibling of [`load_module_from_path`]: load a compiled decoded
@@ -195,7 +195,12 @@ impl LazyLoader {
     pub(in crate::loader) fn register_loaded_program(
         &mut self, input: impl Into<Registration>,
     ) -> Result<()> {
-        let registration = input.into();
+        self.register_named_program(input.into(), None)
+    }
+
+    pub(in crate::loader) fn register_named_program(
+        &mut self, registration: Registration, path: Option<&str>,
+    ) -> Result<()> {
         let decoded = &registration.program;
         if let (Some(contexts), Some(name)) = (&self.contexts, &decoded.package_name) {
             let registry = contexts.lock();
@@ -275,9 +280,10 @@ impl LazyLoader {
         // Registering it here lets the dep loop short-circuit on `loaded_zpkgs`.
         // (fix-repl-inmemory-dep-warn)
         if let Some(pkg) = &decoded.package_name {
-            self.mark_zpkg_loaded(format!("{pkg}.zpkg"));
-            if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(decoded) {
-                self.package_identities.entry(format!("{pkg}.zpkg")).or_insert(identity);
+            let file = crate::loader::compiled_name(pkg, path);
+            self.mark_zpkg_loaded(file.clone());
+            if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(decoded, path) {
+                self.package_identities.entry(file).or_insert(identity);
             }
         }
 

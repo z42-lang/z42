@@ -358,7 +358,7 @@ impl LazyLoader {
     /// the lazy loader had already pulled it in by name).
     fn mark_zpkg_loaded_both(&mut self, file_name: &str) {
         self.mark_zpkg_loaded(file_name.to_string());
-        if let Some(stem) = file_name.strip_suffix(".zpkg") {
+        if let Some(stem) = crate::loader::compiled_stem(file_name) {
             self.mark_zpkg_loaded(format!("__loaded_path__{stem}"));
         }
     }

@@ -1263,3 +1263,14 @@ fn packed_zpkg_maps_rmet_section_zero_copy() {
     assert!(!meta.str_at(f.type_name_off, f.type_name_len).is_empty());
 }
 
+
+#[test]
+fn indexed_zbin_checks_members_relative_to_the_main_file() {
+    let fs = crate::pal::fs::MemoryFs::new();
+    let dir = indexed_fixture_dir();
+    fs.mount("/app/demo.zbin", std::fs::read(dir.join("source.zpkg")).unwrap());
+    assert!(decode_program_file(&fs, "/app/demo.zbin").is_err());
+    fs.mount("/app/source.zbc", std::fs::read(dir.join("source.zbc")).unwrap());
+    let image = decode_program_file(&fs, "/app/demo.zbin").unwrap();
+    assert!(!image.module.functions.is_empty());
+}

@@ -20,7 +20,7 @@ impl FileKind {
             "invalid dependency file name `{name}`",
         );
         match Path::new(name).extension().and_then(|suffix| suffix.to_str()) {
-            Some("zpkg") => Ok(Self::Zpkg),
+            Some("zpkg" | "zbin") => Ok(Self::Zpkg),
             Some("zbc") => Ok(Self::Zbc),
             _ => anyhow::bail!("unsupported dependency file name `{name}`"),
         }

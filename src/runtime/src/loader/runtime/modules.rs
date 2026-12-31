@@ -232,7 +232,7 @@ impl RuntimeLoader<'_> {
             })?;
             let name = module.program.package_name.clone();
             match dependencies {
-                Some(dependencies) => loader.register_loaded_program(module)
+                Some(dependencies) => loader.register_named_program(module, path)
                     .and_then(|()| loader.register_resolved_dependencies(dependencies)),
                 None => match path {
                     Some(path) => loader.register_from_path(path, module),

@@ -88,3 +88,13 @@ pub use ffi::{z42_native_register_shared, z42_native_register_static};
 
 #[cfg(test)]
 pub(crate) mod test_support;
+
+/// Both suffixes use the same compiled image format and package name.
+fn compiled_stem(file: &str) -> Option<&str> {
+    file.strip_suffix(".zbin").or_else(|| file.strip_suffix(".zpkg"))
+}
+
+fn compiled_name(package: &str, path: Option<&str>) -> String {
+    let suffix = if path.is_some_and(|p| p.ends_with(".zbin")) { "zbin" } else { "zpkg" };
+    format!("{package}.{suffix}")
+}

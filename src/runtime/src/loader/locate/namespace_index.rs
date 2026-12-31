@@ -109,7 +109,7 @@ fn is_file(fs: &dyn Vfs, path: &Path) -> bool {
     }
 }
 
-/// Scan `dirs` (in caller order) for `.zpkg` files, reading each one's NSPC
+/// Scan `dirs` (in caller order) for `.zbin` and `.zpkg` files, reading each one's NSPC
 /// namespace list. Unreadable / non-zpkg / bad-magic files are skipped.
 ///
 /// Returns owned candidates; the caller filters by its own match policy
@@ -127,7 +127,7 @@ pub fn scan_zpkg_candidates(fs: &dyn Vfs, dirs: &[PathBuf]) -> Vec<ZpkgCandidate
         names.dedup();
         for name in names {
             let path = dir.join(&name);
-            if path.extension().and_then(|e| e.to_str()) != Some("zpkg") { continue; }
+            if !matches!(path.extension().and_then(|e| e.to_str()), Some("zpkg" | "zbin")) { continue; }
             let path_str = match path.to_str() { Some(s) => s, None => continue };
             let namespaces = match cached_zpkg_namespaces(fs, path_str) { Some(v) => v, None => continue };
             out.push(ZpkgCandidate { file_path: path, namespaces });
@@ -178,7 +178,7 @@ fn cached_zpkg_namespaces(fs: &dyn Vfs, path_str: &str) -> Option<Vec<String>> {
     let namespaces = match read_zpkg_namespaces(&data) {
         Ok(ns) => ns,
         Err(e) => {
-            crate::tracing::warn!("skipping malformed .zpkg `{path_str}` during namespace scan: {e}");
+            crate::tracing::warn!("skipping malformed compiled image `{path_str}` during namespace scan: {e}");
             return None;
         }
     };

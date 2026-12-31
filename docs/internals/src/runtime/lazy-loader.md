@@ -5,6 +5,10 @@
 
 ## LazyLoader：zpkg-based 依赖懒加载
 
+VM 读取编译映像时接受 `.zbin` 和 `.zpkg`。两种后缀共用格式版本、文件头与 Indexed 成员校验。
+依赖按清单记录的文件名精确查找，宿主收到原文件名及相同的文件类别。仅改名不会重写已编译的依赖边。
+SDK 隐式预加载的标准库仍为 `z42.core.zpkg`。
+
 ### 为什么是 zpkg-based
 
 **为什么不是 namespace-based**：若 Call miss 时从 FQ func_name 提取 namespace
