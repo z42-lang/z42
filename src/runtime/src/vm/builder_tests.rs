@@ -72,7 +72,7 @@ use std::{cell::Cell, sync::Arc};
 
 thread_local! { static PROTOCOL_CALLS: Cell<usize> = const { Cell::new(0) }; }
 
-fn protocol_context(protocol: ObjectProtocol<VmContext, BuiltinError>) -> std::pin::Pin<Box<VmContext>> {
+fn protocol_context(protocol: super::VmObjectProtocol) -> std::pin::Pin<Box<VmContext>> {
     let config = RuntimeConfig::from_getter(|_| None).vm_config();
     VmBuilder::bare(crate::pal::fs::default_vfs(), config)
         .build_with(super::composition::freeze, protocol)
@@ -209,7 +209,7 @@ fn method_type_materialization_uses_registered_providers_on_primary_and_worker()
         PROTOCOL_CALLS.with(|calls| calls.set(calls.get() + 1));
         Value::I64(41)
     }
-    fn constructed(ctx: &VmContext, name: &str, args: &[String]) -> Value {
+    fn constructed(ctx: &VmContext, name: &str, args: &[Arc<str>]) -> Value {
         assert!(ctx.module().is_none());
         assert_eq!(name, "T");
         assert!(args.is_empty());
@@ -278,4 +278,41 @@ fn safepoint_policy_is_per_vm_and_shared_by_worker_resets() {
 
 fn configured_context(config: crate::config::VmConfig) -> std::pin::Pin<Box<VmContext>> {
     VmBuilder::bare(crate::pal::fs::default_vfs(), config).build()
+}
+
+#[test]
+fn typeof_forwards_the_original_argument_to_the_registered_provider() {
+    let ctx = protocol_context(ObjectProtocol {
+        make_constructed_type: |_, name, args| {
+            assert_eq!(args.len(), 1);
+            assert!(std::ptr::eq(name, args[0].as_ref()));
+            assert_eq!(Arc::strong_count(&args[0]), 1);
+            Value::I64(42)
+        },
+        ..crate::corelib::object_protocol()
+    });
+    let args: [Arc<str>; 1] = [Arc::from("Demo.记录")];
+    let env = crate::exec::type_param_env::TypeParamEnv::new(&args, None);
+    assert!(matches!(env.reflect_type(&ctx, "$mta:0", &args), Value::I64(42)));
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_reflection_args() {
+    use crate::exec::type_param_env::TypeParamEnv;
+    use std::hint::black_box;
+    let args: [Arc<str>; 3] = ["int", "Demo.Box<string>", "Demo.记录[]"].map(Arc::from);
+    let env = TypeParamEnv::new(&[], None);
+    let transport = protocol_context(ObjectProtocol {
+        make_constructed_type: |_, _, args| Value::I64(black_box(args).len() as i64),
+        ..crate::corelib::object_protocol()
+    });
+    const N: usize = 200_000;
+    for count in [0, 1, 3] {
+        let start = std::time::Instant::now();
+        for _ in 0..N {
+            black_box(env.reflect_type(&transport, black_box("Demo.Generic"), black_box(&args[..count])));
+        }
+        println!("transport{count} {:.2} ns/op", start.elapsed().as_secs_f64() * 1e9 / N as f64);
+    }
 }

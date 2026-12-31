@@ -172,12 +172,7 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
     /// Materialize a type with any activation-local markers in its name resolved.
     pub fn reflect_type(&self, ctx: &VmContext, name: &str, args: &[Arc<str>]) -> Value {
         let name = self.substituted(ctx, name);
-        if args.is_empty() {
-            (ctx.core().object_protocol().make_constructed_type)(ctx, &name, &[])
-        } else {
-            let owned: Vec<String> = args.iter().map(|s| s.as_ref().to_owned()).collect();
-            (ctx.core().object_protocol().make_constructed_type)(ctx, &name, &owned)
-        }
+        (ctx.core().object_protocol().make_constructed_type)(ctx, &name, args)
     }
 
     /// A type-test target (`is` / `as` / cast / `catch`) with its markers substituted. A target

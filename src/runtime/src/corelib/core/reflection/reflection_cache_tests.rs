@@ -479,3 +479,37 @@ fn empty_generic_instance_preserves_nested_private_identities_until_last_root_dr
     ctx.heap().collect_full();
     assert!(first_module.upgrade().is_none() && second_module.upgrade().is_none());
 }
+
+#[test]
+fn typeof_arguments_match_nested_member_tags_after_input_is_dropped() {
+    let ctx = reflection_cache_context();
+    let env = crate::exec::type_param_env::TypeParamEnv::new(&[], None);
+    let args: [Arc<str>; 2] = ["Demo.记录", "Demo.Pair<int,string[]>"].map(Arc::from);
+    let ty = env.reflect_type(&ctx, "Demo.Box", &args);
+    drop(args);
+    let tag = make_type_from_name(&ctx, "Demo.Box< Demo.记录 , Demo.Pair<int, string[]> >");
+    assert!(same_object(&ty, &tag));
+    let reversed = make_type_from_name(&ctx, "Demo.Box<Demo.Pair<int,string[]>,Demo.记录>");
+    assert!(!same_object(&ty, &reversed));
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_reflection_args_cached() {
+    use crate::exec::type_param_env::TypeParamEnv;
+    use std::hint::black_box;
+    let ctx = reflection_cache_context();
+    let args: [Arc<str>; 3] = ["int", "Demo.Box<string>", "Demo.记录[]"].map(Arc::from);
+    let env = TypeParamEnv::new(&[], None);
+    const N: usize = 10_000;
+    for count in [0, 1, 3] {
+        let resolve = || env.reflect_type(&ctx, black_box("Demo.Generic"), black_box(&args[..count]));
+        let first = resolve();
+        assert!(same_object(&first, &resolve()));
+        let start = std::time::Instant::now();
+        for _ in 0..N {
+            black_box(resolve());
+        }
+        println!("cached{count} {:.2} ns/op", start.elapsed().as_secs_f64() * 1e9 / N as f64);
+    }
+}

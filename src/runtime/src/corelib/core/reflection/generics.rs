@@ -181,7 +181,7 @@ pub(super) fn type_has_no_arg_ctor(ctx: &VmContext, name: &str) -> bool {
 /// plausible-but-wrong type.
 pub(crate) fn class_type_arg(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
     if idx < 0 {
-        return make_constructed_type(ctx, "T", &[]);
+        return make_type_from_name(ctx, "T");
     }
     let owner = (!owner.is_empty()).then(|| owner.to_string());
     if let Value::Object(obj) | Value::BoxedStruct(obj) = recv {
@@ -200,7 +200,7 @@ pub(crate) fn class_type_arg(ctx: &VmContext, recv: &Value, idx: i64, owner: &cr
     }
     match resolve_class_type_arg(ctx, recv, idx as usize, owner.as_deref()) {
         Some(n) => make_type_from_name(ctx, &n),
-        None => make_constructed_type(ctx, "T", &[]),
+        None => make_type_from_name(ctx, "T"),
     }
 }
 

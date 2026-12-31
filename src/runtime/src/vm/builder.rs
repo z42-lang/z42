@@ -1,9 +1,8 @@
 //! Assemble the host's captured inputs into one primary VM. Workers reuse its Core.
-use super::{composition, ExtensionState, RuntimeInputs, VmContext, VmExtensions};
+use super::{composition, ExtensionState, RuntimeInputs, VmContext, VmExtensions, VmObjectProtocol};
 use crate::config::VmConfig;
-use crate::exec::{builtin_abi::BuiltinError, EngineRegistry};
+use crate::exec::EngineRegistry;
 use crate::metadata::Module;
-use crate::object::ObjectProtocol;
 use crate::pal::{console::HostSinks, fs::Vfs};
 use std::{pin::Pin, sync::Arc};
 
@@ -40,7 +39,7 @@ impl VmBuilder {
     pub(crate) fn build_with(
         self,
         freeze: impl FnOnce(VmExtensions) -> ExtensionState,
-        object_protocol: ObjectProtocol<VmContext, BuiltinError>,
+        object_protocol: VmObjectProtocol,
     ) -> Pin<Box<VmContext>> {
         let module = self.module.map(|mut module| {
             module.clear_link_state();
