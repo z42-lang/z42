@@ -158,10 +158,6 @@ impl SlotLayout {
 }
 
 impl MemberIndex {
-    fn handle_at(&self, slot: usize) -> i64 {
-        Self::handle_for_id(self.layout.id_at(slot))
-    }
-
     #[inline]
     fn handle_for_id(id: u64) -> i64 {
         !i64::try_from(id).expect("reflection handle space exhausted")
@@ -249,38 +245,36 @@ impl ReflectionMembers {
             return;
         }
         let mut index = self.0.lock();
-        let mut retired: HashSet<i64> = index
-            .slots
-            .iter()
-            .enumerate()
-            .filter_map(|(offset, entry)| {
-                let key = entry.as_ref()?;
-                key.depends_on(assemblies, types)
-                    .then_some(index.handle_at(offset))
-            })
-            .collect();
-        let parameters: Vec<_> = index
-            .slots
-            .iter()
-            .enumerate()
-            .filter_map(|(offset, entry)| match entry.as_ref()?.as_ref() {
-                MemberKey::Parameter { owner, .. } if retired.contains(owner) => {
-                    Some(index.handle_at(offset))
+        // Slots do not move until compact. Only allocate marks on the first match.
+        let mut direct = Vec::new();
+        for (slot, entry) in index.slots.iter().enumerate() {
+            if entry.as_ref().is_some_and(|key| key.depends_on(assemblies, types)) {
+                if direct.is_empty() {
+                    direct.resize(index.slots.len().div_ceil(64), 0u64);
                 }
-                _ => None,
-            })
-            .collect();
-        retired.extend(parameters);
-        if retired.is_empty() {
+                direct[slot / 64] |= 1 << (slot % 64);
+            }
+        }
+        if direct.is_empty() {
             return;
         }
-        for handle in retired {
-            if let Some(slot) = index.layout.slot_index(handle) {
-                if let Some(key) = index.slots.get_mut(slot).and_then(Option::take) {
-                    index.by_key.remove(&key);
-                    index.live_count = index.live_count.saturating_sub(1);
+        // Keep direct marks intact even after the owner is removed. A parameter
+        // follows its owner, but does not itself mark other slots for retirement.
+        let marked = |slot: usize| {
+            direct.get(slot / 64).is_some_and(|bits| bits & (1 << (slot % 64)) != 0)
+        };
+        for slot in 0..index.slots.len() {
+            if !marked(slot) {
+                let Some(MemberKey::Parameter { owner, .. }) = index.slots[slot].as_deref() else {
+                    continue;
+                };
+                if !index.layout.slot_index(*owner).is_some_and(marked) {
+                    continue;
                 }
             }
+            let key = index.slots[slot].take().expect("marked reflection slot");
+            index.by_key.remove(&key);
+            index.live_count -= 1;
         }
         if let Some(target) = unload_index_target(index.by_key.len(), index.by_key.capacity()) {
             index.by_key.shrink_to(target);

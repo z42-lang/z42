@@ -19,6 +19,41 @@ fn handles_survive_wrapper_drop_and_expire_with_their_dependencies() {
 }
 
 #[test]
+fn parameters_follow_only_directly_retired_owners_across_compaction() {
+    let members = ReflectionMembers::default();
+    let ty = |id| MemberKey::Type(ReflectedTypeKey::Definition(TypeId(id)));
+    let param = |owner| MemberKey::Parameter { owner, position: 0 };
+    let stable = members.intern(ty(1));
+    let keep = members.intern(param(stable));
+    let positive = members.intern(param(17));
+    let invalid = members.intern(param(i64::MIN));
+    for round in 0..3 {
+        let id = TypeId(20 + round);
+        for index in 0..2048 {
+            members.intern(MemberKey::Field {
+                owner: ReflectedTypeKey::Definition(id), index, is_static: false,
+            });
+        }
+        let owner = members.intern(MemberKey::Method(MethodProjectionKey {
+            declaration: MethodDeclarationKey::AssemblyFunction(42),
+            declaring_type: None,
+            arguments: None,
+            assembly: AssemblyId(8),
+        }));
+        let child = members.intern(param(owner));
+        let indirect = members.intern(param(child));
+        members.intern(ty(id.0));
+        members.reclaim(&HashSet::new(), &HashSet::from([id]));
+        assert!(members.get(owner).is_some() && members.get(child).is_some());
+        members.reclaim(&HashSet::from([AssemblyId(8)]), &HashSet::new());
+        assert!(members.get(owner).is_none() && members.get(child).is_none());
+        for handle in [stable, keep, positive, invalid, indirect] {
+            assert!(members.get(handle).is_some());
+        }
+    }
+}
+
+#[test]
 fn unload_keeps_small_and_busy_indexes_and_leaves_room_for_growth() {
     assert_eq!(unload_index_target(1, 896), None);
     assert_eq!(unload_index_target(448, 1792), None);
@@ -170,4 +205,38 @@ fn vm_cost_member_slots() {
         black_box(members.get(black_box(stable)).unwrap());
     }
     println!("survivor_get {} ns", start.elapsed().as_nanos());
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_member_parameters() {
+    use std::time::Instant;
+    let members = ReflectionMembers::default();
+    let mut handles = Vec::new();
+    for i in 0..2048 {
+        let owner = members.intern(MemberKey::Method(MethodProjectionKey {
+            declaration: MethodDeclarationKey::AssemblyFunction(i),
+            declaring_type: None,
+            arguments: None,
+            assembly: AssemblyId(1 + (i % 2) as u32),
+        }));
+        handles.push(owner);
+        for position in 0..4 {
+            handles.push(members.intern(MemberKey::Parameter { owner, position }));
+        }
+    }
+    let unrelated = HashSet::from([AssemblyId(3)]);
+    let plugin = HashSet::from([AssemblyId(2)]);
+    let types = HashSet::new();
+    let start = Instant::now();
+    for _ in 0..50 {
+        members.reclaim(&unrelated, &types);
+    }
+    println!("unrelated {} ns", start.elapsed().as_nanos());
+    let start = Instant::now();
+    members.reclaim(&plugin, &types);
+    println!("parameters {} ns", start.elapsed().as_nanos());
+    for (i, handle) in handles.iter().enumerate() {
+        assert_eq!(members.get(*handle).is_some(), (i / 5) % 2 == 0);
+    }
 }
