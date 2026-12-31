@@ -4,11 +4,10 @@ using Std.Toml;
 
 /// 分发包根清单。只解码数据，不查工程目录或执行依赖。
 public sealed class DistributionManifest {
+    public string Role = "library";
     public string Name = "";
     public string Version = "";
-    public string[] Binary = new string[0];
-    public string[] Indexed = new string[0];
-    public string[] Symbols = new string[0];
+    public string[] Managed = new string[0];
     public DistributionResource[] Resources = new DistributionResource[0];
     public DistributionDependency[] Dependencies = new DistributionDependency[0];
     public DistributionNative[] Native = new DistributionNative[0];
@@ -19,19 +18,24 @@ public sealed class DistributionManifest {
 
     public static DistributionManifest ParseText(string text) {
         var root = TomlValue.Parse(text);
-        _keys(root, "root", "package/source/dependencies/managed/resources/native");
         var m = new DistributionManifest();
         TomlValue pkg = null;
         if (!root.TryGet("package", ref pkg)) { throw new TomlException("missing [package]"); }
-        _keys(pkg, "package", "name/version");
+        if (!pkg.IsTable()) { throw new TomlException("expected [package]"); }
         m.Name = _required(pkg, "name");
         m.Version = _required(pkg, "version");
+        if (pkg.ContainsKey("role")) { m.Role = _required(pkg, "role"); }
+        // 系统包与编辑器按各自安装布局保存文件，保留链接、宿主兼容等角色专用字段。
+        if (m.Role == "sdk" || m.Role == "runtime" || m.Role == "workload" || m.Role == "editor") {
+            return m;
+        }
+        if (m.Role != "library") { throw new TomlException("unknown package role: " + m.Role); }
+        _keys(root, "root", "package/source/dependencies/managed/resources/native");
+        _keys(pkg, "package", "name/version/role");
         TomlValue row = null;
         if (root.TryGet("managed", ref row)) {
-            _keys(row, "managed", "binary/indexed/symbols");
-            m.Binary = _managedPaths(row, "binary", ".zbin");
-            m.Indexed = _managedPaths(row, "indexed", ".zbc");
-            m.Symbols = _managedPaths(row, "symbols", ".zsym");
+            _keys(row, "managed", "files");
+            m.Managed = _managedPaths(row);
         }
         if (root.TryGet("resources", ref row)) {
             if (!row.IsTable()) { throw new TomlException("expected [resources]"); }
@@ -56,7 +60,7 @@ public sealed class DistributionManifest {
                 m.SourceSha256 = _required(row, "sha256");
             }
         }
-        if (m.Binary.Length + m.Indexed.Length + m.Symbols.Length + m.Resources.Length + m.Native.Length == 0) {
+        if (m.Managed.Length + m.Resources.Length + m.Native.Length == 0) {
             throw new TomlException("expected managed, resources or native files");
         }
         return m;
@@ -110,12 +114,15 @@ public sealed class DistributionManifest {
         return paths;
     }
 
-    private static string[] _managedPaths(TomlValue row, string key, string suffix) {
+    private static string[] _managedPaths(TomlValue row) {
         TomlValue list = null;
-        if (!row.TryGet(key, ref list)) { return new string[0]; }
-        string[] paths = _paths(list, key, false);
+        if (!row.TryGet("files", ref list)) { throw new TomlException("missing managed.files"); }
+        string[] paths = _paths(list, "managed.files", false);
         foreach (string path in paths) {
-            if (!path.EndsWith(suffix)) { throw new TomlException(key + " expects " + suffix + ": " + path); }
+            if (!path.EndsWith(".zpkg") && !path.EndsWith(".zbin")
+                && !path.EndsWith(".zbc") && !path.EndsWith(".zsym")) {
+                throw new TomlException("unsupported managed file: " + path);
+            }
         }
         return paths;
     }
