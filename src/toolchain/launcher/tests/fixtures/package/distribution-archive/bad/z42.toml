@@ -3,4 +3,4 @@ name = "bad"
 version = "1.0.0"
 
 [managed]
-include = ["../graphics.zpkg"]
+files = ["../graphics.zpkg"]

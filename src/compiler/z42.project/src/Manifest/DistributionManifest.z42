@@ -34,7 +34,7 @@ public sealed class DistributionManifest {
         _keys(pkg, "package", "name/version/role");
         TomlValue row = null;
         if (root.TryGet("managed", ref row)) {
-            _keys(row, "managed", "include");
+            _keys(row, "managed", "files");
             m.Managed = _managedPaths(row);
         }
         if (root.TryGet("resources", ref row)) {
@@ -116,8 +116,8 @@ public sealed class DistributionManifest {
 
     private static string[] _managedPaths(TomlValue row) {
         TomlValue list = null;
-        if (!row.TryGet("include", ref list)) { throw new TomlException("missing managed.include"); }
-        string[] paths = _paths(list, "managed.include", false);
+        if (!row.TryGet("files", ref list)) { throw new TomlException("missing managed.files"); }
+        string[] paths = _paths(list, "managed.files", false);
         foreach (string path in paths) {
             if (!path.EndsWith(".zpkg") && !path.EndsWith(".zbin")
                 && !path.EndsWith(".zbc") && !path.EndsWith(".zsym")) {

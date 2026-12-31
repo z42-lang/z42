@@ -3,4 +3,4 @@ name = "graphics"
 version = "1.0.0"
 
 [managed]
-include = ["graphics.zpkg", "graphics.zsym"]
+files = ["graphics.zpkg", "graphics.zsym"]

@@ -660,7 +660,7 @@ name = "graphics"
 version = "1.0.0"
 
 [managed]
-include = ["graphics.zpkg", "graphics.zsym"]
+files = ["graphics.zpkg", "graphics.zsym"]
 ```
 
 ```sh
@@ -673,7 +673,7 @@ z42 package unpack graphics.zpkg extracted
 输出文件和目录必须尚不存在。解压后的 Tar 上限为 256 MiB。三个命令都不下载依赖或执行构建。
 编译文件和分发包均可使用 `.zpkg`，运行程序时使用包内的编译文件。
 
-普通库省略 `role` 时按 `library` 处理。`managed.include` 逐项列出编译文件、发布用 `.zbc`
+普通库省略 `role` 时按 `library` 处理。`managed.files` 逐项列出编译文件、发布用 `.zbc`
 和可选的 `.zsym`，只收录声明的文件及资源目录。自包含库无需 `[dependencies]`。
 系统发行包使用 `[package].role` 指明 `sdk`、`runtime`、`workload` 或 `editor`，
 打包时收录暂存目录的全部文件，请使用专用暂存目录。

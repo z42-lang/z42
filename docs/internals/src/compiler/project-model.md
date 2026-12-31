@@ -24,12 +24,12 @@ graph LR
 
 清单的 `[package]` 必填 `name` 和 `version`。`role` 缺省为 `library`，至少声明一种托管文件、资源或原生文件。
 系统发行包显式使用 `sdk`、`runtime`、`workload` 或 `editor`，由对应安装器处理角色专用字段。
-自包含分发包可以省略 `[dependencies]`。随包提供的类库列在 `[managed].include` 中，
+自包含分发包可以省略 `[dependencies]`。随包提供的类库列在 `[managed].files` 中，
 无需逐项重复声明。编译文件的 DEPS 段保留运行期引用，不提供下载位置。
 
 | 区段 | 解析结果 |
 |---|---|
-| `[managed]` | `include` 显式列出已编译的 `.zpkg` 或 `.zbin`、发布用 `.zbc` 和调试符号 `.zsym`。分发组件按扩展名选用读取器并校验内容 |
+| `[managed]` | `files` 显式列出已编译的 `.zpkg` 或 `.zbin`、发布用 `.zbc` 和调试符号 `.zsym`。分发组件按扩展名选用读取器并校验内容 |
 | `[resources]` | 以组名保留文件和目录的相对路径，供平台 workload 在导出或发布时选用 |
 | `[native.<os-arch>]` | 每个目标有一个表或一组候选表，保留 `files`、`abi`、`libc`、`min_os` 和 `min_libc` |
 | `[source]` | 当前包的独立源码位置，使用 `git` 与 `rev` 或 `url` 与 `sha256` |
