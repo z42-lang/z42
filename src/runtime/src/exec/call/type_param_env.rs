@@ -60,7 +60,6 @@ fn eval_forward_step<'a>(
 }
 
 /// Both predecoded plans and raw sites intern the same ordered sequence.
-#[inline]
 fn intern_forwarded<'s, 'a, T>(
     items: &'s [T], resolve: impl Fn(&'s T) -> Cow<'a, str>,
 ) -> &'static [Arc<str>] {
