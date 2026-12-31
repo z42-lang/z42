@@ -176,7 +176,7 @@ jobs:
           xtask package runtime --no-build --archive --label nightly --verify
           xtask package workload --archive --label nightly
           # dev workload = capability payload (templates + test-agent), platform-agnostic → build once on macos-arm64
-          # → z42-workload-nightly-dev.tar.gz.
+          # → z42-workload-nightly-dev.zpkg.
           if [ "${{ matrix.platform }}" = "macos-arm64" ]; then
             xtask package workload dev --archive --label nightly
           fi
@@ -205,8 +205,9 @@ jobs:
         with:
           name: release-host-${{ matrix.platform }}
           path: |
-            artifacts/packages/z42-*.tar.gz
-            artifacts/packages/z42-*.zip
+            artifacts/packages/z42-sdk-*.tar.gz
+            artifacts/packages/z42-sdk-*.zip
+            artifacts/packages/z42-*.zpkg
           retention-days: 14
           if-no-files-found: error
 
@@ -575,8 +576,7 @@ jobs:
         with:
           name: release-ios
           path: |
-            artifacts/packages/z42-*.tar.gz
-            artifacts/packages/z42-*.zip
+            artifacts/packages/z42-*.zpkg
           retention-days: 14
           if-no-files-found: error
 
@@ -641,8 +641,7 @@ jobs:
         with:
           name: release-android
           path: |
-            artifacts/packages/z42-*.tar.gz
-            artifacts/packages/z42-*.zip
+            artifacts/packages/z42-*.zpkg
           retention-days: 14
           if-no-files-found: error
 
@@ -705,8 +704,7 @@ jobs:
         with:
           name: release-wasm
           path: |
-            artifacts/packages/z42-*.tar.gz
-            artifacts/packages/z42-*.zip
+            artifacts/packages/z42-*.zpkg
           retention-days: 14
           if-no-files-found: error
 

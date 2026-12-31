@@ -128,7 +128,7 @@ CI 的分腿 job 用 `xtask test --skip vscode` 把它挪到别的腿上。
 
 ## 4. 编辑器扩展的发布与安装
 
-`xtask package release` 读取 `src/toolchain/editors/vscode/package.json` 的 `files`，生成独立归档 `z42-editor-<label>-vscode.tar.gz`。发布索引的 `editors.vscode` 记录归档名称和 SHA-256。独立 VSIX 读取同一份扩展清单。
+`xtask package release` 读取 `src/toolchain/editors/vscode/package.json` 的 `files`，生成独立归档 `z42-editor-<label>-vscode.zpkg`。发布索引的 `editors.vscode` 记录归档名称和 SHA-256。独立 VSIX 读取同一份扩展清单。
 
 扩展归档包含运行资产、许可与说明。宿主测试留在客户端的 `tests/`，生成器输入 `*.tpl.json` 留在源码仓库。发行包验证检查独立归档内容和下载后安装行为。
 
