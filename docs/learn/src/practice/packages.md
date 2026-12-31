@@ -92,6 +92,29 @@ z42 run app/cached.z42.toml
 
 输出仍是 `Hello, z42!`。`restore` 会在本机缓存中准备编译器需要的文件，编译时无需联网。前面的 `unpack` 只是为了查看内容，可以跳过。
 
-从 GitHub Release 获取分发包时，使用 `z42 package add "$url" --sha256 "$digest"`，摘要应来自可信发布者。需要源码时，可用 `z42 package source "$repo" checkout --rev "$commit"` 拉取指定的完整 Git 提交，再用 `source` 指向解出的工程目录。
+## 从远程下载库或源码
+
+如果库由别人发布，先选择一种下载方式。下面的变量需要换成发布者提供的 HTTP(S) 地址、可信摘要或提交号。工程清单引用下载后的内容，`z42 build` 和 `z42 run` 不会自动联网取包。
+
+**下载分发包**。把 `pkg_url` 设为 GitHub Release 附件的下载地址，`pkg_sha256` 设为该文件的 SHA-256。下面的命令替代上一节的本地 `add` 和 `restore`，后续创建清单的步骤相同。
+
+```sh
+id=$(z42 package add "$pkg_url" --sha256 "$pkg_sha256") && z42 package restore "$id"
+```
+
+**下载源码**。选择下面一条命令，目标目录 `checkout` 必须尚不存在。Git 方式需要安装 Git，并指定完整的 40 位提交号。ZIP 或 tar.gz 使用源码归档自己的 SHA-256。若已缓存的包声明了 `[source]`，也可以按包摘要获取对应源码。
+
+```sh
+z42 package source "$repo" checkout --rev "$commit"
+z42 package source "$archive_url" checkout --sha256 "$archive_sha256"
+z42 package source "$id" checkout
+```
+
+下载不会触发构建。先检查源码，再找到库的 `z42.toml`。如果它位于 `checkout/greeting/`，把 `app/z42.toml` 的依赖改成下面这样，然后运行 `z42 run app/z42.toml`。
+
+```toml
+[dependencies]
+greeting = { source = "../checkout/greeting" }
+```
 
 接下来可以[发布桌面应用](publishing.md)，或查阅[包管理命令](https://z42-lang.github.io/z42/reference/toolchain/cli-z42.html#z42-package-packinspectunpack)和[工程依赖](https://z42-lang.github.io/z42/reference/toolchain/project-dependencies.html)。
