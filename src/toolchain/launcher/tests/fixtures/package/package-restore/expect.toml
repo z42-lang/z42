@@ -2,8 +2,35 @@ desc = "离线按版本恢复传递资源，选择完整的目标 Native 文件�
 tags = ["launcher"]
 
 [[step]]
+args = ["package", "pack", "leafsrc/z42.toml", "missing.zpkg"]
+exit = 1
+stderr_contains = ["missing release library"]
+absent = ["missing.zpkg"]
+
+[[step]]
 args = ["build", "leafsrc/z42.toml", "--release"]
 exit = 0
+
+[[step]]
+args = ["package", "pack", "leafsrc/z42.toml", "leafsrc/artifacts/release/dist/ncleaf.zpkg", "--replace"]
+exit = 1
+stderr_contains = ["expected a Zstandard distribution archive"]
+
+[[step]]
+args = ["package", "pack", "leafsrc/z42.toml", "library.zpkg"]
+exit = 0
+
+[[step]]
+args = ["package", "inspect", "library.zpkg"]
+exit = 0
+stdout_equals = "library ncleaf 0.1.0"
+
+[[step]]
+args = ["package", "unpack", "library.zpkg", "unpacked"]
+exit = 0
+exists = ["unpacked/z42.toml", "unpacked/ncleaf.zsym"]
+absent = ["unpacked/lib.z42", "unpacked/ncleaf.zpkg"]
+same_bytes = [["unpacked/ncleaf.zbin", "leafsrc/artifacts/release/dist/ncleaf.zpkg"]]
 
 [[step]]
 args = ["run", "restore.z42", "--", "{sdk}/z42{exe}"]
@@ -16,3 +43,14 @@ args = ["run", "app/z42.toml"]
 env = { Z42_CACHE_DIR = "{case}/cache" }
 exit = 0
 stdout_equals = "leaf"
+
+[[step]]
+tool = "copy"
+from = "{sdk}/libs/z42.core.zsym"
+to = "leafsrc/artifacts/release/dist/ncleaf.zsym"
+
+[[step]]
+args = ["package", "pack", "leafsrc/z42.toml", "wrong.zpkg"]
+exit = 1
+stderr_contains = ["debug symbols do not match release library"]
+absent = ["wrong.zpkg"]

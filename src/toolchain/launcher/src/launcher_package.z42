@@ -7,7 +7,7 @@ using Z42.Project;
 
 sealed class PackageCommand : Command {
     public PackageCommand() : base("package", "manage distribution archives") {
-        this.AddCommand(new ArchiveCommand("pack", "pack <directory> <output.zpkg>"));
+        this.AddCommand(new ArchiveCommand("pack", "pack <directory|library.toml> <output.zpkg>"));
         this.AddCommand(new ArchiveCommand("inspect", "validate <archive.zpkg> and print its identity"));
         this.AddCommand(new ArchiveCommand("unpack", "extract <archive.zpkg> <new-directory>"));
         this.AddCommand(new PackageAddCommand());
@@ -20,7 +20,7 @@ sealed class PackageCommand : Command {
 }
 
 sealed class ArchiveCommand : Command {
-    [Argument(name: "input", required: true, description: "package directory or archive")]
+    [Argument(name: "input", required: true, description: "package directory, library manifest or archive")]
     public string Input = "";
 
     [Argument(name: "output", description: "new archive or directory")]
@@ -45,6 +45,10 @@ sealed class ArchiveCommand : Command {
             if (action == "pack") {
                 if ((!this.Replace && File.Exists(this.Output)) || Directory.Exists(this.Output)) {
                     throw new Exception("destination already exists: " + this.Output);
+                }
+                if (File.Exists(this.Input) && File.Exists(this.Output)) {
+                    // A distribution and the compiler output can share the same extension.
+                    PackageArchive.Decode(File.ReadAllBytes(this.Output));
                 }
                 var package = PackageArchive.Collect(this.Input);
                 File.WriteAllBytesAtomic(this.Output, package.Encode());
