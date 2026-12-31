@@ -24,24 +24,32 @@ sealed class ArchiveCommand : Command {
     [Argument(name: "output", description: "new archive or directory")]
     public string Output = "";
 
+    [Option(description: "pack: atomically replace an existing output archive")]
+    public bool Replace = false;
+
+    [Option(description: "unpack: check component role and extract its installation layout")]
+    public string Role = "";
+
     public ArchiveCommand(string name, string description) : base(name, description) {}
 
     public override int Run() {
         string action = this.CommandName();
-        if ((action == "inspect") != (this.Output == "")) {
+        if ((action == "inspect") != (this.Output == "")
+            || (this.Replace && action != "pack") || (this.Role != "" && action != "unpack")) {
             ConsoleError.WriteLine(this.HelpText());
             return 2;
         }
         try {
             if (action == "pack") {
-                if (File.Exists(this.Output) || Directory.Exists(this.Output)) {
+                if ((!this.Replace && File.Exists(this.Output)) || Directory.Exists(this.Output)) {
                     throw new Exception("destination already exists: " + this.Output);
                 }
                 var package = PackageArchive.Collect(this.Input);
                 File.WriteAllBytesAtomic(this.Output, package.Encode());
             } else {
                 var archive = PackageArchive.Decode(File.ReadAllBytes(this.Input));
-                if (action == "unpack") { archive.Extract(this.Output); }
+                if (this.Role != "") { archive.ExtractComponent(this.Output, this.Role); }
+                else if (action == "unpack") { archive.Extract(this.Output); }
                 else {
                     var m = archive.Manifest;
                     Console.WriteLine(m.Role + " " + m.Name + " " + m.Version);

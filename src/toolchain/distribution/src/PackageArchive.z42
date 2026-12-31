@@ -105,12 +105,14 @@ public sealed class PackageArchive {
 
     /// 从根目录收集显式声明的文件。排序和固定权限使同一输入的归档稳定。
     public static PackageArchive Collect(string root) {
-        byte[] manifest = File.ReadAllBytes(Path.Join(root, "z42.toml"));
+        string input = File.Exists(Path.Join(root, "z42.toml")) ? "z42.toml" : "manifest.toml";
+        byte[] manifest = File.ReadAllBytes(Path.Join(root, input));
         var m = DistributionManifest.ParseText(Utf8.GetString(manifest));
+        if (input != "z42.toml" && m.Role == "library") { throw new Exception("library requires z42.toml"); }
         var names = new List<string>();
         if (m.Role != "library") {
             foreach (string sub in Directory.EnumerateRecursive(root)) {
-                if (sub != "z42.toml" && !Directory.Exists(Path.Join(root, sub))) { names.Add(sub.Replace("\\", "/")); }
+                if (sub != input && !Directory.Exists(Path.Join(root, sub))) { names.Add(sub.Replace("\\", "/")); }
             }
         }
         foreach (string p in _paths(m)) {
@@ -154,8 +156,15 @@ public sealed class PackageArchive {
         }
     }
 
+    public void ExtractComponent(string destination, string role) {
+        if (role == "library" || this.Manifest.Role != role) { throw new Exception("expected component role " + role); }
+        this._extract(destination, role);
+    }
+
     /// 只发布到新目录。失败时保留调用前已有的数据。
-    public void Extract(string destination) {
+    public void Extract(string destination) { this._extract(destination, ""); }
+
+    private void _extract(string destination, string role) {
         if (Directory.Exists(destination) || File.Exists(destination)) {
             throw new Exception("destination already exists: " + destination);
         }
@@ -163,7 +172,12 @@ public sealed class PackageArchive {
         Directory.Create(stage);
         try {
             foreach (var item in this._entries) {
-                string path = Path.Join(stage, item.Name);
+                string name = item.Name;
+                if (role != "" && name == "z42.toml") {
+                    if (role == "editor") { continue; }
+                    name = "manifest.toml";
+                }
+                string path = Path.Join(stage, name);
                 Directory.Create(Path.GetDirectoryName(path));
                 File.WriteAllBytes(path, item.Content);
                 if ((item.Mode & 73) != 0) { File.MakeExecutable(path); }

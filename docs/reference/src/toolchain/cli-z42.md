@@ -670,13 +670,24 @@ z42 package unpack graphics.zpkg extracted
 ```
 
 `pack` 生成 TAR + Zstd 分发包，`inspect` 校验并输出角色、包名、版本，`unpack` 写入新目录。
-输出文件和目录必须尚不存在。解压后的 Tar 上限为 256 MiB。三个命令都不下载依赖或执行构建。
+输出目录必须尚不存在。只有显式使用 `pack --replace` 才可替换已有归档。解压后的 Tar 上限为 256 MiB。三个命令都不下载依赖或执行构建。
 编译文件和分发包均可使用 `.zpkg`，运行程序时使用包内的编译文件。
 
 普通库省略 `role` 时按 `library` 处理。`managed.files` 逐项列出编译文件、发布用 `.zbc`
 和可选的 `.zsym`，只收录声明的文件及资源目录。自包含库无需 `[dependencies]`。
 系统发行包使用 `[package].role` 指明 `sdk`、`runtime`、`workload` 或 `editor`，
 打包时收录暂存目录的全部文件，请使用专用暂存目录。
+对于已组装的组件目录，`pack` 也可直接读取声明角色的 `manifest.toml`，
+在包内统一写作 `z42.toml`，保留原目录。SDK 首次安装仍使用 tar.gz 或 zip。
+普通 `unpack` 保留包内布局。指定 `--role` 后先校验角色再按组件安装布局解包，
+Runtime 和 Workload 恢复 `manifest.toml`，编辑器扩展只提取扩展内容。
+
+```sh
+z42 package pack runtime-dir runtime.zpkg --replace
+z42 package unpack runtime.zpkg installed-runtime --role runtime
+z42 package pack workload-dir workload.zpkg --replace
+z42 package unpack workload.zpkg installed-workload --role workload
+```
 
 ## `z42 package add|list|extract|source|remove`
 
