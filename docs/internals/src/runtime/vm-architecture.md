@@ -85,6 +85,9 @@ ActiveTier 拥有后端实现并缓存 OSR 阈值。编译槽、编译器、OSR 
 上下文、错误类型和类型实参的存储类型由装配者选择，不引用具体 VM 或执行层。
 VM 的 `VmObjectProtocol` 选用 `Arc<str>`，让 `typeof` 在回调期间直接借用指令中的实参切片。
 反射层解析嵌套类型名时也借用原名的子串，构造出的类型对象独立于输入切片。
+反射层先按类型身份与关联对象查询缓存。未命中且存在 `Std.Type` 布局时，
+`TypeProjection::populate` 才写入 `Name`、`FullName` 对应的字段和关联对象。
+泛型全名直接在定义名后按顺序追加各实参的全名，数组名称沿用元素的短名和全名。
 corelib 提供 GetType、默认文本和 Type 构造回调，
 VM 装配注入 Core；worker 共享所属 Core 的不可变表，不存入 ExecState。
 独立解释器/JIT 通过同构建 `components::bridge::object_protocol` 借用已绑定服务，不进行组件注册表查询。

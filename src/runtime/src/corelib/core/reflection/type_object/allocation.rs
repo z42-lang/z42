@@ -7,25 +7,75 @@ pub(super) fn finish_type_initialization(ctx: &VmContext) {
     }
 }
 
-/// Allocate the managed Type layout and attach its stable native identity.
-pub(super) fn build_type(ctx: &VmContext, simple: &str, full: &str, native: NativeData) -> Value {
-    build_type_ex(ctx, simple, full, native, TypeProjection::Plain)
-}
-
-pub(super) enum TypeProjection {
-    Plain,
+pub(super) enum TypeProjection<'a> {
+    Plain(&'a str),
     Array {
         element: Value,
+        element_name: Option<&'a str>,
     },
-    Generic(Vec<Value>),
+    Generic {
+        base: String,
+        arguments: Vec<Value>,
+    },
 }
 
-pub(super) fn build_type_ex(
+impl TypeProjection<'_> {
+    fn populate(self, ctx: &VmContext, type_td: &TypeDesc, slots: &mut [Value]) {
+        // Display names are not part of the cache key. Read related Type
+        // objects only on a miss, before moving arguments into the GC array.
+        let (simple, full) = match self {
+            Self::Plain(full) => (type_simple_name(full), full.to_owned()),
+            Self::Array { element, element_name } => {
+                if let Some(&i) = type_td.field_index.get("__elementType") {
+                    slots[i] = element;
+                }
+                match element_name {
+                    None => ("Array".to_owned(), well_known_names::STD_ARRAY.to_owned()),
+                    Some(fallback) => {
+                        let array_name = |field| match read_obj_slot(&element, field) {
+                            Value::Str(s) => format!("{s}[]"),
+                            _ => format!("{fallback}[]"),
+                        };
+                        (array_name("Name"), array_name("__fullName"))
+                    }
+                }
+            }
+            Self::Generic { mut base, arguments } => {
+                let simple = type_simple_name(&base);
+                base.push('<');
+                for (index, argument) in arguments.iter().enumerate() {
+                    if index != 0 {
+                        base.push(',');
+                    }
+                    if let Value::Str(name) = type_full_name(argument) {
+                        base.push_str(&name);
+                    }
+                }
+                base.push('>');
+                if let Some(&i) = type_td.field_index.get("__typeArgs") {
+                    slots[i] = ctx.heap().alloc_array(arguments);
+                }
+                (simple, base)
+            }
+        };
+        // align-type-memberinfo-hierarchy: `Name` is inherited from
+        // `Std.Reflection.MemberInfo` (Type's base) — populate that slot so
+        // `typeof(C).Name` / `(MemberInfo)typeof(C)).Name` resolve via the
+        // shared base field (same as FieldInfo/MethodInfo).
+        if let Some(&i) = type_td.field_index.get("Name") {
+            slots[i] = Value::Str(simple.into());
+        }
+        if let Some(&i) = type_td.field_index.get("__fullName") {
+            slots[i] = Value::Str(full.into());
+        }
+    }
+}
+
+/// Allocate the managed Type layout and attach its stable native identity.
+pub(super) fn build_type(
     ctx: &VmContext,
-    simple: &str,
-    full: &str,
     native: NativeData,
-    projection: TypeProjection,
+    projection: TypeProjection<'_>,
 ) -> Value {
     let _initialization_roots = if !ctx.loader().type_load_drain_is_noop(&[]) {
         let mut roots = ProjectionRoots::new(ctx);
@@ -33,12 +83,12 @@ pub(super) fn build_type_ex(
             TypeProjection::Array { element, .. } => {
                 roots.pin(*element);
             }
-            TypeProjection::Generic(arguments) => {
+            TypeProjection::Generic { arguments, .. } => {
                 for argument in arguments {
                     roots.pin(*argument);
                 }
             }
-            TypeProjection::Plain => {}
+            TypeProjection::Plain(_) => {}
         }
         ctx.loader().drain_pending_type_loads();
         Some(roots)
@@ -56,7 +106,7 @@ pub(super) fn build_type_ex(
             element: Value::Object(element),
             ..
         } => vec![*element],
-        TypeProjection::Generic(arguments) => arguments
+        TypeProjection::Generic { arguments, .. } => arguments
             .iter()
             .filter_map(|arg| {
                 if let Value::Object(object) = arg {
@@ -80,8 +130,8 @@ pub(super) fn build_type_ex(
     }
     let related_type = match &projection {
         TypeProjection::Array { element, .. } => Some(element),
-        TypeProjection::Generic(arguments) => arguments.first(),
-        TypeProjection::Plain => None,
+        TypeProjection::Generic { arguments, .. } => arguments.first(),
+        TypeProjection::Plain(_) => None,
     };
     let type_td = match related_type {
         // Reuse the Type descriptor without a lazy lookup while fresh
@@ -101,29 +151,7 @@ pub(super) fn build_type_ex(
             if let Some(&i) = type_td.field_index.get("IsArray") {
                 slots[i] = Value::Bool(is_array);
             }
-            match projection {
-                TypeProjection::Array { element, .. } => {
-                    if let Some(&i) = type_td.field_index.get("__elementType") {
-                        slots[i] = element;
-                    }
-                }
-                TypeProjection::Generic(arguments) => {
-                    if let Some(&i) = type_td.field_index.get("__typeArgs") {
-                        slots[i] = ctx.heap().alloc_array(arguments);
-                    }
-                }
-                TypeProjection::Plain => {}
-            }
-            // align-type-memberinfo-hierarchy: `Name` is inherited from
-            // `Std.Reflection.MemberInfo` (Type's base) — populate that slot so
-            // `typeof(C).Name` / `(MemberInfo)typeof(C)).Name` resolve via the
-            // shared base field (same as FieldInfo/MethodInfo).
-            if let Some(&i) = type_td.field_index.get("Name") {
-                slots[i] = Value::Str(simple.to_string().into());
-            }
-            if let Some(&i) = type_td.field_index.get("__fullName") {
-                slots[i] = Value::Str(full.to_string().into());
-            }
+            projection.populate(ctx, &type_td, &mut slots);
             if let Some(&i) = type_td.field_index.get("$native_ptr") {
                 let def_td = if is_array {
                     None
