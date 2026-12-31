@@ -709,6 +709,36 @@ z42 package remove "$id"
 提供 HTTP(S) 仓库地址和完整的 40 位提交号。使用 `url` 和 `sha256` 时下载 ZIP 或 tar.gz，
 验证摘要后按原目录结构解压。获取源码不会自动执行构建。
 
+## `z42 package restore`
+
+向已有的 Workload 项目或新目录部署缓存中的库。命令读取 `add` 输出的完整 SHA-256，
+按 `--rid` 确定布局，始终离线运行。交叉发布需提供目标信息。
+
+```sh
+z42 package restore "$id" host --rid linux-x64 --libc glibc --libc-version 2.31
+z42 package restore "$id" android-project --rid android-arm64
+```
+
+`[dependencies]` 的 `zpkg` 值是精确版本或 `sha256:<摘要>`。版本相同而内容不同的缓存需用摘要消除歧义。
+`source` 和 `rev` 对应已缓存库的 Git 来源和提交，需事先独立构建并缓存这个库。
+`zbin` 指向归档内的编译文件。缺包、同名冲突或循环依赖会在写入目标前报错。
+
+`[native.<os-arch>]` 的候选整组选取。指定了 `abi`、`libc` 的候选要求
+`--abi`、`--libc` 匹配，`min_os` 和 `min_libc` 需要 `--os-version` 和 `--libc-version`
+达到相应下限。版本逐段比较，2.10 高于 2.9。仅选择各项约束都不弱于其余匹配项的唯一候选。
+未声明 Native 的包无需提供这些信息。
+
+| 目标 | 托管文件 | 资源组 | Native 文件 |
+|---|---|---|---|
+| 桌面 CMake 项目 | `payload/` | `payload/resources/<组>/` | `payload/native/` |
+| Android 项目 | `app/src/main/assets/` | `app/src/main/assets/resources/<组>/` | `app/src/main/jniLibs/<ABI>/` |
+| iOS 应用源目录 | `libs/` | `libs/resources/<组>/` | `libs/native/` |
+| 浏览器输出目录 | `libs/` | `resources/<组>/` | `libs/native/` |
+
+托管文件和资源保留相对路径。Native 文件使用文件名，目标重名会报错。
+重复运行会清理上次部署后未被修改的过期文件，保留用户修改。
+此命令部署文件，不执行构建脚本、链接原生代码或修改工程清单。
+
 ## `z42 toolchain install|doctor|list|path|uninstall`
 
 管理 `browser-wasm` 的 C 链接工具。普通 Web 运行和发布使用预链接的模块，不触发安装。自定义静态链接可选用 emsdk 4.0.15 对应的官方 Emscripten 二进制包，其中包含 LLVM、Binaryen 和 sysroot。宿主需有 Node.js、Python 3、tar，在线安装还需 curl。Linux 使用 sha256sum，macOS 使用 shasum，Windows 使用 certutil。

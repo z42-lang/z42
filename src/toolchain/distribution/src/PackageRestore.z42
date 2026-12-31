@@ -1,0 +1,111 @@
+namespace Z42.Distribution;
+
+using Std.Collections;
+using Std.IO;
+using Z42.Project;
+
+/// Resolution is offline. Dependency names never become cache paths.
+public sealed class PackageRestore {
+    public string Name = "";
+    public List<PackageFile> Files = new List<PackageFile>();
+    private string _stage;
+    private PackageTarget _target;
+    private Dictionary<string, string> _chosen = new Dictionary<string, string>();
+    private HashSet<string> _done = new HashSet<string>();
+    private Dictionary<string, DistributionManifest> _index = new Dictionary<string, DistributionManifest>();
+    private bool _indexed;
+
+    public PackageRestore(string stage, PackageTarget target) {
+        this._stage = stage;
+        this._target = target;
+    }
+
+    public void Resolve(string digest) {
+        var root = PackageCache.Open(digest);
+        this.Name = root.Manifest.Name;
+        this._visit(digest.ToLower(), root, 0);
+    }
+
+    private string _find(DistributionDependency dep) {
+        if (dep.Kind == "zpkg" && dep.Value.StartsWith("sha256:")) {
+            string id = dep.Value.Substring(7).ToLower();
+            PackageCache.CheckHex(id, 64);
+            return id;
+        }
+        if (!this._indexed) {
+            foreach (var id in PackageCache.Ids()) { this._index[id] = PackageCache.Open(id).Manifest; }
+            this._indexed = true;
+        }
+        string found = "";
+        foreach (var id in this._index.Keys()) {
+            var m = this._index[id];
+            if (m.Name != dep.Name) { continue; }
+            if (dep.Kind == "source") {
+                if (m.SourceGit != dep.Value || m.SourceRevision != dep.Revision) { continue; }
+            } else if (m.Version != dep.Value) { continue; }
+            if (found != "") { throw new Exception("ambiguous cached dependency: " + dep.Name); }
+            found = id;
+        }
+        if (found == "") { throw new Exception("missing cached dependency: " + dep.Name + " " + dep.Value); }
+        return found;
+    }
+
+    private void _visit(string id, PackageArchive archive, int depth) {
+        var m = archive.Manifest;
+        if (depth > 128) { throw new Exception("package dependency depth exceeded"); }
+        if (this._chosen.ContainsKey(m.Name)) {
+            if (this._chosen[m.Name] != id) { throw new Exception("conflicting package versions: " + m.Name); }
+            if (!this._done.Contains(id)) { throw new Exception("package dependency cycle: " + m.Name); }
+            return;
+        }
+        this._chosen[m.Name] = id;
+        string dir = Path.Join(this._stage, id);
+        archive.Extract(dir);
+        foreach (var dep in m.Dependencies) {
+            if (dep.Kind == "zbin") { this._add(dir, dep.Value, "managed", ""); continue; }
+            string child = this._find(dep);
+            var package = PackageCache.Open(child);
+            if (package.Manifest.Name != dep.Name) { throw new Exception("dependency name mismatch: " + dep.Name); }
+            this._visit(child, package, depth + 1);
+        }
+        foreach (var file in m.Managed) { this._add(dir, file, "managed", ""); }
+        var native = this._target.Select(m);
+        if (native != null) {
+            foreach (var file in native.Files) { this._add(dir, file, "native", ""); }
+        }
+        foreach (var group in m.Resources) { this._resources(dir, group); }
+        this._done.Add(id);
+    }
+
+    private void _resources(string dir, DistributionResource group) {
+        string name = group.Name;
+        if (name == "." || name.EndsWith(".") || name.Contains("/") || name.Contains("\\") || name.Trim() != name) {
+            throw new Exception("invalid resource group: " + name);
+        }
+        foreach (string p in group.Paths) {
+            if (!p.EndsWith("/")) { this._add(dir, p, "resource", name); continue; }
+            string root = Path.Join(dir, p);
+            foreach (string sub in Directory.EnumerateRecursive(root)) {
+                if (!Directory.Exists(Path.Join(root, sub))) { this._add(dir, p + sub.Replace("\\", "/"), "resource", name); }
+            }
+        }
+    }
+
+    private void _add(string dir, string path, string kind, string group) {
+        this.Files.Add(new PackageFile(Path.Join(dir, path), path, kind, group));
+    }
+}
+
+public sealed class PackageFile {
+    public string Source;
+    public string Path;
+    public string Kind;
+    public string Group;
+
+    internal PackageFile(string source, string path, string kind, string group) {
+        this.Source = source;
+        this.Path = path;
+        this.Kind = kind;
+        this.Group = group;
+    }
+}

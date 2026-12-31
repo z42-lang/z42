@@ -1,0 +1,56 @@
+using Std.IO;
+
+Process Package(string verb) {
+    return new Process(Environment.GetCommandLineArgs()[0]).Arg("package").Arg(verb);
+}
+
+string Cache(string dir) {
+    string file = dir + ".zpkg";
+    Package("pack").Arg(dir).Arg(file).Run().EnsureSuccess();
+    return Package("add").Arg(file).Run().EnsureSuccess().Stdout.Trim();
+}
+
+Process Restore(string digest, string target, string rid) {
+    return Package("restore").Arg(digest).Arg(target).Arg("--rid").Arg(rid);
+}
+
+void Check(string path, string expected) {
+    if (File.ReadAllText(path) != expected) { throw new Exception("wrong contents: " + path); }
+}
+
+void Main() {
+    Directory.Create("leaf/ui/icons");
+    File.WriteAllText("leaf/ui/icons/icon.txt", "icon");
+    File.WriteAllText("leaf/z42.toml", "[package]\nname='theme'\nversion='1.0.0'\n[resources]\nimages=['ui/']\n");
+    Directory.Create("root/new");
+    Directory.Create("root/old");
+    File.WriteAllText("root/new/lib.so", "new");
+    File.WriteAllText("root/old/lib.so", "old");
+    File.WriteAllText("root/old/other.so", "other");
+    File.WriteAllText("root/z42.toml", "[package]\nname='demo'\nversion='1.0.0'\n"
+        + "[dependencies]\ntheme={zpkg='1.0.0'}\n"
+        + "[[native.linux-x64]]\nlibc='glibc'\nmin_libc='2.9'\nfiles=['old/lib.so','old/other.so']\n"
+        + "[[native.linux-x64]]\nlibc='glibc'\nmin_libc='2.28'\nfiles=['new/lib.so']\n"
+        + "[native.android-arm64]\nfiles=['new/lib.so']\n");
+    string id = Cache("root");
+    var missing = Restore(id, "phone", "android-arm64").Run();
+    if (missing.ExitCode == 0 || !missing.Stderr.Contains("missing cached dependency") || Directory.Exists("phone")) {
+        throw new Exception("missing dependency accepted");
+    }
+    Cache("leaf");
+    Restore(id, "phone", "android-arm64").Run().EnsureSuccess();
+    Check("phone/app/src/main/assets/resources/images/ui/icons/icon.txt", "icon");
+    Check("phone/app/src/main/jniLibs/arm64-v8a/lib.so", "new");
+    var bad = Restore(id, "desktop", "linux-x64").Run();
+    if (bad.ExitCode == 0 || !bad.Stderr.Contains("no compatible native")) { throw new Exception("unknown libc accepted"); }
+    Restore(id, "desktop", "linux-x64").Arg("--libc").Arg("glibc").Arg("--libc-version").Arg("2.10").Run().EnsureSuccess();
+    Check("desktop/payload/native/lib.so", "old");
+    Check("desktop/payload/native/other.so", "other");
+    string icon = "desktop/payload/resources/images/ui/icons/icon.txt";
+    File.WriteAllText(icon, "edit");
+    Restore(id, "desktop", "linux-x64").Arg("--libc").Arg("glibc").Arg("--libc-version").Arg("2.31").Run().EnsureSuccess();
+    Check(icon, "edit");
+    Check("desktop/payload/native/lib.so", "new");
+    if (File.Exists("desktop/payload/native/other.so")) { throw new Exception("mixed native variants"); }
+    Console.WriteLine("package restore passed");
+}

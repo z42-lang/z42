@@ -1,0 +1,76 @@
+namespace Z42.Distribution;
+
+using Z42.Project;
+
+/// Only explicit target facts participate. Cross-publishing never probes the host libc.
+public sealed class PackageTarget {
+    public string Rid;
+    public string Abi = "";
+    public string Libc = "";
+    public string OsVersion = "";
+    public string LibcVersion = "";
+
+    public PackageTarget(string rid) { this.Rid = rid; }
+
+    private static string[] _parts(string v) {
+        if (v == "") { return new string[0]; }
+        string[] parts = v.Split(".");
+        for (int i = 0; i < parts.Length; i++) {
+            string part = parts[i];
+            if (part == "") { throw new Exception("invalid target version: " + v); }
+            for (int j = 0; j < part.Length; j++) {
+                char c = part.CharAt(j);
+                if (c < '0' || c > '9') { throw new Exception("invalid target version: " + v); }
+            }
+            int start = 0;
+            while (start + 1 < part.Length && part.CharAt(start) == '0') { start++; }
+            parts[i] = part.Substring(start);
+        }
+        return parts;
+    }
+
+    private static int _compare(string a, string b) {
+        string[] x = _parts(a);
+        string[] y = _parts(b);
+        if (a == "" || b == "") { return a == b ? 0 : (a == "" ? -1 : 1); }
+        for (int i = 0; i < x.Length || i < y.Length; i++) {
+            string left = i < x.Length ? x[i] : "0";
+            string right = i < y.Length ? y[i] : "0";
+            if (left.Length != right.Length) { return left.Length - right.Length; }
+            if (left != right) { return left.CompareTo(right); }
+        }
+        return 0;
+    }
+
+    private bool _matches(DistributionNative n) {
+        return n.Target == this.Rid && (n.Abi == "" || n.Abi == this.Abi)
+            && (n.Libc == "" || n.Libc == this.Libc)
+            && _compare(this.OsVersion, n.MinOs) >= 0 && _compare(this.LibcVersion, n.MinLibc) >= 0;
+    }
+
+    // Prefer a stricter compatible row only when it is at least as specific on every axis.
+    private static bool _better(DistributionNative a, DistributionNative b) {
+        if ((a.Abi == "" && b.Abi != "") || (a.Libc == "" && b.Libc != "")) { return false; }
+        int os = _compare(a.MinOs, b.MinOs);
+        int libc = _compare(a.MinLibc, b.MinLibc);
+        return os >= 0 && libc >= 0 && (os > 0 || libc > 0 || a.Abi != b.Abi || a.Libc != b.Libc);
+    }
+
+    public DistributionNative Select(DistributionManifest m) {
+        if (m.Native.Length == 0) { return null; }
+        DistributionNative best = null;
+        foreach (var row in m.Native) {
+            if (this._matches(row) && (best == null || _better(row, best))) { best = row; }
+        }
+        string label = m.Name + " for " + this.Rid + " (abi=" + this.Abi + ", libc=" + this.Libc
+            + ", os=" + this.OsVersion + ", libc version=" + this.LibcVersion + ")";
+        if (best == null) { throw new Exception("no compatible native files: " + label); }
+        bool seen = false;
+        foreach (var row in m.Native) {
+            if (!this._matches(row) || _better(best, row)) { continue; }
+            if (seen) { throw new Exception("ambiguous native files: " + label); }
+            seen = true;
+        }
+        return best;
+    }
+}
