@@ -57,6 +57,7 @@ sealed class LauncherCommand : Command {
         this.AddCommand(new PublishCommand());
         this.AddCommand(new ExportCommand());
         this.AddCommand(new WorkloadCommand());
+        this.AddCommand(new PackageCommand());
         this.AddCommand(new ToolchainCommand());
     }
 

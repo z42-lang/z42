@@ -61,8 +61,19 @@ pub fn parse_marker(s: &str) -> Option<(Marker<'_>, usize)> {
     } else {
         return None;
     };
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    let index: usize = rest[..digits].parse().ok()?;
+    // Find the end and decode the index in one pass.
+    let mut digits = 0;
+    let mut index = 0usize;
+    for byte in rest.bytes() {
+        if !byte.is_ascii_digit() {
+            break;
+        }
+        index = index.checked_mul(10)?.checked_add(usize::from(byte - b'0'))?;
+        digits += 1;
+    }
+    if digits == 0 {
+        return None;
+    }
     let head = s.len() - rest.len() + digits;
     if method {
         return Some((Marker::Method(index), head));
@@ -88,9 +99,19 @@ pub fn substitute_cow<'s>(
     s: &'s str,
     mut resolve: impl FnMut(Marker<'_>) -> Option<Cow<'s, str>>,
 ) -> Cow<'s, str> {
-    if let Some((marker, len)) = parse_marker(s) {
+    if let Some((marker, len)) = s.starts_with('$').then(|| parse_marker(s)).flatten() {
         if len == s.len() {
             return resolve(marker).unwrap_or(Cow::Borrowed(s));
+        }
+        // A lone leading marker with a suffix (e.g. `$mta:0[]`) needs
+        // neither a second parse nor spare space for further replacements.
+        let suffix = &s[len..];
+        if !suffix.contains('$') {
+            let Some(name) = resolve(marker) else { return Cow::Borrowed(s) };
+            let mut out = String::with_capacity(name.len() + suffix.len());
+            out.push_str(&name);
+            out.push_str(suffix);
+            return Cow::Owned(out);
         }
     }
     // Scan past unresolved markers and literal dollars without copying them.

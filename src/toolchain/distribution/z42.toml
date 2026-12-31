@@ -8,3 +8,7 @@ include = ["src/*.z42"]
 
 [build]
 output_dir = "../../../artifacts/build/toolchain/distribution"
+
+[dependencies]
+"z42.project" = { version = "0.1.0", deploy = "shared" }
+"z42.package" = { version = "0.1.0", deploy = "shared" }

@@ -408,7 +408,7 @@ fn primitive_fqn_maps_both_vocabularies() {
 
 // ── fix-class-level-typeof: 类级 typeof(T) 的名字选择 ────────────────────────
 //
-// 断言的是 `class_type_arg_name`（选名）而非 builtin 的返回值：`build_type_ex` 在
+// 断言的是 `class_type_arg_name`（选名）而非 builtin 的返回值：`build_type` 在
 // 没有 z42.core 的单测环境里一律退化成 `Value::Null`，拿返回值对比等于 Null == Null
 // —— 一道恒不响的门。选名这一半两侧都有判别力。
 

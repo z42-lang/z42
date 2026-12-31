@@ -1,0 +1,4 @@
+[package]
+role = "runtime"
+name = "vm"
+version = "1.2.3"

@@ -25,6 +25,7 @@
 | `z42 test` | 运行 `[Test]` | 转发 z42b |
 | `z42 bench` | 运行 `[Benchmark]` | 转发 z42b |
 | `z42 clean` | 删除构建产物 | 转发 z42b |
+| `z42 package` | 打包、检查、解包本地分发包 | launcher |
 | `z42 repl` | 交互式 REPL | 转发 z42i |
 | `z42 doc` | 按名字查符号的签名、doc 注释与位置 | 转发 z42d |
 | `z42 publish` | 产出可部署应用 | launcher（桌面端 apphost 委派 z42b） |
@@ -648,6 +649,65 @@ z42 export ios: bundle_id required — add [platform.ios] bundle_id in ./z42.tom
 `--debug` 保留应用脚本行号。要启用浏览器断点，在导出目录运行 `node link/link.mjs <native目录> z42.wasm --debugger`。所有组合共用 `native/libz42.a` 和压缩组件。`--debugger` 额外链接同级的 `libz42_debugger.a`，可同时指定 `--profiler`。可加 `--interp` 登记独立解释器归档，或加 `--emcc` 使用已激活的 emsdk 从 C 入口生成模块。运行时与归档应来自相同版本的 SDK。
 
 导出结果可用 [`z42d serve`](cli-z42c-z42b.md#z42d-serve-directory) 本地预览。
+
+## `z42 package pack|inspect|unpack`
+
+将已编译的库和分发清单放在同一暂存目录。例如 `stage/z42.toml` 的内容如下。
+
+```toml
+[package]
+name = "graphics"
+version = "1.0.0"
+
+[managed]
+files = ["graphics.zpkg", "graphics.zsym"]
+```
+
+```sh
+z42 package pack stage graphics.zpkg
+z42 package inspect graphics.zpkg
+z42 package unpack graphics.zpkg extracted
+```
+
+`pack` 生成 TAR + Zstd 分发包，`inspect` 校验并输出角色、包名、版本，`unpack` 写入新目录。
+输出目录必须尚不存在。只有显式使用 `pack --replace` 才可替换已有归档。解压后的 Tar 上限为 256 MiB。三个命令都不下载依赖或执行构建。
+编译文件和分发包均可使用 `.zpkg`，运行程序时使用包内的编译文件。
+
+普通库省略 `role` 时按 `library` 处理。`managed.files` 逐项列出编译文件、发布用 `.zbc`
+和可选的 `.zsym`，只收录声明的文件及资源目录。自包含库无需 `[dependencies]`。
+系统发行包使用 `[package].role` 指明 `sdk`、`runtime`、`workload` 或 `editor`，
+打包时收录暂存目录的全部文件，请使用专用暂存目录。
+对于已组装的组件目录，`pack` 也可直接读取声明角色的 `manifest.toml`，
+在包内统一写作 `z42.toml`，保留原目录。SDK 首次安装仍使用 tar.gz 或 zip。
+普通 `unpack` 保留包内布局。指定 `--role` 后先校验角色再按组件安装布局解包，
+Runtime 和 Workload 恢复 `manifest.toml`，编辑器扩展只提取扩展内容。
+
+```sh
+z42 package pack runtime-dir runtime.zpkg --replace
+z42 package unpack runtime.zpkg installed-runtime --role runtime
+z42 package pack workload-dir workload.zpkg --replace
+z42 package unpack workload.zpkg installed-workload --role workload
+```
+
+## `z42 package add|list|extract|source|remove`
+
+`add` 接受本地库分发包或 HTTP(S) 地址，包括 GitHub Release 的附件链接。
+远程下载必须用 `--sha256` 指定来自可信发布者的 64 位十六进制摘要。本地文件也可指定摘要。
+校验通过后命令输出包的 SHA-256。缓存位于用户缓存根下的 `packages/`，可通过 `Z42_CACHE_DIR` 指定缓存根。
+
+```sh
+id=$(z42 package add graphics.zpkg)
+z42 package list
+z42 package extract "$id" offline-copy
+z42 package source "$id" graphics-src
+z42 package remove "$id"
+```
+
+`list` 显示名称、版本和完整摘要。同名同版本、内容不同的包可以共存。
+`extract` 离线解包，`remove` 只删除指定缓存文件。两个提取命令都要求目标目录尚不存在。
+`source` 仅在包声明了 `[source]` 时可用。使用 `git` 和 `rev` 时需要安装 Git，
+提供 HTTP(S) 仓库地址和完整的 40 位提交号。使用 `url` 和 `sha256` 时下载 ZIP 或 tar.gz，
+验证摘要后按原目录结构解压。获取源码不会自动执行构建。
 
 ## `z42 toolchain install|doctor|list|path|uninstall`
 

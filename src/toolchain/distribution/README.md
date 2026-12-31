@@ -8,6 +8,9 @@
 
 | 文件 | 职责 |
 |---|---|
+| `src/PackageArchive.z42` | 收集清单声明的内容，读写和校验 TAR + Zstd 分发包 |
+| `src/PackageCache.z42` | 按 SHA-256 缓存、列出、重新校验和移除库分发包 |
+| `src/PackageSource.z42` | 独立获取固定 Git 提交或校验源码归档 |
 | `src/ReleaseIndex.z42` | 读取指定发行版的索引，查询三类资产 |
 | `src/ReleaseDownload.z42` | SDK 发行标签、HTTP 获取、摘要校验、解包和安装替换 |
 
@@ -26,4 +29,4 @@
 
 ## 依赖关系
 
-使用标准库 HTTP 客户端、归档和 SHA-256。SDK 将它装在 `programs/distribution/`，由 launcher 和 `z42d` 共同加载。
+使用标准库 HTTP 客户端、归档和 SHA-256，通过 z42.project 读清单，通过 z42.package 校验托管文件。SDK 将它装在 `programs/distribution/`，由 launcher 和 `z42d` 共同加载。
