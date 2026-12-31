@@ -26,7 +26,7 @@ graph LR
 
 | 区段 | 解析结果 |
 |---|---|
-| `[artifacts]` | `binary`、`indexed`、`symbols` 分别列出包内的 `.zbin`、发布用 `.zbc` 和 `.zsym`，不扫描构建目录 |
+| `[modules]` | `binary`、`indexed`、`symbols` 分别列出包内的 `.zbin`、发布用 `.zbc` 和 `.zsym`，不扫描构建目录 |
 | `[resources]` | 以组名保留文件和目录的相对路径，供平台 workload 在导出或发布时选用 |
 | `[native.<os-arch>]` | 每个目标有一个表或一组候选表，保留 `files`、`abi`、`libc`、`min_os` 和 `min_libc` |
 | `[source]` | 当前包的独立源码位置，使用 `git` 与 `rev` 或 `url` 与 `sha256` |

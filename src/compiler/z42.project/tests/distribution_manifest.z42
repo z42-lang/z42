@@ -16,8 +16,8 @@ void _reject(string text) {
 }
 
 [Test]
-void test_artifact_roles() {
-    var m = DistributionManifest.ParseText(_header() + "[artifacts]\nbinary=['lib/a.zbin']\nindexed=['release/a.zbc']\nsymbols=['a.zsym']");
+void test_module_roles() {
+    var m = DistributionManifest.ParseText(_header() + "[modules]\nbinary=['lib/a.zbin']\nindexed=['release/a.zbc']\nsymbols=['a.zsym']");
     Assert.Equal("graphics", m.Name);
     Assert.Equal("1.0.0", m.Version);
     Assert.Equal("lib/a.zbin", m.Binary[0]);
@@ -61,8 +61,8 @@ void test_reject_mixed_or_invalid_manifest() {
     _reject("[project]\nname='app'");
     _reject(_header());
     _reject(_header() + "[files]\nbinary=['a.zbin']");
-    _reject(_header() + "[artifacts]\nindexed=['a.zbin']");
-    _reject(_header() + "[artifacts]\nbinary=['a.zpkg']");
+    _reject(_header() + "[modules]\nindexed=['a.zbin']");
+    _reject(_header() + "[modules]\nbinary=['a.zpkg']");
     _reject(_header() + "[native.linux-x64-musl]\nfiles=['a.so']");
     _reject(_header() + "[native.linux-x64]\nmin_libc='2.28'\nfiles=['a.so']");
     _reject(_header() + "[resources]\na=['r/']\n[dependencies]\nx={zbin='x.zbin',source='y'}");
@@ -70,7 +70,7 @@ void test_reject_mixed_or_invalid_manifest() {
 
 [Test]
 void test_reject_invalid_paths() {
-    _reject(_header() + "[artifacts]\nbinary=['../a.zbin']");
+    _reject(_header() + "[modules]\nbinary=['../a.zbin']");
     _reject(_header() + "[resources]\na=['/etc/']");
     _reject(_header() + "[resources]\na=['src/a.z42']");
     _reject(_header() + "[resources]\na=['C:/data/']");
@@ -81,7 +81,7 @@ void test_reject_invalid_paths() {
 [Test]
 void test_reject_missing_and_mistyped_fields() {
     _reject("[resources]\na=['data/']");
-    _reject(_header() + "[artifacts]\nbinary=[42]");
+    _reject(_header() + "[modules]\nbinary=[42]");
     _reject(_header() + "[native.windows-x64]\nabi='msvc'");
     _reject(_header() + "[native.Windows-x64]\nfiles=['lib.dll']");
     _reject(_header() + "[resources]\na=['data/']\n[source]\ngit='url'");

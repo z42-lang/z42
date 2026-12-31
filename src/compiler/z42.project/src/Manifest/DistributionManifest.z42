@@ -19,7 +19,7 @@ public sealed class DistributionManifest {
 
     public static DistributionManifest ParseText(string text) {
         var root = TomlValue.Parse(text);
-        _keys(root, "root", "package/source/dependencies/artifacts/resources/native");
+        _keys(root, "root", "package/source/dependencies/modules/resources/native");
         var m = new DistributionManifest();
         TomlValue pkg = null;
         if (!root.TryGet("package", ref pkg)) { throw new TomlException("missing [package]"); }
@@ -27,11 +27,11 @@ public sealed class DistributionManifest {
         m.Name = _required(pkg, "name");
         m.Version = _required(pkg, "version");
         TomlValue row = null;
-        if (root.TryGet("artifacts", ref row)) {
-            _keys(row, "artifacts", "binary/indexed/symbols");
-            m.Binary = _artifacts(row, "binary", ".zbin");
-            m.Indexed = _artifacts(row, "indexed", ".zbc");
-            m.Symbols = _artifacts(row, "symbols", ".zsym");
+        if (root.TryGet("modules", ref row)) {
+            _keys(row, "modules", "binary/indexed/symbols");
+            m.Binary = _modulePaths(row, "binary", ".zbin");
+            m.Indexed = _modulePaths(row, "indexed", ".zbc");
+            m.Symbols = _modulePaths(row, "symbols", ".zsym");
         }
         if (root.TryGet("resources", ref row)) {
             if (!row.IsTable()) { throw new TomlException("expected [resources]"); }
@@ -57,7 +57,7 @@ public sealed class DistributionManifest {
             }
         }
         if (m.Binary.Length + m.Indexed.Length + m.Symbols.Length + m.Resources.Length + m.Native.Length == 0) {
-            throw new TomlException("expected artifacts, resources or native files");
+            throw new TomlException("expected modules, resources or native files");
         }
         return m;
     }
@@ -110,7 +110,7 @@ public sealed class DistributionManifest {
         return paths;
     }
 
-    private static string[] _artifacts(TomlValue row, string key, string suffix) {
+    private static string[] _modulePaths(TomlValue row, string key, string suffix) {
         TomlValue list = null;
         if (!row.TryGet(key, ref list)) { return new string[0]; }
         string[] paths = _paths(list, key, false);
