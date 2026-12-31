@@ -117,11 +117,8 @@ impl ContextReclaimSnapshot for ContextSnapshot {
     }
     fn reclaim(self: Box<Self>) {
         if let Some(registry) = self.registry.upgrade() {
-            let live = self.live.keys().copied().collect();
-            let mut guard = registry.lock();
-            guard.publish_retention(self.live);
-            let (_, assemblies, types) = guard.reclaim(self.associations, &live);
-            drop(guard);
+            let (_, assemblies, types) = registry.lock().reclaim(self.associations, &self.live);
+            drop(self.live);
             (self.on_reclaim)(&assemblies, &types);
         }
     }

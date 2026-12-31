@@ -67,7 +67,7 @@ pub(crate) enum UnloadOutcome {
 }
 
 /// Counts of retaining edges in the last completed major sweep, never handles.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 pub(super) struct Retention {
     pub(super) contexts: usize,
     pub(super) assemblies: usize,
@@ -422,14 +422,6 @@ impl ContextRegistry {
         }
     }
 
-    pub(super) fn publish_retention(&mut self, observed: HashMap<ContextId, Retention>) {
-        for (id, counts) in observed {
-            if let Some(entry) = self.contexts.get_mut(&id.0) {
-                entry.retained = Some(counts);
-            }
-        }
-    }
-
     pub(crate) fn diagnostics(&self, id: ContextId) -> String {
         match self.context_state(id) {
             None => "Unknown".into(),
@@ -452,20 +444,22 @@ impl ContextRegistry {
 
     /// Reclaim unreferenced contexts that were already unloading when marking finished.
     /// An unload between sweep slices waits for the next complete liveness scan.
-    pub(crate) fn reclaim(
-        &mut self, snapshot: Arc<ContextLiveness>, live: &HashSet<ContextId>,
+    pub(super) fn reclaim(
+        &mut self, snapshot: Arc<ContextLiveness>, live: &HashMap<ContextId, Retention>,
     ) -> (usize, HashSet<AssemblyId>, HashSet<TypeId>) {
-        let to_reclaim: Vec<ContextId> = snapshot.unloading
-            .iter()
-            .copied()
-            .filter(|id| {
-                // An automatic owner may publish a new assembly between
-                // sweep slices. Its instances are absent from this snapshot.
-                !live.contains(id) && self.contexts.get(&id.0).is_some_and(|owner| {
-                    owner.assemblies.last().is_none_or(|aid| snapshot.asm_to_ctx.contains_key(&aid.0))
-                })
-            })
-            .collect();
+        let mut to_reclaim = Vec::new();
+        for &id in &snapshot.unloading {
+            let Some(owner) = self.contexts.get_mut(&id.0) else { continue };
+            if let Some(&counts) = live.get(&id) {
+                owner.retained = Some(counts);
+                continue;
+            }
+            // An automatic owner may publish a new assembly between
+            // sweep slices. Its instances are absent from this snapshot.
+            if owner.assemblies.last().is_none_or(|aid| snapshot.asm_to_ctx.contains_key(&aid.0)) {
+                to_reclaim.push(id);
+            }
+        }
 
         // Release this sweep's reader before mutating the index. Only another
         // outstanding snapshot (e.g. diagnostics) needs a private copy.
