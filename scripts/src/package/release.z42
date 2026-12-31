@@ -31,7 +31,7 @@ int _releaseAssembleDesktop(string label, string dist) {
             return 1;
         }
         string tmp = Path.Join(work, "x-" + rid);
-        int xc = _unpackRelease(ar, tmp, "workload");
+        int xc = _exec(_releasePackageCommand("unpack").Arg(ar).Arg(tmp).Arg("--role").Arg("workload"));
         if (xc != 0) { ConsoleError.WriteLine("extract failed: " + ar); return 1; }
         foreach (var h in Path.Glob(tmp, "apphost-" + rid + "*")) {
             File.Copy(h, Path.Join(merged, Path.GetFileName(h)));
@@ -52,12 +52,12 @@ int _releaseAssembleDesktop(string label, string dist) {
         + "[compat]\n"
         + "host-min-version = \"" + label + "\"\n");
 
-    string outTar = Path.Join(distDir, _wlArchiveName(label, "desktop"));
-    int tc = _packRelease(merged, outTar);
-    if (tc != 0) { ConsoleError.WriteLine("package failed: " + outTar); return 1; }
+    string output = Path.Join(distDir, _wlArchiveName(label, "desktop"));
+    int tc = _exec(_releasePackageCommand("pack").Arg(merged).Arg(output).Arg("--replace"));
+    if (tc != 0) { ConsoleError.WriteLine("package failed: " + output); return 1; }
     _deleteGlob(distDir, "z42-workload-" + label + "-desktop-*.zpkg");
     Directory.Delete(work, true);
-    Console.WriteLine("✓ merged desktop workload → " + Path.GetFileName(outTar));
+    Console.WriteLine("✓ merged desktop workload → " + Path.GetFileName(output));
     _procEnd("release assemble-desktop-workload", sw);
     return 0;
 }
@@ -260,7 +260,7 @@ int _pkgArchiveDir(string dir, string ver, string label, string outDir) {
     }
     string ar = Path.Join(outDir, arName);
     int rc = 0;
-    if (ar.EndsWith(".zpkg")) { rc = _packRelease(dir, ar); }
+    if (ar.EndsWith(".zpkg")) { rc = _exec(_releasePackageCommand("pack").Arg(dir).Arg(ar).Arg("--replace")); }
     else {
         if (File.Exists(ar)) { File.Delete(ar); }
         rc = ar.EndsWith(".zip") ? _relZipDir(dir, ar) : _exec(_relTar(dir, ar));
@@ -435,32 +435,4 @@ Process _releasePackageCommand(string verb) {
     if (sdk == "") { throw new Exception("package release requires an installed SDK"); }
     string launcher = Path.Join(sdk, Platform.IsWindows() ? "z42.exe" : "z42");
     return new Process(launcher).Arg("package").Arg(verb);
-}
-
-int _packRelease(string dir, string archive) {
-    string stage = Directory.CreateTempDir("z42-release-input");
-    try {
-        Directory.Copy(dir, stage, true);
-        File.Move(Path.Join(stage, "manifest.toml"), Path.Join(stage, "z42.toml"));
-        string output = Path.Join(Path.GetDirectoryName(stage), Path.GetFileName(stage) + ".zpkg");
-        try {
-            int rc = _exec(_releasePackageCommand("pack").Arg(stage).Arg(output));
-            if (rc != 0) { return rc; }
-            File.WriteAllBytesAtomic(archive, File.ReadAllBytes(output));
-            return 0;
-        } finally {
-            if (File.Exists(output)) { File.Delete(output); }
-        }
-    } finally { Directory.Delete(stage, true); }
-}
-
-int _unpackRelease(string archive, string dir, string role) {
-    int rc = _exec(_releasePackageCommand("unpack").Arg(archive).Arg(dir));
-    if (rc != 0) { return rc; }
-    string manifest = Path.Join(dir, "z42.toml");
-    var pkg = TomlValue.Parse(File.ReadAllText(manifest)).Get("package");
-    if (pkg.Get("role").AsString() != role) { throw new Exception("expected release role " + role); }
-    if (role == "editor") { File.Delete(manifest); }
-    else { File.Move(manifest, Path.Join(dir, "manifest.toml")); }
-    return 0;
 }
