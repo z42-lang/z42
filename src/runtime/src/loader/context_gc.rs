@@ -69,7 +69,7 @@ impl ContextReclaim for ContextReclaimer {
 }
 struct ContextSnapshot {
     registry: Weak<Mutex<ContextRegistry>>,
-    associations: ContextLiveness,
+    associations: Arc<ContextLiveness>,
     conditional: HashMap<ContextId, Vec<Arc<Module>>>,
     live: HashMap<ContextId, Retention>,
     on_reclaim: ReclaimObserver,
@@ -120,7 +120,7 @@ impl ContextReclaimSnapshot for ContextSnapshot {
             let live = self.live.keys().copied().collect();
             let mut guard = registry.lock();
             guard.publish_retention(self.live);
-            let (_, assemblies, types) = guard.reclaim(&self.associations, &live);
+            let (_, assemblies, types) = guard.reclaim(self.associations, &live);
             drop(guard);
             (self.on_reclaim)(&assemblies, &types);
         }

@@ -10,7 +10,8 @@ string[] _ciPublishedNames(string root) {
         if (_vRidCategory(root, rid) == "desktop") { names.Add(_sdkName("nightly", rid)); }
     }
     foreach (var wl in _vWorkloads(root)) { names.Add(_wlArchiveName("nightly", wl)); }
-    names.Add(_wlArchiveName("nightly", "test"));
+    foreach (var cap in _vCapabilityWorkloads(root)) { names.Add(_wlArchiveName("nightly", cap)); }
+    foreach (var editor in _releasedEditors()) { names.Add(_editorArchiveName("nightly", editor)); }
     return names.ToArray();
 }
 

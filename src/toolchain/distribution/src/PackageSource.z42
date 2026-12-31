@@ -1,0 +1,55 @@
+namespace Z42.Distribution;
+
+using Std.Archive;
+using Std.Compression;
+using Std.Crypto;
+using Std.IO;
+using Z42.Project;
+
+/// Source retrieval is explicit and never invokes a project build.
+public static class PackageSource {
+    public static void Extract(DistributionManifest m, string destination) {
+        if (File.Exists(destination) || Directory.Exists(destination)) {
+            throw new Exception("destination already exists: " + destination);
+        }
+        string stage = destination + ".stage-" + Guid.NewGuid().ToString();
+        Directory.Create(stage);
+        try {
+            if (m.SourceGit != "") { _checkout(m.SourceGit, m.SourceRevision, stage); }
+            else if (m.SourceUrl != "") { _download(m.SourceUrl, m.SourceSha256, stage); }
+            else { throw new Exception("package has no source declaration"); }
+            File.Move(stage, destination);
+        } finally {
+            if (Directory.Exists(stage)) { Directory.Delete(stage, true); }
+        }
+    }
+
+    static void _download(string url, string hash, string stage) {
+        PackageCache.CheckHex(hash, 64);
+        byte[] bytes = ReleaseDownload.Fetch(url);
+        if (Sha256.HashHex(bytes) != hash.ToLower()) { throw new Exception("source checksum mismatch"); }
+        if (bytes.Length > 1 && bytes[0] == 80 && bytes[1] == 75) {
+            if (Zip.ExtractAllTo(bytes, stage) == 0) { throw new Exception("empty source archive"); }
+        } else {
+            using (Stream input = Gzip.WrapRead(new MemoryStream(bytes))) {
+                if (Tar.ExtractStream(input, stage) == 0) { throw new Exception("empty source archive"); }
+            }
+        }
+    }
+
+    static Process _git(string stage) {
+        return new Process("git").WorkingDirectory(stage).Env("GIT_TERMINAL_PROMPT", "0")
+            .Env("GIT_ALLOW_PROTOCOL", "https:http").Arg("-c").Arg("core.hooksPath=.git/no-hooks");
+    }
+
+    static void _checkout(string url, string rev, string stage) {
+        if (!url.StartsWith("https://") && !url.StartsWith("http://")) {
+            throw new Exception("expected an HTTP(S) Git remote");
+        }
+        PackageCache.CheckHex(rev, 40);
+        _git(stage).Arg("init").Arg("--quiet").Arg("--template=").Run().EnsureSuccess();
+        _git(stage).Arg("fetch").Arg("--depth=1").Arg("--no-tags").Arg("--no-recurse-submodules")
+            .Arg(url).Arg(rev).Run().EnsureSuccess();
+        _git(stage).Arg("checkout").Arg("--detach").Arg(rev).Run().EnsureSuccess();
+    }
+}
