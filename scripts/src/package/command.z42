@@ -37,7 +37,7 @@ class PackageSdkCommand : Command {
     [Option("assemble from existing z42c+stdlib artifacts (CI warm)")] public bool NoBuild;
     [Option("then verify: packages.toml self-checks + package fixtures + goldens on THIS SDK (builds the host desktop workload if missing)")]
     public bool Verify;
-    [Option("also write the release archive next to the package dir (artifacts/packages/z42-….zpkg); release profile only")]
+    [Option("also write the release archive next to the package dir (artifacts/packages/z42-…{.tar.gz,.zip}); release profile only")]
     public bool Archive;
     [Option("--archive: version label in archive names (default: versions.toml version; CI nightly: nightly)")]
     public string Label = "";
@@ -140,7 +140,7 @@ class PackageReleaseRidCommand : Command {
 }
 
 class PackageInstallerSmokeCommand : Command {
-    [Option("explicit path to SDK archive (.zpkg); omit to derive from --rid / --label")]
+    [Option("explicit path to SDK archive (.tar.gz or .zip); omit to derive from --rid / --label")]
     public string Archive = "";
     [Option("target RID for default archive path (default: host)")] public string Rid = "";
     [Option("version label for default archive path (default: versions.toml version)")] public string Label = "";

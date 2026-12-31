@@ -178,8 +178,9 @@ string[] _vRidsOfCategory(string root, string category) {
 }
 
 // ── 发布归档命名（唯一出处：release-index、`--archive`、桌面 workload 合并、bootstrap 检查都从这里取名）──
-// 分发包统一使用 .zpkg，包内 [package].role 声明角色。
-string _sdkName(string label, string rid)          { return "z42-sdk-" + label + "-" + rid + ".zpkg"; }
+// SDK 保留可直接解压的格式。其它发行包由 SDK 按角色处理。
+string _relArchiveExt(string rid) { return _vRidTriple(_root(), rid).Contains("windows") ? ".zip" : ".tar.gz"; }
+string _sdkName(string label, string rid)          { return "z42-sdk-" + label + "-" + rid + _relArchiveExt(rid); }
 string _rtName(string label, string rid)           { return "z42-runtime-" + label + "-" + rid + ".zpkg"; }
 string _desktopPieceName(string label, string rid) { return "z42-workload-" + label + "-desktop-" + rid + ".zpkg"; }
 string _wlArchiveName(string label, string wl)     { return "z42-workload-" + label + "-" + wl + ".zpkg"; }

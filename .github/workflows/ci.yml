@@ -157,7 +157,7 @@ jobs:
         run: |
           set -euo pipefail
           # --no-build：z42c / stdlib 用 artifact 里还原的；包自己的原生库照编。
-          # --archive：在本 runner 上出归档（保留可执行位；统一 .zpkg）。PR 上也出——下面的 Installer smoke 装的就是它。
+          # --archive：在本 runner 上出归档（保留可执行位；Windows 出 zip）。PR 上也出——下面的 Installer smoke 装的就是它。
           # --verify：在这份 SDK 上跑 packages.toml 自检 + 发行包夹具 + golden（每条腿都必须跑到）。
           xtask package sdk --no-build --archive --label nightly --verify
 
@@ -205,6 +205,8 @@ jobs:
         with:
           name: release-host-${{ matrix.platform }}
           path: |
+            artifacts/packages/z42-sdk-*.tar.gz
+            artifacts/packages/z42-sdk-*.zip
             artifacts/packages/z42-*.zpkg
           retention-days: 14
           if-no-files-found: error
@@ -707,7 +709,7 @@ jobs:
           if-no-files-found: error
 
   # ── nightly 滚动预发布：main 的 SDK 改动把 9 个 RID 的归档原地更新到同一个 `nightly` Release（URL 稳定：
-  #   https://github.com/<owner>/z42/releases/download/nightly/z42-sdk-nightly-<rid>.zpkg）。不签名，--prerelease。
+  #   https://github.com/<owner>/z42/releases/download/nightly/z42-sdk-nightly-<rid>.{tar.gz,zip}）。不签名，--prerelease。
   publish-nightly:
     name: publish-nightly
     outputs:

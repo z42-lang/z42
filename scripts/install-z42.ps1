@@ -84,7 +84,7 @@ function Install-Z42([string]$ScriptFile, [string]$Version, [bool]$HasVersion, [
     $Rid = "windows-x64"
 
     $Tag = if ($Version -eq "nightly") { "nightly" } else { "v$Version" }
-    $Asset = "z42-sdk-$Version-$Rid.zpkg"
+    $Asset = "z42-sdk-$Version-$Rid.zip"
     $BaseUrl = "https://github.com/$RepoSlug/releases/download/$Tag"
 
     if ($DryRun) {
@@ -107,16 +107,9 @@ function Install-Z42([string]$ScriptFile, [string]$Version, [bool]$HasVersion, [
         } else {
             $Sums = Join-Path $Tmp "SHA256SUMS"
             Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/SHA256SUMS" -OutFile $Sums
-            foreach ($candidate in @($Asset, "z42-sdk-$Version-$Rid.zip")) {
-                foreach ($line in Get-Content -LiteralPath $Sums) {
-                    $parts = $line -split '\s+', 2
-                    if ($parts.Length -eq 2 -and $parts[1].TrimStart('*') -eq $candidate) {
-                        $Asset = $candidate
-                        $Sha = $parts[0].ToLower()
-                        break
-                    }
-                }
-                if ($Sha) { break }
+            foreach ($line in Get-Content -LiteralPath $Sums) {
+                $parts = $line -split '\s+', 2
+                if ($parts.Length -eq 2 -and $parts[1].TrimStart('*') -eq $Asset) { $Sha = $parts[0].ToLower() }
             }
             if (-not $Sha) { throw "no checksum for $Asset in SHA256SUMS" }
             if (-not $Force -and (Test-Path -LiteralPath $InstallToml) -and
@@ -139,22 +132,7 @@ function Install-Z42([string]$ScriptFile, [string]$Version, [bool]$HasVersion, [
         New-Item -ItemType Directory -Force -Path $Dest | Out-Null
         $Stage = Join-Path $Dest ".install-staging"
         if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
-        if ($Pkg -like '*.zip') {
-            Expand-Archive -LiteralPath $Pkg -DestinationPath $Stage
-        } else {
-            New-Item -ItemType Directory -Path $Stage | Out-Null
-            & "$env:SystemRoot\System32\tar.exe" -xf $Pkg -C $Stage
-            if ($LASTEXITCODE -ne 0) { throw "SDK extraction failed (tar with Zstandard support required)" }
-            $RootManifest = Join-Path $Stage "z42.toml"
-            $InPackage = $false
-            $SdkRole = $false
-            foreach ($line in Get-Content -LiteralPath $RootManifest) {
-                if ($line -match '^\[') { $InPackage = $line -match '^\[package\]\s*$' }
-                if ($InPackage -and $line -cmatch '^role\s*=\s*"sdk"\s*$') { $SdkRole = $true }
-            }
-            if (-not $SdkRole) { throw "expected SDK package role" }
-            Rename-Item -LiteralPath $RootManifest -NewName "manifest.toml"
-        }
+        Expand-Archive -LiteralPath $Pkg -DestinationPath $Stage
         if (-not (Test-Path -LiteralPath (Join-Path $Stage "z42.exe"))) { throw "archive does not look like a z42 SDK (no z42.exe)" }
         foreach ($item in @(Get-ChildItem -LiteralPath $Stage)) {
             $dst = Join-Path $Dest $item.Name

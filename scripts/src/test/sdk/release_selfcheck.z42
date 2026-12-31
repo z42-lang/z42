@@ -8,7 +8,7 @@
 // 同在一处，同 artifacts/packages/），再在同一个目录上 release。锁住：
 //   · 命名映射（sdk / runtime / desktop workload / 平台 workload 只由主 RID 出 / test workload）；
 //   · 噪声目录（非 release profile）不进归档；
-//   · 各平台统一出 .zpkg，且 release-index 用的名字与 `--archive` 出的同源；
+//   · SDK 保留 tar.gz / zip，其余组件出 .zpkg，且 release-index 用的名字与 `--archive` 出的同源；
 //   · release 合并出一份含全部桌面 RID apphost 的桌面 workload、删掉逐 RID 中间件，SHA256SUMS 与 index 齐全；
 //     与包目录同处一个目录不干扰（SHA256SUMS 只收归档文件）。
 // 期望计数全部从 [rid.*] / [workload] 表推出（加 RID 不用改这里）。
@@ -42,8 +42,8 @@ int _testPackagesRelease() {
         _relTarRoundtrip(work);
         _relZipRoundtrip(work);
         // ── 命名映射（纯函数）──
-        _gateAssert(_relArchiveName("z42-" + ver + "-linux-x64-release", ver, label) == "z42-sdk-" + label + "-linux-x64.zpkg", "sdk");
-        _gateAssert(_relArchiveName("z42-" + ver + "-windows-x64-release", ver, label) == "z42-sdk-" + label + "-windows-x64.zpkg", "sdk (windows)");
+        _gateAssert(_relArchiveName("z42-" + ver + "-linux-x64-release", ver, label) == "z42-sdk-" + label + "-linux-x64.tar.gz", "sdk");
+        _gateAssert(_relArchiveName("z42-" + ver + "-windows-x64-release", ver, label) == "z42-sdk-" + label + "-windows-x64.zip", "sdk (windows)");
         _gateAssert(_relArchiveName("z42-" + ver + "-android-arm64-release", ver, label) == "z42-workload-" + label + "-android.zpkg", "platform tooling (primary)");
         _gateAssert(_relArchiveName("z42-" + ver + "-android-x64-release", ver, label) == "", "platform tooling (non-primary → none)");
         _gateAssert(_relArchiveName("z42-" + ver + "-linux-x64-debug", ver, label) == "", "debug profile → none");
@@ -76,8 +76,19 @@ int _testPackagesRelease() {
         // nD × (sdk + runtime + desktop 零件) + nP 平台 runtime + nW 平台 workload + nC 能力 workload
         int wantArch = nD * 3 + nP + nW + nC;
         int nArch = Path.Glob(dist, "z42-*.zpkg").Length;
+        foreach (var pattern in new string[]{ "z42-sdk-*.tar.gz", "z42-sdk-*.zip" }) {
+            foreach (var sdkArchive in Path.Glob(dist, pattern)) {
+                nArch++;
+                _relCanonicalEntries(sdkArchive);
+                string sdkDir = Path.Join(work, "sdk-" + Path.GetFileName(sdkArchive));
+                Directory.Create(sdkDir);
+                _relExtractArchive(sdkArchive, sdkDir).Run().EnsureSuccess();
+                _gateAssert(File.Exists(Path.Join(sdkDir, "manifest.toml"))
+                    && !File.Exists(Path.Join(sdkDir, "z42.toml")), "SDK extracts to installation layout");
+            }
+        }
         _gateAssert(nArch == wantArch, "archive count " + wantArch.ToString() + " (got " + nArch.ToString() + ")");
-        _gateAssert(File.Exists(Path.Join(dist, "z42-sdk-" + label + "-windows-x64.zpkg")), "windows sdk is zpkg");
+        _gateAssert(File.Exists(Path.Join(dist, "z42-sdk-" + label + "-windows-x64.zip")), "windows sdk is zip");
         _gateAssert(!File.Exists(Path.Join(dist, "z42-workload-" + label + "-iossim.zpkg")), "no non-primary workload");
         foreach (var archive in Path.Glob(dist, "z42-*.zpkg")) { _relCanonicalEntries(archive); }
 
@@ -157,7 +168,7 @@ void _relCheckEditorArchive(string root, string dist, string label, string sums,
 void _relCanonicalEntries(string archive) {
     if (archive.EndsWith(".zpkg")) {
         string file = Path.GetFileName(archive);
-        string expected = file.StartsWith("z42-sdk-") ? "sdk" : (file.StartsWith("z42-runtime-") ? "runtime" : "workload");
+        string expected = file.StartsWith("z42-runtime-") ? "runtime" : "workload";
         var result = _releasePackageCommand("inspect").Arg(archive).Run().EnsureSuccess();
         _gateAssert(result.Stdout.StartsWith(expected + " "), "expected " + expected + " for " + file);
         return;

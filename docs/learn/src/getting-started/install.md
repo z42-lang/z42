@@ -117,11 +117,10 @@ Windows 上删除 `%USERPROFILE%\.z42` 目录，并在「系统属性 → 环境
 
 也可以自己下载解压：
 
-1. 打开 [Releases 页面](https://github.com/z42-lang/z42/releases)，下载对应平台的 `z42-sdk-<版本>-<平台>.zpkg` 和 `SHA256SUMS`。
-2. 核对归档的 SHA-256 是否与清单中的同名条目一致。
-3. 使用支持 Zstandard 的 tar 解压到空目录。Linux 上使用 GNU tar 时需要安装 `zstd`。
-4. 确认根目录 `z42.toml` 的 `[package]` 中包含 `role = "sdk"`，然后将它改名为 `manifest.toml`。在 Linux 和 macOS 上执行 `chmod +x z42 bin/*`。
-5. 把这个目录和它下面的 `bin` 目录加入 `PATH`，运行 `z42 --version` 检查安装。
+1. 打开 [Releases 页面](https://github.com/z42-lang/z42/releases)，下载与你平台对应的 `z42-sdk-<版本>-<平台>.tar.gz`（Windows 是 `.zip`），同时下载 `SHA256SUMS`；
+2. 校验：`shasum -a 256 -c SHA256SUMS --ignore-missing`；
+3. 解压到任意目录，例如 `~/.z42`；
+4. 把这个目录和它下面的 `bin` 目录加入 `PATH`。
 
 ## 常见问题
 

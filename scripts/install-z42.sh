@@ -117,7 +117,7 @@ case "$os/$arch" in
 esac
 
 if [ "$VERSION" = "nightly" ]; then TAG="nightly"; else TAG="v$VERSION"; fi
-ASSET="z42-sdk-$VERSION-$RID.zpkg"
+ASSET="z42-sdk-$VERSION-$RID.tar.gz"
 BASE_URL="https://github.com/$REPO_SLUG/releases/download/$TAG"
 
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -152,11 +152,6 @@ if [ -n "$ARCHIVE" ]; then
 else
   download "$BASE_URL/SHA256SUMS" "$TMP/SHA256SUMS" || err "download failed: $BASE_URL/SHA256SUMS"
   SHA="$(awk -v a="$ASSET" '$2 == a || $2 == "*" a { print $1; exit }' "$TMP/SHA256SUMS")"
-  # Older pinned releases predate role-tagged SDK packages.
-  if [ -z "$SHA" ]; then
-    ASSET="z42-sdk-$VERSION-$RID.tar.gz"
-    SHA="$(awk -v a="$ASSET" '$2 == a || $2 == "*" a { print $1; exit }' "$TMP/SHA256SUMS")"
-  fi
   [ -n "$SHA" ] || err "no checksum for $ASSET in SHA256SUMS"
   # The same archive is already installed → nothing to do (re-running is how you update).
   if [ "$FORCE" -eq 0 ] && [ -x "$DEST/z42" ] && grep -qs "^sha256 = \"$SHA\"" "$DEST/install.toml"; then
@@ -176,16 +171,7 @@ fi
 mkdir -p "$DEST"
 STAGE="$DEST/.install-staging"
 rm -rf "$STAGE"; mkdir -p "$STAGE"
-tar -xf "$PKG" -C "$STAGE" || err "failed to extract $PKG (Zstandard support required for .zpkg)"
-if [ -f "$STAGE/z42.toml" ]; then
-  [ ! -e "$STAGE/manifest.toml" ] || err "multiple SDK manifests"
-  awk '/^\[/ { pkg = ($0 ~ /^\[package\][[:space:]]*$/) }
-       pkg && /^role[[:space:]]*=[[:space:]]*"sdk"[[:space:]]*$/ { ok = 1 }
-       END { exit !ok }' "$STAGE/z42.toml" || err "expected SDK package role"
-  mv "$STAGE/z42.toml" "$STAGE/manifest.toml"
-else
-  case "$PKG" in *.zpkg) err "SDK package missing z42.toml" ;; esac
-fi
+tar -xzf "$PKG" -C "$STAGE" || err "failed to extract $PKG"
 [ -f "$STAGE/z42" ] && [ -d "$STAGE/bin" ] || err "archive does not look like a z42 SDK (no z42 / bin/)"
 for src in "$STAGE"/*; do
   entry=${src##*/}
