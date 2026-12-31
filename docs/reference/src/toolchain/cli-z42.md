@@ -678,6 +678,26 @@ z42 package unpack graphics.zpkg extracted
 系统发行包使用 `[package].role` 指明 `sdk`、`runtime`、`workload` 或 `editor`，
 打包时收录暂存目录的全部文件，请使用专用暂存目录。
 
+## `z42 package add|list|extract|source|remove`
+
+`add` 接受本地库分发包或 HTTP(S) 地址，包括 GitHub Release 的附件链接。
+远程下载必须用 `--sha256` 指定来自可信发布者的 64 位十六进制摘要。本地文件也可指定摘要。
+校验通过后命令输出包的 SHA-256。缓存位于用户缓存根下的 `packages/`，可通过 `Z42_CACHE_DIR` 指定缓存根。
+
+```sh
+id=$(z42 package add graphics.zpkg)
+z42 package list
+z42 package extract "$id" offline-copy
+z42 package source "$id" graphics-src
+z42 package remove "$id"
+```
+
+`list` 显示名称、版本和完整摘要。同名同版本、内容不同的包可以共存。
+`extract` 离线解包，`remove` 只删除指定缓存文件。两个提取命令都要求目标目录尚不存在。
+`source` 仅在包声明了 `[source]` 时可用。使用 `git` 和 `rev` 时需要安装 Git，
+提供 HTTP(S) 仓库地址和完整的 40 位提交号。使用 `url` 和 `sha256` 时下载 ZIP 或 tar.gz，
+验证摘要后按原目录结构解压。获取源码不会自动执行构建。
+
 ## `z42 toolchain install|doctor|list|path|uninstall`
 
 管理 `browser-wasm` 的 C 链接工具。普通 Web 运行和发布使用预链接的模块，不触发安装。自定义静态链接可选用 emsdk 4.0.15 对应的官方 Emscripten 二进制包，其中包含 LLVM、Binaryen 和 sysroot。宿主需有 Node.js、Python 3、tar，在线安装还需 curl。Linux 使用 sha256sum，macOS 使用 shasum，Windows 使用 certutil。

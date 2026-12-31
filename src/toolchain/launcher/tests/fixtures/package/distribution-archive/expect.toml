@@ -49,3 +49,32 @@ exit = 0
 args = ["package", "inspect", "other-name.zpkg"]
 exit = 0
 stdout_equals = "sdk toolset 1.2.3"
+
+[[step]]
+args = ["package", "add", "graphics.zpkg"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+
+[[step]]
+args = ["package", "list"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+stdout_contains = ["graphics 1.0.0 "]
+
+[[step]]
+args = ["package", "add", "graphics.zpkg", "--sha256", "0000000000000000000000000000000000000000000000000000000000000000"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 1
+stderr_contains = ["checksum mismatch"]
+
+[[step]]
+args = ["package", "add", "https://example.invalid/sample.zpkg"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 1
+stderr_contains = ["expected 64 hex digits"]
+
+[[step]]
+args = ["package", "remove", "../invalid"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 1
+stderr_contains = ["expected 64 hex digits"]

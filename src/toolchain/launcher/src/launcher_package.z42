@@ -9,6 +9,11 @@ sealed class PackageCommand : Command {
         this.AddCommand(new ArchiveCommand("pack", "pack <directory> <output.zpkg>"));
         this.AddCommand(new ArchiveCommand("inspect", "validate <archive.zpkg> and print its identity"));
         this.AddCommand(new ArchiveCommand("unpack", "extract <archive.zpkg> <new-directory>"));
+        this.AddCommand(new PackageAddCommand());
+        this.AddCommand(new PackageListCommand());
+        this.AddCommand(new CachedCommand("extract", "extract <sha256> <new-directory>"));
+        this.AddCommand(new CachedCommand("source", "source <sha256> <new-directory>"));
+        this.AddCommand(new CachedCommand("remove", "remove <sha256>"));
     }
 }
 
@@ -42,6 +47,74 @@ sealed class ArchiveCommand : Command {
                     Console.WriteLine(m.Role + " " + m.Name + " " + m.Version);
                 }
             }
+            return 0;
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42 package " + action + ": " + error.Message);
+            return 1;
+        }
+    }
+}
+
+sealed class PackageAddCommand : Command {
+    [Argument(name: "input", required: true, description: "library archive or HTTP(S) URL")]
+    public string Input = "";
+    [Option(description: "expected SHA-256 (required for downloads)")]
+    public string Sha256 = "";
+
+    public PackageAddCommand() : base("add", "cache a verified library archive") {}
+
+    public override int Run() {
+        try {
+            Console.WriteLine(PackageCache.Add(this.Input, this.Sha256));
+            return 0;
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42 package add: " + error.Message);
+            return 1;
+        }
+    }
+}
+
+sealed class PackageListCommand : Command {
+    public PackageListCommand() : base("list", "list cached libraries and their SHA-256 digests") {}
+
+    public override int Run() {
+        int status = 0;
+        try {
+            foreach (var id in PackageCache.Ids()) {
+                try {
+                    var m = PackageCache.Open(id).Manifest;
+                    Console.WriteLine(m.Name + " " + m.Version + " " + id);
+                } catch (Exception e) {
+                    ConsoleError.WriteLine(id + ": " + e.Message);
+                    status = 1;
+                }
+            }
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42 package list: " + error.Message);
+            return 1;
+        }
+        return status;
+    }
+}
+
+sealed class CachedCommand : Command {
+    [Argument(name: "sha256", required: true, description: "cached package digest")]
+    public string Id = "";
+    [Argument(name: "output", description: "new directory")]
+    public string Output = "";
+
+    public CachedCommand(string name, string description) : base(name, description) {}
+
+    public override int Run() {
+        string action = this.CommandName();
+        if ((action == "remove") != (this.Output == "")) {
+            ConsoleError.WriteLine(this.HelpText());
+            return 2;
+        }
+        try {
+            if (action == "remove") { PackageCache.Remove(this.Id); }
+            else if (action == "extract") { PackageCache.Open(this.Id).Extract(this.Output); }
+            else { PackageSource.Extract(PackageCache.Open(this.Id).Manifest, this.Output); }
             return 0;
         } catch (Exception error) {
             ConsoleError.WriteLine("z42 package " + action + ": " + error.Message);
