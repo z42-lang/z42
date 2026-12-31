@@ -64,7 +64,7 @@ fn entry_zpkg_idempotency_keys(file: &str) -> Vec<String> {
         .and_then(|n| n.to_str())
     {
         keys.push(name.to_string());
-        if let Some(stem) = name.strip_suffix(".zpkg") {
+        if let Some(stem) = super::compiled_stem(name) {
             keys.push(format!("__loaded_path__{stem}"));
         }
     }
@@ -117,7 +117,7 @@ pub(crate) fn prepare_startup(
         fs,
         search_dirs,
         image_cache,
-        initially_loaded_zpkgs.iter().any(|name| name == PRELUDE_FILE),
+        initially_loaded_zpkgs.iter().any(|name| name == PRELUDE_FILE || name == "z42.core.zbin"),
     )? {
         let byte_size = std::fs::metadata(&prelude.path).ok().map(|m| m.len());
         loaded_for_replay.push((PRELUDE_FILE.to_owned(), byte_size));
@@ -155,7 +155,7 @@ pub(crate) fn prepare_startup(
         Vec::new()
     };
 
-    let entry_identity = super::package_identity::PackageIdentity::from_program(&entry_program);
+    let entry_identity = super::package_identity::PackageIdentity::from_program(&entry_program, logical_name.or(source_path));
     let entry_package = super::contexts::ResidentPackage::from_program(&entry_program);
     eager_impl_pairs.extend(entry_program.impl_pairs);
 

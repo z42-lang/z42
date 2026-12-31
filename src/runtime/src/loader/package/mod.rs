@@ -60,6 +60,7 @@ pub(crate) fn decode_private(
     // A renamed entry owns its manifest identity, not its file name.
     if let Some(name) = &entry.package_name {
         bound.insert(format!("{name}.zpkg"));
+        bound.insert(format!("{name}.zbin"));
     } else if let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str()) {
         bound.insert(name.to_owned());
     }
@@ -77,7 +78,7 @@ pub(crate) fn decode_private(
             imports.bind_symbols(&file, dep.symbols)?;
             continue;
         }
-        let Some(package) = file.strip_suffix(".zpkg") else { continue };
+        let Some(package) = super::compiled_stem(&file) else { continue };
         if package.is_empty() || file.contains(['/', '\\', ':', '\0']) || bound.contains(&file) {
             continue;
         }

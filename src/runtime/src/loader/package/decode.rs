@@ -68,9 +68,9 @@ pub fn decode_program_file(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
 fn decode_file(fs: &dyn Vfs, path: &str, target: Target) -> Result<Registration> {
     match Path::new(path).extension().and_then(|e| e.to_str()) {
         Some("zbc")  => load_zbc(fs, path).map(Into::into),
-        Some("zpkg") => load_zpkg(fs, path, target),
+        Some("zpkg" | "zbin") => load_zpkg(fs, path, target),
         ext => bail!(
-            "unrecognised program extension {:?} in `{}`; expected .zbc or .zpkg",
+            "unrecognised program extension {:?} in `{}`; expected .zbc, .zbin or .zpkg",
             ext, path
         ),
     }

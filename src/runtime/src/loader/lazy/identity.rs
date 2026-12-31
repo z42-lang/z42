@@ -38,7 +38,7 @@ impl LazyLoader {
             return Some(identity.clone());
         }
         if self.loaded_zpkgs.contains(file)
-            || !file.ends_with(".zpkg")
+            || crate::loader::compiled_stem(file).is_none()
             || Path::new(file).file_name()?.to_str()? != file
         {
             return None;
