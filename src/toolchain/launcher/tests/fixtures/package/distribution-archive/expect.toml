@@ -49,3 +49,65 @@ exit = 0
 args = ["package", "inspect", "other-name.zpkg"]
 exit = 0
 stdout_equals = "sdk toolset 1.2.3"
+
+[[step]]
+args = ["package", "add", "graphics.zpkg"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+
+[[step]]
+args = ["package", "list"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+stdout_contains = ["graphics 1.0.0 "]
+
+[[step]]
+args = ["package", "add", "graphics.zpkg", "--sha256", "0000000000000000000000000000000000000000000000000000000000000000"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 1
+stderr_contains = ["checksum mismatch"]
+
+[[step]]
+args = ["package", "add", "https://example.invalid/sample.zpkg"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 1
+stderr_contains = ["expected 64 hex digits"]
+
+[[step]]
+args = ["package", "remove", "../invalid"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 1
+stderr_contains = ["expected 64 hex digits"]
+
+[[step]]
+args = ["package", "pack", "runtime", "vm.zpkg"]
+exit = 0
+exists = ["runtime/manifest.toml", "vm.zpkg"]
+absent = ["runtime/z42.toml"]
+
+[[step]]
+args = ["package", "pack", "runtime", "vm.zpkg"]
+exit = 1
+stderr_contains = ["destination already exists"]
+
+[[step]]
+args = ["package", "pack", "runtime", "vm.zpkg", "--replace"]
+exit = 0
+
+[[step]]
+args = ["package", "unpack", "vm.zpkg", "raw"]
+exit = 0
+exists = ["raw/z42.toml", "raw/payload.txt"]
+absent = ["raw/manifest.toml"]
+
+[[step]]
+args = ["package", "unpack", "vm.zpkg", "installed", "--role", "workload"]
+exit = 1
+stderr_contains = ["expected component role workload"]
+absent = ["installed"]
+
+[[step]]
+args = ["package", "unpack", "vm.zpkg", "installed", "--role", "runtime"]
+exit = 0
+exists = ["installed/manifest.toml", "installed/payload.txt"]
+absent = ["installed/z42.toml"]
