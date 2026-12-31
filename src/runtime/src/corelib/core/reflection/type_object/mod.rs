@@ -47,7 +47,7 @@ pub(crate) fn type_simple_name(full: &str) -> String {
 /// Split a generic arg list on top-level commas, respecting nested `<>` / `[]`
 /// so `Box<int>,string` → `["Box<int>", "string"]` (not split inside the inner
 /// `<>`). add-reflection-nested-generic-args.
-pub(super) fn split_generic_args(inner: &str) -> Vec<String> {
+pub(super) fn split_generic_args(inner: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut depth: i32 = 0;
     let mut start = 0usize;
@@ -61,13 +61,13 @@ pub(super) fn split_generic_args(inner: &str) -> Vec<String> {
             '<' | '[' => depth += 1,
             '>' | ']' => depth -= 1,
             ',' if depth == 0 => {
-                out.push(inner[start..i].trim().to_string());
+                out.push(inner[start..i].trim());
                 start = i + 1;
             }
             _ => {}
         }
     }
-    out.push(inner[start..].trim().to_string());
+    out.push(inner[start..].trim());
     out
 }
 
@@ -224,13 +224,13 @@ pub(super) fn primitive_fqn(name: &str) -> Option<&'static str> {
 /// resolved arg `Std.Type`s are attached to the `__typeArgs` slot so
 /// `GetGenericArguments()` returns them and `IsGenericTypeDefinition` is false.
 /// Empty `type_args` → the plain definition / non-generic Type.
-pub(crate) fn make_constructed_type(ctx: &VmContext, type_name: &str, type_args: &[String]) -> Value {
+pub(crate) fn make_constructed_type(ctx: &VmContext, type_name: &str, type_args: &[impl AsRef<str>]) -> Value {
     if type_args.is_empty() {
         return make_type_from_name(ctx, type_name);
     }
     // Resolve args first and keep them rooted in the Vec while `base` allocates
     // (same alloc ordering as `builtin_type_generic_args`).
-    let arg_types = type_args.iter().map(|a| make_type_from_name(ctx, a)).collect();
+    let arg_types = type_args.iter().map(|a| make_type_from_name(ctx, a.as_ref())).collect();
     make_constructed_type_from_values(ctx, type_name, arg_types)
 }
 

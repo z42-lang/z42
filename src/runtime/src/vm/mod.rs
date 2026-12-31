@@ -83,6 +83,8 @@ pub(crate) use program::LoadedProgram;
 #[cfg(test)]
 mod program_tests;
 
+pub(crate) type VmObjectProtocol = crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError, Arc<str>>;
+
 /// State shared by all contexts of one VM, owned through `Arc<VmCore>`.
 /// Subsystems own their synchronization and teardown; contexts retain thread-local
 /// frames, pending exceptions and allocation arenas. Concrete core-library and
@@ -98,7 +100,7 @@ pub struct VmCore {
     vm_thread_stack_size: usize,
     /// Shared execution state, including engine registrations and backend code lifetime.
     exec: crate::exec::ExecState,
-    object_protocol: crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError>,
+    object_protocol: VmObjectProtocol,
     /// Owned heap. Its root providers keep Weak<VmCore> to avoid ownership cycles.
     /// Metadata and interop providers remain alive until after heap teardown.
     heap: Box<Heap>,
@@ -171,7 +173,7 @@ impl VmContext {
 impl VmCore {
     #[inline] pub(crate) fn id(&self) -> u64 { self.id }
     #[inline] pub(crate) fn vm_thread_stack_size(&self) -> usize { self.vm_thread_stack_size }
-    #[inline] pub(crate) fn object_protocol(&self) -> &crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError> { &self.object_protocol }
+    #[inline] pub(crate) fn object_protocol(&self) -> &VmObjectProtocol { &self.object_protocol }
     #[inline] pub(crate) fn profiling(&self) -> &crate::components::api::ProfilingState { &self.profiling }
     #[inline] pub(crate) fn components(&self) -> &std::sync::OnceLock<crate::components::api::VmComponents> { &self.components }
     #[inline] pub(crate) fn exec(&self) -> &crate::exec::ExecState { &self.exec }
@@ -242,7 +244,7 @@ impl VmContext {
 struct RuntimeInputs {
     extensions: crate::vm::ExtensionState,
     config: crate::config::VmConfig,
-    object_protocol: crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError>,
+    object_protocol: VmObjectProtocol,
     engines: crate::exec::EngineRegistry,
     builtins: &'static [crate::exec::builtin_abi::BuiltinDesc],
     catalog: &'static crate::metadata::builtin_catalog::BuiltinCatalog,
