@@ -84,7 +84,7 @@ impl RuntimeLoader<'_> {
         });
     }
 
-    pub(crate) fn retention_snapshot(&self, unloading: Option<ContextId>) -> Option<ContextLiveness> {
+    pub(crate) fn retention_snapshot(&self, unloading: Option<ContextId>) -> Option<Arc<ContextLiveness>> {
         let registry = self.state.context_registry.lock();
         if unloading.is_some_and(|id| registry.context_state(id) != Some(ContextState::Unloading)) {
             return None;

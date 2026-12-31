@@ -24,10 +24,27 @@ public static class ReleaseDownload {
     }
 
     internal static HttpResponse Get(string baseUrl, string fileName) {
+        return _request(baseUrl.TrimEnd('/') + "/" + fileName);
+    }
+
+    static HttpResponse _request(string url) {
+        if (!url.StartsWith("https://") && !url.StartsWith("http://")) {
+            throw new Exception("expected an HTTP(S) URL");
+        }
         using (var client = new HttpClient()) {
             client.SetMaxRedirects(10);
-            return client.Get(baseUrl.TrimEnd('/') + "/" + fileName);
+            client.SetMaxEncodedBodyBytes(268435456);
+            client.SetMaxDecompressedBodyBytes(268435456);
+            return client.Get(url);
         }
+    }
+
+    internal static byte[] Fetch(string url) {
+        var response = _request(url);
+        if (!response.IsSuccess()) {
+            throw new Exception("download failed (HTTP " + response.StatusCode.ToString() + ")");
+        }
+        return response.Body;
     }
 
     internal static void Install(string baseUrl, ReleaseAsset asset, string destination, Action<string> validate) {
@@ -43,9 +60,13 @@ public static class ReleaseDownload {
         string suffix = Guid.NewGuid().ToString();
         string stage = Path.Join(parent, ".z42-stage-" + suffix);
         string backup = Path.Join(parent, ".z42-previous-" + suffix);
-        Directory.Create(stage);
         try {
-            _extract(asset.Archive, response.Body, stage);
+            if (asset.Archive.EndsWith(".zpkg")) {
+                PackageArchive.Decode(response.Body).ExtractComponent(stage, asset.Role);
+            } else {
+                Directory.Create(stage);
+                _extract(asset.Archive, response.Body, stage);
+            }
             if (validate != null) { validate(stage); }
             _replace(stage, destination, backup);
         } finally {

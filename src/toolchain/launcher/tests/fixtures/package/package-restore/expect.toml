@@ -1,0 +1,6 @@
+desc = "离线按版本恢复传递资源，选择完整的目标 Native 文件组并保护用户修改"
+tags = ["launcher"]
+args = ["run", "restore.z42", "--", "{sdk}/z42{exe}"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+stdout_contains = ["package restore passed"]

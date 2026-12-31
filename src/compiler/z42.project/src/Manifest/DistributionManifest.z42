@@ -1,0 +1,227 @@
+namespace Z42.Project;
+
+using Std.Toml;
+
+/// 分发包根清单。只解码数据，不查工程目录或执行依赖。
+public sealed class DistributionManifest {
+    public string Role = "library";
+    public string Name = "";
+    public string Version = "";
+    public string[] Managed = new string[0];
+    public DistributionResource[] Resources = new DistributionResource[0];
+    public DistributionDependency[] Dependencies = new DistributionDependency[0];
+    public DistributionNative[] Native = new DistributionNative[0];
+    public string SourceGit = "";
+    public string SourceRevision = "";
+    public string SourceUrl = "";
+    public string SourceSha256 = "";
+
+    public static DistributionManifest ParseText(string text) {
+        var root = TomlValue.Parse(text);
+        var m = new DistributionManifest();
+        TomlValue pkg = null;
+        if (!root.TryGet("package", ref pkg)) { throw new TomlException("missing [package]"); }
+        if (!pkg.IsTable()) { throw new TomlException("expected [package]"); }
+        m.Name = _required(pkg, "name");
+        m.Version = _required(pkg, "version");
+        if (pkg.ContainsKey("role")) { m.Role = _required(pkg, "role"); }
+        // 系统包与编辑器按各自安装布局保存文件，保留链接、宿主兼容等角色专用字段。
+        if (m.Role == "sdk" || m.Role == "runtime" || m.Role == "workload" || m.Role == "editor") {
+            return m;
+        }
+        if (m.Role != "library") { throw new TomlException("unknown package role: " + m.Role); }
+        _keys(root, "root", "package/source/dependencies/managed/resources/native");
+        _keys(pkg, "package", "name/version/role");
+        TomlValue row = null;
+        if (root.TryGet("managed", ref row)) {
+            _keys(row, "managed", "files");
+            m.Managed = _managedPaths(row);
+        }
+        if (root.TryGet("resources", ref row)) {
+            if (!row.IsTable()) { throw new TomlException("expected [resources]"); }
+            string[] names = row.Keys();
+            m.Resources = new DistributionResource[names.Length];
+            for (int i = 0; i < names.Length; i++) {
+                string name = names[i];
+                if (name.Trim() == "" || name.Contains(":")) { throw new TomlException("invalid resource group " + name); }
+                m.Resources[i] = new DistributionResource(name, _paths(row.Get(name), name, true));
+            }
+        }
+        if (root.TryGet("native", ref row)) { m.Native = _nativeRows(row); }
+        if (root.TryGet("dependencies", ref row)) { m.Dependencies = _dependencies(row); }
+        if (root.TryGet("source", ref row)) {
+            _keys(row, "source", "git/rev/url/sha256");
+            if (row.Keys().Length != 2) { throw new TomlException("source requires git + rev or url + sha256"); }
+            if (_optional(row, "git") != "") {
+                m.SourceGit = _required(row, "git");
+                m.SourceRevision = _required(row, "rev");
+            } else {
+                m.SourceUrl = _required(row, "url");
+                m.SourceSha256 = _required(row, "sha256");
+            }
+        }
+        if (m.Managed.Length + m.Resources.Length + m.Native.Length == 0) {
+            throw new TomlException("expected managed, resources or native files");
+        }
+        return m;
+    }
+
+    private static void _keys(TomlValue table, string section, string allowed) {
+        if (!table.IsTable()) { throw new TomlException("expected table " + section); }
+        string choices = "/" + allowed + "/";
+        foreach (string key in table.Keys()) {
+            if (key.Contains("/") || !choices.Contains("/" + key + "/")) {
+                throw new TomlException("unknown " + section + " key: " + key);
+            }
+        }
+    }
+
+    private static string _required(TomlValue row, string key) {
+        TomlValue v = null;
+        if (!row.TryGet(key, ref v) || !v.IsString() || v.AsString().Trim() == "") {
+            throw new TomlException("expected non-empty string: " + key);
+        }
+        return v.AsString();
+    }
+
+    private static string _optional(TomlValue row, string key) {
+        TomlValue v = null;
+        if (!row.TryGet(key, ref v)) { return ""; }
+        return _required(row, key);
+    }
+
+    private static void _path(string path, bool directory) {
+        string p = path;
+        if (directory && p.EndsWith("/")) { p = p.Substring(0, p.Length - 1); }
+        if (p.Trim() == "" || p.StartsWith("/") || p.EndsWith("/") || p.Contains("//")
+            || p.Contains("\\") || p.Contains(":") || p.Contains("*") || p.Contains("?")
+            || p == "z42.toml" || p.EndsWith(".z42")) {
+            throw new TomlException("invalid package path: " + path);
+        }
+        foreach (string part in p.Split("/")) {
+            if (part == "." || part == "..") { throw new TomlException("invalid package path: " + path); }
+        }
+    }
+
+    private static string[] _paths(TomlValue list, string label, bool directory) {
+        if (!list.IsArray() || list.Length() == 0) { throw new TomlException("expected non-empty path list: " + label); }
+        string[] paths = new string[list.Length()];
+        for (int i = 0; i < paths.Length; i++) {
+            if (!list.At(i).IsString()) { throw new TomlException("expected string path: " + label); }
+            paths[i] = list.At(i).AsString();
+            _path(paths[i], directory);
+        }
+        return paths;
+    }
+
+    private static string[] _managedPaths(TomlValue row) {
+        TomlValue list = null;
+        if (!row.TryGet("files", ref list)) { throw new TomlException("missing managed.files"); }
+        string[] paths = _paths(list, "managed.files", false);
+        foreach (string path in paths) {
+            if (!path.EndsWith(".zpkg") && !path.EndsWith(".zbin")
+                && !path.EndsWith(".zbc") && !path.EndsWith(".zsym")) {
+                throw new TomlException("unsupported managed file: " + path);
+            }
+        }
+        return paths;
+    }
+
+    private static DistributionDependency[] _dependencies(TomlValue row) {
+        if (!row.IsTable()) { throw new TomlException("expected [dependencies]"); }
+        string[] names = row.Keys();
+        var deps = new DistributionDependency[names.Length];
+        for (int i = 0; i < names.Length; i++) {
+            string name = names[i];
+            var entry = row.Get(name);
+            if (name.Trim() == "" || name.Contains(":")) { throw new TomlException("invalid dependency " + name); }
+            _keys(entry, name, "zpkg/source/zbin/rev");
+            string kind = "";
+            foreach (string key in entry.Keys()) {
+                if (key == "rev") { continue; }
+                if (kind != "") { throw new TomlException("multiple dependency sources: " + name); }
+                kind = key;
+            }
+            if (kind == "") { throw new TomlException("missing dependency source: " + name); }
+            string value = _required(entry, kind);
+            string rev = _optional(entry, "rev");
+            if (kind == "zbin") {
+                _path(value, false);
+                if (!value.EndsWith(".zbin")) { throw new TomlException("expected .zbin: " + name); }
+            }
+            if ((kind == "source") != (rev != "")) { throw new TomlException("only source requires rev: " + name); }
+            deps[i] = new DistributionDependency(name, kind, value, rev);
+        }
+        return deps;
+    }
+
+    private static bool _validTarget(string tag) {
+        int split = -1;
+        for (int i = 0; i < tag.Length; i++) {
+            char c = tag.CharAt(i);
+            if (c == '-') {
+                if (split >= 0) { return false; }
+                split = i;
+            } else if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')) { return false; }
+        }
+        return split > 0 && split < tag.Length - 1;
+    }
+
+    private static DistributionNative[] _nativeRows(TomlValue row) {
+        if (!row.IsTable()) { throw new TomlException("expected [native]"); }
+        int count = 0;
+        foreach (string tag in row.Keys()) {
+            var v = row.Get(tag);
+            count = count + (v.IsArray() ? v.Length() : 1);
+        }
+        var result = new DistributionNative[count];
+        int next = 0;
+        foreach (string tag in row.Keys()) {
+            if (!_validTarget(tag)) { throw new TomlException("expected os-arch: " + tag); }
+            var v = row.Get(tag);
+            int n = v.IsArray() ? v.Length() : 1;
+            if (n == 0) { throw new TomlException("empty native variants: " + tag); }
+            for (int i = 0; i < n; i++) {
+                var entry = v.IsArray() ? v.At(i) : v;
+                _keys(entry, tag, "files/abi/libc/min_os/min_libc");
+                TomlValue files = null;
+                if (!entry.TryGet("files", ref files)) { throw new TomlException("missing native files: " + tag); }
+                var target = new DistributionNative(tag, _paths(files, tag, false));
+                target.Abi = _optional(entry, "abi");
+                target.Libc = _optional(entry, "libc");
+                target.MinOs = _optional(entry, "min_os");
+                target.MinLibc = _optional(entry, "min_libc");
+                if (target.MinLibc != "" && target.Libc == "") { throw new TomlException("min_libc requires libc: " + tag); }
+                result[next] = target;
+                next++;
+            }
+        }
+        return result;
+    }
+}
+
+public sealed class DistributionResource {
+    public string Name;
+    public string[] Paths;
+    public DistributionResource(string name, string[] paths) { this.Name = name; this.Paths = paths; }
+}
+
+public sealed class DistributionDependency {
+    public string Name;
+    public string Kind;
+    public string Value;
+    public string Revision;
+    public DistributionDependency(string name, string kind, string value, string revision) {
+        this.Name = name; this.Kind = kind; this.Value = value; this.Revision = revision;
+    }
+}
+
+public sealed class DistributionNative {
+    public string Target;
+    public string[] Files;
+    public string Abi = "";
+    public string Libc = "";
+    public string MinOs = "";
+    public string MinLibc = "";
+    public DistributionNative(string target, string[] files) { this.Target = target; this.Files = files; }
+}

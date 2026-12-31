@@ -13,11 +13,11 @@ fn method_markers_read_the_method_arguments() {
     let ctx = VmContext::new();
     let mta = mta_args(&["Demo.Entry", "int"]);
     let env = TypeParamEnv::new(&mta, None);
-    assert_eq!(env.substitute(&ctx, "Std.Collections.Dictionary<$mta:1,$mta:0>"),
+    assert_eq!(env.substituted(&ctx, "Std.Collections.Dictionary<$mta:1,$mta:0>"),
                "Std.Collections.Dictionary<int,Demo.Entry>");
     // Out of range / no receiver: the marker stays (reads as an open argument).
-    assert_eq!(env.substitute(&ctx, "Demo.Box<$mta:5>"), "Demo.Box<$mta:5>");
-    assert_eq!(env.substitute(&ctx, "Demo.Box<$cta:0@Demo.G>"), "Demo.Box<$cta:0@Demo.G>");
+    assert_eq!(env.substituted(&ctx, "Demo.Box<$mta:5>"), "Demo.Box<$mta:5>");
+    assert_eq!(env.substituted(&ctx, "Demo.Box<$cta:0@Demo.G>"), "Demo.Box<$cta:0@Demo.G>");
 }
 
 #[test]
@@ -179,5 +179,67 @@ fn vm_cost_forwarded_args() {
     for n in [1, 4, 5, 8] {
         run(&format!("plan{n}"), TypeArgs::intern_strs(&raw[..n]).as_arc_slice());
         run(&format!("raw{n}"), &raw[..n]);
+    }
+}
+
+#[test]
+fn objnew_interns_mixed_arguments_across_the_stack_boundary() {
+    let ctx = VmContext::new();
+    let recv = object(&ctx, "Demo.Owner", &["甲", "bool"]);
+    let caller = mta_args(&["int"]);
+    let env = TypeParamEnv::new(&caller, Some(&recv));
+    let site = ["$mta:0", "$cta:1@Demo.Owner", "Pair<$cta:0@Demo.Owner,$mta:0>", "string", "$mta:7"];
+    let expected = ["int", "bool", "Pair<甲,int>", "string", "$mta:7"];
+    for n in [1, 4, 5] {
+        let open = TypeArgs::intern_strs(&site[..n]);
+        let got = env.instantiate(&ctx, open);
+        assert!(got == TypeArgs::intern_strs(&expected[..n]));
+        assert_eq!(got.has_markers(), n == 5);
+        assert!(env.instantiate(&ctx, open) == got);
+    }
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_objnew_args() {
+    use std::hint::black_box;
+    const N: usize = 200_000;
+    let ctx = VmContext::new();
+    let recv = object(&ctx, "Demo.Owner", &["Demo.Key"]);
+    let caller = mta_args(&["Demo.Key", "int"]);
+    let env = TypeParamEnv::new(&caller, None);
+    let owner = TypeParamEnv::new(&caller, Some(&recv));
+    let run = |label: &str, scope: &TypeParamEnv<'_, '_>, args: &[&str]| {
+        let site = TypeArgs::intern_strs(args);
+        let probe = || black_box(scope).instantiate(&ctx, black_box(site));
+        black_box(probe());
+        let start = std::time::Instant::now();
+        for _ in 0..N {
+            black_box(probe());
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 1e9 / N as f64);
+    };
+    run("closed", &env, &["int"]);
+    run("receiver", &owner, &["$cta:0@Demo.Owner"]);
+    run("method", &env, &["$mta:0"]);
+    run("unbound", &env, &["$mta:7"]);
+    run("nested", &env, &["Demo.Box<$mta:0>"]);
+    let mixed = ["$mta:0", "string", "$mta:1", "bool", "Demo.Box<$mta:0>"];
+    run("four", &env, &mixed[..4]);
+    run("five", &env, &mixed);
+}
+
+#[test]
+fn objnew_reuses_only_the_complete_in_order_receiver_arguments() {
+    let ctx = VmContext::new();
+    let recv = object(&ctx, "Demo.Owner", &["甲", "bool"]);
+    let env = TypeParamEnv::new(&[], Some(&recv));
+    for (site, expected) in [
+        (vec!["$cta:0@Demo.Owner", "$cta:1@Demo.Owner"], vec!["甲", "bool"]),
+        (vec!["$cta:1@Demo.Owner", "$cta:0@Demo.Owner"], vec!["bool", "甲"]),
+        (vec!["$cta:0@Demo.Owner"], vec!["甲"]),
+        (vec!["$cta:1@Demo.Owner"], vec!["bool"]),
+    ] {
+        assert!(env.instantiate(&ctx, TypeArgs::intern_strs(&site)) == TypeArgs::intern_strs(&expected));
     }
 }

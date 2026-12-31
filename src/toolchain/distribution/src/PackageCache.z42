@@ -1,0 +1,78 @@
+namespace Z42.Distribution;
+
+using Std.Collections;
+using Std.Crypto;
+using Std.IO;
+using Z42.Project;
+
+/// Keep the original verified bytes. Names and versions never become paths.
+public static class PackageCache {
+    static string _root() {
+        string root = UserCache.Root();
+        if (root == "") { throw new Exception("set Z42_CACHE_DIR to a writable directory"); }
+        return Path.Join(root, "packages");
+    }
+
+    static string _path(string id) {
+        PackageCache.CheckHex(id, 64);
+        return Path.Join(_root(), id.ToLower() + ".zpkg");
+    }
+
+    internal static void CheckHex(string id, int size) {
+        if (id.Length != size) { throw new Exception("expected " + size.ToString() + " hex digits"); }
+        for (int i = 0; i < size; i++) {
+            char c = id[i];
+            if ((c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F')) {
+                throw new Exception("invalid hex digest");
+            }
+        }
+    }
+
+    static PackageArchive _library(byte[] bytes) {
+        var archive = PackageArchive.Decode(bytes);
+        if (archive.Manifest.Role != "library") { throw new Exception("expected a library distribution package"); }
+        return archive;
+    }
+
+    public static string Add(string input, string sha256) {
+        bool remote = input.StartsWith("https://") || input.StartsWith("http://");
+        if (remote || sha256 != "") { CheckHex(sha256, 64); }
+        byte[] data = remote ? ReleaseDownload.Fetch(input) : File.ReadAllBytes(input);
+        string id = Sha256.HashHex(data);
+        if (sha256 != "" && id != sha256.ToLower()) { throw new Exception("package checksum mismatch"); }
+        _library(data);
+        Directory.Create(_root());
+        File.WriteAllBytesAtomic(_path(id), data);
+        return id;
+    }
+
+    public static PackageArchive Open(string id) {
+        byte[] data = File.ReadAllBytes(_path(id));
+        if (Sha256.HashHex(data) != id.ToLower()) { throw new Exception("cached package checksum mismatch"); }
+        return _library(data);
+    }
+
+    public static string[] Ids() {
+        var ids = new List<string>();
+        string root = _root();
+        if (Directory.Exists(root)) {
+            foreach (var path in Path.Glob(root, "*.zpkg")) {
+                string id = Path.GetFileNameWithoutExtension(path);
+                if (id.Length == 64) { ids.Add(id); }
+            }
+        }
+        ids.Sort();
+        return ids.ToArray();
+    }
+
+    public static string LibraryDirectory(string id) {
+        CheckHex(id, 64);
+        return Path.Join(Path.Join(_root(), "restored"), id.ToLower());
+    }
+
+    public static void Remove(string id) {
+        string path = _path(id);
+        if (!File.Exists(path)) { throw new Exception("package is not cached"); }
+        File.Delete(path);
+    }
+}

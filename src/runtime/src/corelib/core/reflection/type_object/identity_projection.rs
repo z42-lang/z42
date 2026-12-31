@@ -42,7 +42,7 @@ pub(in crate::corelib::core) fn type_from_identity(
             Some(stamped(make_type_object(ctx, td), assembly))
         }
         ReflectedTypeKey::Symbol(name) => Some(descriptor_from_key(ctx, key, assembly).map_or_else(
-            || build_type(ctx, &type_simple_name(name), name, type_shape(ctx, None, key.clone())),
+            || build_type(ctx, type_shape(ctx, None, key.clone()), TypeProjection::Plain(name)),
             |(td, _)| make_type_object(ctx, td),
         )),
         ReflectedTypeKey::Array(None) => Some(make_type_from_name(ctx, "[]")),

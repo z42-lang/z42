@@ -270,7 +270,7 @@ pub fn array_elem_for_activation<'a>(
 
 fn substituted_elem(ctx: &VmContext, element: ElemType, method_args: &[std::sync::Arc<str>], receiver: Option<&Value>) -> ElemType {
     let env = crate::exec::type_param_env::TypeParamEnv::new(method_args, receiver);
-    ElemType::intern(&env.substitute(ctx, &element))
+    ElemType::intern(&env.substituted(ctx, &element))
 }
 
 /// `new T[n]`'s element type as bound at run time: the argument's name, interned. `None` when
