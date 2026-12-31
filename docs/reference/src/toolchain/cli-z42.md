@@ -28,7 +28,7 @@
 | `z42 package` | 打包、检查、解包本地分发包 | launcher |
 | `z42 repl` | 交互式 REPL | 转发 z42i |
 | `z42 doc` | 按名字查符号的签名、doc 注释与位置 | 转发 z42d |
-| `z42 publish` | 产出可部署应用 | launcher（桌面端 apphost 委派 z42b） |
+| `z42 publish` | 发布应用或类库 | launcher（桌面端 apphost 委派 z42b） |
 | `z42 export` | 生成平台工程或 VS Code 工作区 | launcher（编译委派 z42b） |
 | `z42 toolchain` | 安装与检查 Web C 链接工具链 | launcher |
 | `z42 workload` | 安装 / 列出 / 卸载平台 workload | launcher |
@@ -509,8 +509,20 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 
 ## `z42 publish [options] [<manifest>]`
 
-产出可部署应用。`--rid` 默认宿主 RID。目标是工作区时取 `default_members` 选中的那一个成员，
+发布应用或类库。`--rid` 默认宿主 RID。目标是工作区时取 `default_members` 选中的那一个成员，
 见[工作区](#工作区)。
+
+在桌面端发布 `kind = "lib"` 的单个类库时，命令构建 Release 版本，输出
+`.zbin` 和匹配的调试符号（若有）。使用 `--no-build` 可复用已有输出。
+例如以下命令会生成可直接引用的 `vendor/graphics.zbin`。
+
+```sh
+z42 publish graphics/z42.toml -o vendor
+```
+
+该命令只发布主库自身，包括 Indexed 布局所需的 `.zbc`。
+其他依赖需另行提供。发布目录中被手动修改的同名文件会保留并报告冲突。
+需要携带原生文件、资源和依赖描述时，使用 `z42 package pack` 生成分发包。
 
 | 旗标 | 作用 |
 |---|---|

@@ -1,11 +1,50 @@
 namespace Z42Launcher;
 
 using Std.IO;
+using Std.Crypto;
 using Std.Collections;
 using Std.Json;
 using Z42.Build;
+using Z42.Distribution;
 using Z42.Package;
 using Z42.Project;
+
+// A library has no apphost. Use the same checked output set as project packaging.
+int _publishLibrary(DeploymentRequest r, ProjectManifest pm, string manifest, string output) {
+    if (r.Bin.Length > 0 || r.SelfContained) {
+        ConsoleError.WriteLine("z42 publish: --bin and --self-contained require an executable");
+        return 2;
+    }
+    if (!r.NoBuild) {
+        int rc = _forwardZ42b(new string[]{ "build", manifest, "--release", "--quiet" });
+        if (rc != 0) { return rc; }
+    }
+    string stage = Directory.CreateTempDir("z42-library-");
+    try {
+        var library = PackageArchive.Library(manifest, pm);
+        string dir = Path.Join(stage, "files");
+        library.Extract(dir);
+        var copies = new DeploymentCopies(output, pm.Project.Name, ".z42-library-");
+        foreach (var name in library.Manifest.Managed) {
+            string source = Path.Join(dir, name);
+            copies.Add(name, source, File.ReadAllBytes(source));
+        }
+        copies.Validate();
+        Directory.Create(output);
+        copies.ApplyEditable();
+        foreach (var name in library.Manifest.Managed) {
+            string target = Path.Join(output, name);
+            if (Sha256.HashHex(File.ReadAllBytes(target)) != Sha256.HashHex(File.ReadAllBytes(Path.Join(dir, name)))) {
+                throw new Exception("preserved conflicting file: " + target);
+            }
+        }
+        Console.WriteLine("z42 publish: " + Path.Join(output, pm.Project.Name + ".zbin"));
+        return 0;
+    } catch (Exception err) {
+        ConsoleError.WriteLine("z42 publish: " + err.Message);
+        return 1;
+    } finally { Directory.Delete(stage, true); }
+}
 
 // One host directory has one active application, even when --bin changes.
 // Keep the receipt at the project root, outside Android assets and iOS resources.
