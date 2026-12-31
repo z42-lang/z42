@@ -53,6 +53,21 @@ exit = 0
 exists = ["artifacts/release/dist/alpha.zpkg"]
 
 [[step]]
+tool = "copy"
+from = "artifacts/release/dist/alpha.zpkg"
+to = "alpha.zbin"
+
+[[step]]
+args = ["alpha.zbin", "--", "binary"]
+exit = 0
+stdout_equals = "alpha:binary"
+
+[[step]]
+args = ["run", "alpha.zbin", "--release"]
+exit = 2
+stderr_contains = ["do not apply to a compiled artifact"]
+
+[[step]]
 args = ["export", ".", "--rid", "host", "--no-build"]
 exit = 0
 exists = ["desktop/{rid}/CMakeLists.txt", "desktop/{rid}/payload/app.zpkg"]

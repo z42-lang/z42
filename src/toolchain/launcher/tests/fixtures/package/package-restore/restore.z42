@@ -31,7 +31,20 @@ void CheckLibraries() {
     }
 }
 
+void PrepareProject() {
+    Directory.Create("stage");
+    File.Copy("leafsrc/artifacts/release/dist/ncleaf.zpkg", "stage/renamed.zpkg");
+    File.WriteAllText("stage/z42.toml", "[package]\nname='ncleaf'\nversion='0.1.0'\n[managed]\nfiles=['renamed.zpkg']\n");
+    string digest = Cache("stage");
+    Package("restore").Arg(digest).Run().EnsureSuccess();
+    Directory.Create("app");
+    File.WriteAllText("app/z42.toml", "[project]\nname='sample'\nversion='0.1.0'\nkind='exe'\n[sources]\ninclude=['main.z42']\n"
+        + "[dependencies]\nncleaf={zpkg='sha256:" + digest + "'}\n");
+    File.WriteAllText("app/main.z42", "using NcLeaf;\nusing Std.IO;\nvoid Main() { Console.WriteLine(new Deep().Who()); }\n");
+}
+
 void Main() {
+    PrepareProject();
     CheckLibraries();
     Directory.Create("leaf/ui/icons");
     File.WriteAllText("leaf/ui/icons/icon.txt", "icon");

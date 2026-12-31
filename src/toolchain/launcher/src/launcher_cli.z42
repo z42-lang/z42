@@ -5,7 +5,7 @@
 //   - 原样转发 z42b：new / build / test / bench / clean（launcher 不直连 z42c）
 //   - 原样转发 z42i：repl（剥离 VM 级 --mode / --config / --set 后启动交互进程）
 //   - 原样转发 z42d：doc
-//   - 简写与别名：`z42 version`、`z42 help [<cmd>...]`、`z42 <app.zpkg|.zbc|.z42> [-- args]`
+//   - 简写与别名：`z42 version`、`z42 help [<cmd>...]`、`z42 <app.zbin|.zpkg|.zbc|.z42> [-- args]`
 namespace Z42Launcher;
 
 using Std.IO;
@@ -20,7 +20,7 @@ void _runLauncher(string[] argv) {
     string c0 = argv[0];
     if (c0 == "version") { _cmdVersion(); return; }
     if (c0 == "help") { _cmdHelp(_tail(argv, 1)); return; }
-    if (c0.EndsWith(".zpkg") || c0.EndsWith(".zbc") || c0.EndsWith(".z42")) { _cmdRun(argv); return; }
+    if (_isCompiledTarget(c0) || c0.EndsWith(".z42")) { _cmdRun(argv); return; }
 
     int rc = root.Invoke(argv);
     if (rc != 0) { Environment.Exit(rc); }
