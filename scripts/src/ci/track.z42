@@ -107,17 +107,15 @@ int _ciTrack(CiTracker api, string repo, string id, bool dry) {
     string root = "repos/" + repo;
     string path = root + "/actions/runs/" + id;
     JsonValue run = api.Get(path);
+    string eventName = _ciString(run, "event");
     bool bench = _ciString(run, "path") == ".github/workflows/bench-pr.yml";
     if ((!bench && _ciString(run, "path") != ".github/workflows/ci.yml")
         || _ciString(run, "conclusion") != "failure" || _ciString(run, "status") != "completed"
         || _ciString(run.Get("head_repository"), "full_name") != repo
-        || (_ciString(run, "event") != "pull_request" && _ciString(run, "head_branch") != "main")) { return 0; }
+        || _ciString(run, "head_branch") != "main"
+        || (eventName != "push" && eventName != "schedule" && eventName != "workflow_dispatch")) { return 0; }
     string attempt = run.Get("run_attempt").AsLong().ToString();
     JsonValue jobs = api.Pages(path + "/attempts/" + attempt + "/jobs?per_page=100", "jobs");
-    string source = "";
-    if (run.ContainsKey("pull_requests") && run.Get("pull_requests").Count() > 0) {
-        source = "PR #" + run.Get("pull_requests").At(0).Get("number").AsLong().ToString() + "，";
-    }
     Regex jobName = Regex.Compile("^[A-Za-z0-9_./() -]+$");
     var titles = new List<string>();
     var bodies = new List<string>();
@@ -140,7 +138,7 @@ int _ciTrack(CiTracker api, string repo, string id, bool dry) {
             }
             titles.Add(title);
             string context = (bench ? "A/B 性能门禁最终判定回归" : "测试失败") + " `" + name + "`";
-            bodies.Add(context + "\n\n" + source + "提交 `" + _ciString(run, "head_sha") + "`，第 " + attempt + " 次运行。\n\n- " + link);
+            bodies.Add(context + "\n\n" + "main 提交 `" + _ciString(run, "head_sha") + "`，第 " + attempt + " 次运行。\n\n- " + link);
         }
     }
     if (titles.Count == 0) { return 0; }

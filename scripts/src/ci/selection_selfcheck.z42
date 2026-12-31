@@ -235,6 +235,7 @@ void _ciTriggerChecks(FlowConfig cfg, string root) {
     var sources = tracker.Get("workflows");
     _gateAssert(sources.Length() == 2 && sources.At(0).AsString() == "CI"
         && sources.At(1).AsString() == "Bench PR Regression"
+        && tracker.Get("branches").Length() == 1 && tracker.Get("branches").At(0).AsString() == "main"
         && tracker.Get("types").Length() == 1 && tracker.Get("types").At(0).AsString() == "completed",
         "regression tracker consumes only completed CI and bench events");
     _ciTrackChecks();
