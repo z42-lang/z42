@@ -204,6 +204,9 @@ void _cmdPublish(DeploymentRequest r) {
     ProjectManifest pm = _expLoadManifest("desktop", tomlPath, true);
     if (pm == null) { return; }
     string output = _deploymentOutput(pm, tomlPath, rid, true, r.Output);
+    if (pm.Project.Kind == "lib" && pm.ExeCount == 0) {
+        Environment.Exit(_publishLibrary(r, pm, tomlPath, output)); return;
+    }
     if (r.NoBuild && !_checkPublishApps(pm, tomlPath, r.Bin)) {
         Environment.Exit(1); return;
     }

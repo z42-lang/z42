@@ -8,8 +8,32 @@ stderr_contains = ["missing release library"]
 absent = ["missing.zpkg"]
 
 [[step]]
-args = ["build", "leafsrc/z42.toml", "--release"]
+args = ["publish", "leafsrc/z42.toml", "--no-build", "-o", "vendor"]
+exit = 1
+stderr_contains = ["missing release library"]
+absent = ["vendor"]
+
+[[step]]
+args = ["publish", "leafsrc/z42.toml", "--self-contained", "-o", "vendor"]
+exit = 2
+stderr_contains = ["require an executable"]
+absent = ["vendor"]
+
+[[step]]
+args = ["publish", "leafsrc/z42.toml", "-o", "vendor"]
 exit = 0
+exists = ["vendor/ncleaf.zbin", "vendor/ncleaf.zsym"]
+absent = ["vendor/ncleaf.zpkg", "vendor/z42.toml", "vendor/lib.z42"]
+same_bytes = [["vendor/ncleaf.zbin", "leafsrc/artifacts/release/dist/ncleaf.zpkg"]]
+
+[[step]]
+args = ["publish", "leafsrc/z42.toml", "--no-build", "-o", "vendor"]
+exit = 0
+
+[[step]]
+args = ["run", "direct/z42.toml"]
+exit = 0
+stdout_equals = "leaf"
 
 [[step]]
 args = ["package", "pack", "leafsrc/z42.toml", "leafsrc/artifacts/release/dist/ncleaf.zpkg", "--replace"]
@@ -43,6 +67,17 @@ args = ["run", "app/z42.toml"]
 env = { Z42_CACHE_DIR = "{case}/cache" }
 exit = 0
 stdout_equals = "leaf"
+
+[[step]]
+tool = "copy"
+from = "leafsrc/lib.z42"
+to = "vendor/ncleaf.zbin"
+
+[[step]]
+args = ["publish", "leafsrc/z42.toml", "--no-build", "-o", "vendor"]
+exit = 1
+stderr_contains = ["preserved conflicting file"]
+same_bytes = [["leafsrc/lib.z42", "vendor/ncleaf.zbin"]]
 
 [[step]]
 tool = "copy"
