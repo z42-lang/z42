@@ -283,6 +283,13 @@ jobs:
         with:
           gh-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # AOT 测试直接调用 cl.exe 生成 DLL，需要 MSVC 和 Windows SDK 的链接环境。
+      - name: Set up MSVC for Windows host tests
+        if: runner.os == 'Windows' && steps.refresh.outputs.needed != 'false'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
       - name: Validate host from the shared plan
         if: steps.refresh.outputs.needed != 'false'
         shell: bash
