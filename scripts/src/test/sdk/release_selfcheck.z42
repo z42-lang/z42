@@ -98,7 +98,7 @@ int _testPackagesRelease() {
         _relCanonicalEntries(merged);
         _gateAssert(Path.Glob(dist, "z42-workload-" + label + "-desktop-*").Length == 0, "per-RID desktop pieces removed");
         string x = Path.Join(work, "x");
-        _gateAssert(_exec(_releasePackageCommand("unpack").Arg(merged).Arg(x).Arg("--role").Arg("workload")) == 0, "extract merged");
+        _gateAssert(_exec(_releasePackageCommand("unpack", merged, x).Arg("--role").Arg("workload")) == 0, "extract merged");
         _gateAssert(Path.Glob(x, "apphost-*").Length == nD, "merged has " + nD.ToString() + " apphosts");
         // 合并后的校验清单还包含单独发布的编辑器归档。
         int wantSums = nD * 2 + nP + nW + 1 + nC + _releasedEditors().Length;
@@ -154,7 +154,7 @@ void _relCheckEditorArchive(string root, string dist, string label, string sums,
     _gateAssert(vscode.Get("archive").AsString() == archive, "index includes VS Code extension");
     _gateAssert(vscode.Get("sha256").AsString() == _shaOf(sums, archive), "index has the VS Code archive SHA-256");
     string dest = Path.Join(Path.GetDirectoryName(dist), "extension");
-    _gateAssert(_exec(_releasePackageCommand("unpack").Arg(path).Arg(dest).Arg("--role").Arg("editor")) == 0, "extract VS Code extension");
+    _gateAssert(_exec(_releasePackageCommand("unpack", path, dest).Arg("--role").Arg("editor")) == 0, "extract VS Code extension");
     _gateAssert(File.ReadAllText(Path.Join(dest, "LICENSE")) == File.ReadAllText(Path.Join(root, "LICENSE")),
         "extension uses the repository license");
     foreach (var file in new string[]{ "package.json", "extension.js", "connection.js",
@@ -169,7 +169,7 @@ void _relCanonicalEntries(string archive) {
     if (archive.EndsWith(".zpkg")) {
         string file = Path.GetFileName(archive);
         string expected = file.StartsWith("z42-runtime-") ? "runtime" : "workload";
-        var result = _releasePackageCommand("inspect").Arg(archive).Run().EnsureSuccess();
+        var result = _releasePackageCommand("inspect", archive).Run().EnsureSuccess();
         _gateAssert(result.Stdout.StartsWith(expected + " "), "expected " + expected + " for " + file);
         return;
     }
