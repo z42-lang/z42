@@ -110,7 +110,11 @@ VM 向 `MemberInfo` 的单个 `long` 字段写入 handle。反射子类复用 `M
 `==`、`!=`、`Equals(object)` 和 `GetHashCode()`。`Type.Equals(Type)` 将
 `IEquatable` 的强类型比较转到同一套 handle 比较逻辑。handle 在 VM 内有效。
 普通已链接方法从 `FnId` 取得 handle。
-其他成员的结构键保存在 VM 的反射索引（`ReflectionMembers`：单调 `VecDeque` 按 handle 索引，无需反向 `FxHashMap`）中，托管包装被回收后重新物化会拿到原编号。
+其他成员的结构键保存在 VM 的反射索引（`ReflectionMembers`）中，托管包装被回收后重新物化会拿到原编号。
+负句柄按注册顺序严格递减。新成员追加到连续槽区，查询时从编号减去基址即可定位。
+卸载使槽表稀疏时，索引按原顺序压紧存活项。原位成员仍按编号直接访问，
+其余不在连续尾段中的成员在有序编号表中二分查找。
+新成员继续追加，无需为已经失效的历史编号补齐空槽。压紧只改变存储位置，既不更改存活句柄，也不复用失效句柄。
 
 ### 零拷贝 `mmap` `RMET` 元数据直映
 
