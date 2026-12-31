@@ -3,6 +3,7 @@ namespace Z42Launcher;
 using Std.Cli;
 using Std.IO;
 using Z42.Distribution;
+using Z42.Project;
 
 sealed class PackageCommand : Command {
     public PackageCommand() : base("package", "manage distribution archives") {
@@ -13,7 +14,7 @@ sealed class PackageCommand : Command {
         this.AddCommand(new PackageListCommand());
         this.AddCommand(new PackageRestoreCommand());
         this.AddCommand(new CachedCommand("extract", "extract <sha256> <new-directory>"));
-        this.AddCommand(new CachedCommand("source", "source <sha256> <new-directory>"));
+        this.AddCommand(new PackageSourceCommand());
         this.AddCommand(new CachedCommand("remove", "remove <sha256>"));
     }
 }
@@ -122,11 +123,44 @@ sealed class CachedCommand : Command {
         }
         try {
             if (action == "remove") { PackageCache.Remove(this.Id); }
-            else if (action == "extract") { PackageCache.Open(this.Id).Extract(this.Output); }
-            else { PackageSource.Extract(PackageCache.Open(this.Id).Manifest, this.Output); }
+            else { PackageCache.Open(this.Id).Extract(this.Output); }
             return 0;
         } catch (Exception error) {
             ConsoleError.WriteLine("z42 package " + action + ": " + error.Message);
+            return 1;
+        }
+    }
+}
+
+sealed class PackageSourceCommand : Command {
+    [Argument(name: "input", required: true, description: "cached package digest or HTTP(S) source URL")]
+    public string Input = "";
+    [Argument(name: "output", required: true, description: "new source directory")]
+    public string Output = "";
+    [Option(description: "expected SHA-256 of the source ZIP or tar.gz")]
+    public string Sha256 = "";
+    [Option(description: "full Git commit ID for a repository URL")]
+    public string Rev = "";
+
+    public PackageSourceCommand() : base("source", "retrieve source from a cached declaration or pinned URL") {}
+
+    public override int Run() {
+        bool remote = this.Input.StartsWith("https://") || this.Input.StartsWith("http://");
+        bool archive = this.Sha256 != "";
+        bool git = this.Rev != "";
+        if ((remote && archive == git) || (!remote && (archive || git))) {
+            ConsoleError.WriteLine("z42 package source: supply exactly one of --sha256 or --rev for a URL, neither for a cache digest");
+            return 2;
+        }
+        try {
+            var source = new DistributionManifest();
+            if (git) { source.SourceGit = this.Input; source.SourceRevision = this.Rev; }
+            else if (archive) { source.SourceUrl = this.Input; source.SourceSha256 = this.Sha256; }
+            else { source = PackageCache.Open(this.Input).Manifest; }
+            PackageSource.Extract(source, this.Output);
+            return 0;
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42 package source: " + error.Message);
             return 1;
         }
     }

@@ -139,7 +139,7 @@ public static class PathDepPlan {
         int n = path.Length;
         if (n < 5) { return false; }
         string tail = path.Substring(n - 5, 5);
-        return tail == ".zpkg" || tail == ".ZPKG";
+        return tail == ".zpkg" || tail == ".ZPKG" || tail == ".zbin";
     }
 
     static string _resolveDepToml(string consumerDir, string relPath, string depName) {

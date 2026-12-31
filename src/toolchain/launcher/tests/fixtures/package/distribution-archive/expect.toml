@@ -111,3 +111,21 @@ args = ["package", "unpack", "vm.zpkg", "installed", "--role", "runtime"]
 exit = 0
 exists = ["installed/manifest.toml", "installed/payload.txt"]
 absent = ["installed/z42.toml"]
+
+[[step]]
+args = ["package", "source", "https://example.invalid/src.zip", "src"]
+exit = 2
+stderr_contains = ["exactly one of --sha256 or --rev"]
+absent = ["src"]
+
+[[step]]
+args = ["package", "source", "https://example.invalid/repo.git", "src", "--rev", "main"]
+exit = 1
+stderr_contains = ["expected 40 hex digits"]
+absent = ["src"]
+
+[[step]]
+args = ["package", "source", "https://example.invalid/src.zip", "src", "--sha256", "abcd"]
+exit = 1
+stderr_contains = ["expected 64 hex digits"]
+absent = ["src"]

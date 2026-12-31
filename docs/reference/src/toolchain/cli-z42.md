@@ -705,9 +705,17 @@ z42 package remove "$id"
 
 `list` 显示名称、版本和完整摘要。同名同版本、内容不同的包可以共存。
 `extract` 离线解包，`remove` 只删除指定缓存文件。两个提取命令都要求目标目录尚不存在。
-`source` 仅在包声明了 `[source]` 时可用。使用 `git` 和 `rev` 时需要安装 Git，
-提供 HTTP(S) 仓库地址和完整的 40 位提交号。使用 `url` 和 `sha256` 时下载 ZIP 或 tar.gz，
-验证摘要后按原目录结构解压。获取源码不会自动执行构建。
+
+`source` 接受已缓存包的摘要，按包内 `[source]` 下载。也可直接提供 HTTP(S) 地址，无需先获取分发包。
+
+```sh
+z42 package source "$git_url" graphics-src --rev "$commit"
+z42 package source "$archive_url" graphics-copy --sha256 "$digest"
+```
+
+Git 仓库需要安装 Git 并提供完整的 40 位提交号。ZIP 或 tar.gz 需要 64 位 SHA-256，
+校验通过后按原目录结构解压。下载不会自动执行构建。确认源码后，工程可用
+`graphics = { source = "../graphics-src" }` 引用含工程清单的目录。
 
 ## `z42 package restore`
 

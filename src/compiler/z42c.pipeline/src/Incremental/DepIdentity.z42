@@ -25,7 +25,7 @@ public static class DepIdentity {
         int i = 0;
         while (i < paths.Length) {
             string basename = Path.GetFileName(paths[i]);
-            if (basename != self) {
+            if (basename != self && basename != excludeName + ".zbin") {
                 parts[k] = basename; k = k + 1;
                 parts[k] = "="; k = k + 1;
                 CachedZpkg ce = DepScanCache.Get(paths[i]);

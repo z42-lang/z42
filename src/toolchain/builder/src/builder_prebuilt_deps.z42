@@ -6,6 +6,14 @@ using Z42.IR;
 using Z42.Package;
 using Z42.Project;
 
+bool _builderBinary(string file) {
+    return file.EndsWith(".zpkg") || file.EndsWith(".zbin");
+}
+
+string[] _builderBinaries(string directory) {
+    return _concat(Path.Glob(directory, "*.zpkg"), Path.Glob(directory, "*.zbin"));
+}
+
 // Resolve file references before passing them to the directory-based compiler input.
 string[] _builderPrebuiltLibs(ProjectManifest manifest, string sourceDir) {
     string[] paths = new string[manifest.DepCount];
@@ -14,7 +22,7 @@ string[] _builderPrebuiltLibs(ProjectManifest manifest, string sourceDir) {
     while (i < manifest.DepCount) {
         DepEntry dep = manifest.Deps[i];
         i = i + 1;
-        if (!dep.Path.EndsWith(".zpkg")) { continue; }
+        if (!_builderBinary(dep.Path)) { continue; }
         string path = _builderAbsolute(Path.IsRooted(dep.Path) ? dep.Path : Path.Join(sourceDir, dep.Path));
         ZpkgInfo info = null;
         try { info = ZpkgReader.Open(File.ReadAllBytes(path), path); } catch (Exception ex) { info = null; }
@@ -22,8 +30,12 @@ string[] _builderPrebuiltLibs(ProjectManifest manifest, string sourceDir) {
             ConsoleError.WriteLine("z42b: [dependencies] cannot read zpkg " + path);
             return null;
         }
+        if (path.EndsWith(".zbin") && (info.IsExe || PkgKind.IsPluginPkg(info.PkgKind, info.PluginCaps))) {
+            ConsoleError.WriteLine("z42b: [dependencies] expected a library: " + path);
+            return null;
+        }
         if (PkgKind.IsPluginPkg(info.PkgKind, info.PluginCaps)) { continue; }
-        if (info.Name != dep.Name || Path.GetFileName(path) != dep.Name + ".zpkg") {
+        if (info.Name != dep.Name || Path.GetFileNameWithoutExtension(path) != dep.Name) {
             ConsoleError.WriteLine("z42b: [dependencies] package and file name must match " + dep.Name + ": " + path);
             return null;
         }
@@ -80,7 +92,7 @@ bool _builderIsFileReference(ProjectManifest manifest, string name) {
     int i = 0;
     while (i < manifest.DepCount) {
         DepEntry dep = manifest.Deps[i];
-        if (dep.Name == name) { return dep.Path.EndsWith(".zpkg"); }
+        if (dep.Name == name) { return _builderBinary(dep.Path); }
         i = i + 1;
     }
     return false;
@@ -151,7 +163,7 @@ sealed class BuilderPrebuiltCopies {
         if (!File.Exists(source)) { throw new Exception("prebuilt payload missing: " + source); }
         this._claim(rel, source);
         if (!this._selected.TryAdd(rel, "")) { return; }
-        if (rel.EndsWith(".zpkg")) { this._packages.Add(rel); }
+        if (_builderBinary(rel)) { this._packages.Add(rel); }
         if (source == Path.Join(this._dist, rel)) { this._copies.Keep(rel); }
         else { this._copies.Add(rel, source, File.ReadAllBytes(source)); }
     }
@@ -207,7 +219,7 @@ bool _builderCopyPrebuilt(string deploy, string dir, string file) {
 string[] _builderPlanPrebuiltCopy(BuilderPrebuiltCopies copies, string dir, string file) {
     string path = Path.Join(dir, file);
     ZpkgInfo info = ZpkgReader.Open(File.ReadAllBytes(path), path);
-    if (info == null || info.Name + ".zpkg" != file || PkgKind.IsPluginPkg(info.PkgKind, info.PluginCaps)) {
+    if (info == null || info.Name != Path.GetFileNameWithoutExtension(file) || PkgKind.IsPluginPkg(info.PkgKind, info.PluginCaps)) {
         throw new Exception("invalid runtime dependency: " + path);
     }
     copies.Add(dir, file);
@@ -234,7 +246,7 @@ void _builderPlanPrebuilt(BuilderPrebuiltCopies copies, ProjectManifest manifest
     int head = 0;
     while (head < queue.Length) {
         string file = queue[head]; head = head + 1;
-        if (file != Path.GetFileName(file) || !file.EndsWith(".zpkg") || file.IndexOf(":") >= 0) {
+        if (file != Path.GetFileName(file) || !_builderBinary(file) || file.IndexOf(":") >= 0) {
             throw new Exception("invalid prebuilt dependency name: " + file);
         }
         if (!seen.TryAdd(file, "")) { continue; }
