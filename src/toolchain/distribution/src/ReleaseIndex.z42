@@ -5,10 +5,12 @@ using Std.Json;
 public class ReleaseAsset {
     public string Archive { get; }
     internal string Sha256 { get; }
+    internal string Role { get; }
 
-    internal ReleaseAsset(string archive, string sha256) {
+    internal ReleaseAsset(string archive, string sha256, string role) {
         Archive = archive;
         Sha256 = sha256;
+        Role = role;
     }
 }
 
@@ -50,8 +52,8 @@ public class ReleaseIndex {
     public ReleaseAsset Editor(string target) {
         var entry = _entry(_entry(_index, "editors"), target);
         if (!entry.IsObject()) { throw new Exception("release has no editor extension for " + target); }
-        var asset = _asset(entry, "editor " + target);
-        if (!asset.Archive.StartsWith("z42-editor-") || !asset.Archive.EndsWith(".tar.gz")) {
+        var asset = _asset(entry, "editor", target);
+        if (!asset.Archive.EndsWith(".zpkg") && (!asset.Archive.StartsWith("z42-editor-") || !asset.Archive.EndsWith(".tar.gz"))) {
             throw new Exception("invalid archive for editor " + target);
         }
         return asset;
@@ -60,30 +62,30 @@ public class ReleaseIndex {
     public ReleaseWorkload Workload(string name) {
         var entry = _entry(_entry(_index, "workloads"), name);
         if (!entry.IsObject()) { throw new Exception("workload '" + name + "' not found in release index"); }
-        return new ReleaseWorkload(_asset(entry, "workload " + name),
+        return new ReleaseWorkload(_asset(entry, "workload", name),
             _strings(entry, "host"), _strings(entry, "runtimes"));
     }
 
     public ReleaseAsset Runtime(string rid) {
         var entry = _entry(_entry(_entry(_index, "runtimes"), rid), "runtime");
         if (!entry.IsObject()) { throw new Exception("no runtime pack for rid '" + rid + "' in release index"); }
-        return _asset(entry, "runtime " + rid);
+        return _asset(entry, "runtime", rid);
     }
 
     public void Install(ReleaseAsset asset, string destination, Action<string> validate = null) {
         ReleaseDownload.Install(_baseUrl, asset, destination, validate);
     }
 
-    static ReleaseAsset _asset(JsonValue entry, string description) {
+    static ReleaseAsset _asset(JsonValue entry, string role, string target) {
         string archive = _stringValue(entry, "archive");
         string sha = _stringValue(entry, "sha256");
-        if ((!archive.EndsWith(".tar.gz") && !archive.EndsWith(".zip"))
+        if ((!archive.EndsWith(".tar.gz") && !archive.EndsWith(".zip") && !archive.EndsWith(".zpkg"))
             || archive.StartsWith(".") || archive.Contains("/") || archive.Contains("\\")
             || archive.Contains(":") || archive.Contains("?") || archive.Contains("#")
             || sha.Length != 64) {
-            throw new Exception("invalid archive or SHA-256 for " + description);
+            throw new Exception("invalid archive or SHA-256 for " + role + " " + target);
         }
-        return new ReleaseAsset(archive, sha);
+        return new ReleaseAsset(archive, sha, role);
     }
 
     static JsonValue _entry(JsonValue parent, string key) {

@@ -25,6 +25,7 @@
 | `z42 test` | 运行 `[Test]` | 转发 z42b |
 | `z42 bench` | 运行 `[Benchmark]` | 转发 z42b |
 | `z42 clean` | 删除构建产物 | 转发 z42b |
+| `z42 package` | 打包、检查、解包本地分发包 | launcher |
 | `z42 repl` | 交互式 REPL | 转发 z42i |
 | `z42 doc` | 按名字查符号的签名、doc 注释与位置 | 转发 z42d |
 | `z42 publish` | 产出可部署应用 | launcher（桌面端 apphost 委派 z42b） |
@@ -648,6 +649,34 @@ z42 export ios: bundle_id required — add [platform.ios] bundle_id in ./z42.tom
 `--debug` 保留应用脚本行号。要启用浏览器断点，在导出目录运行 `node link/link.mjs <native目录> z42.wasm --debugger`。所有组合共用 `native/libz42.a` 和压缩组件。`--debugger` 额外链接同级的 `libz42_debugger.a`，可同时指定 `--profiler`。可加 `--interp` 登记独立解释器归档，或加 `--emcc` 使用已激活的 emsdk 从 C 入口生成模块。运行时与归档应来自相同版本的 SDK。
 
 导出结果可用 [`z42d serve`](cli-z42c-z42b.md#z42d-serve-directory) 本地预览。
+
+## `z42 package pack|inspect|unpack`
+
+将已编译的库和分发清单放在同一暂存目录。例如 `stage/z42.toml` 的内容如下。
+
+```toml
+[package]
+name = "graphics"
+version = "1.0.0"
+
+[managed]
+files = ["graphics.zpkg", "graphics.zsym"]
+```
+
+```sh
+z42 package pack stage graphics.zpkg
+z42 package inspect graphics.zpkg
+z42 package unpack graphics.zpkg extracted
+```
+
+`pack` 生成 TAR + Zstd 分发包，`inspect` 校验并输出角色、包名、版本，`unpack` 写入新目录。
+输出文件和目录必须尚不存在。解压后的 Tar 上限为 256 MiB。三个命令都不下载依赖或执行构建。
+编译文件和分发包均可使用 `.zpkg`，运行程序时使用包内的编译文件。
+
+普通库省略 `role` 时按 `library` 处理。`managed.files` 逐项列出编译文件、发布用 `.zbc`
+和可选的 `.zsym`，只收录声明的文件及资源目录。自包含库无需 `[dependencies]`。
+系统发行包使用 `[package].role` 指明 `sdk`、`runtime`、`workload` 或 `editor`，
+打包时收录暂存目录的全部文件，请使用专用暂存目录。
 
 ## `z42 toolchain install|doctor|list|path|uninstall`
 

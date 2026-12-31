@@ -19,14 +19,18 @@ struct CachedType {
     arguments: Vec<ObjRef>,
 }
 
+/// Lookup and publication compare only the explicit Type objects, in order.
+pub(crate) fn projection_objects(values: &[Value]) -> impl Iterator<Item = ObjRef> + '_ {
+    values.iter().filter_map(|value| match value {
+        Value::Object(object) => Some(*object),
+        _ => None,
+    })
+}
+
 impl CachedType {
-    fn arguments_match(&self, arguments: &[ObjRef]) -> bool {
-        self.arguments.len() == arguments.len()
-            && self
-                .arguments
-                .iter()
-                .zip(arguments)
-                .all(|(a, b)| ObjRef::ptr_eq(a, b))
+    fn arguments_match(&self, mut arguments: impl Iterator<Item = ObjRef>) -> bool {
+        self.arguments.iter().all(|a| arguments.next().is_some_and(|b| ObjRef::ptr_eq(a, &b)))
+            && arguments.next().is_none()
     }
 }
 
@@ -50,17 +54,17 @@ impl ReflectionTypes {
         &self,
         heap: &Heap,
         key: &ReflectedTypeKey,
-        arguments: &[ObjRef],
+        related: &[Value],
     ) -> Option<Value> {
         let mut entries = self.types.lock();
-        let value = entries
-            .get(key)
-            .filter(|cached| cached.arguments_match(arguments))
-            .and_then(|cached| heap.upgrade_weak(&cached.object));
-        if value.is_none() {
-            entries.remove(key);
+        let cached = entries.get(key)?;
+        if cached.arguments_match(projection_objects(related)) {
+            if let Some(value) = heap.upgrade_weak(&cached.object) {
+                return Some(value);
+            }
         }
-        value
+        entries.remove(key);
+        None
     }
 
     pub(crate) fn publish(
@@ -76,7 +80,7 @@ impl ReflectionTypes {
         let mut entries = self.types.lock();
         if let Some(existing) = entries
             .get(&key)
-            .filter(|cached| cached.arguments_match(&arguments))
+            .filter(|cached| cached.arguments_match(arguments.iter().copied()))
             .and_then(|cached| heap.upgrade_weak(&cached.object))
         {
             return existing;
@@ -114,39 +118,72 @@ pub(crate) struct ReflectionMembers(Mutex<MemberIndex>);
 #[derive(Default)]
 struct MemberIndex {
     by_key: FxHashMap<Arc<MemberKey>, i64>,
-    /// Monotonic slot window indexed by `((-handle - 1) as u64 - base)` — eliminates
-    /// the second `FxHashMap` while guaranteeing handles are strictly decreasing and never reused.
-    slots: std::collections::VecDeque<Option<Arc<MemberKey>>>,
-    base: u64,
+    slots: Vec<Option<Arc<MemberKey>>>,
+    layout: SlotLayout,
     next_id: u64,
     live_count: usize,
 }
 
-impl MemberIndex {
+/// Compaction preserves order. Only survivors between the original prefix
+/// (id = slot) and the dense suffix (id = base + slot) need explicit ids.
+#[derive(Default)]
+struct SlotLayout {
+    original: usize,
+    moved: Vec<u64>,
+    base: u64,
+}
+
+impl SlotLayout {
+    fn id_at(&self, slot: usize) -> u64 {
+        if slot < self.original {
+            return slot as u64;
+        }
+        self.moved.get(slot - self.original).copied().unwrap_or(self.base + slot as u64)
+    }
+
     #[inline]
     fn slot_index(&self, handle: i64) -> Option<usize> {
         if handle >= 0 {
             return None;
         }
-        let id = u64::try_from(-(handle.checked_add(1)?)).ok()?;
-        let rel = id.checked_sub(self.base)?;
-        usize::try_from(rel).ok()
+        let id = (!handle) as u64;
+        if id < self.original as u64 {
+            return Some(id as usize);
+        }
+        if id >= self.base + (self.original + self.moved.len()) as u64 {
+            return usize::try_from(id - self.base).ok();
+        }
+        self.moved.binary_search(&id).ok().map(|offset| self.original + offset)
     }
+}
 
+impl MemberIndex {
     #[inline]
     fn handle_for_id(id: u64) -> i64 {
-        -(id as i64) - 1
+        !i64::try_from(id).expect("reflection handle space exhausted")
     }
 
     fn compact(&mut self) {
-        while matches!(self.slots.front(), Some(None)) {
-            self.slots.pop_front();
-            self.base += 1;
+        let target = unload_index_target(self.live_count, self.slots.capacity());
+        if self.live_count == 0 || target.is_some() {
+            // Future appends must not recreate the retired holes.
+            let mut next = SlotLayout { base: self.next_id - self.live_count as u64, ..Default::default() };
+            let mut slot = 0;
+            self.slots.retain(|entry| {
+                if entry.is_some() {
+                    let id = self.layout.id_at(slot);
+                    if id == next.original as u64 {
+                        next.original += 1;
+                    } else if id < next.base + (next.original + next.moved.len()) as u64 {
+                        next.moved.push(id);
+                    }
+                }
+                slot += 1;
+                entry.is_some()
+            });
+            self.layout = next;
         }
-        while matches!(self.slots.back(), Some(None)) {
-            self.slots.pop_back();
-        }
-        if let Some(target) = unload_index_target(self.slots.len(), self.slots.capacity()) {
+        if let Some(target) = target {
             self.slots.shrink_to(target);
         }
     }
@@ -169,25 +206,18 @@ impl ReflectionMembers {
         // Positive handles are dense FnIds, zero is reserved for unmanaged objects,
         // negative handles are strictly decreasing monotonic IDs backed by `slots`.
         let id = index.next_id;
-        index.next_id = id.checked_add(1).expect("reflection handle space exhausted");
-        if index.slots.is_empty() {
-            index.base = id;
-        }
-        let rel = (id - index.base) as usize;
-        if index.slots.len() < rel {
-            index.slots.resize(rel, None);
-        }
-        let key = Arc::new(key);
-        index.slots.push_back(Some(key.clone()));
-        index.live_count += 1;
         let handle = MemberIndex::handle_for_id(id);
+        index.next_id = id + 1;
+        let key = Arc::new(key);
+        index.slots.push(Some(key.clone()));
+        index.live_count += 1;
         index.by_key.insert(key, handle);
         handle
     }
 
     pub(crate) fn get(&self, handle: i64) -> Option<Arc<MemberKey>> {
         let index = self.0.lock();
-        let slot = index.slot_index(handle)?;
+        let slot = index.layout.slot_index(handle)?;
         index.slots.get(slot).and_then(|entry| entry.clone())
     }
 
@@ -215,39 +245,36 @@ impl ReflectionMembers {
             return;
         }
         let mut index = self.0.lock();
-        let base = index.base;
-        let mut retired: HashSet<i64> = index
-            .slots
-            .iter()
-            .enumerate()
-            .filter_map(|(offset, entry)| {
-                let key = entry.as_ref()?;
-                key.depends_on(assemblies, types)
-                    .then_some(MemberIndex::handle_for_id(base + offset as u64))
-            })
-            .collect();
-        let parameters: Vec<_> = index
-            .slots
-            .iter()
-            .enumerate()
-            .filter_map(|(offset, entry)| match entry.as_ref()?.as_ref() {
-                MemberKey::Parameter { owner, .. } if retired.contains(owner) => {
-                    Some(MemberIndex::handle_for_id(base + offset as u64))
+        // Slots do not move until compact. Only allocate marks on the first match.
+        let mut direct = Vec::new();
+        for (slot, entry) in index.slots.iter().enumerate() {
+            if entry.as_ref().is_some_and(|key| key.depends_on(assemblies, types)) {
+                if direct.is_empty() {
+                    direct.resize(index.slots.len().div_ceil(64), 0u64);
                 }
-                _ => None,
-            })
-            .collect();
-        retired.extend(parameters);
-        if retired.is_empty() {
+                direct[slot / 64] |= 1 << (slot % 64);
+            }
+        }
+        if direct.is_empty() {
             return;
         }
-        for handle in retired {
-            if let Some(slot) = index.slot_index(handle) {
-                if let Some(key) = index.slots.get_mut(slot).and_then(Option::take) {
-                    index.by_key.remove(&key);
-                    index.live_count = index.live_count.saturating_sub(1);
+        // Keep direct marks intact even after the owner is removed. A parameter
+        // follows its owner, but does not itself mark other slots for retirement.
+        let marked = |slot: usize| {
+            direct.get(slot / 64).is_some_and(|bits| bits & (1 << (slot % 64)) != 0)
+        };
+        for slot in 0..index.slots.len() {
+            if !marked(slot) {
+                let Some(MemberKey::Parameter { owner, .. }) = index.slots[slot].as_deref() else {
+                    continue;
+                };
+                if !index.layout.slot_index(*owner).is_some_and(marked) {
+                    continue;
                 }
             }
+            let key = index.slots[slot].take().expect("marked reflection slot");
+            index.by_key.remove(&key);
+            index.live_count -= 1;
         }
         if let Some(target) = unload_index_target(index.by_key.len(), index.by_key.capacity()) {
             index.by_key.shrink_to(target);

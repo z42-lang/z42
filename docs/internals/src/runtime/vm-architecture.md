@@ -81,8 +81,16 @@ ActiveTier 拥有后端实现并缓存 OSR 阈值。编译槽、编译器、OSR 
 
 共享 Call/FnRef 的加载绑定在 `exec/ops/call.rs`；ToString 在 `exec/ops/stringify.rs` 并通过 Engine 执行；Core 的 `exec/ir_lower/` 将 `z42-zpkg` 函数惰性降级为共享扁平 `IrFunction` 供 `z42-interp` 与 `z42-jit` 消费；`z42-interp` 的 `fusion.rs` 直接在扁平 `IrFunction` 上识别 `SuperInsn` 块尾融合并驱动 68-opcode 执行循环。
 
-对象能力契约位于 `object/protocol.rs`。`ObjectProtocol<Context, Error>` 只保存四个函数指针，
-上下文和错误类型由装配者选择，不引用具体 VM 或执行层。corelib 提供 GetType、默认文本和 Type 构造回调，
+对象能力契约位于 `object/protocol.rs`。`ObjectProtocol<Context, Error, Arg = String>` 只保存四个函数指针，
+上下文、错误类型和类型实参的存储类型由装配者选择，不引用具体 VM 或执行层。
+VM 的 `VmObjectProtocol` 选用 `Arc<str>`，让 `typeof` 在回调期间直接借用指令中的实参切片。
+反射层解析嵌套类型名时也借用原名的子串，构造出的类型对象独立于输入切片。
+反射层先按类型身份与关联对象查询缓存。查询借用类型形状中已有的键及数组元素或泛型实参切片，
+只按顺序比较其中的对象引用，数量也必须相同。未命中时才为缓存条目收集对象引用，
+这些引用仅用于身份比较，不作为 GC 根。未命中且存在 `Std.Type` 布局时，
+`TypeProjection::populate` 才写入 `Name`、`FullName` 对应的字段和关联对象。
+泛型全名直接在定义名后按顺序追加各实参的全名，数组名称沿用元素的短名和全名。
+corelib 提供 GetType、默认文本和 Type 构造回调，
 VM 装配注入 Core；worker 共享所属 Core 的不可变表，不存入 ExecState。
 独立解释器/JIT 通过同构建 `components::bridge::object_protocol` 借用已绑定服务，不进行组件注册表查询。
 默认文本仍以 Rust String 返回，调用者负责 GC 字符串物化；覆盖 ToString 的托管调用与异常仍由 exec 承接。
