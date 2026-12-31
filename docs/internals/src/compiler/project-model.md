@@ -16,6 +16,25 @@ graph LR
 
 ## 机制
 
+### 分发包清单的读取边界
+
+`Z42.Project.DistributionManifest.ParseText` 读取包内的 `z42.toml` 文本。调用方显式选择此入口。
+工程和工作区仍由 `ManifestLoader` 按 `[project]`、`[workspace]` 识别。现有编译器与 VM 的
+`.zpkg` 读写协议保持不变，构建命令尚未接入分发清单。
+
+清单的 `[package]` 必填 `name` 和 `version`。至少声明一种产物、资源或原生文件。
+
+| 区段 | 解析结果 |
+|---|---|
+| `[managed]` | `binary`、`indexed`、`symbols` 分别列出包内的 `.zbin`、发布用 `.zbc` 和 `.zsym`，不扫描构建目录 |
+| `[resources]` | 以组名保留文件和目录的相对路径，供平台 workload 在导出或发布时选用 |
+| `[native.<os-arch>]` | 每个目标有一个表或一组候选表，保留 `files`、`abi`、`libc`、`min_os` 和 `min_libc` |
+| `[source]` | 当前包的独立源码位置，使用 `git` 与 `rev` 或 `url` 与 `sha256` |
+| `[dependencies]` | 每个依赖只选 `zpkg`、`source` 或 `zbin` 之一。发布清单的源码依赖要求 `rev`，直接类库引用使用包内相对路径 |
+
+解析器只检查清单结构、字段类型、产物后缀与相对路径。它不访问文件系统或网络，不能证明归档内容、
+源码摘要、提交或 ABI 兼容性。解包和部署端还需核对实际条目、链接、目标平台和输出路径冲突。
+
 ### 工程模型（manifest）
 
 `z42.toml` 含 `[project]` 时描述单个包，核心三段：`[project]`（name / version / kind / pack）、`[sources]`（include / exclude）、`[dependencies]`（依赖包名与版本）。含 `[workspace]` 的清单用 `members` 声明工作区成员。
