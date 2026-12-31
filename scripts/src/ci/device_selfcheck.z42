@@ -26,7 +26,7 @@ void _ciSetupSdkChecks(string root) {
         Directory.Create(Path.Join(dir, "src/compiler"));
         _ciProbe(dir, "scripts/install-z42.sh", "scripts/install-z42.sh");
 
-        // Build a minimal valid SDK .tar.gz archive for the current Unix host.
+        // Build a minimal valid SDK .zpkg archive for the current Unix host.
         string pkgDir = Path.Join(dir, "fake-sdk");
         _scWrite(pkgDir, "z42", "#!/bin/sh\necho 'z42 0.9.0-nightly'\n");
         _scWrite(pkgDir, "bin/z42vm", "#!/bin/sh\necho 'z42vm 0.9.0'\n");
@@ -34,8 +34,9 @@ void _ciSetupSdkChecks(string root) {
         _scWrite(pkgDir, "libs/z42.core.zpkg", "core");
         _makeExe(Path.Join(pkgDir, "z42"));
         _makeExe(Path.Join(pkgDir, "bin/z42vm"));
-        string tarPath = Path.Join(dir, "fake-sdk.tar.gz");
-        _exec(_relTar(pkgDir, tarPath));
+        string tarPath = Path.Join(dir, "fake-sdk.zpkg");
+        _scWrite(pkgDir, "manifest.toml", "[package]\nrole = \"sdk\"\nname = \"fake\"\nversion = \"0.9.0\"\n");
+        _gateAssert(_packRelease(pkgDir, tarPath) == 0, "pack SDK fixture");
 
         string stub = "gh() {\n"
             + "  echo \"gh $*\" >> \"$GH_LOG\"\n"

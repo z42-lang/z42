@@ -115,6 +115,7 @@ int _cargo(bool rel, string verb, string manifest, string target, string pkg) {
 // manifest — those have distinct shapes and stay inline.
 string _workloadPkgHeader(string name, string version, string rid, string profile, string buildHost) {
     string m = "[package]\n"
+        + "role = \"workload\"\n"
         + "name        = \"" + name + "\"\n"
         + "kind        = \"workload-tooling\"\n"
         + "version     = \"" + version + "\"\n"

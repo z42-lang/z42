@@ -167,19 +167,21 @@ git tag vY && git push origin vY           # ⑤ 触发 .github/workflows/releas
 |---|---|
 | `verify-version(linux-x64)` | 校验 `tag` 去掉 `v` 后等于 `versions.toml [project].version`，不等就 fail-fast |
 | `compile-toolchain(linux-x64)` | 在 `linux-x64` 上一次自举当前 `z42c` + `stdlib` + `z42b`，供全部下游打包 job 复用 |
-| `package-<rid>`（9 个 RID matrix） | 每 RID 一台 runner，通过 `xtask-bootstrap-artifact` 复用工具链快照再打包：desktop RID 跑 `package sdk` + `package runtime` + `package workload`（外加在 `macos-arm64` 上 `package workload dev`），平台 RID 跑 `package runtime --rid <rid>`（仅 `browser-wasm` 在打包前准备固定版本的 `wasm-opt`）；各打包命令带 `--archive --label <version>`，在本 runner 上随打包出归档（保留可执行位；Windows 出 zip） |
+| `package-<rid>`（9 个 RID matrix） | 每 RID 一台 runner，通过 `xtask-bootstrap-artifact` 复用工具链快照再打包：desktop RID 跑 `package sdk` + `package runtime` + `package workload`（外加在 `macos-arm64` 上 `package workload dev`），平台 RID 跑 `package runtime --rid <rid>`（仅 `browser-wasm` 在打包前准备固定版本的 `wasm-opt`）；各打包命令带 `--archive --label <version>`，在本 runner 上随打包出归档（统一 TAR + Zstd） |
 | `publish-release(linux-x64)` | 仅用种子 SDK 启动 `xtask`（`xtask-only`），汇总归档运行 `xtask package release <version> --dir dist`（合并 desktop workload → `SHA256SUMS` → `release-index.json` → `release-notes.md`），再由 `xtask ci publish-release <version> --dir dist` 核对版本和附件并创建发布 |
 
 **artifact 命名**（`<v>` 在 nightly 里是字面量 `nightly`）：
 
 | 内容 | 文件名 |
 |---|---|
-| SDK（linux-x64 / linux-arm64 / macos-arm64） | `z42-sdk-<v>-<rid>.tar.gz` |
-| SDK（windows-x64） | `z42-sdk-<v>-windows-x64.zip` |
-| runtime（9 个 RID） | `z42-runtime-<v>-<rid>.tar.gz`（Windows `.zip`） |
-| workload（5 个；desktop 是 4 个 RID 合成的一份） | `z42-workload-<v>-<wl>.tar.gz` |
+| SDK（桌面平台） | `z42-sdk-<v>-<rid>.zpkg` |
+| runtime | `z42-runtime-<v>-<rid>.zpkg` |
+| workload（desktop 合并各平台的 apphost） | `z42-workload-<v>-<wl>.zpkg` |
+| 编辑器扩展 | `z42-editor-<v>-<editor>.zpkg` |
 | 安装脚本 | `install-z42.sh` / `install-z42.ps1`（同时发到 Pages 站点根） |
 | 校验和 / 清单 | `SHA256SUMS`（coreutils 格式）/ `release-index.json` |
+发行包使用 TAR + Zstd，根 `z42.toml` 通过 `[package].role` 声明 `sdk`、`runtime`、`workload` 或 `editor`。安装器先校验角色，再将系统清单恢复为安装布局的 `manifest.toml`。编辑器扩展只安装扩展自身的内容。首次安装需要支持 Zstandard 的 tar。
+
 
 `release-index.json` 是 launcher 的供给契约：从 `SHA256SUMS` 反推每个 RID 有哪些包、各自的
 sha，以及每个 workload 能装在哪些 host、覆盖哪些目标 RID。
@@ -206,14 +208,14 @@ Actions UI 的 "Run workflow" 可以手动触发（输入的 version 必须与 `
 `main` 上的 push 或手动 CI 满足发布条件后，`publish-nightly` 在串行队列内复核提交和发布范围。
 通过后才汇总归档并**原地更新**已有的 `nightly` Release 和 tag。只有首次查询明确返回 HTTP 404
 才走创建路径。不要删除重建，否则延迟删除可能让新发布失去 tag，下一轮 CI 也会失去自举种子。
-nightly 标为预发布、不签名，文件名使用固定标签（`z42-sdk-nightly-<rid>.tar.gz`）。
+nightly 标为预发布、不签名，文件名使用固定标签（`z42-sdk-nightly-<rid>.zpkg`）。
 
 nightly 同时是**下一轮自举的种子**（`install-z42.sh` 默认拉它）。因此它的 `needs` 故意
 **不**挂在几条下载种子的 job（`test-vm-jit` / `test-stdlib-jit`）上——
 格式 bump 那一轮它们会暂时失败，挂上去就死锁且没有逃生口。见 [CI 拓扑](ci.md)。
 
 ```bash
-curl -LO https://github.com/z42-lang/z42/releases/download/nightly/z42-sdk-nightly-linux-x64.tar.gz
+curl -LO https://github.com/z42-lang/z42/releases/download/nightly/z42-sdk-nightly-linux-x64.zpkg
 curl -LO https://github.com/z42-lang/z42/releases/download/nightly/SHA256SUMS
 shasum -a 256 -c SHA256SUMS --ignore-missing
 ```

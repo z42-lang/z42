@@ -7,8 +7,7 @@ using Std.Regex;
 string _installerSmokeDefaultArchive(string root, string rid, string label) {
     string actualRid = rid.Length > 0 ? rid : _detectHostRid();
     string actualLabel = label.Length > 0 ? label : _vRead(root, "project.version");
-    string ext = actualRid.StartsWith("windows-") ? ".zip" : ".tar.gz";
-    return Path.Join(root, "artifacts/packages/z42-sdk-" + actualLabel + "-" + actualRid + ext);
+    return Path.Join(root, "artifacts/packages/" + _sdkName(actualLabel, actualRid));
 }
 
 int _packageInstallerSmoke(string archiveArg, string rid, string label) {

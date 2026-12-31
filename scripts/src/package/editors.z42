@@ -3,7 +3,7 @@ namespace Z42Xtask;
 string[] _releasedEditors() { return new string[]{ "vscode" }; }
 
 string _editorArchiveName(string label, string target) {
-    return "z42-editor-" + label + "-" + target + ".tar.gz";
+    return "z42-editor-" + label + "-" + target + ".zpkg";
 }
 
 // VSIX and the release archive use the same list of runtime assets.
@@ -21,7 +21,8 @@ int _releasePackageEditors(string root, string label, string distDir) {
                 File.Copy(Path.Join(src, name), to);
             }
             string archive = _editorArchiveName(label, editor);
-            int rc = _exec(_relTar(dest, Path.Join(distDir, archive)));
+            File.WriteAllText(Path.Join(dest, "manifest.toml"), "[package]\nrole = \"editor\"\nname = \"z42-editor-" + editor + "\"\nversion = \"" + label + "\"\n");
+            int rc = _packRelease(dest, Path.Join(distDir, archive));
             if (rc != 0) { return rc; }
             Console.WriteLine("✓ editor " + editor + " → " + archive);
         }

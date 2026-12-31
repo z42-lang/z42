@@ -166,8 +166,7 @@ jobs:
         with:
           name: release-${{ matrix.rid }}
           path: |
-            artifacts/packages/z42-*.tar.gz
-            artifacts/packages/z42-*.zip
+            artifacts/packages/z42-*.zpkg
           retention-days: 7
           if-no-files-found: error
 

@@ -41,8 +41,9 @@ runs:
             *) echo "::error::unsupported host for setup-z42-sdk; pass rid"; exit 2 ;;
           esac
         fi
-        # Windows ships ZIP archives. Use the system tar.exe (bsdtar) for ZIP support.
-        case "$RID" in windows-*) EXT=zip ;; *) EXT=tar.gz ;; esac
+        # Prefer the role-tagged archive. Before the first migrated nightly, use the old seed.
+        case "$RID" in windows-*) OLD_EXT=zip ;; *) OLD_EXT=tar.gz ;; esac
+        EXT=zpkg
         DEST="$PWD/.z42"
         VM_BIN="$DEST/bin/z42vm"
         case "$RID" in windows-*) VM_BIN="$DEST/bin/z42vm.exe" ;; esac
@@ -61,7 +62,7 @@ runs:
         # 统一交由 scripts/install-z42.{sh,ps1} --archive 安装到 .z42，并确认包内带 z42c 种子。
         unpack_and_check() {
           rm -rf "$DEST"
-          if [ "$EXT" = zip ]; then
+          if [ "$OLD_EXT" = zip ]; then
             local pwsh_bin
             pwsh_bin="$(command -v pwsh || command -v powershell)" || return
             "$pwsh_bin" -NoLogo -NoProfile -ExecutionPolicy Bypass \
@@ -79,9 +80,12 @@ runs:
         echo "── setup-z42-sdk: nightly SDK ($RID) → $DEST ──"
         dl_ok=0
         for attempt in 1 2 3 4 5 6 7 8 9 10; do
-          if gh release download nightly -p "z42-sdk-nightly-${RID}.${EXT}" -O "$work/sdk.${EXT}" 2>"$work/dlerr"; then
-            dl_ok=1; break
-          fi
+          for EXT in zpkg "$OLD_EXT"; do
+            if gh release download nightly -p "z42-sdk-nightly-${RID}.${EXT}" -O "$work/sdk.${EXT}" 2>"$work/dlerr"; then
+              dl_ok=1; break 2
+            fi
+            rm -f "$work/sdk.${EXT}"
+          done
           echo "   download attempt $attempt failed ($(head -1 "$work/dlerr")) — likely a publish-nightly upload in progress or a transient error; retry in 15s…"
           rm -f "$work/sdk.${EXT}"
           sleep 15
@@ -125,7 +129,10 @@ runs:
             echo "   trying CI run $run_id …"
             rm -rf "$work/art"; mkdir -p "$work/art"
             if gh run download "$run_id" -p "release-host-${RID}" -D "$work/art" 2>"$work/dlerr"; then
-              ar="$(find "$work/art" -maxdepth 2 -type f -name "z42-sdk-nightly-${RID}.${EXT}" | head -1)"
+              for EXT in zpkg "$OLD_EXT"; do
+                ar="$(find "$work/art" -maxdepth 2 -type f -name "z42-sdk-nightly-${RID}.${EXT}" | head -1)"
+                [ -z "$ar" ] || break
+              done
               if [ -n "$ar" ] && unpack_and_check "$ar"; then
                 dl_ok=1; seed_src="ci-run-$run_id"
                 seed_id="$(gh run view "$run_id" --json headSha -q .headSha 2>/dev/null || true)"

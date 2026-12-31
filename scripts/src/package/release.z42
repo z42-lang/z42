@@ -9,7 +9,7 @@ namespace Z42Xtask;
 using Std.Encoding;
 
 // `package release` 第一步：merge the per-RID desktop-workload pieces (one per desktop RID of versions.toml
-// `[rid.*]`, each carries its apphost-<rid>) into ONE RID-agnostic z42-workload-<LABEL>-desktop.tar.gz
+// `[rid.*]`, each carries its apphost-<rid>) into ONE RID-agnostic z42-workload-<LABEL>-desktop.zpkg
 // —— 一次下载装齐，任何宿主都能 `publish --rid <其它桌面 target>`。每个 apphost-<rid> 只能在本平台编，
 // 零件分散在各台 runner 上，所以合并只能在汇总这一步做。Removes the per-RID intermediates.
 int _releaseAssembleDesktop(string label, string dist) {
@@ -31,8 +31,7 @@ int _releaseAssembleDesktop(string label, string dist) {
             return 1;
         }
         string tmp = Path.Join(work, "x-" + rid);
-        Directory.Create(tmp);
-        int xc = _exec(_relExtractArchive(ar, tmp));
+        int xc = _unpackRelease(ar, tmp, "workload");
         if (xc != 0) { ConsoleError.WriteLine("extract failed: " + ar); return 1; }
         foreach (var h in Path.Glob(tmp, "apphost-" + rid + "*")) {
             File.Copy(h, Path.Join(merged, Path.GetFileName(h)));
@@ -41,6 +40,7 @@ int _releaseAssembleDesktop(string label, string dist) {
 
     File.WriteAllText(Path.Join(merged, "manifest.toml"),
         "[package]\n"
+        + "role = \"workload\"\n"
         + "name        = \"z42-workload-desktop\"\n"
         + "kind        = \"workload-tooling\"\n"
         + "version     = \"" + label + "\"\n"
@@ -52,13 +52,10 @@ int _releaseAssembleDesktop(string label, string dist) {
         + "[compat]\n"
         + "host-min-version = \"" + label + "\"\n");
 
-    // remove per-RID intermediates (NOT the merged output — no trailing -rid)
-    _deleteGlob(distDir, "z42-workload-" + label + "-desktop-*.tar.gz");
-    _deleteGlob(distDir, "z42-workload-" + label + "-desktop-*.zip");
-
     string outTar = Path.Join(distDir, _wlArchiveName(label, "desktop"));
-    int tc = _exec(_relTar(merged, outTar));
-    if (tc != 0) { ConsoleError.WriteLine("tar failed: " + outTar); return 1; }
+    int tc = _packRelease(merged, outTar);
+    if (tc != 0) { ConsoleError.WriteLine("package failed: " + outTar); return 1; }
+    _deleteGlob(distDir, "z42-workload-" + label + "-desktop-*.zpkg");
     Directory.Delete(work, true);
     Console.WriteLine("✓ merged desktop workload → " + Path.GetFileName(outTar));
     _procEnd("release assemble-desktop-workload", sw);
@@ -184,7 +181,7 @@ JsonValue _jWorkload(string label, string sums, string name, JsonValue host, Jso
 // ── `--archive` / `xtask package release` ──────────────────────────────────────────────────
 //
 // 命名规则只在这里写一次：
-//   · `--archive` 在**产出包的那台机器**上（upload-artifact 不保留可执行位，集中打包会丢）、随打包命令一起出（可执行位原样进 tar；Windows 包出真 zip），本地发布同一条命令；
+//   · `--archive` 在**产出包的那台机器**上（upload-artifact 不保留可执行位，集中打包会丢）、随打包命令一起出（统一为 TAR + Zstd），本地发布同一条命令；
 //   · `release` 在汇总 job 上跑：合并桌面 workload → SHA256SUMS → release-index.json。
 //
 // 包目录（release profile）→ 归档名（`<L>` = label：版本号或 `nightly`；映射在 `_relArchiveName`）：
@@ -192,8 +189,7 @@ JsonValue _jWorkload(string label, string sums, string name, JsonValue host, Jso
 //   z42-runtime-<v>-<rid>            → z42-runtime-<L>-<rid>
 //   z42-workload-<v>-desktop-<rid>   → z42-workload-<L>-desktop-<rid>（release 合并成一份）
 //   z42-workload-<v>-dev             → z42-workload-<L>-dev
-// 扩展名：Windows RID 的 sdk / runtime / desktop 零件出 `.zip`，其余 `.tar.gz`——规则只在 `_relArchiveExt` 一处
-// （按 versions.toml 的 triple 判定）；release-index 用的 `_sdkName` / `_rtName` 与 `--archive` 出的名字同源。
+// 归档与 release-index 共享命名函数，角色以归档内的 z42.toml 为准。
 
 // RID 清单 / 类别 / 主 RID：versions.toml `[rid.*]` 的唯一登记（加 RID = 改 toml，这里自动跟上）。
 string[] _relRids() {
@@ -241,7 +237,7 @@ static class PackageOutputs {
 }
 
 // `package sdk|runtime|workload --archive [--label L]`：本次产出的每个包目录 → 同目录下的发布归档
-// （artifacts/packages/<基名>.tar.gz|.zip；归档名自带平台 / 架构，与包目录并排不会撞）。不是发布包的
+// （artifacts/packages/<基名>.zpkg；归档名自带平台 / 架构，与包目录并排不会撞）。不是发布包的
 // （非主 RID 的平台 tooling 包）说明后跳过。label 缺省 = versions.toml 的版本号（CI nightly 传 `nightly`）。
 int _pkgArchiveOutputs(string label) {
     string root = _root();
@@ -263,8 +259,7 @@ int _pkgArchiveDir(string dir, string ver, string label, string outDir) {
         return 0;
     }
     string ar = Path.Join(outDir, arName);
-    if (File.Exists(ar)) { File.Delete(ar); }
-    int rc = ar.EndsWith(".zip") ? _relZipDir(dir, ar) : _exec(_relTar(dir, ar));
+    int rc = _packRelease(dir, ar);
     if (rc != 0) { ConsoleError.WriteLine("--archive: 打包失败 " + ar); return -1; }
     Console.WriteLine("✓ " + name + " → " + Path.GetFileName(ar));
     return 1;
@@ -321,7 +316,7 @@ int _relZipDir(string dir, string zipPath) {
 // `xtask package release <label> [--dir DIR] [--channel C] [--tag T] [--version V]`
 // 汇总 job 的全部 z42 侧步骤：合并桌面 workload → SHA256SUMS → release-index.json。要求全部 RID 的归档齐全
 // （index 的校验会逐个点名缺的）。channel / tag / version 缺省 stable / v<label> / <label>。
-// DIR 缺省 = artifacts/packages（`--archive` 出归档的地方；SHA256SUMS 只认 `z42-*.tar.gz|zip` 文件，包目录不干扰）。
+// DIR 缺省 = artifacts/packages（`--archive` 出归档的地方；SHA256SUMS 只认 `z42-*.zpkg` 文件，包目录不干扰）。
 int _packageRelease(string label, string dist, string channel, string tag, string version) {
     string root = _root();
     if (dist.Length == 0) { dist = _packagesDir(root); }
@@ -412,8 +407,7 @@ void _relNotesInstall(List<string> md, string channel, string version) {
 // 摘要走系统工具：Std.Crypto.Sha256 是纯脚本实现，解释模式下对几百 MB 的归档太慢。
 int _releaseWriteSums(string distDir) {
     List<string> found = new List<string>();
-    foreach (var f in Path.Glob(distDir, "z42-*.tar.gz")) { found.Add(Path.GetFileName(f)); }
-    foreach (var f in Path.Glob(distDir, "z42-*.zip")) { found.Add(Path.GetFileName(f)); }
+    foreach (var f in Path.Glob(distDir, "z42-*.zpkg")) { found.Add(Path.GetFileName(f)); }
     string[] names = _sortedStrings(found.ToArray());
     if (names.Length == 0) { ConsoleError.WriteLine("SHA256SUMS: " + distDir + " 下没有归档"); return 1; }
     string outp = "";
@@ -427,3 +421,39 @@ int _releaseWriteSums(string distDir) {
     return 0;
 }
 
+
+// 发布作业与用户走同一条 SDK 分发包读写路径。
+Process _releasePackageCommand(string verb) {
+    string sdk = _seedSdkDir(_root());
+    if (sdk == "") { throw new Exception("package release requires an installed SDK"); }
+    string launcher = Path.Join(sdk, Platform.IsWindows() ? "z42.exe" : "z42");
+    return new Process(launcher).Arg("package").Arg(verb);
+}
+
+int _packRelease(string dir, string archive) {
+    string stage = Directory.CreateTempDir("z42-release-input");
+    try {
+        Directory.Copy(dir, stage, true);
+        File.Move(Path.Join(stage, "manifest.toml"), Path.Join(stage, "z42.toml"));
+        string output = Path.Join(Path.GetDirectoryName(stage), Path.GetFileName(stage) + ".zpkg");
+        try {
+            int rc = _exec(_releasePackageCommand("pack").Arg(stage).Arg(output));
+            if (rc != 0) { return rc; }
+            File.WriteAllBytesAtomic(archive, File.ReadAllBytes(output));
+            return 0;
+        } finally {
+            if (File.Exists(output)) { File.Delete(output); }
+        }
+    } finally { Directory.Delete(stage, true); }
+}
+
+int _unpackRelease(string archive, string dir, string role) {
+    int rc = _exec(_releasePackageCommand("unpack").Arg(archive).Arg(dir));
+    if (rc != 0) { return rc; }
+    string manifest = Path.Join(dir, "z42.toml");
+    var pkg = TomlValue.Parse(File.ReadAllText(manifest)).Get("package");
+    if (pkg.Get("role").AsString() != role) { throw new Exception("expected release role " + role); }
+    if (role == "editor") { File.Delete(manifest); }
+    else { File.Move(manifest, Path.Join(dir, "manifest.toml")); }
+    return 0;
+}

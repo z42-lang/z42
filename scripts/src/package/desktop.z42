@@ -228,6 +228,7 @@ void _pkgEmitManifest(string pkgDir, string rid, string version, string profile,
     string includeList = _rtQuoteJoin(headers);
     string m = "";
     m = m + "[package]\n";
+    m = m + "role = \"sdk\"\n";
     m = m + "name        = \"z42-" + rid + "\"\n";
     m = m + "version     = \"" + version + "\"\n";
     m = m + "release-tag = \"" + releaseTag + "\"\n";

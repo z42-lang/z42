@@ -126,9 +126,10 @@ void _ciReleaseChecks() {
     string work = _xtaskWork(root, "ci-release-selfcheck");
     _resetDir(work);
     try {
-        File.WriteAllText(Path.Join(work, "SHA256SUMS"), "abc  z42-sdk.tar.gz\n");
+        string asset = _sdkName(curVer, "linux-x64");
+        File.WriteAllText(Path.Join(work, "SHA256SUMS"), "abc  " + asset + "\n");
         File.WriteAllText(Path.Join(work, "release-index.json"), "{}\n");
-        File.WriteAllText(Path.Join(work, "z42-sdk-" + curVer + "-linux-x64.tar.gz"), "archive");
+        File.WriteAllText(Path.Join(work, asset), "archive");
         File.WriteAllText(Path.Join(work, "release-notes.md"), "Release notes\n");
         var fake = new _CiReleaseFakeTransport();
         _ciPublishReleaseWith(fake, root, curVer, work);
@@ -136,7 +137,7 @@ void _ciReleaseChecks() {
         _gateAssert(joined.StartsWith("release create v" + curVer + " "), "invokes gh release create v<ver>");
         _gateAssert(joined.Contains("--prerelease") == _isPrereleaseVersion(curVer), "prerelease flag matches semver rule");
         _gateAssert(joined.Contains("--generate-notes --notes-file "), "uses --generate-notes + --notes-file");
-        _gateAssert(joined.Contains("SHA256SUMS") && joined.Contains("install-z42.sh") && joined.Contains("install-z42.ps1"),
+        _gateAssert(joined.Contains(asset) && joined.Contains("SHA256SUMS") && joined.Contains("install-z42.sh") && joined.Contains("install-z42.ps1"),
             "uploads SHA256SUMS and install scripts");
     } finally {
         Directory.Delete(work, true);
