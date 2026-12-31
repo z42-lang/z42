@@ -16,6 +16,8 @@
 
 想给自己的类型定义 `+` 和 `+=`，可以[动手写一个计数器](https://z42-lang.github.io/z42/learn/types/operator-overloading.html)，也可以[查哪些运算符要写成静态方法](https://z42-lang.github.io/z42/reference/language/operator-overloading.html)。
 
+要在多个工程间共享代码，可以跟着[发布和使用类库](https://z42-lang.github.io/z42/learn/practice/packages.html)分别尝试源码引用、直接引用 `.zbin` 和按摘要恢复 `.zpkg` 分发包。
+
 跟着做时，可以在仓库的 `examples/` 找到示例源码和可重放的终端会话。持续集成会校验这些会话的输出。
 
 **[打开学习手册 →](https://z42-lang.github.io/z42/learn/)**

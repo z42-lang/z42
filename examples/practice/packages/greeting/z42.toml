@@ -1,0 +1,7 @@
+[project]
+name = "greeting"
+version = "1.0.0"
+kind = "lib"
+
+[sources]
+include = ["Greeting.z42"]

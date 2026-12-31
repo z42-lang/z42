@@ -95,12 +95,16 @@ apphost 启动做两步。
 | 命令 | 谁实现 | 怎么到 |
 |---|---|---|
 | `version` / `help` / `<file>` 简写 | launcher 自己 | 路由前快捷处理（`help <cmd>` 改写为 `<cmd> --help`） |
+| `package` | launcher 和 `Z42.Distribution` | `PackageCommand` 处理参数，分发库负责归档、源码下载、缓存与依赖解析，launcher 按目标布局部署 |
 | `run` / `publish` / `export` / `workload` / `toolchain` | launcher 自己 | `LauncherCommand.Invoke` 绑定执行（`run` 与 `export` 的编译步骤、桌面端 `publish` 的 apphost 生成委派给 z42b） |
 | `new` / `build` / `test` / `bench` / `clean` | **z42b** | `ForwardZ42bCommand`（透传参数）→ `_forwardZ42b`：`z42vm programs/z42b/z42.builder.zpkg -- <argv>`；launcher 不直连 `z42c` |
 | `doc` | **z42d** | `ForwardZ42dCommand` → `_forwardZ42d`：`z42vm programs/z42d/z42.devtools.zpkg -- doc ...` |
 | `repl` | **z42i** | `ReplCommand` → `_forwardRepl`：剥离 VM 级旗标后启动 `z42i`，另设 `ShareProcessGroup` |
 
-还有一条简写：`z42 <app.zpkg|.zbc|.z42> [-- args]` 等价于 `z42 run <app>`。
+简写 `z42 <app.zpkg|app.zbin|app.zbc|file.z42> [-- args]` 等价于 `z42 run <目标>`。
+
+桌面端发布单个类库时，`_publishLibrary` 复用 `PackageArchive.Library` 收集主库、匹配的符号和 Indexed 成员。
+它写出可直接引用的 `.zbin`，无需 apphost。工程模式的 `package pack` 将同一组文件和根清单编码成分发归档。
 
 三点机制细节：
 
@@ -128,7 +132,7 @@ apphost 启动做两步。
 
 | 目标 | 做什么 |
 |---|---|
-| `<app.zpkg>` / `<app.zbc>` | 直接跑（拒绝 `--bin` / `--example` / `--package` / `--release`） |
+| `<app.zpkg>` / `<app.zbin>` / `<app.zbc>` | 交给 VM 执行，需有入口（拒绝 `--bin` / `--example` / `--package` / `--release`） |
 | 目录 / `z42.toml` / 不给目标（可选 `-p <member>`） | 定位清单 → 若带 `--example <name>`，经 `z42b test <manifest> --examples --name <name> --build-only --format json [--release]` 复用示例发现、父包构建与依赖同置，解析返回 JSON 里的 zpkg；否则先校验 `--bin` 再委派 `z42b build <manifest> --quiet [--release]`，按 `BuildLayout` 定位 dist → 跑产物 |
 | `<file>.z42` | 合成清单 → 走上面同一条工程路径（支持 `--release`，拒绝 `--bin` / `--example` / `--package`） |
 

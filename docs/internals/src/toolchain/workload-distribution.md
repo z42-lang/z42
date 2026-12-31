@@ -73,7 +73,7 @@ SDK 是单版本的，由安装脚本装与更新。
 - **4 个桌面 RID 有 `sdk` + `runtime` 两个键**（linux-x64 / linux-arm64 / macos-arm64 / windows-x64）；
   **5 个平台 RID 只有 `runtime`**（ios-arm64 / iossim-arm64 / android-arm64 / android-x64 / browser-wasm）。
 - **5 个 workload 条目**：ios / android / wasm / desktop / dev。
-- `archive` 自带扩展名（windows 是 `.zip`，其余 `.tar.gz`）→ 解压逻辑按名分派，顺手解决 Windows。
+- SDK 在 Windows 上用 `.zip`，其余平台用 `.tar.gz`，供安装脚本直接解压。Runtime、Workload 和编辑器扩展统一用 TAR + Zstd 的 `.zpkg`。组件安装时校验根清单 `z42.toml` 的 `[package].role`，Runtime 和 Workload 落盘时恢复为 `manifest.toml`。
 - `sha256` 内置 → 校验不必再单独读 `SHA256SUMS`（后者作为并行资产保留）。
 - `workloads.<wl>.runtimes` 列出装它时要一并拉的目标 runtime RID：
   android 是两个 ABI、ios 是真机 + 模拟器——一条命令带齐，对齐 `dotnet workload install`。
@@ -147,7 +147,7 @@ C 头以 `src/runtime/include/` 为源，发布在 Runtime 包的 `native/includ
 | 组件 | 位置 |
 |---|---|
 | `workload install/list/uninstall`、铺设策略 | `src/toolchain/launcher/src/launcher_workload.z42` |
-| index 读取、下载校验、tar.gz / zip 解包与替换 | `src/toolchain/distribution/` |
+| index 读取、下载校验、组件角色检查、解包与替换 | `src/toolchain/distribution/` |
 | `release-index.json` 生成与校验 | `scripts/src/package/release.z42` |
 | workload 包的组装 | `scripts/src/package/desktop.z42`、`scripts/src/package/dev_workload.z42` |
 | 各 workload 的内容 | `src/toolchain/workload/<plat>/`、`src/toolchain/workload/dev/` |
