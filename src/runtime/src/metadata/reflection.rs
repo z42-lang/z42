@@ -19,14 +19,18 @@ struct CachedType {
     arguments: Vec<ObjRef>,
 }
 
+/// Lookup and publication compare only the explicit Type objects, in order.
+pub(crate) fn projection_objects(values: &[Value]) -> impl Iterator<Item = ObjRef> + '_ {
+    values.iter().filter_map(|value| match value {
+        Value::Object(object) => Some(*object),
+        _ => None,
+    })
+}
+
 impl CachedType {
-    fn arguments_match(&self, arguments: &[ObjRef]) -> bool {
-        self.arguments.len() == arguments.len()
-            && self
-                .arguments
-                .iter()
-                .zip(arguments)
-                .all(|(a, b)| ObjRef::ptr_eq(a, b))
+    fn arguments_match(&self, mut arguments: impl Iterator<Item = ObjRef>) -> bool {
+        self.arguments.iter().all(|a| arguments.next().is_some_and(|b| ObjRef::ptr_eq(a, &b)))
+            && arguments.next().is_none()
     }
 }
 
@@ -50,17 +54,17 @@ impl ReflectionTypes {
         &self,
         heap: &Heap,
         key: &ReflectedTypeKey,
-        arguments: &[ObjRef],
+        related: &[Value],
     ) -> Option<Value> {
         let mut entries = self.types.lock();
-        let value = entries
-            .get(key)
-            .filter(|cached| cached.arguments_match(arguments))
-            .and_then(|cached| heap.upgrade_weak(&cached.object));
-        if value.is_none() {
-            entries.remove(key);
+        let cached = entries.get(key)?;
+        if cached.arguments_match(projection_objects(related)) {
+            if let Some(value) = heap.upgrade_weak(&cached.object) {
+                return Some(value);
+            }
         }
-        value
+        entries.remove(key);
+        None
     }
 
     pub(crate) fn publish(
@@ -76,7 +80,7 @@ impl ReflectionTypes {
         let mut entries = self.types.lock();
         if let Some(existing) = entries
             .get(&key)
-            .filter(|cached| cached.arguments_match(&arguments))
+            .filter(|cached| cached.arguments_match(arguments.iter().copied()))
             .and_then(|cached| heap.upgrade_weak(&cached.object))
         {
             return existing;

@@ -481,6 +481,23 @@ fn empty_generic_instance_preserves_nested_private_identities_until_last_root_dr
 }
 
 #[test]
+fn reflection_cache_compares_all_object_identities_in_order() {
+    let ctx = reflection_cache_context();
+    let cache = &ctx.core().runtime().reflection_types;
+    let key = crate::object::ReflectedTypeKey::Symbol("Demo.Projected".into());
+    let a = make_type_from_name(&ctx, "Demo.A");
+    let b = make_type_from_name(&ctx, "Demo.B");
+    let held = make_type_from_name(&ctx, "Demo.Held");
+    let (Value::Object(first), Value::Object(second)) = (a, b) else { panic!("missing argument types") };
+    for mismatch in [&[a][..], &[a, b, a], &[b, a], &[a, a]] {
+        cache.publish(ctx.heap(), key.clone(), vec![first, second], held);
+        let hit = cache.get(ctx.heap(), &key, &[Value::Null, a, Value::I64(1), b]).unwrap();
+        assert!(same_object(&held, &hit));
+        assert!(cache.get(ctx.heap(), &key, mismatch).is_none());
+    }
+}
+
+#[test]
 fn reflected_names_match_on_creation_and_cache_hit() {
     let ctx = reflection_cache_context();
     for (tag, simple, full) in [

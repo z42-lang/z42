@@ -1,5 +1,6 @@
 //! Type object allocation, weak publication and initialization boundaries.
 use super::*;
+use std::borrow::Cow;
 
 pub(super) fn finish_type_initialization(ctx: &VmContext) {
     if !ctx.loader().type_load_drain_is_noop(&[]) {
@@ -20,6 +21,14 @@ pub(super) enum TypeProjection<'a> {
 }
 
 impl TypeProjection<'_> {
+    fn related_types(&self) -> &[Value] {
+        match self {
+            Self::Plain(_) => &[],
+            Self::Array { element, .. } => std::slice::from_ref(element),
+            Self::Generic { arguments, .. } => arguments,
+        }
+    }
+
     fn populate(self, ctx: &VmContext, type_td: &TypeDesc, slots: &mut [Value]) {
         // Display names are not part of the cache key. Read related Type
         // objects only on a miss, before moving arguments into the GC array.
@@ -77,18 +86,11 @@ pub(super) fn build_type(
     native: NativeData,
     projection: TypeProjection<'_>,
 ) -> Value {
+    let related = projection.related_types();
     let _initialization_roots = if !ctx.loader().type_load_drain_is_noop(&[]) {
         let mut roots = ProjectionRoots::new(ctx);
-        match &projection {
-            TypeProjection::Array { element, .. } => {
-                roots.pin(*element);
-            }
-            TypeProjection::Generic { arguments, .. } => {
-                for argument in arguments {
-                    roots.pin(*argument);
-                }
-            }
-            TypeProjection::Plain(_) => {}
+        for argument in related {
+            roots.pin(*argument);
         }
         ctx.loader().drain_pending_type_loads();
         Some(roots)
@@ -96,44 +98,20 @@ pub(super) fn build_type(
         None
     };
     let cache_key = match &native {
-        NativeData::TypeHandle(handle) => Some(handle.key()),
-        NativeData::TypeShape(shape) => Some(shape.key.clone()),
+        NativeData::TypeHandle(handle) => Some(Cow::Owned(handle.key())),
+        NativeData::TypeShape(shape) => Some(Cow::Borrowed(&shape.key)),
         _ => None,
     };
-    // Explicit Type arguments keep their object identity through member projection.
-    let arguments = match &projection {
-        TypeProjection::Array {
-            element: Value::Object(element),
-            ..
-        } => vec![*element],
-        TypeProjection::Generic { arguments, .. } => arguments
-            .iter()
-            .filter_map(|arg| {
-                if let Value::Object(object) = arg {
-                    Some(*object)
-                } else {
-                    None
-                }
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
     if let Some(key) = &cache_key {
-        if let Some(value) = ctx
-            .core()
-            .runtime()
-            .reflection_types
-            .get(ctx.heap(), key, &arguments)
-        {
+        if let Some(value) = ctx.core().runtime().reflection_types.get(ctx.heap(), key, related) {
             return value;
         }
     }
-    let related_type = match &projection {
-        TypeProjection::Array { element, .. } => Some(element),
-        TypeProjection::Generic { arguments, .. } => arguments.first(),
-        TypeProjection::Plain(_) => None,
-    };
-    let type_td = match related_type {
+    // Only publication needs owned identities. Capture them before populate consumes the projection.
+    let cache_key = cache_key.map(Cow::into_owned);
+    let mut arguments = Vec::with_capacity(related.len());
+    arguments.extend(crate::metadata::reflection::projection_objects(related));
+    let type_td = match related.first() {
         // Reuse the Type descriptor without a lazy lookup while fresh
         // reflection objects are held in native locals.
         Some(Value::Object(rc)) if rc.type_desc().name == well_known_names::STD_TYPE => {
