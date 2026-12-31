@@ -661,7 +661,7 @@ Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Rec
 ### 机制（GC 驱动，major STW）
 
 1. **待卸载索引**。首次进入 `Unloading` 时，程序集成员已固定。注册表将上下文编号、程序集编号及
-   已解析的 `TypeId` 和类型描述符的 `Arc::as_ptr` 写入 `ContextRegistry.pending`。GC 复制这份索引，无需遍历活动插件
+   已解析的 `TypeId` 和类型描述符的 `Arc::as_ptr` 写入 `ContextRegistry.pending`。GC 共享这份索引的只读快照，无需遍历活动插件
    或历史上下文。索引不持有模块或描述符的强引用。没有程序集的上下文也能被上下文句柄保留。
 2. **保留边扫描**。仅当有待卸载上下文时，`Heap::reclaim_contexts` 在清扫结束后遍历幸存的
    `ScriptObject`，包括增量清扫切片之间分配的对象。
@@ -670,7 +670,8 @@ Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Rec
    - 反射句柄和成员投影保留其声明与依赖的上下文。
    - 对待卸载程序集的描述符，堆只移除已无幸存对象借用的强引用。模块及其他元数据使用者仍各自持有
      自己的 `Arc`，后续分配会重新登记借用。
-3. **reclaim**（sweep 后，STW 内）：从标记完成时的 `Unloading` 快照中回收不在 `live_contexts` 的 context，
+3. **reclaim**（sweep 后，STW 内）：遍历标记完成时的快照，直接查询本轮保留边计数表。
+   命中的上下文更新诊断计数，其余上下文仅在没有新增程序集时回收。
    清扫切片之间进入 `Unloading` 的 context 由下轮 major 判定。回收时移除待卸载索引项，
    删除上下文和程序集条目并释放 `AssemblyEntry.module` 的强引用。仍持有模块的反射查询结束后，
    最后一份强引用才会释放。待卸载集合清空时释放索引容量，历史编号只保留状态语义。
