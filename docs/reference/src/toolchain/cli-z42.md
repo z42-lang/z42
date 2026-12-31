@@ -25,7 +25,7 @@
 | `z42 test` | 运行 `[Test]` | 转发 z42b |
 | `z42 bench` | 运行 `[Benchmark]` | 转发 z42b |
 | `z42 clean` | 删除构建产物 | 转发 z42b |
-| `z42 package` | 打包、检查、解包本地分发包 | launcher |
+| `z42 package` | 打包、检查、解包、下载源码、管理缓存和恢复依赖 | launcher |
 | `z42 repl` | 交互式 REPL | 转发 z42i |
 | `z42 doc` | 按名字查符号的签名、doc 注释与位置 | 转发 z42d |
 | `z42 publish` | 发布应用或类库 | launcher（桌面端 apphost 委派 z42b） |
@@ -35,7 +35,7 @@
 | `z42 --version` | 打印版本 | launcher |
 | `z42 [<命令>] --help` | 显示帮助 | launcher |
 
-帮助中的 `COMMANDS` 列出 12 个命令，`OPTIONS` 列出帮助与版本。没有 `install` / `uninstall` / `self-update` / `info` / `list` /
+帮助中的 `COMMANDS` 列出顶层命令，`OPTIONS` 列出帮助与版本。顶层没有 `install` / `uninstall` / `self-update` / `info` / `list` /
 `default` / `link` / `which`——SDK 是单版本的，launcher 不管理多个运行时版本，
 安装与更新由安装脚本负责。
 
@@ -266,14 +266,15 @@ Web、Android 和 iOS 支持通过 `--config local.toml` 中的 `[runtime]` 或 
 使用 `--no-build` 复用工程产物时，启动器检查包头、可执行标记、目标名称及索引包所需的模块文件。桌面发布多个入口时先检查所有选中包。检查不比较源码时间，也不会自动重新编译。
 
 
-目标可以是单个 `.z42` 源文件、工程目录、清单文件，或已编译的 `.zpkg`。
+目标可以是单个 `.z42` 源文件、工程目录、清单文件，或带有程序入口的 `.zpkg`、`.zbin` 编译文件。
+类库没有应用入口。`z42 package pack` 生成的 `.zpkg` 分发归档由 `z42 package` 处理。
 不给目标时按[工程定位](#工程定位)向上找，先构建（`--quiet`：只留诊断，进度行不混进程序
 输出）再运行。
 
 `.zbc` 也在接受之列，但裸 `.zbc` 没有烤入口，而 `z42 run` 没有传入口函数名的旗标，
 于是会停在 `Error: no entry point`——要跑的产物用 `z42 build` 产的 `.zpkg`。
 
-简写 `z42 <app.zpkg|app.zbc|file.z42> [-- args]` 等价于 `z42 run <目标>`。
+简写 `z42 <app.zpkg|app.zbin|app.zbc|file.z42> [-- args]` 等价于 `z42 run <目标>`。
 
 | 旗标 | 作用 |
 |---|---|
@@ -700,7 +701,7 @@ z42 package unpack graphics.zpkg extracted
 
 普通库省略 `role` 时按 `library` 处理。`managed.files` 逐项列出编译文件、发布用 `.zbc`
 和可选的 `.zsym`，只收录声明的文件及资源目录。自包含库无需 `[dependencies]`。
-系统发行包使用 `[package].role` 指明 `sdk`、`runtime`、`workload` 或 `editor`，
+系统组件使用 `[package].role` 指明 `runtime`、`workload` 或 `editor`，
 打包时收录暂存目录的全部文件，请使用专用暂存目录。
 对于已组装的组件目录，`pack` 也可直接读取声明角色的 `manifest.toml`，
 在包内统一写作 `z42.toml`，保留原目录。SDK 首次安装仍使用 tar.gz 或 zip。

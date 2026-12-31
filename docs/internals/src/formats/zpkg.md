@@ -1,5 +1,7 @@
 # zpkg 包格式
 
+本文描述 VM 读取的编译容器，包括应用主文件和发布后的 `.zbin` 类库。遇到 `.zpkg` 文件时先确认来源。由 `z42 package pack` 生成的文件使用 TAR + Zstd，根目录包含 `z42.toml`，应交给 `z42 package inspect` 检查。
+
 > 代码：`src/compiler/z42.package/src/`（`ZpkgWriter.z42`、`Zpkg/Writing/ZpkgIndexedWriter.z42`、`Zpkg/Writing/ZpkgMetaWriter.z42`、`ZpkgReader.z42`）
 > 读端：`src/runtime/crates/z42-zpkg/src/reader/`（`zpkg.rs`、`zpkg_index.rs`、`mmap_meta.rs`、`sidecar.rs`）
 

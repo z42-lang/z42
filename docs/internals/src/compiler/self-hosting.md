@@ -281,10 +281,8 @@ kind=lib，经 z42b 运行；`z42.harness` 自动可用，不在 toml 声明。�
 
 ### self-hosting-future-remote-deps
 
-- **触发原因**：现无整体包管理；workspace 兄弟解析只支持「从当前 workspace 找本地项目」
-- **前置依赖**：registry / git-URL 依赖来源 + 版本求解 + 下载缓存机制的整体设计
-- **触发条件**：跨 workspace / 第三方包分发需求出现时
-- **当前 workaround**：所有非 stdlib 依赖必须是同 workspace 的本地 member 且在 toml 声明
+- **现状**：普通工程可引用本地源码、已发布的 `.zbin` 或按摘要恢复的分发包。下载和恢复由 `z42 package` 显式执行，编译阶段保持离线。
+- **自举边界**：若编译器自身开始依赖远程包，需要给每个冷启动入口提供匹配的种子和离线依赖，并核对工作区的输入范围。现有的下载缓存不负责版本范围求解。
 
 ### self-hosting-future-z42c-stdlib-jit
 

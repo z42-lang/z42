@@ -139,7 +139,8 @@ graphics = { zbin = "../vendor/graphics.zbin", deploy = "copy" }
 
 不属于标准库的包不能声明 `Std` 或 `Std.*` 命名空间，否则构建报 `E0605`。引用未声明的第三方包时报 `E0497`。 [错误码](../appendix/error-codes.md)
 
-当前依赖版本不进行 SemVer 比较，也不生成锁文件。需要固定版本时，可以指定已构建的 `.zpkg` 或固定源码依赖的版本。
+当前不进行 SemVer 范围求解，也不生成锁文件。要固定分发包内容，使用 `zpkg` 指定完整 SHA-256。
+要固定源码，先用 `z42 package source` 按提交号或归档摘要下载，再用 `source` 引用本地工程。路径本身不能防止本地内容变化。
 
 ## 依赖必须无环（No Circular Dependencies）
 

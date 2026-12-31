@@ -68,6 +68,8 @@
 从工作区根构建时，可以到根目录的 `artifacts/<工程名>/debug/dist/` 找产物。目录按工程名分开，
 例如 `artifacts/greet/debug/dist/greet.zpkg`。
 
+本例的 `path` 仍可用于工程引用。要明确指定源码、直接引用已编译的 `.zbin`，或通过摘要使用分发包，见[发布和使用类库](packages.md)。
+
 ## 小结
 
 - `[dependencies]` 的路径相对声明它的工程，依赖先于应用构建。

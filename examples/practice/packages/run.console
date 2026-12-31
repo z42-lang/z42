@@ -1,0 +1,29 @@
+# ANCHOR: source
+$ z42 run app/z42.toml
+Hello, z42!
+# ANCHOR_END: source
+# ANCHOR: binary
+$ z42 publish greeting/z42.toml -o vendor
+z42 publish: vendor/greeting.zbin
+$ ls vendor
+greeting.zbin
+greeting.zsym
+$ z42 run app/direct.z42.toml
+Hello, z42!
+# ANCHOR_END: binary
+# ANCHOR: pack
+$ z42 package pack greeting/z42.toml greeting.zpkg
+$ z42 package inspect greeting.zpkg
+library greeting 1.0.0
+$ z42 package unpack greeting.zpkg contents
+$ ls contents
+greeting.zbin
+greeting.zsym
+z42.toml
+# ANCHOR_END: pack
+# ANCHOR: cache
+$ z42 package add greeting.zpkg
+[..]
+$ z42 package list
+greeting 1.0.0 [..]
+# ANCHOR_END: cache

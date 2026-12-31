@@ -1,0 +1,97 @@
+# 发布和使用类库
+
+你写了一个问候库，另一个工程要用它。一起开发时，可以直接引用源码。只交付编译结果时，可以给对方一个 `.zbin`。要把库、符号和说明放进同一个文件，方便下载和缓存，就打成 **分发包**（`.zpkg`）。
+
+进入仓库的 `examples/practice/packages/`，按顺序运行下列命令。准备一个空的 `vendor/` 目录或让命令创建它。发布这个类库无需安装 desktop workload。
+
+## 一起开发时引用源码
+
+`greeting/z42.toml` 定义了库名和版本。
+
+```toml
+{{#include ../../../../examples/practice/packages/greeting/z42.toml}}
+```
+
+```z42
+// examples/practice/packages/greeting/Greeting.z42
+{{#include ../../../../examples/practice/packages/greeting/Greeting.z42}}
+```
+
+应用在 `app/z42.toml` 里用 `source` 指向库工程。路径相对这份清单，依赖名 `greeting` 对应库的工程名。
+
+```toml
+{{#include ../../../../examples/practice/packages/app/z42.toml}}
+```
+
+代码里导入的是库声明的命名空间 `GreetingKit`。后面换用编译文件和分发包时，这份源码一直不变。
+
+```z42
+// examples/practice/packages/app/Main.z42
+{{#include ../../../../examples/practice/packages/app/Main.z42}}
+```
+
+运行应用，构建器会先构建库。
+
+```console
+{{#include ../../../../examples/practice/packages/run.console:source}}
+```
+
+## 直接交付编译库
+
+第二份清单 `app/direct.z42.toml` 用 `zbin` 指向准备发布的文件。文件主名、依赖名和库名都叫 `greeting`。
+
+```toml
+{{#include ../../../../examples/practice/packages/app/direct.z42.toml}}
+```
+
+发布库，再用第二份清单运行应用。
+
+```console
+{{#include ../../../../examples/practice/packages/run.console:binary}}
+```
+
+`greeting.zbin` 是编译库，`greeting.zsym` 是配套的调试符号。更新库后需要重新发布，使用者无需拿到源码。
+
+## 打包并检查内容
+
+上一步已构建 Release 版本。对于这个没有显式依赖和原生文件的库，直接把工程清单交给 `pack`。它读取已构建的文件，生成一份包内清单。源码变化后要先重新构建。
+
+```console
+{{#include ../../../../examples/practice/packages/run.console:pack}}
+```
+
+打开 `contents/z42.toml`，可以看到 `[package]` 里的名称和版本，以及 `[managed]` 里的文件列表。包内没有应用入口，不能用 `z42 run greeting.zpkg` 启动它。再次练习时请换用新的输出文件和解包目录。
+
+## 按摘要引用分发包
+
+把分发包加入本机缓存。`add` 输出文件的 **SHA-256 摘要**，即标识这份文件内容的 64 位十六进制字符串。`[..]` 代表你实际看到的摘要。已有缓存时，列表还会显示其他包。
+
+```console
+{{#include ../../../../examples/practice/packages/run.console:cache}}
+```
+
+在 Bash 中可以直接把命令输出存入变量。下面创建第三份清单 `app/cached.z42.toml`，用摘要选定包，用依赖名选定其中的库。
+
+```sh
+id=$(z42 package add greeting.zpkg)
+z42 package restore "$id"
+cat > app/cached.z42.toml <<EOF
+[project]
+name = "fromcache"
+version = "1.0.0"
+kind = "exe"
+
+[sources]
+include = ["Main.z42"]
+
+[dependencies]
+greeting = { zpkg = "sha256:$id" }
+EOF
+z42 run app/cached.z42.toml
+```
+
+输出仍是 `Hello, z42!`。`restore` 会在本机缓存中准备编译器需要的文件，编译时无需联网。前面的 `unpack` 只是为了查看内容，可以跳过。
+
+从 GitHub Release 获取分发包时，使用 `z42 package add "$url" --sha256 "$digest"`，摘要应来自可信发布者。需要源码时，可用 `z42 package source "$repo" checkout --rev "$commit"` 拉取指定的完整 Git 提交，再用 `source` 指向解出的工程目录。
+
+接下来可以[发布桌面应用](publishing.md)，或查阅[包管理命令](https://z42-lang.github.io/z42/reference/toolchain/cli-z42.html#z42-package-packinspectunpack)和[工程依赖](https://z42-lang.github.io/z42/reference/toolchain/project-dependencies.html)。
