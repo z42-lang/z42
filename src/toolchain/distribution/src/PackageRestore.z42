@@ -103,17 +103,12 @@ public sealed class PackageRestore {
                 this.Files.Add(new PackageFile(member, rel, "managed", ""));
             }
         }
-        var id = info.Section("BLID");
-        if (id == null || id.Size != 16 || id.Offset < 0 || id.Offset > info.Data.Length - 16) { return; }
         foreach (var file in m.Managed) {
             if (!file.EndsWith(".zsym")) { continue; }
             string symbol = Path.Join(dir, file);
-            var debug = ZsymReader.Read(File.ReadAllBytes(symbol));
-            bool match = true;
-            for (int i = 0; i < 16; i++) {
-                if (debug.BuildId[i] != info.Data[id.Offset + i]) { match = false; break; }
+            if (PackageArchive.SymbolsMatch(info, File.ReadAllBytes(symbol))) {
+                this.Files.Add(new PackageFile(symbol, info.Name + ".zsym", "managed", ""));
             }
-            if (match) { this.Files.Add(new PackageFile(symbol, info.Name + ".zsym", "managed", "")); }
         }
     }
 

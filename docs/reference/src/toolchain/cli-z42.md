@@ -652,7 +652,20 @@ z42 export ios: bundle_id required — add [platform.ios] bundle_id in ./z42.tom
 
 ## `z42 package pack|inspect|unpack`
 
-将已编译的库和分发清单放在同一暂存目录。例如 `stage/z42.toml` 的内容如下。
+对于没有显式依赖和原生文件的普通类库，先构建，再把工程清单路径交给打包命令。
+
+```sh
+z42 build graphics/z42.toml --release
+z42 package pack graphics/z42.toml graphics.zpkg
+z42 package inspect graphics.zpkg
+```
+
+命令按工程的 Release 配置定位已构建的类库，校验名称和版本，在包内生成一份
+`z42.toml`。编译库在包内使用 `.zbin`，原构建文件保持不变。若有同名调试符号，
+构建标识必须匹配。Indexed 库只携带索引引用的 `.zbc`。更新源码后请先重新构建。
+
+要发布依赖、原生文件、资源或源码地址，将已编译的库和分发清单放在同一暂存目录，
+给 `pack` 传入目录路径。例如 `stage/z42.toml` 的内容如下。
 
 ```toml
 [package]
