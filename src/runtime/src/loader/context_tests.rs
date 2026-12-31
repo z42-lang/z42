@@ -73,11 +73,11 @@ fn automatic_owner_survives_late_publication_and_explicit_unload_counts_once() {
     registry.enable_automatic(id);
     let before = registry.liveness_snapshot();
     let aid = registry.load_into(id, "api", mk_module(&["Api"])).unwrap();
-    assert_eq!(registry.reclaim(&before, &HashSet::new()).0, 0);
+    assert_eq!(registry.reclaim(before, &HashSet::new()).0, 0);
     assert_eq!(registry.context_assemblies(id), [aid]);
     assert_eq!(registry.unload(id), UnloadOutcome::Marked);
     assert_eq!(registry.unloading_flag().load(Ordering::Relaxed), 1);
-    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+    assert_eq!(registry.reclaim(registry.liveness_snapshot(), &HashSet::new()).0, 1);
     assert_eq!(registry.unloading_flag().load(Ordering::Relaxed), 0);
 }
 
@@ -107,7 +107,7 @@ fn package_binding_is_stable_until_unload() {
     r.unload(a);
     assert_eq!(r.active_ids(), [ContextId::ROOT, b]);
     assert_eq!(r.package_assembly(a, "api"), None);
-    assert_eq!(r.reclaim(&r.liveness_snapshot(), &HashSet::new()).0, 1);
+    assert_eq!(r.reclaim(r.liveness_snapshot(), &HashSet::new()).0, 1);
     assert_eq!(r.package_assembly(b, "api"), Some(other));
 }
 
@@ -152,7 +152,7 @@ fn late_context_load_cannot_publish_after_unload_or_reclamation() {
         let descriptor = Arc::downgrade(&module.type_registry["Demo.Late"]);
         assert_eq!(registry.unload(context), UnloadOutcome::Marked);
         if reclaim {
-            assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+            assert_eq!(registry.reclaim(registry.liveness_snapshot(), &HashSet::new()).0, 1);
         }
         assert!(matches!(
             registry.load_into(context, "late", module),
@@ -162,7 +162,7 @@ fn late_context_load_cannot_publish_after_unload_or_reclamation() {
         assert!(descriptor.upgrade().is_none(), "rejected module retained its type");
         assert!(registry.pending.td_to_ctx.is_empty());
         if !reclaim {
-            assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+            assert_eq!(registry.reclaim(registry.liveness_snapshot(), &HashSet::new()).0, 1);
         }
     }
     assert!(matches!(
@@ -190,7 +190,7 @@ fn vm_cost_context_snapshot() {
                 registry.unload(context);
             }
             if i + 1 == history {
-                assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, history);
+                assert_eq!(registry.reclaim(registry.liveness_snapshot(), &HashSet::new()).0, history);
             }
         }
         let start = std::time::Instant::now();
@@ -200,6 +200,49 @@ fn vm_cost_context_snapshot() {
         println!("snapshot history={history} active={active} pending={pending} ns={}",
             start.elapsed().as_nanos() / iterations);
     }
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_context_cycles() {
+    for (retained, batch, rounds) in [(0, 1, 1024), (0, 128, 16), (256, 1, 256)] {
+        let mut registry = ContextRegistry::new();
+        let mut live = HashSet::new();
+        let load = |registry: &mut ContextRegistry| {
+            let id = registry.create_collectible("plugin");
+            registry.load_into(id, "dep", mk_module(&["A", "B", "C", "D"])).unwrap();
+            registry.unload(id);
+            id
+        };
+        for _ in 0..retained {
+            live.insert(load(&mut registry));
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..rounds {
+            for _ in 0..batch {
+                load(&mut registry);
+            }
+            assert_eq!(registry.reclaim(registry.liveness_snapshot(), &live).0, batch);
+        }
+        println!("cycles retained={retained} batch={batch} ns={}", start.elapsed().as_nanos() / rounds);
+    }
+}
+
+#[test]
+fn snapshots_share_unchanged_indexes_and_isolate_reclamation() {
+    let mut registry = ContextRegistry::new();
+    let id = registry.create_collectible("plugin");
+    let aid = registry.load_into(id, "dep", mk_module(&["Demo.A"])).unwrap();
+    registry.unload(id);
+    let report = registry.liveness_snapshot();
+    let sweep = registry.liveness_snapshot();
+    assert!(std::sync::Arc::ptr_eq(&report, &sweep));
+    assert_eq!(registry.reclaim(sweep, &HashSet::from([id])).0, 0);
+    assert!(std::sync::Arc::ptr_eq(&report, &registry.liveness_snapshot()));
+    assert_eq!(registry.reclaim(registry.liveness_snapshot(), &HashSet::new()).0, 1);
+    assert!(registry.liveness_snapshot().is_empty());
+    assert_eq!(report.asm_to_ctx.get(&aid.0), Some(&id));
+    assert_eq!(report.td_to_ctx.len(), 1);
 }
 
 #[test]
@@ -228,11 +271,11 @@ fn snapshot_preserves_empty_context_handles_and_late_unloads_across_sweeps() {
     let late = registry.create_collectible("late");
     let aid = registry.load_into(late, "dep", mk_module(&["Demo.Late"])).unwrap();
     registry.unload(late);
-    assert_eq!(registry.reclaim(&first, &HashSet::from([live])).0, 0);
-    assert_eq!(registry.reclaim(&first, &HashSet::new()).0, 1);
+    assert_eq!(registry.reclaim(first.clone(), &HashSet::from([live])).0, 0);
+    assert_eq!(registry.reclaim(first, &HashSet::new()).0, 1);
     let second = registry.liveness_snapshot();
     assert_eq!(second.retained_context(0, &NativeData::AssemblyHandle(aid)), Some(late));
-    assert_eq!(registry.reclaim(&second, &HashSet::new()).0, 1);
+    assert_eq!(registry.reclaim(second, &HashSet::new()).0, 1);
     assert_eq!(registry.pending.td_to_ctx.capacity(), 0);
     assert_eq!(registry.pending.asm_to_ctx.capacity(), 0);
     assert_eq!(registry.pending.unloading.capacity(), 0);
@@ -266,7 +309,7 @@ fn repeated_unload_releases_private_metadata_but_keeps_the_live_sibling() {
         let module = Arc::downgrade(&registry.assembly_module(id).unwrap());
         let ty = Arc::downgrade(&registry.assembly_types(id)[0]);
         assert_eq!(registry.unload(context), UnloadOutcome::Marked);
-        assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+        assert_eq!(registry.reclaim(registry.liveness_snapshot(), &HashSet::new()).0, 1);
         assert!(module.upgrade().is_none() && ty.upgrade().is_none());
         assert!(registry.pending.td_to_ctx.is_empty());
         assert!(registry.pending.asm_to_ctx.is_empty());
@@ -304,7 +347,7 @@ fn reclaim_frees_unreferenced_unloading_context() {
     assert_eq!(flag.load(Ordering::Relaxed), 1);
 
     // no live references → reclaimed
-    let reclaimed = r.reclaim(&r.liveness_snapshot(), &HashSet::new());
+    let reclaimed = r.reclaim(r.liveness_snapshot(), &HashSet::new());
     assert_eq!(reclaimed.0, 1);
     assert_eq!(r.context_state(c), Some(ContextState::Reclaimed));
     assert!(r.assembly_types(aid).is_empty()); // arena (module) freed
@@ -324,13 +367,13 @@ fn reclaim_keeps_referenced_unloading_context() {
     // c is live this cycle → NOT reclaimed (Erlang: wait for it to die)
     let mut live = HashSet::new();
     live.insert(c);
-    let reclaimed = r.reclaim(&r.liveness_snapshot(), &live);
+    let reclaimed = r.reclaim(r.liveness_snapshot(), &live);
     assert_eq!(reclaimed.0, 0);
     assert_eq!(r.context_state(c), Some(ContextState::Unloading));
     assert_eq!(r.assembly_types(aid).len(), 1); // arena still alive
 
     // next cycle, no longer referenced → reclaimed
-    assert_eq!(r.reclaim(&r.liveness_snapshot(), &HashSet::new()).0, 1);
+    assert_eq!(r.reclaim(r.liveness_snapshot(), &HashSet::new()).0, 1);
     assert_eq!(r.context_state(c), Some(ContextState::Reclaimed));
 }
 
@@ -604,7 +647,7 @@ fn reflection_scope_never_rebinds_a_private_declaration_to_the_entry_module() {
         let mut registry = state.context_registry.lock();
         assert_eq!(registry.unload(context), UnloadOutcome::Marked);
         let snapshot = registry.liveness_snapshot();
-        assert_eq!(registry.reclaim(&snapshot, &HashSet::new()).0, 1);
+        assert_eq!(registry.reclaim(snapshot, &HashSet::new()).0, 1);
     }
     // The in-flight walk keeps its snapshot. A new walk cannot switch namespaces.
     assert!(private.resolve_type("Demo.A").is_some());
@@ -627,14 +670,14 @@ fn unload_releases_snapshot_capacity_with_a_pinned_sibling() {
         registry.unload(plugin);
     }
     let snapshot = registry.liveness_snapshot();
-    assert_eq!(registry.reclaim(&snapshot, &HashSet::from([pinned])).0, 2048);
+    assert_eq!(registry.reclaim(snapshot, &HashSet::from([pinned])).0, 2048);
     let next = registry.liveness_snapshot();
     assert_eq!(next.asm_to_ctx.get(&assembly.0), Some(&pinned));
     assert_eq!(next.unloading, HashSet::from([pinned]));
     assert_eq!(next.td_to_ctx.len(), 1);
     let sizes = [next.unloading.capacity(), next.asm_to_ctx.capacity(), next.td_to_ctx.capacity()];
     assert!(sizes.iter().all(|&n| n < 1024), "retained capacities: {sizes:?}");
-    assert_eq!(registry.reclaim(&next, &HashSet::new()).0, 1);
+    assert_eq!(registry.reclaim(next, &HashSet::new()).0, 1);
 }
 
 #[test]
@@ -716,7 +759,7 @@ fn repeated_unload_drops_registry_entries_without_reusing_ids() {
         let aid = r.load_into(cid, "plugin", mk_module(&["Plugin.Item"])).unwrap();
         assert_eq!((cid.0, aid.0), (i, i));
         assert_eq!(r.unload(cid), UnloadOutcome::Marked);
-        assert_eq!(r.reclaim(&r.liveness_snapshot(), &HashSet::new()).0, 1);
+        assert_eq!(r.reclaim(r.liveness_snapshot(), &HashSet::new()).0, 1);
         assert_eq!(r.context_state(cid), Some(ContextState::Reclaimed));
         assert_eq!(r.unload(cid), UnloadOutcome::AlreadyUnloading);
         assert!(r.context_name(cid).is_none() && r.assembly_name(aid).is_none());
@@ -997,14 +1040,14 @@ fn private_type_owner_tracks_descriptor_until_reclaim() {
     assert_eq!(registry.private_type_owner(&ta).unwrap().0, first);
     registry.unload(a);
     let snapshot = registry.liveness_snapshot();
-    assert_eq!(registry.reclaim(&snapshot, &HashSet::from([a])).0, 0);
+    assert_eq!(registry.reclaim(snapshot.clone(), &HashSet::from([a])).0, 0);
     assert_eq!(registry.private_type_owner(&ta).unwrap().0, first);
-    assert_eq!(registry.reclaim(&snapshot, &HashSet::new()).0, 1);
+    assert_eq!(registry.reclaim(snapshot, &HashSet::new()).0, 1);
     assert!(module.upgrade().is_none());
     assert!(registry.private_type_owner(&ta).is_none());
     assert_eq!(registry.private_type_owner(&tb).unwrap().0, second);
     registry.unload(b);
-    assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+    assert_eq!(registry.reclaim(registry.liveness_snapshot(), &HashSet::new()).0, 1);
     assert!(registry.private_type_owner(&tb).is_none());
 }
 
