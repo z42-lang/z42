@@ -34,7 +34,7 @@ impl RuntimeLoader<'_> {
         if !self.context_active(context) {
             return Err(ContextLoadError::Inactive);
         }
-        if context == ContextId::ROOT && path.ends_with(".zpkg") {
+        if context == ContextId::ROOT && crate::loader::compiled_stem(path).is_some() {
             let module = crate::loader::package::decode::Registration::from_file(self.state.vfs.as_ref(), path);
             let name = self.reload_module("Default.Load", Some(path), module)
                 .map_err(|e| ContextLoadError::Conflict(format!("{path}: {e:#}")))?

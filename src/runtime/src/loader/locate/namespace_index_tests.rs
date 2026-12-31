@@ -97,3 +97,26 @@ fn scan_within_dir_is_sorted_deterministic() {
     assert!(got.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn zbin_uses_compiled_reader_and_keeps_its_dependency_name() {
+    use crate::loader::{decode_program_file, FileKind};
+    use crate::loader::package_identity::PackageIdentity;
+
+    let fs = crate::pal::fs::MemoryFs::new();
+    fs.mount("/libs/demo.minimal.zbin", PACKED_MINIMAL.to_vec());
+    fs.mount("/libs/debug.zsym", PACKED_MINIMAL.to_vec());
+    let dirs = [PathBuf::from("/libs")];
+    let expected = dirs[0].join("demo.minimal.zbin");
+    let image = decode_program_file(&fs, "/libs/demo.minimal.zbin").unwrap();
+    assert_eq!(image.package_name.as_deref(), Some("demo.minimal"));
+    assert!(decode_program_file(&fs, "/libs/debug.zsym").is_err());
+    assert_eq!(crate::loader::resolve_namespace(&fs, "Demo.Minimal", &dirs).unwrap(), vec![expected]);
+    assert_eq!(FileKind::for_dependency("demo.minimal.zbin").unwrap(), FileKind::Zpkg);
+    assert!(FileKind::for_dependency("../demo.minimal.zbin").is_err());
+    assert!(FileKind::for_dependency("demo.minimal.zsym").is_err());
+    let identity = PackageIdentity::from_bytes("demo.minimal.zbin", PACKED_MINIMAL).unwrap();
+    assert_eq!(identity.file, "demo.minimal.zbin");
+    assert_eq!(image.content_id.as_deref(), Some(identity.digest.as_str()));
+    assert!(PackageIdentity::from_bytes("renamed.zbin", PACKED_MINIMAL).is_none());
+}
