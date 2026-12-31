@@ -22,7 +22,7 @@ int _releasePackageEditors(string root, string label, string distDir) {
             }
             string archive = _editorArchiveName(label, editor);
             File.WriteAllText(Path.Join(dest, "manifest.toml"), "[package]\nrole = \"editor\"\nname = \"z42-editor-" + editor + "\"\nversion = \"" + label + "\"\n");
-            int rc = _exec(_releasePackageCommand("pack").Arg(dest).Arg(Path.Join(distDir, archive)).Arg("--replace"));
+            int rc = _exec(_releasePackageCommand("pack", dest, Path.Join(distDir, archive)).Arg("--replace"));
             if (rc != 0) { return rc; }
             Console.WriteLine("✓ editor " + editor + " → " + archive);
         }

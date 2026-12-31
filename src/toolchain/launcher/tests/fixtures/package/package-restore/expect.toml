@@ -2,7 +2,7 @@ desc = "离线按版本恢复传递资源，选择完整的目标 Native 文件�
 tags = ["launcher"]
 
 [[step]]
-args = ["package", "pack", "leafsrc/z42.toml", "missing.zpkg"]
+args = ["package", "pack", "leafsrc/z42.toml", "-o", "missing.zpkg"]
 exit = 1
 stderr_contains = ["missing release library"]
 absent = ["missing.zpkg"]
@@ -36,12 +36,12 @@ exit = 0
 stdout_equals = "leaf"
 
 [[step]]
-args = ["package", "pack", "leafsrc/z42.toml", "leafsrc/artifacts/release/dist/ncleaf.zpkg", "--replace"]
+args = ["package", "pack", "leafsrc/z42.toml", "-o", "leafsrc/artifacts/release/dist/ncleaf.zpkg", "--replace"]
 exit = 1
 stderr_contains = ["expected a Zstandard distribution archive"]
 
 [[step]]
-args = ["package", "pack", "leafsrc/z42.toml", "library.zpkg"]
+args = ["package", "pack", "leafsrc/z42.toml", "-o", "library.zpkg"]
 exit = 0
 
 [[step]]
@@ -50,7 +50,7 @@ exit = 0
 stdout_equals = "library ncleaf 0.1.0"
 
 [[step]]
-args = ["package", "unpack", "library.zpkg", "unpacked"]
+args = ["package", "unpack", "library.zpkg", "-o", "unpacked"]
 exit = 0
 exists = ["unpacked/z42.toml", "unpacked/ncleaf.zsym"]
 absent = ["unpacked/lib.z42", "unpacked/ncleaf.zpkg"]
@@ -85,7 +85,7 @@ from = "{sdk}/libs/z42.core.zsym"
 to = "leafsrc/artifacts/release/dist/ncleaf.zsym"
 
 [[step]]
-args = ["package", "pack", "leafsrc/z42.toml", "wrong.zpkg"]
+args = ["package", "pack", "leafsrc/z42.toml", "-o", "wrong.zpkg"]
 exit = 1
 stderr_contains = ["debug symbols do not match release library"]
 absent = ["wrong.zpkg"]

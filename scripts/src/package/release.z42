@@ -31,7 +31,7 @@ int _releaseAssembleDesktop(string label, string dist) {
             return 1;
         }
         string tmp = Path.Join(work, "x-" + rid);
-        int xc = _exec(_releasePackageCommand("unpack").Arg(ar).Arg(tmp).Arg("--role").Arg("workload"));
+        int xc = _exec(_releasePackageCommand("unpack", ar, tmp).Arg("--role").Arg("workload"));
         if (xc != 0) { ConsoleError.WriteLine("extract failed: " + ar); return 1; }
         foreach (var h in Path.Glob(tmp, "apphost-" + rid + "*")) {
             File.Copy(h, Path.Join(merged, Path.GetFileName(h)));
@@ -53,7 +53,7 @@ int _releaseAssembleDesktop(string label, string dist) {
         + "host-min-version = \"" + label + "\"\n");
 
     string output = Path.Join(distDir, _wlArchiveName(label, "desktop"));
-    int tc = _exec(_releasePackageCommand("pack").Arg(merged).Arg(output).Arg("--replace"));
+    int tc = _exec(_releasePackageCommand("pack", merged, output).Arg("--replace"));
     if (tc != 0) { ConsoleError.WriteLine("package failed: " + output); return 1; }
     _deleteGlob(distDir, "z42-workload-" + label + "-desktop-*.zpkg");
     Directory.Delete(work, true);
@@ -260,7 +260,7 @@ int _pkgArchiveDir(string dir, string ver, string label, string outDir) {
     }
     string ar = Path.Join(outDir, arName);
     int rc = 0;
-    if (ar.EndsWith(".zpkg")) { rc = _exec(_releasePackageCommand("pack").Arg(dir).Arg(ar).Arg("--replace")); }
+    if (ar.EndsWith(".zpkg")) { rc = _exec(_releasePackageCommand("pack", dir, ar).Arg("--replace")); }
     else {
         if (File.Exists(ar)) { File.Delete(ar); }
         rc = ar.EndsWith(".zip") ? _relZipDir(dir, ar) : _exec(_relTar(dir, ar));
@@ -430,9 +430,13 @@ int _releaseWriteSums(string distDir) {
 
 
 // 发布作业与用户走同一条 SDK 分发包读写路径。
-Process _releasePackageCommand(string verb) {
+Process _releasePackageCommand(string verb, string input, string output) {
     string sdk = _seedSdkDir(_root());
     if (sdk == "") { throw new Exception("package release requires an installed SDK"); }
     string launcher = Path.Join(sdk, Platform.IsWindows() ? "z42.exe" : "z42");
-    return new Process(launcher).Arg("package").Arg(verb);
+    var cmd = new Process(launcher).Arg("package").Arg(verb).Arg(input);
+    // 种子过渡：nightly 包含 package -o 后删除帮助探测，固定传 -o。
+    var help = new Process(launcher).Arg("package").Arg(verb).Arg("--help").Run().EnsureSuccess();
+    if (help.Stdout.Contains("--output")) { cmd.Arg("-o"); }
+    return cmd.Arg(output);
 }
