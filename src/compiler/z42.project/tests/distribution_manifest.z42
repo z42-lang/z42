@@ -16,13 +16,32 @@ void _reject(string text) {
 }
 
 [Test]
+void test_self_contained_package_needs_no_dependencies() {
+    var m = DistributionManifest.ParseText(_header() + "[managed]\ninclude=['lib/graphics.zpkg','lib/codec.zpkg']");
+    Assert.Equal(2, m.Managed.Length);
+    Assert.Equal("lib/codec.zpkg", m.Managed[1]);
+    Assert.Equal(0, m.Dependencies.Length);
+    Assert.Equal("library", m.Role);
+}
+
+[Test]
+void test_package_role_is_independent_of_name() {
+    foreach (string role in new string[] { "sdk", "runtime", "workload", "editor" }) {
+        var m = DistributionManifest.ParseText(_header() + "role='" + role + "'\n[compat]\nabi=1\n");
+        Assert.Equal(role, m.Role);
+    }
+    _reject(_header() + "role='unknown'");
+    _reject(_header() + "role='library'");
+}
+
+[Test]
 void test_managed_roles() {
-    var m = DistributionManifest.ParseText(_header() + "[managed]\nbinary=['lib/a.zbin']\nindexed=['release/a.zbc']\nsymbols=['a.zsym']");
+    var m = DistributionManifest.ParseText(_header() + "[managed]\ninclude=['lib/a.zbin','release/a.zbc','a.zsym']");
     Assert.Equal("graphics", m.Name);
     Assert.Equal("1.0.0", m.Version);
-    Assert.Equal("lib/a.zbin", m.Binary[0]);
-    Assert.Equal("release/a.zbc", m.Indexed[0]);
-    Assert.Equal("a.zsym", m.Symbols[0]);
+    Assert.Equal("lib/a.zbin", m.Managed[0]);
+    Assert.Equal("release/a.zbc", m.Managed[1]);
+    Assert.Equal("a.zsym", m.Managed[2]);
     Assert.Equal(0, m.Native.Length);
 }
 
@@ -62,7 +81,8 @@ void test_reject_mixed_or_invalid_manifest() {
     _reject(_header());
     _reject(_header() + "[files]\nbinary=['a.zbin']");
     _reject(_header() + "[managed]\nindexed=['a.zbin']");
-    _reject(_header() + "[managed]\nbinary=['a.zpkg']");
+    _reject(_header() + "[managed]\nbinary=['a.zsym']");
+    _reject(_header() + "[managed]\ninclude=['a.zasm']");
     _reject(_header() + "[native.linux-x64-musl]\nfiles=['a.so']");
     _reject(_header() + "[native.linux-x64]\nmin_libc='2.28'\nfiles=['a.so']");
     _reject(_header() + "[resources]\na=['r/']\n[dependencies]\nx={zbin='x.zbin',source='y'}");
@@ -70,7 +90,7 @@ void test_reject_mixed_or_invalid_manifest() {
 
 [Test]
 void test_reject_invalid_paths() {
-    _reject(_header() + "[managed]\nbinary=['../a.zbin']");
+    _reject(_header() + "[managed]\ninclude=['../a.zbin']");
     _reject(_header() + "[resources]\na=['/etc/']");
     _reject(_header() + "[resources]\na=['src/a.z42']");
     _reject(_header() + "[resources]\na=['C:/data/']");
@@ -81,7 +101,7 @@ void test_reject_invalid_paths() {
 [Test]
 void test_reject_missing_and_mistyped_fields() {
     _reject("[resources]\na=['data/']");
-    _reject(_header() + "[managed]\nbinary=[42]");
+    _reject(_header() + "[managed]\ninclude=[42]");
     _reject(_header() + "[native.windows-x64]\nabi='msvc'");
     _reject(_header() + "[native.Windows-x64]\nfiles=['lib.dll']");
     _reject(_header() + "[resources]\na=['data/']\n[source]\ngit='url'");

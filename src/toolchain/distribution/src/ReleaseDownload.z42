@@ -43,9 +43,18 @@ public static class ReleaseDownload {
         string suffix = Guid.NewGuid().ToString();
         string stage = Path.Join(parent, ".z42-stage-" + suffix);
         string backup = Path.Join(parent, ".z42-previous-" + suffix);
-        Directory.Create(stage);
         try {
-            _extract(asset.Archive, response.Body, stage);
+            if (asset.Archive.EndsWith(".zpkg")) {
+                var pkg = PackageArchive.Decode(response.Body);
+                if (pkg.Manifest.Role != asset.Role) { throw new Exception("expected package role " + asset.Role); }
+                pkg.Extract(stage);
+                string root = Path.Join(stage, "z42.toml");
+                if (asset.Role == "editor") { File.Delete(root); }
+                else { File.Move(root, Path.Join(stage, "manifest.toml")); }
+            } else {
+                Directory.Create(stage);
+                _extract(asset.Archive, response.Body, stage);
+            }
             if (validate != null) { validate(stage); }
             _replace(stage, destination, backup);
         } finally {

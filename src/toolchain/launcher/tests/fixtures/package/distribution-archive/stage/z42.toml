@@ -1,0 +1,6 @@
+[package]
+name = "graphics"
+version = "1.0.0"
+
+[managed]
+include = ["graphics.zpkg", "graphics.zsym"]
