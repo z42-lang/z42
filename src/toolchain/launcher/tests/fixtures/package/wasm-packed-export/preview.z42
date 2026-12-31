@@ -19,22 +19,24 @@ Process Export(string sdk, string exe, string output, string mirror) {
 }
 
 string InstallAndExport(string sdk, string exe) {
-    byte[] tooling = Gzip.Compress(Tar.Write(new TarEntry[]{
+    byte[] tooling = Zstd.Compress(Tar.Write(new TarEntry[]{
+        new TarEntry("z42.toml", Utf8.GetBytes("[package]\nname = \"wasm\"\nversion = \"1.2.3\"\nrole = \"workload\"\n"), 420),
         new TarEntry("link/link.mjs", Utf8.GetBytes("export {};"), 420),
         new TarEntry("link/components.c", Utf8.GetBytes("// C entry"), 420),
         new TarEntry("link/components.rs", Utf8.GetBytes("// components"), 420),
         new TarEntry("js/stdlib-resolver.js", Utf8.GetBytes("export {};"), 420)
     }));
-    byte[] runtime = Zip.Write(new ZipEntry[]{
-        new ZipEntry("native/z42.debugger.mjs", Utf8.GetBytes("export function remoteDebugger() {}"), 0),
-        new ZipEntry("pkg-web/z42.js", Utf8.GetBytes("export {};"), 0),
-        new ZipEntry("pkg-web/z42.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0}, 0),
-        new ZipEntry("pkg-web/z42.debug.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0, 0, 1, 0}, 0),
-        new ZipEntry("libs/z42.core.zpkg", File.ReadAllBytes(Path.Join(sdk, "libs/z42.core.zpkg")), 0)
-    });
-    string index = "{\"tag\":\"v1.2.3\",\"workloads\":{\"wasm\":{\"archive\":\"tooling.tar.gz\",\"sha256\":\""
+    byte[] runtime = Zstd.Compress(Tar.Write(new TarEntry[]{
+        new TarEntry("z42.toml", Utf8.GetBytes("[package]\nname = \"browser-wasm\"\nversion = \"1.2.3\"\nrole = \"runtime\"\n"), 420),
+        new TarEntry("native/z42.debugger.mjs", Utf8.GetBytes("export function remoteDebugger() {}"), 420),
+        new TarEntry("pkg-web/z42.js", Utf8.GetBytes("export {};"), 420),
+        new TarEntry("pkg-web/z42.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0}, 420),
+        new TarEntry("pkg-web/z42.debug.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0, 0, 1, 0}, 420),
+        new TarEntry("libs/z42.core.zpkg", File.ReadAllBytes(Path.Join(sdk, "libs/z42.core.zpkg")), 420)
+    }));
+    string index = "{\"tag\":\"v1.2.3\",\"workloads\":{\"wasm\":{\"archive\":\"tooling.zpkg\",\"sha256\":\""
         + Sha256.HashHex(tooling) + "\",\"runtimes\":[\"browser-wasm\"]}},"
-        + "\"runtimes\":{\"browser-wasm\":{\"runtime\":{\"archive\":\"runtime.zip\",\"sha256\":\""
+        + "\"runtimes\":{\"browser-wasm\":{\"runtime\":{\"archive\":\"runtime.zpkg\",\"sha256\":\""
         + Sha256.HashHex(runtime) + "\"}}}}";
 
     using var mirror = new HttpServer();
@@ -49,8 +51,8 @@ string InstallAndExport(string sdk, string exe) {
             File.WriteAllText(indexRequest, "");
             ctx.SendJson(200, index);
         }
-        else if (route == "/tooling.tar.gz") { ctx.SendBytes(200, "OK", tooling, "application/gzip"); }
-        else if (route == "/runtime.zip") { ctx.SendBytes(200, "OK", runtime, "application/zip"); }
+        else if (route == "/tooling.zpkg") { ctx.SendBytes(200, "OK", tooling, "application/octet-stream"); }
+        else if (route == "/runtime.zpkg") { ctx.SendBytes(200, "OK", runtime, "application/octet-stream"); }
         else { ctx.SendStatus(404); }
     }));
     try {
