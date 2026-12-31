@@ -137,3 +137,47 @@ fn bind_forwarded_mta_slice_borrows_identity_and_interns_composite_without_handl
     let expected_gen = TypeArgs::intern_strs(&["Std.Collections.List<Demo.Key>", "bool"]);
     assert_eq!(bound_gen.as_ptr(), expected_gen.as_arc_slice().as_ptr());
 }
+
+#[test]
+fn forwarding_plan_and_raw_site_intern_the_same_slice_across_capacity_boundary() {
+    let ctx = VmContext::new();
+    let caller = mta_args(&["甲", "int"]);
+    let raw = mta_args(&["$mta:1", "Demo.Box<$mta:0>", "$mta:8", "bool", "$mta:0", "X", "Y", "$mta:1[]"]);
+    let expected = ["int", "Demo.Box<甲>", "$mta:8", "bool", "甲", "X", "Y", "int[]"];
+    for n in [1, 4, 5, 8] {
+        let plan = TypeArgs::intern_strs(&raw[..n]).as_arc_slice();
+        let canonical = TypeArgs::intern_strs(&expected[..n]).as_arc_slice();
+        for site in [&raw[..n], plan] {
+            assert!(std::ptr::eq(bind_forwarded_mta_slice(&ctx, site, &caller, None), canonical));
+        }
+    }
+    let closed = mta_args(&["甲", "Demo.Box$1", "int", "string", "bool"]);
+    assert!(std::ptr::eq(bind_forwarded_mta_slice(&ctx, &closed, &caller, None), closed.as_slice()));
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_forwarded_args() {
+    use std::hint::black_box;
+    const N: usize = 200_000;
+    let ctx = VmContext::new();
+    let caller = mta_args(&["Demo.Key", "int"]);
+    let raw = mta_args(&["$mta:1", "Demo.Box<$mta:0>", "$mta:0", "bool", "$mta:1", "X", "Y", "$mta:0"]);
+    let closed = mta_args(&["Demo.Key", "int", "Demo.Box$1", "bool", "X", "Y", "Z", "string"]);
+    let run = |label: &str, site: &[Arc<str>]| {
+        let probe = || bind_forwarded_mta_slice(&ctx, black_box(site), black_box(&caller), None);
+        black_box(probe());
+        let start = Instant::now();
+        for _ in 0..N {
+            black_box(probe());
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 1e9 / N as f64);
+    };
+    use std::time::Instant;
+    run("identity", TypeArgs::intern_strs(&["$mta:0", "$mta:1"]).as_arc_slice());
+    run("closed", &closed);
+    for n in [1, 4, 5, 8] {
+        run(&format!("plan{n}"), TypeArgs::intern_strs(&raw[..n]).as_arc_slice());
+        run(&format!("raw{n}"), &raw[..n]);
+    }
+}
