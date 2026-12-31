@@ -245,7 +245,8 @@ GitHub 放弃获取 runner 时，job API 可能报告 `cancelled`，`needs` 矩�
 
 ### 自动跟踪回归
 
-`track-regressions.yml` 监听本仓库 PR 和 main 的 CI、Bench PR Regression 失败事件。
+`track-regressions.yml` 只跟踪本仓库 `main` 上由推送、定时或手动触发的 CI、Bench PR Regression 失败。
+PR 检查失败留在原 PR 处理，即使后来合入也不从旧的 PR 运行补建 Issue。
 只执行默认分支受信版本的 `xtask ci track-regressions`，不检出失败分支，也不执行其产物。
 命令读取失败测试任务日志中的具名用例（标准库、golden、Rust 和嵌入报告），或 A/B 门禁最终判红的场景与模式。
 任务日志接口失败或返回空内容时，等待 5 秒后用 `gh run view --job … --log` 从运行归档读取该任务。两条路径都不可用时，跟踪任务报错，日志仅记录任务编号和退出码。
