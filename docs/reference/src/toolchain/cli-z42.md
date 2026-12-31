@@ -711,7 +711,11 @@ z42 package remove "$id"
 
 ## `z42 package restore`
 
-向已有的 Workload 项目或新目录部署缓存中的库。命令读取 `add` 输出的完整 SHA-256，
+只传摘要时，`z42 package restore "$id"` 将托管库闭包恢复到用户缓存中的
+`packages/restored/<摘要>/`，输出编译器的库搜索目录。按库内部名称恢复文件，
+通过构建标识匹配 `.zsym`，保留 Indexed 主文件所引用的成员路径。仅有资源的包可直接走目标部署。
+
+指定输出目录时，向已有的 Workload 项目或新目录部署缓存中的库。命令读取 `add` 输出的完整 SHA-256，
 按 `--rid` 确定布局，始终离线运行。交叉发布需提供目标信息。
 
 ```sh
@@ -735,7 +739,7 @@ z42 package restore "$id" android-project --rid android-arm64
 | iOS 应用源目录 | `libs/` | `libs/resources/<组>/` | `libs/native/` |
 | 浏览器输出目录 | `libs/` | `resources/<组>/` | `libs/native/` |
 
-托管文件和资源保留相对路径。Native 文件使用文件名，目标重名会报错。
+托管库按内部名称部署，资源保留相对路径。Native 文件使用文件名，目标重名会报错。
 重复运行会清理上次部署后未被修改的过期文件，保留用户修改。
 此命令部署文件，不执行构建脚本、链接原生代码或修改工程清单。
 

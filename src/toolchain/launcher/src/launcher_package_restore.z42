@@ -10,7 +10,7 @@ using Z42.Project;
 sealed class PackageRestoreCommand : Command {
     [Argument(name: "sha256", required: true, description: "cached root package digest")]
     public string Id = "";
-    [Argument(name: "output", required: true, description: "workload output directory (iOS: app source directory)")]
+    [Argument(name: "output", description: "workload output directory (iOS: app source directory)")]
     public string Output = "";
     [Option(description: "target os-arch")]
     public string Rid = "";
@@ -26,7 +26,9 @@ sealed class PackageRestoreCommand : Command {
     public PackageRestoreCommand() : base("restore", "restore cached packages into a workload layout") {}
 
     public override int Run() {
-        if (RuntimeTarget.Family(this.Rid) == "") {
+        bool libraries = this.Output == "" && this.Rid == "" && this.Abi == "" && this.Libc == ""
+            && this.OsVersion == "" && this.LibcVersion == "";
+        if (!libraries && (this.Output == "" || RuntimeTarget.Family(this.Rid) == "")) {
             ConsoleError.WriteLine("z42 package restore: provide a supported --rid <os-arch>");
             return 2;
         }
@@ -37,9 +39,11 @@ sealed class PackageRestoreCommand : Command {
         target.OsVersion = this.OsVersion;
         string stage = Directory.CreateTempDir("z42-restore-");
         try {
-            var closure = new PackageRestore(stage, target);
+            var closure = new PackageRestore(stage, libraries ? null : target);
             closure.Resolve(this.Id);
-            _restorePayload(closure, target.Rid, this.Output);
+            string output = libraries ? PackageCache.LibraryDirectory(this.Id) : this.Output;
+            _restorePayload(closure, target.Rid, output);
+            if (libraries) { Console.WriteLine(output); }
             return 0;
         } catch (Exception error) {
             ConsoleError.WriteLine("z42 package restore: " + error.Message);
@@ -51,6 +55,8 @@ sealed class PackageRestoreCommand : Command {
 // Match the SDK host generators: Android assets and jniLibs, iOS's folder reference,
 // browser libraries beside the app, and the private CMake payload directory.
 void _restorePayload(PackageRestore closure, string rid, string output) {
+    bool libraries = rid == "";
+    if (libraries && closure.Files.Count == 0) { throw new Exception("package has no compiled libraries"); }
     string family = RuntimeTarget.Family(rid);
     string libs = family == "desktop" ? "payload" : "libs";
     if (family == "android") { libs = "app/src/main/assets"; }
@@ -59,7 +65,7 @@ void _restorePayload(PackageRestore closure, string rid, string output) {
     var copies = new DeploymentCopies(output, closure.Name, ".z42-restore-");
     var seen = new Dictionary<string, string>();
     foreach (var file in closure.Files) {
-        string rel = Path.Join(libs, file.Path);
+        string rel = libraries ? file.Path : Path.Join(libs, file.Path);
         if (file.Kind == "native") { rel = Path.Join(nativeDir, Path.GetFileName(file.Path)); }
         if (file.Kind == "resource") { rel = Path.Join(Path.Join(resources, file.Group), file.Path); }
         string key = rel.ToLower();
@@ -72,5 +78,5 @@ void _restorePayload(PackageRestore closure, string rid, string output) {
     }
     copies.Validate();
     Directory.Create(output);
-    copies.ApplyEditable();
+    if (libraries) { copies.Apply(); } else { copies.ApplyEditable(); }
 }
