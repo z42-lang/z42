@@ -65,6 +65,11 @@ public static class PackageCache {
         return ids.ToArray();
     }
 
+    public static string LibraryDirectory(string id) {
+        CheckHex(id, 64);
+        return Path.Join(Path.Join(_root(), "restored"), id.ToLower());
+    }
+
     public static void Remove(string id) {
         string path = _path(id);
         if (!File.Exists(path)) { throw new Exception("package is not cached"); }
