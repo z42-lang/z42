@@ -1,7 +1,7 @@
 use super::*;
 use crate::object::{ReflectedTypeHandle, ReflectedTypeKey, ReflectedTypeShape};
 mod allocation;
-use allocation::{build_type, build_type_ex, finish_type_initialization, TypeProjection};
+use allocation::{build_type, finish_type_initialization, TypeProjection};
 mod identity_projection;
 pub(in crate::corelib::core) use identity_projection::{has_collectible_component, type_from_identity};
 pub(super) use identity_projection::{member_assemblies, projected_declaring_type};
@@ -32,8 +32,8 @@ pub(crate) fn make_type_object(ctx: &VmContext, td: Arc<TypeDesc>) -> Value {
         return value;
     }
     let full = td.name.clone();
-    let simple = type_simple_name(&full);
-    build_type(ctx, &simple, &full, NativeData::TypeHandle(ReflectedTypeHandle::new(&ctx.core().runtime().types, td)))
+    let native = NativeData::TypeHandle(ReflectedTypeHandle::new(&ctx.core().runtime().types, td));
+    build_type(ctx, native, TypeProjection::Plain(&full))
 }
 
 /// Simple (unqualified) type name for `Type.Name`: strip the namespace (`.`)
@@ -94,10 +94,10 @@ pub(crate) fn make_type_from_name(ctx: &VmContext, name: &str) -> Value {
         // Keep the element used to compose these names.
         // Element-less arrays (empty tag) keep the old synthetic name (no element to name).
         if elem.is_empty() {
-            return build_type_ex(
-                ctx, "Array", well_known_names::STD_ARRAY,
+            return build_type(
+                ctx,
                 type_shape(ctx, None, ReflectedTypeKey::Array(None)),
-                TypeProjection::Array { element: Value::Null },
+                TypeProjection::Array { element: Value::Null, element_name: None },
             );
         }
         let element = make_type_from_name(ctx, elem);
@@ -127,25 +127,13 @@ pub(crate) fn make_type_from_name(ctx: &VmContext, name: &str) -> Value {
         return make_type_object(ctx, td);
     }
     let canon = canonical_type_name(name);
-    let simple = type_simple_name(&canon);
     let native = type_shape(ctx, None, ReflectedTypeKey::Symbol(canon.as_str().into()));
-    build_type(ctx, &simple, &canon, native)
+    build_type(ctx, native, TypeProjection::Plain(&canon))
 }
 
 pub(super) fn make_array_type(ctx: &VmContext, element_name: &str, element: Value) -> Value {
-    let name = match read_obj_slot(&element, "Name") {
-        Value::Str(s) => s.to_string(),
-        _ => element_name.to_string(),
-    };
-    let full = match type_full_name(&element) {
-        Value::Str(s) => s.to_string(),
-        _ => element_name.to_string(),
-    };
     let native = type_shape(ctx, None, ReflectedTypeKey::Array(reflected_type_key(&element).map(Arc::new)));
-    build_type_ex(
-        ctx, &format!("{name}[]"), &format!("{full}[]"), native,
-        TypeProjection::Array { element },
-    )
+    build_type(ctx, native, TypeProjection::Array { element, element_name: Some(element_name) })
 }
 
 pub(super) fn resolve_named_type(ctx: &VmContext, name: &str) -> Option<Arc<TypeDesc>> {
@@ -250,7 +238,6 @@ pub(super) fn make_constructed_type_from_values(
 pub(super) fn build_constructed_type(
     ctx: &VmContext, definition: Option<Arc<TypeDesc>>, base_full: String, arg_types: Vec<Value>,
 ) -> Value {
-    let simple = type_simple_name(&base_full);
     let definition_key = definition.as_ref().map_or_else(
         || ReflectedTypeKey::Symbol(base_full.as_str().into()),
         |td| declaration_key(td),
@@ -258,18 +245,11 @@ pub(super) fn build_constructed_type(
     let arguments = arg_types.iter().map(|ty| {
         reflected_type_key(ty).unwrap_or_else(|| ReflectedTypeKey::Symbol("".into()))
     }).collect::<Vec<_>>();
-    let arg_names = arg_types.iter().map(|ty| {
-        match type_full_name(ty) {
-            Value::Str(name) => name.to_string(),
-            _ => String::new(),
-        }
-    }).collect::<Vec<_>>();
-    let full = format!("{base_full}<{}>", arg_names.join(","));
     let native = type_shape(ctx, definition, ReflectedTypeKey::Constructed {
         definition: Arc::new(definition_key),
         arguments: arguments.into(),
     });
-    build_type_ex(ctx, &simple, &full, native, TypeProjection::Generic(arg_types))
+    build_type(ctx, native, TypeProjection::Generic { base: base_full, arguments: arg_types })
 }
 
 fn type_shape(ctx: &VmContext, definition: Option<Arc<TypeDesc>>, key: ReflectedTypeKey) -> NativeData {
