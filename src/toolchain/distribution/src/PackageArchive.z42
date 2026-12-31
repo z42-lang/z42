@@ -5,6 +5,7 @@ using Std.Collections;
 using Std.Compression;
 using Std.Encoding;
 using Std.IO;
+using Std.Toml;
 using Z42.Project;
 using Z42.Package;
 using Z42.Zbc;
@@ -103,8 +104,77 @@ public sealed class PackageArchive {
         }
     }
 
+    internal static bool SymbolsMatch(ZpkgInfo info, byte[] data) {
+        var id = info.Section("BLID");
+        if (id == null || id.Size != 16 || id.Offset < 0 || id.Offset > info.Data.Length - 16) { return false; }
+        var debug = ZsymReader.Read(data);
+        if (debug == null || debug.BuildId.Length != 16) { return false; }
+        for (int i = 0; i < 16; i++) {
+            if (debug.BuildId[i] != info.Data[id.Offset + i]) { return false; }
+        }
+        return true;
+    }
+
+    // Pack only the selected release output. A workspace dist may contain unrelated projects.
+    private static PackageArchive _project(string path) {
+        var pm = ManifestLoader.Load(path);
+        if (pm.Project.Kind != "lib" || pm.ExeCount != 0) { throw new Exception("expected a library project"); }
+        if (pm.NativeCount != 0 || pm.DepCount != 0) {
+            throw new Exception("use a distribution directory for native files or explicit dependencies");
+        }
+        string name = pm.Project.Name;
+        _checkPath(name);
+        if (Path.GetFileName(name) != name) { throw new Exception("invalid project name"); }
+        string dir = Path.GetDirectoryName(BuildLayout.Absolute(path));
+        string dist = BuildLayout.Resolve(pm, dir, true).DistDir;
+        string binary = Path.Join(dist, name + ".zbin");
+        string legacy = Path.Join(dist, name + ".zpkg");
+        if (File.Exists(binary) && File.Exists(legacy)) { throw new Exception("ambiguous release library: " + name); }
+        if (!File.Exists(binary)) { binary = legacy; }
+        if (!File.Exists(binary)) { throw new Exception("missing release library, run z42 build --release first"); }
+        var entries = new List<TarEntry>();
+        var files = TomlValue.OfArray();
+        int total = 0;
+        byte[] bytes = _member(binary, name + ".zbin", entries, files, ref total);
+        var info = ZpkgReader.Open(bytes, binary);
+        if (info == null || info.IsExe || PkgKind.IsPluginPkg(info.PkgKind, info.PluginCaps)
+            || info.Name != name || info.Version != pm.Project.Version) {
+            throw new Exception("release library does not match project: " + binary);
+        }
+        if (!info.Packed) {
+            foreach (string rel in ZpkgReader.ReadIndexedZbcRels(info)) {
+                _checkPath(rel);
+                _member(Path.Join(dist, rel), rel, entries, files, ref total);
+            }
+        }
+        string symbols = Path.Join(dist, name + ".zsym");
+        if (File.Exists(symbols) && !SymbolsMatch(info, _member(symbols, name + ".zsym", entries, files, ref total))) {
+            throw new Exception("debug symbols do not match release library: " + symbols);
+        }
+        var root = TomlValue.OfTable();
+        var pkg = TomlValue.OfTable();
+        pkg.Set("name", TomlValue.OfString(name));
+        pkg.Set("version", TomlValue.OfString(pm.Project.Version));
+        root.Set("package", pkg);
+        var managed = TomlValue.OfTable();
+        managed.Set("files", files);
+        root.Set("managed", managed);
+        entries.Add(new TarEntry("z42.toml", Utf8.GetBytes(TomlValue.Stringify(root)), 420));
+        return new PackageArchive(entries.ToArray());
+    }
+
+    private static byte[] _member(string path, string name, List<TarEntry> entries, TomlValue files, ref int total) {
+        if (File.GetSize(path) > 268435456 - total) { throw new Exception("package exceeds 256 MiB"); }
+        byte[] data = File.ReadAllBytes(path);
+        total += data.Length;
+        entries.Add(new TarEntry(name, data, 420));
+        files.Add(TomlValue.OfString(name));
+        return data;
+    }
+
     /// 从根目录收集显式声明的文件。排序和固定权限使同一输入的归档稳定。
     public static PackageArchive Collect(string root) {
+        if (File.Exists(root) && root.EndsWith(".toml")) { return _project(root); }
         string input = File.Exists(Path.Join(root, "z42.toml")) ? "z42.toml" : "manifest.toml";
         byte[] manifest = File.ReadAllBytes(Path.Join(root, input));
         var m = DistributionManifest.ParseText(Utf8.GetString(manifest));
