@@ -97,7 +97,7 @@ version = "0.1.0"
 | kind | 产物（相对 `output_dir`，使用默认 `dist_dir`） | 说明 |
 |------|------|------|
 | `exe` | `dist/<name>.zpkg`（带入口） | 可执行程序；用到的依赖随产物部署 |
-| `lib` | `dist/<name>.zpkg` | 类库，由最终 exe 决定怎么部署 |
+| `lib` | `dist/<name>.zpkg` | 类库。桌面端 [`z42 publish`](cli-z42.md#z42-publish-options-manifest) 将主库发布为 `<name>.zbin`，供其他工程直接引用 |
 | `plugin` | `dist/<name>.zpkg` | 插件（analyzer / generator / hook）：只加载进工具链进程（z42c / z42b）运行，永不链入运行期产物；被其它工程通过 [`[plugins]`](project-extensions.md#plugins--加载进工具链进程运行不链入产物) 引用，见 [compile-time-extensions.md](compile-time-extensions.md) |
 
 packed / indexed 两种布局由 `pack` 决定，见 [L3 — 构建产物配置](#l3--构建产物配置)。

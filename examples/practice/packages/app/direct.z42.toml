@@ -1,0 +1,10 @@
+[project]
+name = "frombinary"
+version = "1.0.0"
+kind = "exe"
+
+[sources]
+include = ["Main.z42"]
+
+[dependencies]
+greeting = { zbin = "../vendor/greeting.zbin" }
