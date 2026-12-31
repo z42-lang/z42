@@ -11,6 +11,7 @@ sealed class PackageCommand : Command {
         this.AddCommand(new ArchiveCommand("unpack", "extract <archive.zpkg> <new-directory>"));
         this.AddCommand(new PackageAddCommand());
         this.AddCommand(new PackageListCommand());
+        this.AddCommand(new PackageRestoreCommand());
         this.AddCommand(new CachedCommand("extract", "extract <sha256> <new-directory>"));
         this.AddCommand(new CachedCommand("source", "source <sha256> <new-directory>"));
         this.AddCommand(new CachedCommand("remove", "remove <sha256>"));
