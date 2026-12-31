@@ -13,12 +13,18 @@ public static class RuntimeDependencies {
         for (int i = 0; i < pm.DepCount; i++) {
             string name = pm.Deps[i].Name;
             if (RuntimeDependencies._routed(routed, name)) { continue; }
-            string file = name + ".zpkg";
+            bool binary = pm.Deps[i].Path.EndsWith(".zbin");
+            string file = name + (binary ? ".zbin" : ".zpkg");
             string path = RuntimeDependencies._findInLibs(dirs, count, file);
             if (path == "") {
                 reporter.Fail("[dependencies] `" + name + "` 未找到 " + file
                     + "；已查找：" + RuntimeDependencies._dirList(dirs, count)
                     + "。检查包名拼写，或先构建该依赖（path 依赖由 z42c 代建，名字须与其 [project].name 一致）。");
+                return null;
+            }
+            string other = RuntimeDependencies._findInLibs(dirs, count, name + (binary ? ".zpkg" : ".zbin"));
+            if (other != "") {
+                reporter.Fail("[dependencies] conflicting runtime dependency files: " + path + " and " + other);
                 return null;
             }
             int flags = PluginZpkg.HeaderFlags(path);

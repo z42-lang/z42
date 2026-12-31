@@ -16,7 +16,7 @@ public static class RuntimeDeployment {
     }
 
     private static bool _package(string name) {
-        return DeploymentCopies.IsRelativePath(name) && Path.GetFileName(name) == name && name.EndsWith(".zpkg");
+        return DeploymentCopies.IsRelativePath(name) && Path.GetFileName(name) == name && (name.EndsWith(".zpkg") || name.EndsWith(".zbin"));
     }
 
     private static string _path(string dist, string app) {

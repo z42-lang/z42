@@ -27,10 +27,12 @@ public sealed class BundleDomain {
 
 public sealed class BundleItem {
     public string Name;
+    public string FileName;
     public string Deploy;
     public bool SdkSkip;
     public BundleDomain Domain;
-    public BundleItem(string name, string deploy, bool sdkSkip, BundleDomain domain) {
+    public BundleItem(string name, string deploy, bool sdkSkip, BundleDomain domain, string fileName) {
+        this.FileName = fileName;
         this.Name = name; this.Deploy = deploy; this.SdkSkip = sdkSkip; this.Domain = domain;
     }
 }
@@ -50,8 +52,8 @@ public sealed class BundleSeed {
         return -1;
     }
 
-    public void Add(string name, string deploy, bool sdkSkip) {
-        if (this.IndexOf(name) < 0) { this.Append(new BundleItem(name, deploy, sdkSkip, null)); }
+    public void Add(string name, string deploy, bool sdkSkip, string fileName) {
+        if (this.IndexOf(name) < 0) { this.Append(new BundleItem(name, deploy, sdkSkip, null, fileName)); }
     }
 
     public void Append(BundleItem item) {
@@ -82,7 +84,10 @@ BundleSeed _bundleSeed(ProjectManifest pm, string distDir, PathClosureOut closur
         bool routed = false;
         int rk = 0;
         while (rk < routedN) { if (routedDeps[rk] == pm.Deps[pi].Name) { routed = true; break; } rk = rk + 1; }
-        if (!routed) { s.Add(pm.Deps[pi].Name, pm.Deps[pi].Deploy, false); }
+        if (!routed) {
+            DepEntry dep = pm.Deps[pi];
+            s.Add(dep.Name, dep.Deploy, false, dep.Name + (dep.Path.EndsWith(".zbin") ? ".zbin" : ".zpkg"));
+        }
         pi = pi + 1;
     }
     _seedOwnDeps(pm, distDir, s);
@@ -110,9 +115,9 @@ void _seedOwnDeps(ProjectManifest pm, string distDir, BundleSeed s) {
         while (d < deps.Length) {
             string df = deps[d];
             d = d + 1;
-            if (!df.EndsWith(".zpkg")) { continue; }   // DEPS 段存文件名（同 ExeDeps / SdkLibs 的约定）
+            if (!_isZpkgRef(df)) { continue; }
             string dn = df.Substring(0, df.Length - 5);
-            if (dn != pm.Project.Name) { s.Add(dn, "", true); }
+            if (dn != pm.Project.Name) { s.Add(dn, "", true, df); }
         }
     }
 }

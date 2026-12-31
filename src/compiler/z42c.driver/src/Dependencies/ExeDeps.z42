@@ -14,14 +14,7 @@ using Z42.Project;
 using Z42.IR;
 using Z42.Pipeline;    // CompilerDomain（编译器域解析域，与 BuildSession 共用）
 
-// Keep the compile domain unchanged. Resolve deployment edges of source members
-// with vendored inputs in the same domain that compiled the member.
-int _bundleExeDeps(BundleSeed seed, PathClosureOut closure, ProjectManifest pm, string distDir,
-                   string[] libsDirs, int libsDirsN, WsTier tier, Blake3Memo hashes) {
-    string[] frameworkDirs = _extLibDirs();
-    StrMap ownZbc = _ownLooseZbc(pm, distDir);
-    StrMap copiedZbc = new StrMap();
-    DeploymentCopies copies = new DeploymentCopies(distDir, pm.Project.Name, ".z42-deps-", hashes);
+void _keepOwnOutputs(ProjectManifest pm, StrMap ownZbc, DeploymentCopies copies) {
     foreach (var rel in ownZbc.Keys()) { copies.Keep(rel); }
     copies.Keep(pm.Project.Name + ".zpkg");
     copies.Keep(pm.Project.Name + ".zsym");
@@ -31,6 +24,17 @@ int _bundleExeDeps(BundleSeed seed, PathClosureOut closure, ProjectManifest pm, 
         copies.Keep(pm.Exes[entry].Name + ".zsym");
         entry = entry + 1;
     }
+}
+
+// Keep the compile domain unchanged. Resolve deployment edges of source members
+// with vendored inputs in the same domain that compiled the member.
+int _bundleExeDeps(BundleSeed seed, PathClosureOut closure, ProjectManifest pm, string distDir,
+                   string[] libsDirs, int libsDirsN, WsTier tier, Blake3Memo hashes) {
+    string[] frameworkDirs = _extLibDirs();
+    StrMap ownZbc = _ownLooseZbc(pm, distDir);
+    StrMap copiedZbc = new StrMap();
+    DeploymentCopies copies = new DeploymentCopies(distDir, pm.Project.Name, ".z42-deps-", hashes);
+    _keepOwnOutputs(pm, ownZbc, copies);
     StrMap memberDomains = closure == null ? null : closure.BundleDomains;
     List<string> selected = new List<string>();
     int i = 0;
@@ -38,7 +42,11 @@ int _bundleExeDeps(BundleSeed seed, PathClosureOut closure, ProjectManifest pm, 
         BundleItem item = seed.Items[i];
         i = i + 1;
         if (item.Deploy == "shared") { continue; }
-        string file = item.Name + ".zpkg";
+        string file = item.FileName;
+        if (!_bundlePayloadRel(file) || file.Contains("/") || file.Contains("\\")) {
+            ConsoleError.WriteLine("z42c build: invalid runtime dependency filename: " + file);
+            return ExitCode.BuildError;
+        }
         string dir = _bundleFindDir(item.Domain, libsDirs, libsDirsN, file);
         if (item.Deploy == "sdk") {
             if (dir.Length == 0 || !_isCompilerDomainDir(dir)) {
@@ -59,7 +67,7 @@ int _bundleExeDeps(BundleSeed seed, PathClosureOut closure, ProjectManifest pm, 
         string candidate = Path.Join(dir, file);
         byte[] bytes = File.ReadAllBytes(candidate);
         ZpkgInfo info = ZpkgReader.Open(bytes, candidate);
-        int rc = _planExeDependency(item.Name, dir, distDir, info, bytes, ownZbc, copiedZbc, copies);
+        int rc = _planExeDependency(file, dir, distDir, info, bytes, ownZbc, copiedZbc, copies);
         if (rc != ExitCode.Ok) { return rc; }
         // A selected local package must not be requeued as a skipped SDK root.
         item.SdkSkip = false;
@@ -104,9 +112,9 @@ string _bundleFindDir(BundleDomain domain, string[] dirs, int count, string file
     return _firstDirHaving(dirs, count, file);
 }
 
-int _planExeDependency(string name, string dir, string distDir, ZpkgInfo info, byte[] bytes,
+int _planExeDependency(string file, string dir, string distDir, ZpkgInfo info, byte[] bytes,
                        StrMap ownZbc, StrMap copiedZbc, DeploymentCopies copies) {
-    string file = name + ".zpkg";
+    string name = Path.GetFileNameWithoutExtension(file);
     string source = Path.Join(dir, file);
     string symbols = name + ".zsym";
     if (_samePath(dir, distDir)) {
@@ -137,10 +145,14 @@ bool _queueExeDependencies(BundleSeed seed, string[] deps, BundleDomain domain, 
         int previous = seed.IndexOf(name);
         if (previous < 0) {
             string deploy = domain == null ? "" : domain.Deploy(name);
-            seed.Append(new BundleItem(name, deploy, false, domain));
+            seed.Append(new BundleItem(name, deploy, false, domain, file));
             continue;
         }
         BundleItem existing = seed.Items[previous];
+        if (existing.FileName != file) {
+            ConsoleError.WriteLine("z42c build: conflicting runtime dependency files: " + existing.FileName + " and " + file);
+            return false;
+        }
         // A shared edge cuts only its own branch. A later private edge may
         // still require the same package; promote once so cycles stay bounded.
         if ((existing.Deploy == "shared" || existing.Deploy == "sdk")
@@ -225,7 +237,7 @@ bool _isZpkgRef(string path) {
     int n = path.Length;
     if (n < 5) { return false; }
     string tail = path.Substring(n - 5, 5);
-    return tail == ".zpkg" || tail == ".ZPKG";
+    return tail == ".zpkg" || tail == ".ZPKG" || tail == ".zbin";
 }
 
 // 收集 `[dependencies]` 里的 zpkg 产物引用，校验后返回它们**所在目录**（去重，声明序）。
@@ -276,6 +288,11 @@ string[] _zpkgRefDirs(ProjectManifest pm, string projectDir) {
         if (info == null) {
             ConsoleError.WriteLine("z42c build: [dependencies] `" + dep + "` 指向的 " + full
                 + " 不是可读的 packed zpkg（格式版本不符，或它是 indexed 布局的主文件）。");
+            return null;
+        }
+        if (p.EndsWith(".zbin") && (Path.GetFileName(p) != dep + ".zbin" || info.IsExe
+            || PkgKind.IsPluginPkg(info.PkgKind, info.PluginCaps))) {
+            ConsoleError.WriteLine("z42c build: [dependencies] expected a library named " + dep + ".zbin");
             return null;
         }
         if (info.Name != dep) {

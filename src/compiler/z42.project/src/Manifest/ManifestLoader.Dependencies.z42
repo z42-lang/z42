@@ -14,9 +14,38 @@ public static partial class ManifestLoader {
         string[] keys = table.Keys();
         DepEntry[] deps = new DepEntry[keys.Length];
         for (int i = 0; i < keys.Length; i++) {
-            deps[i] = ManifestLoader._dependency(keys[i], table.Get(keys[i]), exported);
+            var value = table.Get(keys[i]);
+            var entry = ManifestLoader._dependency(keys[i], value, exported);
+            if (!exported && value.IsTable()) { ManifestLoader._localReference(entry, value); }
+            deps[i] = entry;
         }
         return deps;
+    }
+
+    private static void _localReference(DepEntry entry, TomlValue value) {
+        TomlValue src = null;
+        TomlValue bin = null;
+        TomlValue old = null;
+        bool source = value.TryGet("source", ref src);
+        bool binary = value.TryGet("zbin", ref bin);
+        if (!source && !binary) { return; }
+        string label = "[dependencies." + entry.Name + "] ";
+        if ((source && binary) || value.TryGet("path", ref old)) {
+            throw new TomlException(label + "choose only one of path, source or zbin");
+        }
+        var item = source ? src : bin;
+        if (!item.IsString() || item.AsString().Trim() == "") {
+            throw new TomlException(label + "expected a non-empty local path");
+        }
+        string path = item.AsString();
+        if (path.Contains("://") || path.StartsWith("github:") || path.StartsWith("git@")) {
+            throw new TomlException(label + "expected a local path");
+        }
+        if (binary && !path.EndsWith(".zbin")) { throw new TomlException(label + "expected a .zbin file"); }
+        if (source && (path.EndsWith(".zbin") || path.EndsWith(".zpkg") || path.EndsWith(".ZPKG"))) {
+            throw new TomlException(label + "source requires a project directory or manifest");
+        }
+        entry.Path = path;
     }
 
     // 普通依赖和显式插件读取 deploy。导出插件只额外读取 internal。

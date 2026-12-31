@@ -3,6 +3,7 @@
 namespace Z42ProjectPathDepTests;
 
 using Std.IO;
+using Std.Toml;
 using Z42.Project;
 using Std.Harness;
 
@@ -96,4 +97,43 @@ void test_path_plan_preserves_the_manifests_of_unique_nodes() {
         Assert.Equal("right", plan.Manifests[2].Project.Name);
         Assert.Equal("../shared", plan.Manifests[1].Deps[0].Path);
     } finally { Directory.Delete(root, true); }
+}
+
+[Test]
+void test_local_source_builds_but_zbin_is_not_a_project() {
+    string root = File.CreateTempDir("explicit-references");
+    try {
+        _writeProject(root, "lib", "");
+        var m = ManifestLoader.ParseText(_manifestFor("consumer")
+            + "[dependencies]\nlib={source='lib'}\nexternal={zbin='libs/external.zbin',deploy='copy'}\n");
+        Assert.Equal(0, m.UnknownKeys.Length);
+        Assert.Equal(2, m.DepCount);
+        var closure = PathDepPlan.Resolve(Path.Join(root, "z42.toml"), m);
+        Assert.Equal(1, closure.Count);
+        Assert.Equal("lib", closure.Manifests[0].Project.Name);
+        foreach (var dep in m.Deps) {
+            if (dep.Name == "external") {
+                Assert.Equal("copy", dep.Deploy);
+                Assert.Equal("libs/external.zbin", dep.Path);
+            }
+        }
+    } finally { Directory.Delete(root, true); }
+}
+
+void _rejectLocal(string fields) {
+    bool rejected = false;
+    try { ManifestLoader.ParseText(_manifestFor("consumer") + "[dependencies]\nfoo={" + fields + "}\n"); }
+    catch (TomlException e) { rejected = true; }
+    Assert.True(rejected);
+}
+
+[Test]
+void test_local_reference_must_be_unambiguous() {
+    _rejectLocal("path='p',source='p'");
+    _rejectLocal("source='p',zbin='foo.zbin'");
+    _rejectLocal("zbin='foo.zpkg'");
+    _rejectLocal("zbin=42");
+    _rejectLocal("source='foo.zbin'");
+    _rejectLocal("source=''");
+    _rejectLocal("source='https://example.org/foo.git'");
 }

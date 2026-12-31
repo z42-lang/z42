@@ -20,10 +20,23 @@ using Z42.IR;   // StrMap
 using Z42.Symbols;
 
 internal static class ZpkgDeps {
+    private static string _file(string pkg, StrMap binaries) {
+        return pkg + (binaries.ContainsKey(pkg) ? ".zbin" : ".zpkg");
+    }
+
+    private static StrMap _binaryNames(string[] nsFiles, int nsCount) {
+        StrMap binaries = new StrMap();
+        for (int i = 0; i < nsCount; i++) {
+            if (nsFiles[i].EndsWith(".zbin")) { binaries.Put(Path.GetFileNameWithoutExtension(nsFiles[i]), "1"); }
+        }
+        return binaries;
+    }
+
     public static ZpkgDepList Build(ZbcFile[] modules, int moduleCount,
                                     string[] nsNames, string[] nsFiles, int nsCount,
                                     string selfPkg, string parentPkg, List<string> implPackages) {
         string selfFile = selfPkg + ".zpkg";
+        StrMap binaries = ZpkgDeps._binaryNames(nsFiles, nsCount);
         bool trace = Environment.GetEnvironmentVariable("Z42C_TRACE_DEPS", "") == "1";
         var files = new List<string>();
         // precise-pkg-refs：每个依赖文件 → 本包引用到的、由它定义的符号（首现序去重）。
@@ -40,7 +53,7 @@ internal static class ZpkgDeps {
                 string ns = DepRef.NsOf(e);
                 string pkg = DepRef.PkgOf(e);
                 if (pkg != "") {
-                    string file = pkg + ".zpkg";
+                    string file = ZpkgDeps._file(pkg, binaries);
                     if (file != selfFile) {
                         if (!files.Contains(file)) { files.Add(file); }
                         string sym = DepRef.SymOf(e);
@@ -71,7 +84,7 @@ internal static class ZpkgDeps {
         // 跨包 impl 修改导入类的接口集和方法表，运行期需要提供方包中的方法体及 IMPL 元数据。
         implPackages.Sort();
         foreach (string pkg in implPackages) {
-            string file = pkg + ".zpkg";
+            string file = ZpkgDeps._file(pkg, binaries);
             if (pkg != "" && pkg != selfPkg && !files.Contains(file)) { files.Add(file); }
         }
         // 测试 / bench 目标：父包按同包待遇编译（其符号不进来源表 ⇒ 永远归属不明），而运行期必须能加载它。
