@@ -126,6 +126,8 @@ JIT 侧不自带子类遍历：`jit_is_instance` / `jit_as_cast_checked` / `jit_
 未绑定的标记原样保留，没有发生替换时直接借用原名。泛型 `Call` / `VCall` 站点的 `method_type_args` 在 IR 降级时同样驻留进 `object::TypeArgs`
 （`as_arc_slice` 与预解析的转发形态）：`$mta:0..k` 直接借用调用方帧的实参切片，同属主的连续 `$cta` 直接借用接收者驻留的
 `Arc<str>` 切片，复合模板替换后驻留并返回 `'static` 切片，`bind_forwarded_mta` 与 `vcall_mta_frame` 全程不分配逐次调用的堆句柄。
+预解析的转发计划和未驻留的调用点共用实参驻留逻辑。单个实参直接求值，2 至 4 个用栈上数组，更多实参使用临时向量。
+线程缓存未命中时只检查一次标记，无标记的实参列表直接借用原切片。
 
 #### 缓存键必须是**全局**类型身份
 

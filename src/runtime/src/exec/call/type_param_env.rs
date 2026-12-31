@@ -59,28 +59,22 @@ fn eval_forward_step<'a>(
     }
 }
 
-fn eval_forward_plan(
-    ctx: &VmContext,
-    steps: &'static [crate::object::MtaForwardStep],
-    caller_mta: &[Arc<str>],
-    recv0: Option<&Value>,
+/// Both predecoded plans and raw sites intern the same ordered sequence.
+#[inline]
+fn intern_forwarded<'s, 'a, T>(
+    items: &'s [T], resolve: impl Fn(&'s T) -> Cow<'a, str>,
 ) -> &'static [Arc<str>] {
-    if steps.len() <= 4 {
-        let mut buf: [Cow<'_, str>; 4] = [
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-        ];
-        for (slot, step) in buf.iter_mut().zip(steps.iter()) {
-            *slot = eval_forward_step(ctx, step, caller_mta, recv0);
+    if let [item] = items {
+        return TypeArgs::intern_strs(&[resolve(item)]).as_arc_slice();
+    }
+    if items.len() <= 4 {
+        let mut buf = [const { Cow::Borrowed("") }; 4];
+        for (slot, item) in buf.iter_mut().zip(items) {
+            *slot = resolve(item);
         }
-        TypeArgs::intern_strs(&buf[..steps.len()]).as_arc_slice()
+        TypeArgs::intern_strs(&buf[..items.len()]).as_arc_slice()
     } else {
-        let resolved: Vec<Cow<'_, str>> = steps
-            .iter()
-            .map(|step| eval_forward_step(ctx, step, caller_mta, recv0))
-            .collect();
+        let resolved: Vec<_> = items.iter().map(resolve).collect();
         TypeArgs::intern_strs(&resolved).as_arc_slice()
     }
 }
@@ -98,13 +92,11 @@ pub(crate) fn bind_forwarded_mta_slice<'a>(
     if site_mta.is_empty() {
         return &[];
     }
-    let open_ta = TypeArgs::lookup_open_tls(site_mta.as_ptr(), site_mta.len()).or_else(|| {
-        if !site_mta.iter().any(|s| type_param_markers::has_markers(s)) {
-            None
-        } else {
-            TypeArgs::lookup_open_slow(site_mta.as_ptr(), site_mta.len())
-        }
-    });
+    let open_ta = match TypeArgs::lookup_open_tls(site_mta.as_ptr(), site_mta.len()) {
+        Some(ta) => Some(ta),
+        None if !site_mta.iter().any(|s| type_param_markers::has_markers(s)) => return site_mta,
+        None => TypeArgs::lookup_open_slow(site_mta.as_ptr(), site_mta.len()),
+    };
     if let Some(ta) = open_ta {
         match ta.forward_shape() {
             MtaForwardShape::Closed => return ta.as_arc_slice(),
@@ -132,28 +124,11 @@ pub(crate) fn bind_forwarded_mta_slice<'a>(
             _ => {}
         }
         if let Some(plan) = ta.forward_plan() {
-            return eval_forward_plan(ctx, plan, caller_mta, recv0);
+            return intern_forwarded(plan, |step| eval_forward_step(ctx, step, caller_mta, recv0));
         }
-    }
-    if !site_mta.iter().any(|s| type_param_markers::has_markers(s)) {
-        return site_mta;
     }
     let env = TypeParamEnv::new(caller_mta, recv0);
-    if site_mta.len() <= 4 {
-        let mut buf: [Cow<'_, str>; 4] = [
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-        ];
-        for (slot, s) in buf.iter_mut().zip(site_mta.iter()) {
-            *slot = env.substituted(ctx, s);
-        }
-        TypeArgs::intern_strs(&buf[..site_mta.len()]).as_arc_slice()
-    } else {
-        let resolved: Vec<Cow<'_, str>> = site_mta.iter().map(|s| env.substituted(ctx, s)).collect();
-        TypeArgs::intern_strs(&resolved).as_arc_slice()
-    }
+    intern_forwarded(site_mta, |s| env.substituted(ctx, s))
 }
 
 #[derive(Clone, Copy)]
