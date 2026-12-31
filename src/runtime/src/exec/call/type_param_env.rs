@@ -161,15 +161,7 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
         }
     }
 
-    /// `name` with every bound marker replaced by its argument — the spelling `ObjNew` records
-    /// for an instantiation written with concrete arguments.
-    pub fn substitute(&self, ctx: &VmContext, name: &str) -> String {
-        self.substituted(ctx, name).into_owned()
-    }
-
-    /// [`Self::substitute`] keeping what it can: nothing is copied that the activation already
-    /// spells out. A name no marker changes is borrowed, and a name that is one whole marker
-    /// (`o is T`) is the argument itself.
+    /// Replace bound markers while borrowing unchanged names and whole method arguments.
     pub(crate) fn substituted<'s>(&self, ctx: &VmContext, name: &'s str) -> Cow<'s, str>
     where
         'm: 's,
