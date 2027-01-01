@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashSet;
 use crate::zpkg::ir::{BasicBlock, Terminator};
 use crate::exec::{current_tier, frames::VmFrame, refresh_tier};
 use std::sync::{Arc, Barrier, atomic::{AtomicUsize, Ordering}};
@@ -16,6 +17,94 @@ fn module(throws: bool) -> Module {
     Module::new(crate::zpkg::image::ModuleData { name: "Engine".into(),
         string_pool: vec![], classes: vec![], func_index: [("Echo".into(), 0)].into_iter().collect() },
         vec![f], Default::default())
+}
+
+#[cfg(feature = "interp")]
+fn sample_plans(engines: &EngineRegistry) -> Arc<AssemblyPlans> {
+    Arc::new(AssemblyPlans {
+        jit: OnceLock::new(),
+        tier: engines.baseline().unwrap().private_tier().unwrap(),
+        module: Arc::new(module(false)),
+    })
+}
+
+#[cfg(feature = "interp")]
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_private_plan_table() {
+    // Share one plan to isolate indexing from backend construction and teardown.
+    let engines = EngineRegistry::with_test_baseline();
+    let plan = sample_plans(&engines);
+    for (total, keep, rounds) in [(1, 0, 10000), (4096, 0, 12), (4096, 1, 12), (4096, 2048, 12)] {
+        *engines.private.lock() = Default::default();
+        let dead: HashSet<_> = (keep + 1..=total).map(AssemblyId).collect();
+        let mut cleanup = std::time::Duration::ZERO;
+        let start = std::time::Instant::now();
+        for _ in 0..rounds {
+            {
+                let mut table = engines.private.lock();
+                for id in 1..=total {
+                    table.entry(AssemblyId(id)).or_insert_with(|| plan.clone());
+                }
+            }
+            let before = std::time::Instant::now();
+            engines.reclaim_assembly_plans(&dead);
+            cleanup += before.elapsed();
+            assert_eq!(engines.private_plan_count(), keep as usize);
+        }
+        println!("cycle_{total}_{keep} {}", start.elapsed().as_nanos() / rounds);
+        println!("cleanup_{total}_{keep} {}", cleanup.as_nanos() / rounds);
+        println!("capacity_{total}_{keep} {}", engines.private.lock().capacity());
+    }
+    for total in [1, 4096] {
+        *engines.private.lock() = Default::default();
+        let ids: Vec<_> = (1..=total).map(AssemblyId).collect();
+        let rounds = if total == 1 { 10000 } else { 12 };
+        let start = std::time::Instant::now();
+        for _ in 0..rounds {
+            {
+                let mut table = engines.private.lock();
+                for &id in &ids {
+                    table.entry(id).or_insert_with(|| plan.clone());
+                }
+            }
+            engines.reclaim_assembly_plans(&ids);
+        }
+        println!("clear_{total} {}", start.elapsed().as_nanos() / rounds);
+    }
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn private_plan_cleanup_shrinks_sparse_tables_and_keeps_active_calls_alive() {
+    let engines = EngineRegistry::with_test_baseline();
+    let keep = sample_plans(&engines);
+    let running = sample_plans(&engines);
+    let weak = Arc::downgrade(&running);
+    let ids: Vec<_> = (2..=4096).map(AssemblyId).collect();
+    {
+        let mut table = engines.private.lock();
+        table.insert(AssemblyId(1), keep.clone());
+        for &id in &ids {
+            table.insert(id, running.clone());
+        }
+        assert!(table.capacity() >= 4096);
+    }
+    engines.reclaim_assembly_plans(&ids);
+    {
+        let table = engines.private.lock();
+        assert_eq!(table.len(), 1);
+        assert!(table.capacity() < 1024);
+        assert!(Arc::ptr_eq(&keep, &table[&AssemblyId(1)]));
+    }
+    assert_eq!(Arc::strong_count(&running), 1);
+    drop(running);
+    assert!(weak.upgrade().is_none());
+    engines.reclaim_assembly_plans(&[AssemblyId(1), AssemblyId(1), AssemblyId(99)]);
+    assert_eq!(engines.private_plan_count(), 0);
+    engines.private.lock().extend(ids.iter().map(|&id| (id, keep.clone())));
+    engines.reclaim_assembly_plans(&ids);
+    assert_eq!(engines.private.lock().capacity(), 0);
 }
 
 fn returned(result: Result<ExecOutcome>) -> Value {
