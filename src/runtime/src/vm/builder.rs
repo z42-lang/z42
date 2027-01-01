@@ -69,5 +69,10 @@ impl VmBuilder {
 #[cfg(any(test, feature = "jit-test-support"))]
 #[doc(hidden)]
 pub fn jit_test_context(config: crate::config::RuntimeConfig) -> Pin<Box<VmContext>> {
-    VmBuilder::bare(crate::pal::fs::default_vfs(), config.vm_config()).build()
+    let mut builder = VmBuilder::bare(crate::pal::fs::default_vfs(), config.vm_config());
+    // Component attachment reads the per-VM settings after construction.
+    super::app_state::Settings { runtime: Some(config), properties: None }
+        .install(&mut builder.extensions)
+        .expect("fresh test VM has no settings");
+    builder.build()
 }

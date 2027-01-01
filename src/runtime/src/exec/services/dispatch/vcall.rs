@@ -373,7 +373,7 @@ unsafe fn invoke_vcall_local(
         if let Some(tier) = crate::exec::current_tier(ctx)
             .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)
         {
-            tier.invoke_from_jit(ctx, fn_id, &args, mta)
+            tier.try_invoke_by_id(ctx, fn_id, &args, mta)
         } else {
             None
         }

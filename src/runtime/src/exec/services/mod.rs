@@ -226,7 +226,7 @@ pub(super) fn try_invoke_optimizing(
     let fn_id = id?;
     let tier = crate::exec::current_tier(ctx)
         .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)?;
-    tier.invoke_from_jit(ctx, fn_id, args, mta)
+    tier.try_invoke_by_id(ctx, fn_id, args, mta)
 }
 
 /// Whether the active tier is the optimizing tier (the precondition of [`try_invoke_optimizing`]).

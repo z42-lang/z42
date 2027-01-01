@@ -228,8 +228,14 @@ impl EngineRegistry {
         let jit_tier = plans.optimizing_tier(self, ctx);
         ctx.exec().with_execution_context(Some((assembly, &plans)), jit_tier, || {
             if let Some(opt) = jit_tier.and_then(ActiveTier::backend::<OptimizingTier>) {
-                if self.jit_config().is_ok_and(|cfg| cfg.threshold == 0) {
-                    return opt.invoke_entry(ctx, module, func, args);
+                // A private row is a local FnId. Count it here only when
+                // interpreter entry would just probe an existing compilation.
+                if self.jit_config().is_ok_and(|cfg| cfg.interp_tierup == 0)
+                    && !args.iter().any(|arg| matches!(arg, Value::Ref { .. }))
+                {
+                    if let Some(outcome) = opt.try_invoke_by_id(ctx, row, &CallArgs::Values(args), &[]) {
+                        return outcome;
+                    }
                 }
             }
             tier.invoke(ctx, module, func, CallArgs::Values(args), &[])
