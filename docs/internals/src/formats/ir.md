@@ -525,7 +525,7 @@ opcode 编号尚未分配。
 
 ## Binary Format
 
-`.zbc` 和 `.zpkg` 二进制格式的完整规范见 [zbc.md](zbc.md)。
+`.zbc` 和 `.zbin` 二进制格式的完整规范见 [zbc.md](zbc.md)。
 
 ## Rust 内存表示：热/冷装箱
 

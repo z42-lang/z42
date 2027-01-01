@@ -197,7 +197,7 @@ void _bedRuntimeIntoWorkload(string wlDest, string rtDest, string rid, string ve
         string rtLibs = Path.Join(rtDest, "libs");
         if (Directory.Exists(rtLibs)) {
             foreach (var f in Directory.Enumerate(rtLibs)) {
-                if (f.EndsWith(".zpkg")) { File.Copy(Path.Join(rtLibs, f), Path.Join(assets, f)); }
+                if (f.EndsWith(".zbin")) { File.Copy(Path.Join(rtLibs, f), Path.Join(assets, f)); }
             }
             Console.WriteLine("      ✓ stdlib zpkgs → assets/stdlib/");
         }

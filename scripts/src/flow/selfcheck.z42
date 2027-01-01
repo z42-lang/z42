@@ -321,7 +321,7 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
         "top-level library test files stay unit-only");
     // 入库字节基线的读者是 Rust 的 strict-pin 测试，规划要带上完整 Rust harness。
     foreach (var file in new string[]{ "src/compiler/z42.binary/tests/fixtures/zbc-format/empty/source.zbc",
-        "src/compiler/z42.binary/tests/fixtures/zpkg-format/sym-only-sidecar/source.zpkg" }) {
+        "src/compiler/z42.binary/tests/fixtures/zpkg-format/sym-only-sidecar/source.zbin" }) {
         FlowPlan baseline = _flowSelect(cfg, new string[]{ file }, root);
         string[] stages = _flowStages(cfg, baseline);
         _gateAssert(_strIn(stages, "compiler") && _strIn(stages, "stdlib") && _strIn(stages, "rust-units")

@@ -11,7 +11,7 @@ fn scratch(tag: &str) -> PathBuf {
 
 fn touch_core(dir: &PathBuf) {
     std::fs::create_dir_all(dir).expect("dir");
-    std::fs::write(dir.join("z42.core.zpkg"), b"not-a-real-zpkg").expect("write");
+    std::fs::write(dir.join("z42.core.zbin"), b"not-a-real-zpkg").expect("write");
 }
 
 #[test]
@@ -25,7 +25,7 @@ fn entry_dir_prelude_comes_before_libs() {
     let got = prelude_candidates(&crate::pal::fs::LocalFs, &[entry.clone(), libs.clone()]);
     assert_eq!(
         got,
-        vec![entry.join("z42.core.zpkg"), libs.join("z42.core.zpkg")],
+        vec![entry.join("z42.core.zbin"), libs.join("z42.core.zbin")],
         "prelude must follow the colocated-deps order (entry dir first), not libs-only"
     );
     let _ = std::fs::remove_dir_all(&root);
@@ -41,7 +41,7 @@ fn libs_still_used_when_entry_dir_has_no_prelude() {
     touch_core(&libs);
 
     let got = prelude_candidates(&crate::pal::fs::LocalFs, &[entry, libs.clone()]);
-    assert_eq!(got, vec![libs.join("z42.core.zpkg")]);
+    assert_eq!(got, vec![libs.join("z42.core.zbin")]);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -84,7 +84,7 @@ fn prelude_falls_back_after_a_version_mismatch_and_reports_the_first_if_none_loa
     let fallback = libs.join(PRELUDE_FILE);
     let package = include_bytes!(concat!(
         env!("Z42_RUNTIME_DIR"),
-        "/../compiler/z42.binary/tests/fixtures/zpkg-format/indexed-minimal/source.zpkg"
+        "/../compiler/z42.binary/tests/fixtures/zpkg-format/indexed-minimal/source.zbin"
     ));
     let zbc = include_bytes!(concat!(
         env!("Z42_RUNTIME_DIR"),

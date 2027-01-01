@@ -81,15 +81,15 @@ void test_glob_nonexistent_dir_returns_empty() {
 [Test]
 void test_glob_prefix_suffix() {
     string dir = File.CreateTempDir("glob-ps");
-    File.WriteAllText(Path.Join(dir, "z42.core.zpkg"),  "");
-    File.WriteAllText(Path.Join(dir, "z42.io.zpkg"),    "");
+    File.WriteAllText(Path.Join(dir, "z42.core.zbin"),  "");
+    File.WriteAllText(Path.Join(dir, "z42.io.zbin"),    "");
     File.WriteAllText(Path.Join(dir, "z42.core.zsym"),  "");
-    File.WriteAllText(Path.Join(dir, "other.zpkg"),     "");
+    File.WriteAllText(Path.Join(dir, "other.zbin"),     "");
 
-    string[] hits = Path.Glob(dir, "z42.*.zpkg");
+    string[] hits = Path.Glob(dir, "z42.*.zbin");
     Assert.Equal(2, hits.Length);
-    Assert.True(hits[0].EndsWith("z42.core.zpkg"));
-    Assert.True(hits[1].EndsWith("z42.io.zpkg"));
+    Assert.True(hits[0].EndsWith("z42.core.zbin"));
+    Assert.True(hits[1].EndsWith("z42.io.zbin"));
 
     Directory.Delete(dir, true);
 }

@@ -4,7 +4,7 @@ outside_repo = true
 # 两个库，产物分别放进两个不同的共享目录 sh_pparr_a/、sh_pparr_b/
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "libs/"
 
 [[step]]
@@ -14,7 +14,7 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "build_pparr_a/artifacts/release/dist/pparr_a.zpkg"
+from = "build_pparr_a/artifacts/release/dist/pparr_a.zbin"
 to = "sh_pparr_a/"
 
 [[step]]
@@ -24,7 +24,7 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "build_pparr_b/artifacts/release/dist/pparr_b.zpkg"
+from = "build_pparr_b/artifacts/release/dist/pparr_b.zbin"
 to = "sh_pparr_b/"
 
 # ① 侧车里是 TOML 数组；② 两条都解析得到（probing-paths 相对 entry zpkg 所在目录 app/artifacts/release/dist/）
@@ -36,7 +36,7 @@ file_contains = [["app/artifacts/release/dist/pparr_app.runtimeconfig.toml", "pr
 
 [[step]]
 tool = "run"
-target = "app/artifacts/release/dist/pparr_app.zpkg"
+target = "app/artifacts/release/dist/pparr_app.zbin"
 libs = "libs"
 exit = 0
 output_contains = ["pparr_a+pparr_b"]
@@ -44,7 +44,7 @@ output_contains = ["pparr_a+pparr_b"]
 # ③ 数组与 ${Z42_HOME} 混用：第一条指回「SDK」
 [[step]]
 tool = "copy"
-from = "sh_pparr_a/pparr_a.zpkg"
+from = "sh_pparr_a/pparr_a.zbin"
 to = "sdkroot/shared_a/"
 
 [[step]]
@@ -61,14 +61,14 @@ file_contains = [["app/artifacts/release/dist/pparr_app.runtimeconfig.toml", "pr
 # 负对照：不设 Z42_HOME ⇒ 第一条解析不到 ⇒ 必须失败
 [[step]]
 tool = "run"
-target = "app/artifacts/release/dist/pparr_app.zpkg"
+target = "app/artifacts/release/dist/pparr_app.zbin"
 libs = "libs"
 env = { Z42_HOME = "" }
 exit = "nonzero"
 
 [[step]]
 tool = "run"
-target = "app/artifacts/release/dist/pparr_app.zpkg"
+target = "app/artifacts/release/dist/pparr_app.zbin"
 libs = "libs"
 env = { Z42_HOME = "{case}/sdkroot" }
 exit = 0

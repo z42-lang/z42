@@ -60,7 +60,7 @@ string _desktopCmake() {
 string _desktopSource() {
     return "#include <filesystem>\n#include <vector>\n#ifdef _WIN32\n#include <process.h>\n#else\n#include <unistd.h>\n#endif\n"
         + "int main(int argc, char** argv) {\n"
-        + "    auto pkg = (std::filesystem::absolute(argv[0]).parent_path() / \"payload/app.zpkg\").string();\n"
+        + "    auto pkg = (std::filesystem::absolute(argv[0]).parent_path() / \"payload/app.zbin\").string();\n"
         + "    std::vector<const char*> args{\"z42\", \"run\", pkg.c_str(), \"--\"};\n"
         + "    args.insert(args.end(), argv + 1, argv + argc);\n    args.push_back(nullptr);\n"
         + "#ifdef _WIN32\n    return _spawnvp(_P_WAIT, args[0], args.data());\n#else\n"

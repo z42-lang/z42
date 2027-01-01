@@ -2,7 +2,7 @@ namespace Std.Reflection;
 
 /// 反射字段，对标 C# `System.Reflection.FieldInfo`，由 `Type.GetFields()` 填充。
 ///
-/// 堆外原生平面直接映射 `.zpkg` 只读 `mmap` `RMET` 表的 32 字节 `ZpkgFieldDef` 行，
+/// 堆外原生平面直接映射 `.zbin` 只读 `mmap` `RMET` 表的 32 字节 `ZpkgFieldDef` 行，
 /// 无额外影子结构体；`GetValue` / `SetValue` 直接读写实例字段槽。
 [StructLayout(LayoutKind.Sequential)]
 public class FieldInfo : MemberInfo {

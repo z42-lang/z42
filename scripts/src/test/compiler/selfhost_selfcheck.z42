@@ -59,19 +59,19 @@ void _selfcheckCompilerSeed() {
     try {
         string dist = Path.Join(dir, "dist");
         string seed = Path.Join(dir, "seed");
-        _scWrite(dist, "z42c.driver.zpkg", "gen1");
-        _scWrite(dist, "z42c.core.zpkg", "core1");
+        _scWrite(dist, "z42c.driver.zbin", "gen1");
+        _scWrite(dist, "z42c.core.zbin", "core1");
         _scWrite(dist, "z42c.core.zsym", "sym1");
         string entry = _stageCompilerSeed(dist, seed);
-        File.WriteAllText(Path.Join(dist, "z42c.driver.zpkg"), "gen2");
-        File.WriteAllText(Path.Join(dist, "z42c.core.zpkg"), "core2");
+        File.WriteAllText(Path.Join(dist, "z42c.driver.zbin"), "gen2");
+        File.WriteAllText(Path.Join(dist, "z42c.core.zbin"), "core2");
         File.Delete(Path.Join(dist, "z42c.core.zsym"));
         _gateAssert(File.ReadAllText(entry) == "gen1", "self-build must not overwrite the running driver");
-        _gateAssert(File.ReadAllText(Path.Join(seed, "z42c.core.zpkg")) == "core1", "isolate sibling packages");
+        _gateAssert(File.ReadAllText(Path.Join(seed, "z42c.core.zbin")) == "core1", "isolate sibling packages");
         _gateAssert(File.ReadAllText(Path.Join(seed, "z42c.core.zsym")) == "sym1", "keep matching symbols");
         string retry = _stageCompilerSeed(dist, seed);
         _gateAssert(File.ReadAllText(retry) == "gen2", "retry uses the refreshed driver");
-        _gateAssert(File.ReadAllText(Path.Join(seed, "z42c.core.zpkg")) == "core2", "retry refreshes siblings");
+        _gateAssert(File.ReadAllText(Path.Join(seed, "z42c.core.zbin")) == "core2", "retry refreshes siblings");
         _gateAssert(!File.Exists(Path.Join(seed, "z42c.core.zsym")), "retry discards stale symbols");
     } finally { Directory.Delete(dir, true); }
 }
@@ -93,8 +93,8 @@ void _selfcheckIncrCandidates() {
     try {
         string dist = Path.Join(dir, "driver");
         Directory.Create(dist);
-        string actual = Path.Join(dist, "probe.zpkg");
-        string expected = Path.Join(dir, "probe.zpkg");
+        string actual = Path.Join(dist, "probe.zbin");
+        string expected = Path.Join(dir, "probe.zbin");
         string symbols = Path.Join(dist, "probe.zsym");
         byte[] current = _incrFixture(11, false, true);
         int minor = _zpkgU16(current, 6);

@@ -74,7 +74,7 @@ int _z42bDeviceEnv(string root, string manifestPath, string rid, string destDir,
     string vm = _z42bDeviceVm(root);
     string builderZpkg = _toolchainZpkg(root, _z42bToml());
     if (builderZpkg.Length == 0 || !File.Exists(builderZpkg)) {
-        ConsoleError.WriteLine("error: z42b (z42.builder.zpkg) not built; run build toolchain");
+        ConsoleError.WriteLine("error: z42b (z42.builder.zbin) not built; run build toolchain");
         return 1;
     }
     // Z42_LIBS = 纯 stdlib flat：z42b 会把这个目录**整个**拷到设备上，设备上只该有 stdlib；
@@ -270,7 +270,7 @@ int _runDesktopEmbedded(string root, string filter, string target, string format
     string vm = _z42bDeviceVm(root);
     string builderZpkg = _toolchainZpkg(root, _z42bToml());
     if (builderZpkg.Length == 0 || !File.Exists(builderZpkg)) {
-        ConsoleError.WriteLine("error: z42b (z42.builder.zpkg) not built; run build toolchain");
+        ConsoleError.WriteLine("error: z42b (z42.builder.zbin) not built; run build toolchain");
         return 1;
     }
     string libs = _libsDir(root);

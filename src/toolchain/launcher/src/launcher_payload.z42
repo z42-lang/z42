@@ -59,7 +59,7 @@ sealed class PlatformPayload {
         if (info == null) { info = ZpkgReader.Open(File.ReadAllBytes(app), app); }
         if (info == null || !info.Packed) { throw new Exception("packed package required: " + app); }
         this._copies = new DeploymentCopies(output, "app", ".z42-platform-");
-        this._copies.Add(Path.Join(appDir, "app.zpkg"), app, info.Data);
+        this._copies.Add(Path.Join(appDir, "app.zbin"), app, info.Data);
         string config = overridePath.Length > 0 ? overridePath : app.Substring(0, app.Length - 5) + ".runtimeconfig.toml";
         if (File.Exists(config)) {
             this._copies.Add(Path.Join(appDir, "app.runtimeconfig.toml"), config, File.ReadAllBytes(config));
@@ -70,18 +70,18 @@ sealed class PlatformPayload {
 
     private void PlanLibraries(ZpkgInfo app, string dist, string libs, string target, bool sharedSdk, bool allowMissing, bool flat) {
         var seen = new HashSet<string>();
-        seen.Add(app.Name + ".zpkg");
+        seen.Add(app.Name + ".zbin");
         var queue = new List<string>();
         // The VM preloads core even if it is absent from the application DEPS.
-        queue.Add("z42.core.zpkg");
+        queue.Add("z42.core.zbin");
         queue.AddRange(ZpkgReader.ReadDependencies(app));
         for (int i = 0; i < queue.Count; i++) {
             string name = queue[i];
-            if ((!name.EndsWith(".zpkg") && !name.EndsWith(".zbin")) || Path.GetFileName(name) != name || !DeploymentCopies.IsRelativePath(name)) {
+            if (!name.EndsWith(".zbin") || Path.GetFileName(name) != name || !DeploymentCopies.IsRelativePath(name)) {
                 throw new Exception("invalid package dependency: " + name);
             }
             if (!seen.Add(name)) { continue; }
-            if (flat && name == "app.zpkg") { throw new Exception("dependency collides with application: " + name); }
+            if (flat && name == "app.zbin") { throw new Exception("dependency collides with application: " + name); }
             string source = Path.Join(dist, name);
             if (!File.Exists(source)) {
                 source = Path.Join(libs, name);
@@ -136,7 +136,7 @@ bool _checkPublishApps(ProjectManifest pm, string manifest, string bin) {
     for (int i = 0; i < n; i++) {
         string name = pm.ExeCount == 0 ? pm.Project.Name : pm.Exes[i].Name;
         if (bin.Length > 0 && name != bin) { continue; }
-        string path = Path.Join(dist, name + ".zpkg");
+        string path = Path.Join(dist, name + ".zbin");
         if (!File.Exists(path)) {
             ConsoleError.WriteLine("z42 publish: built zpkg not found: " + path);
             return false;

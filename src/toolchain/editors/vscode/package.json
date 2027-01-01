@@ -67,7 +67,7 @@
         "launch": {
           "required": ["program"],
           "properties": {
-            "program": { "type": "string", "description": "Path to the built debug .zpkg." },
+            "program": { "type": "string", "description": "Path to the built debug .zbin." },
             "cwd": { "type": "string", "default": "${workspaceFolder}", "description": "Working directory of the launched program." },
             "sourceRoot": { "type": "string", "default": "${workspaceFolder}", "description": "Directory containing the package manifest and sources." },
             "args": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Arguments passed to the program." }
@@ -78,7 +78,7 @@
         "type": "z42",
         "request": "launch",
         "name": "Debug a z42 package",
-        "program": "${workspaceFolder}/dist/app.zpkg",
+        "program": "${workspaceFolder}/dist/app.zbin",
         "sourceRoot": "${workspaceFolder}",
         "cwd": "${workspaceFolder}"
       }]

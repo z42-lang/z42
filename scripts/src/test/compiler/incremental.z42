@@ -69,13 +69,13 @@ int _testIncremental() {
 bool _incrCheckCandidates(string root, string dist, string libs) {
     int minor = _treeZpkgMinor(root);
     foreach (var name in _compilerMembers(root)) {
-        string actual = Path.Join(dist, name + ".zpkg");
+        string actual = Path.Join(dist, name + ".zbin");
         string expected = _compilerMemberZpkg(root, name, "release");
         if (!_incrCheckCandidate(actual, expected, minor, "compiler")) { return false; }
     }
     foreach (var name in _stdlibList(root)) {
-        string local = Path.Join(dist, name + ".zpkg");
-        string flat = Path.Join(libs, name + ".zpkg");
+        string local = Path.Join(dist, name + ".zbin");
+        string flat = Path.Join(libs, name + ".zbin");
         if (!_incrCheckCandidate(File.Exists(local) ? local : flat, flat, minor, "stdlib")) { return false; }
     }
     _vNormal("  incremental candidates: " + dist + " (stdlib: " + libs + ")");
@@ -233,7 +233,7 @@ public sealed class DistSnapZ {
 DistSnapZ _distSnapshot(string projDir) {
     string dist = Path.Join(projDir, "artifacts/debug/dist");
     List<string> files = new List<string>();
-    files.AddRange(Path.GlobRecursive(dist, "*.zpkg"));
+    files.AddRange(Path.GlobRecursive(dist, "*.zbin"));
     files.AddRange(Path.GlobRecursive(dist, "*.zbc"));
     string[] all = _sortedStrings(files.ToArray());
     string[] hs = new string[all.Length];

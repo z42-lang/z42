@@ -28,7 +28,7 @@ int _componentIosVerifyExport(string root, string pkg, string zbc, string work) 
     string linked = Path.Join(work, "xcode-static");
     _resetDir(linked);
     c = _exec(_z42Proc(_builtVm(root, "release"), _libsDir(root)).Arg("--mode").Arg("interp")
-        .Arg(Path.Join(source, "build/dist/component.ios.export.zpkg")).Arg("--").Arg(project).Arg(zbc).Arg(pkg).Arg(minimal).Arg(linked));
+        .Arg(Path.Join(source, "build/dist/component.ios.export.zbin")).Arg("--").Arg(project).Arg(zbc).Arg(pkg).Arg(minimal).Arg(linked));
     if (c != 0) { return c; }
     string pbx = File.ReadAllText(Path.Join(minimal, "ComponentExport.xcodeproj/project.pbxproj"));
     foreach (var diagnostic in new string[]{ "z42_profiler.framework", "z42_debugger.framework" }) {

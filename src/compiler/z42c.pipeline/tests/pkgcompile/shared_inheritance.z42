@@ -20,7 +20,7 @@ string _hierarchyLibrary(string dir) {
     input.Name = "demo.hierarchy";
     CompileArtifacts lib = PackageCompile.Compile(input);
     Assert.Equal(0, lib.ErrorCount);
-    string path = Path.Join(dir, "demo.hierarchy.zpkg");
+    string path = Path.Join(dir, "demo.hierarchy.zbin");
     File.WriteAllBytes(path, ZpkgWriter.WritePacked(lib.Z, false).ToBytes());
     return path;
 }
@@ -41,7 +41,7 @@ string _hierarchyClient(string dir, bool factory) {
     input.DepCount = 1;
     CompileArtifacts art = PackageCompile.Compile(input);
     Assert.Equal(0, art.ErrorCount);
-    string path = Path.Join(dir, input.Name + ".zpkg");
+    string path = Path.Join(dir, input.Name + ".zbin");
     File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     return path;
 }

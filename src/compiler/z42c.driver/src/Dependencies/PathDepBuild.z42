@@ -82,7 +82,7 @@ PathClosureOut _buildPathDepClosure(string tomlPath, ProjectManifest consumer, b
             if (dbc != 0) { o.Rc = dbc; return o; }
             if (memberDomain.Dirs != null) {
                 if (o.BundleDomains == null) { o.BundleDomains = new StrMap(); }
-                o.BundleDomains.Put(_normPath(Path.Join(depDist, depPm.Project.Name + ".zpkg")), memberDomain);
+                o.BundleDomains.Put(_normPath(Path.Join(depDist, depPm.Project.Name + ".zbin")), memberDomain);
             }
             accum[accN] = depDist; accN = accN + 1;
             o.Names[o.NamesN] = depPm.Project.Name; o.NamesN = o.NamesN + 1;

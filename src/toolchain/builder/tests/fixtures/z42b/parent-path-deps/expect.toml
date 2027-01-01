@@ -10,7 +10,7 @@ absent = ["app/artifacts", "dep/artifacts", "leaf/artifacts"]
 args = ["test", "app", "--name", "answer"]
 exit = 0
 stdout_contains = ["1 passed, 0 failed"]
-exists = ["app/artifacts/test-targets/answer/dist/parent.leaf.zpkg"]
+exists = ["app/artifacts/test-targets/answer/dist/parent.leaf.zbin"]
 absent = ["app/app/artifacts"]
 
 [[step]]
@@ -18,5 +18,5 @@ args = ["bench", "app", "--name", "check", "--release"]
 env = { Z42_PORTABLE_VM = "{vm}" }
 exit = 0
 stdout_contains = ["parent answer = 42", "check (Main, exit 0)"]
-exists = ["app/artifacts/bench-targets/check/dist/parent.dep.zpkg"]
+exists = ["app/artifacts/bench-targets/check/dist/parent.dep.zbin"]
 absent = ["app/app/artifacts"]

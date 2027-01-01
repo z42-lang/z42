@@ -21,7 +21,7 @@ using Z42.Project;
 
 public static class PluginResolution {
     // ── [plugins] 条目 ────────────────────────────────────────────────────────────
-    // 两种条目形态（按名 / .zpkg path 的制品引用已归 [dependencies]，免清单源码 path 已归源集条目）：
+    // 两种条目形态（按名 / .zbin path 的制品引用已归 [dependencies]，免清单源码 path 已归源集条目）：
     //   · `x = { include = [...], exclude = [...] }`（源集，对齐 [tests]）：合成最小插件清单
     //     （`PluginSynth`，落消费方 cache 目录）→ 与工程条目同一条代建路；
     //   · `x = { path = "../x" }`（插件工程）：定位该工程的清单。
@@ -116,11 +116,11 @@ public static class PluginResolution {
     // 解析规则（名字条目）：
     //   · libsDirs 里先看：命中且是插件 ⇒ **报错**（插件包混进运行期解析域——查找域分离的不变量，不静默
     //     放行也不静默改道）；命中但不是插件 ⇒ 普通依赖，不归这里管；
-    //   · libsDirs 没有 ⇒ 插件目录（`PluginDirs.Search()`，刻意不查依赖目录）找 `<name>.zpkg`：命中且是插件 ⇒
+    //   · libsDirs 没有 ⇒ 插件目录（`PluginDirs.Search()`，刻意不查依赖目录）找 `<name>.zbin`：命中且是插件 ⇒
     //     分流；命中但不是插件 / 哪都没有 ⇒ 留给声明依赖的存在性校验报「未找到」（错误信息在用户熟悉的地方）。
-    // path 条目：`.zpkg` 直连（开包验插件位与包名）；工程目录条目不归这里——kind = "plugin" 的 path 依赖被
+    // path 条目：`.zbin` 直连（开包验插件位与包名）；工程目录条目不归这里——kind = "plugin" 的 path 依赖被
     // 上游拒绝（源码形态的插件引用属于 [plugins]）。
-    // 候选包（插件目录里按名命中的、`.zpkg` path 指向的）**读不出来 ⇒ 报错**：放过的话它会被当成普通依赖，
+    // 候选包（插件目录里按名命中的、`.zbin` path 指向的）**读不出来 ⇒ 报错**：放过的话它会被当成普通依赖，
     // 坏在哪要到很后面才暴露，报的还是一句离原因很远的「未找到」。
     //
     // 返回 false = 失败（诊断已呈现）；成功时 names / paths / caps 是**全部**插件位（按清单序、长度相等），
@@ -172,11 +172,11 @@ public static class PluginResolution {
     }
 
     // 一个 [dependencies] 条目 → 插件 zpkg 路径（"" = 不是插件 / 不归分流）；failed = 诊断已报。
-    // 名字条目：依赖目录先（命中插件 ⇒ 污染报错）、插件目录后；`.zpkg` path 直连；工程目录条目恒 ""。
+    // 名字条目：依赖目录先（命中插件 ⇒ 污染报错）、插件目录后；`.zbin` path 直连；工程目录条目恒 ""。
     private static string _depPluginZpkg(DepEntry de, string projectDir, string[] libs, int libsN,
                                          IBuildReporter rep, ref bool failed) {
         if (de.Path.Length == 0) {
-            string dfile = de.Name + ".zpkg";
+            string dfile = de.Name + ".zbin";
             int dd = 0;
             while (dd < libsN) {
                 string cand = Path.Join(libs[dd], dfile);
@@ -206,12 +206,12 @@ public static class PluginResolution {
             }
             return "";
         }
-        if (!de.Path.EndsWith(".zpkg")) { return ""; }
+        if (!de.Path.EndsWith(".zbin")) { return ""; }
         string full = Path.IsRooted(de.Path) ? de.Path : Path.Join(projectDir, de.Path);
         if (!File.Exists(full)) { return ""; }
         ZpkgInfo z = PluginResolution._open(full);
         if (z == null) { PluginResolution._failUnreadable(de.Name, full, rep, ref failed); return ""; }
-        if (!PkgKind.IsPluginPkg(z.PkgKind, z.PluginCaps)) { return ""; }   // 普通 .zpkg 依赖照旧
+        if (!PkgKind.IsPluginPkg(z.PkgKind, z.PluginCaps)) { return ""; }   // 普通 .zbin 依赖照旧
         return full;
     }
 

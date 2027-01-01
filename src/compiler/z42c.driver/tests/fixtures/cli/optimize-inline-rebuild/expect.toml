@@ -8,7 +8,7 @@ exit = 0
 tool = "copy"
 from = "artifacts/debug/dist/*"
 to = "snap/on/"
-exists = ["snap/on/opt.inline.zpkg", "snap/on/m.zbc"]
+exists = ["snap/on/opt.inline.zbin", "snap/on/m.zbc"]
 
 [[step]]
 tool = "copy"
@@ -19,8 +19,8 @@ to = "opt.inline.z42.toml"
 [[step]]
 args = ["build", "opt.inline.z42.toml"]
 exit = 0
-exists = ["artifacts/debug/dist/opt.inline.zpkg", "artifacts/debug/dist/m.zbc"]
-diff_bytes = [["artifacts/debug/dist/m.zbc", "snap/on/m.zbc"], ["artifacts/debug/dist/opt.inline.zpkg", "snap/on/opt.inline.zpkg"]]
+exists = ["artifacts/debug/dist/opt.inline.zbin", "artifacts/debug/dist/m.zbc"]
+diff_bytes = [["artifacts/debug/dist/m.zbc", "snap/on/m.zbc"], ["artifacts/debug/dist/opt.inline.zbin", "snap/on/opt.inline.zbin"]]
 
 # 改回去必须回到原字节 —— 否则「生效」可能只是某种不确定性
 [[step]]
@@ -31,4 +31,4 @@ to = "opt.inline.z42.toml"
 [[step]]
 args = ["build", "opt.inline.z42.toml"]
 exit = 0
-same_bytes = [["artifacts/debug/dist/m.zbc", "snap/on/m.zbc"], ["artifacts/debug/dist/opt.inline.zpkg", "snap/on/opt.inline.zpkg"]]
+same_bytes = [["artifacts/debug/dist/m.zbc", "snap/on/m.zbc"], ["artifacts/debug/dist/opt.inline.zbin", "snap/on/opt.inline.zbin"]]

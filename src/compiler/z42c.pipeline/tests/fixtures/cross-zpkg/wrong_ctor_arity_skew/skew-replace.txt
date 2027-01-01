@@ -1,1 +1,1 @@
-demo.wcatarget.zpkg
+demo.wcatarget.zbin

@@ -2,7 +2,7 @@
 //!
 //! A build_id is a 16-byte content tag the compiler writes into BOTH the main
 //! binary's `BLID` section and its sidecar (`.zsym`), so the loader can tell
-//! whether a given `.zsym` belongs to a given `.zpkg`. The writer computes it
+//! whether a given `.zsym` belongs to a given `.zbin`. The writer computes it
 //! over the whole main file with the BLID payload (the trailing 16 bytes)
 //! zeroed; see `Z42.Binary.ZpkgWriter.WritePackedWithSidecar`.
 //!

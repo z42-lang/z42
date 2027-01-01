@@ -420,7 +420,7 @@ z42 test  [OPTIONS] [target]
 z42 bench [OPTIONS] [target]
 ```
 
-`[target]` 省略 = 从当前目录向上找最近的 `z42.toml`；也可直接给一个已编好的 `.zpkg` / `.zbc`
+`[target]` 省略 = 从当前目录向上找最近的 `z42.toml`；也可直接给一个已编好的 `.zbin` / `.zbc`
 （那时不重新编译，直接跑）。
 
 ### 选目标
@@ -459,7 +459,7 @@ z42 bench [OPTIONS] [target]
 
 ```
   Result: 0 passed, 0 failed, 0 skipped
-error: no [Test] or [Benchmark] found in `…/demo.test.empty_tests.zpkg`
+error: no [Test] or [Benchmark] found in `…/demo.test.empty_tests.zbin`
   a test artifact with zero discovered tests is treated as a failure —
   …
 ```
@@ -470,8 +470,8 @@ error: no [Test] or [Benchmark] found in `…/demo.test.empty_tests.zpkg`
 
 ```
 ── test target: math_tests ──
-compiled: ./artifacts/demo/debug/build/app.zpkg
-compiled: ././artifacts/test-targets/math_tests/build/app.zpkg
+compiled: ./artifacts/demo/debug/build/app.zbin
+compiled: ././artifacts/test-targets/math_tests/build/app.zbin
   PASS Demo.Tests.test_add_ok
   FAIL Demo.Tests.test_add_wrong: Std.TestFailure: values not equal (expected 6, actual 5)
   SKIP Demo.Tests.test_not_ready (not implemented yet)
@@ -507,7 +507,7 @@ bench[addition] min=375ns median=417ns max=3583ns mean=432ns stddev=109ns sample
 ```json
 {
   "tool": "z42b",
-  "module": "././artifacts/test-targets/math_tests/dist/demo.test.math_tests.zpkg",
+  "module": "././artifacts/test-targets/math_tests/dist/demo.test.math_tests.zbin",
   "summary": { "total": 3, "passed": 1, "failed": 1, "skipped": 1 },
   "results": [
     { "name": "Demo.Tests.test_add_ok", "status": "passed", "is_benchmark": false },

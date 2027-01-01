@@ -65,7 +65,7 @@ void test_passthrough_takes_everything_verbatim() {
     ArgParser p = new ArgParser("run", "t");
     p.AddFlag("verbose", "", "v");
     p.AddPassthrough("args", "forwarded");
-    ParseResult r = p.Parse(new string[]{ "app.zpkg", "-h", "--verbose", "--", "x" });
+    ParseResult r = p.Parse(new string[]{ "app.zbin", "-h", "--verbose", "--", "x" });
     string[] v = r.VariadicValues();
     Assert.Equal(5, v.Length);
     Assert.Equal("-h", v[1]);
@@ -80,9 +80,9 @@ void test_passthrough_after_fixed_positional() {
     p.AddFlag("verbose", "", "v");
     p.AddPositional("target", "app");
     p.AddPassthrough("args", "forwarded");
-    ParseResult r = p.Parse(new string[]{ "--verbose", "app.zpkg", "--mode", "jit" });
+    ParseResult r = p.Parse(new string[]{ "--verbose", "app.zbin", "--mode", "jit" });
     Assert.True(r.GetFlag("verbose"));
-    Assert.Equal("app.zpkg", r.GetPositional(0));
+    Assert.Equal("app.zbin", r.GetPositional(0));
     Assert.Equal(2, r.VariadicValues().Length);
     Assert.Equal("--mode", r.VariadicValues()[0]);
 }

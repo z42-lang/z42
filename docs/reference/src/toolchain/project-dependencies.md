@@ -11,7 +11,7 @@ version = "0.1.0"
 kind    = "exe"
 
 [dependencies]
-"my-utils" = "*"         # 在 libs/ 中找 name="my-utils" 的 .zpkg
+"my-utils" = "*"         # 在 libs/ 中找 name="my-utils" 的 .zbin
 "my-http"  = "*"         # 版本约束目前只做存在性校验，不做 semver 比较
 ```
 
@@ -36,21 +36,21 @@ graphics = { zbin = "../vendor/graphics.zbin", deploy = "copy" }
 编译时按依赖名查找已恢复的托管库，编译器不联网。
 `source` 指向本地工程目录或工程清单。构建器按依赖顺序先构建该工程。
 `zbin` 指向已编译类库，文件主名和库名均须与依赖名一致。复制部署时保留原文件名并携带同名调试符号。
-同一直接依赖在搜索目录中同时存在同名的 `.zbin` 与旧版 `.zpkg` 时，构建会列出两个路径并报告冲突。
+构建时只搜索 `.zbin`，同名 `.zpkg` 归档不参与依赖解析。
 每项依赖只能指定 `zpkg`、`source`、`zbin`、`path` 中的一种。相对路径以声明它的清单为基准。此处不下载远程源码。
 
 | `path` 指向 | 行为 |
 |---|---|
 | 工程清单或者只含一份清单的目录 | 先构建该依赖及其依赖的源码工程，再解析产物 |
-| `.zbin` 或 `.zpkg` 文件 | 直接解析已构建的包 |
+| `.zbin` 文件 | 直接解析已构建的包 |
 
 ```toml
 [dependencies]
 "mylib"     = { path = "../mylib" }                 # 工程目录 → z42c 代建
-"vendorlib" = { path = "../vendor/vendorlib.zpkg" } # 已构建产物 → 直接用
+"vendorlib" = { path = "../vendor/vendorlib.zbin" } # 已构建产物 → 直接用
 ```
 
-工具按 `.zbin`、`.zpkg` 扩展名区分产物路径，即使文件不存在也按包路径处理。
+工具按 `.zbin` 扩展名区分产物路径，即使文件不存在也按包路径处理。
 目录内有多份清单时，直接指定清单文件，例如 `path = "../mylib/core.z42.toml"`。
 
 ## SDK 库：按名声明即可引用编译器域的库
@@ -75,7 +75,7 @@ graphics = { zbin = "../vendor/graphics.zbin", deploy = "copy" }
 > ⚠️ SDK 库**不是稳定 API**：编译器内部随版本调整，不承诺兼容。拷进产物后运行期不受 SDK 升级影响，
 > 但用新 SDK 重编时可能要跟着改代码。
 
-**不存在 `${compiler_libs}` 路径宏**：写 `{ path = "${compiler_libs}/z42c.syntax.zpkg" }` 会**当场报错**，
+**不存在 `${compiler_libs}` 路径宏**：写 `{ path = "${compiler_libs}/z42c.syntax.zbin" }` 会**当场报错**，
 并给出等价的按名写法 `"z42c.syntax" = "*"`。依赖的 `path` 不支持任何宏。
 
 产物引用的三条语义：
@@ -92,7 +92,7 @@ graphics = { zbin = "../vendor/graphics.zbin", deploy = "copy" }
 
 ```toml
 [dependencies]
-"mid" = { path = "../vendor/mid.zpkg" }   # mid 自己依赖 leaf
+"mid" = { path = "../vendor/mid.zbin" }   # mid 自己依赖 leaf
 # 不需要写 "leaf" —— 你的代码里没有它，声明它是替包管理器干活
 ```
 

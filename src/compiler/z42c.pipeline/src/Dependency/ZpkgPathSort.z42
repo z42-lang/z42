@@ -18,7 +18,7 @@ internal static class ZpkgPathSort {
         while (di < dirCount) {
             if (Directory.Exists(dirs[di])) {
                 foreach (string hit in Path.Glob(dirs[di], "*.z*")) {
-                    if (!hit.EndsWith(".zpkg") && !hit.EndsWith(".zbin")) { continue; }
+                    if (!hit.EndsWith(".zbin")) { continue; }
                     if (tier == null || tier.Admits(di, Path.GetFileNameWithoutExtension(hit))) {
                         paths.Add(hit);
                     }

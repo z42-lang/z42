@@ -9,7 +9,7 @@ use crate::loader::locate::namespace_index::NamespaceLookup;
 /// Resolve which files on `fs` provide a given namespace.
 ///
 /// Multiple zpkgs may legitimately declare the same namespace (C# assembly
-/// model). Returns **all** matching `.zbin` and `.zpkg` files under `libs_paths`.
+/// model). Returns **all** matching `.zbin` files under `libs_paths`.
 ///
 /// Provides a one-shot query for tooling. Loads with legacy namespace imports share a lookup.
 pub fn resolve_namespace(fs: &dyn Vfs, ns: &str, libs_paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
@@ -17,7 +17,7 @@ pub fn resolve_namespace(fs: &dyn Vfs, ns: &str, libs_paths: &[PathBuf]) -> Resu
     Ok(lookup.matching(ns).map(|candidate| candidate.file_path.clone()).collect())
 }
 
-/// Resolve a zpkg dependency by its file name (e.g. `"z42.collections.zpkg"`).
+/// Resolve a zpkg dependency by its file name (e.g. `"z42.collections.zbin"`).
 /// Searches `libs_paths` in order and returns the first match. Used by the
 /// lazy loader to locate declared dependencies for on-demand load.
 pub fn resolve_dependency(

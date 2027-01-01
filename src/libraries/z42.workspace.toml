@@ -36,9 +36,9 @@ default_members = [
 
 [workspace.build]
 # 产物按 build profile 分级：
-# 例：artifacts/build/libraries/z42.core/release/dist/z42.core.zpkg
+# 例：artifacts/build/libraries/z42.core/release/dist/z42.core.zbin
 #     artifacts/build/libraries/z42.core/release/cache/<file>.zbc
-# package.sh 把 <member>/<profile>/dist/<name>.zpkg 复制到 packages/<pkg>/libs/。
+# package.sh 把 <member>/<profile>/dist/<name>.zbin 复制到 packages/<pkg>/libs/。
 # restructure-build-output-dirs (2026-06-06): three independent dir fields;
 # output_dir set explicitly so cache/dist 都派生自同一前缀，且 dist 加上
 # 额外的 "dist" 后缀维持旧布局（${output_dir}/dist 是默认 — 故省略

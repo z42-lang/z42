@@ -44,7 +44,7 @@ internal sealed class AssemblyResolvers {
             throw new ArgumentException("Expected a package name");
         }
         AssemblyResolvers.CheckActive(context);
-        string file = name + ".zpkg";
+        string file = name + ".zbin";
         Assembly? local = context.PackageAssembly(name);
         AssemblyResolvers.CheckActive(context);
         Assembly? result = local;
@@ -58,7 +58,7 @@ internal sealed class AssemblyResolvers {
     }
 
     private static Version? MatchingVersion(string file, Assembly? candidate) {
-        if (candidate == null || candidate.PackageName + ".zpkg" != file
+        if (candidate == null || candidate.PackageName + ".zbin" != file
                 || !candidate.LoadContext.IsActive()) { return null; }
         return Version.TryParse(candidate.PackageVersion);
     }

@@ -19,13 +19,13 @@ public static class DepIdentity {
 
     private static string _of(string[] dirs, int dirCount, string excludeName, WsTier tier, bool surface) {
         string[] paths = ZpkgPathSort._sortedZpkgsMulti(dirs, dirCount, tier);
-        string self = excludeName + ".zpkg";
+        string self = excludeName + ".zbin";
         string[] parts = new string[paths.Length * 4];
         int k = 0;
         int i = 0;
         while (i < paths.Length) {
             string basename = Path.GetFileName(paths[i]);
-            if (basename != self && basename != excludeName + ".zbin") {
+            if (basename != self) {
                 parts[k] = basename; k = k + 1;
                 parts[k] = "="; k = k + 1;
                 CachedZpkg ce = DepScanCache.Get(paths[i]);

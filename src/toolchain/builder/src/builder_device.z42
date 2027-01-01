@@ -198,10 +198,10 @@ int _stageFor(string manifestPath, string rid, string outDir, string libs) {
 
 // ── test-agent resolution: dogfood `z42 workload install dev` ────────────────
 //
-// The on-device test agent (z42.testagent.zpkg) ships inside the `dev` capability
-// workload (`runtimes/<ver>/workloads/dev/z42.testagent.zpkg`):
+// The on-device test agent (z42.testagent.zbin) ships inside the `dev` capability
+// workload (`runtimes/<ver>/workloads/dev/z42.testagent.zbin`):
 //   1. home = Z42_HOME | reverse(Z42_PORTABLE_VM) (<sdk>/bin/z42vm → <sdk>).
-//   2. scan <home>/runtimes/<ver>/workloads/dev/z42.testagent.zpkg, highest version first.
+//   2. scan <home>/runtimes/<ver>/workloads/dev/z42.testagent.zbin, highest version first.
 //   3. absent → spawn `<home>/z42 workload install dev [--from Z42_WORKLOAD_SRC]`, then re-scan.
 string _ensureAgent() {
     string home = _sdkHome();
@@ -229,7 +229,7 @@ string _ensureAgent() {
 
     agent = _findInstalledAgent(home);
     if (agent.Length == 0) {
-        ConsoleError.WriteLine("z42b: dev workload installed but z42.testagent.zpkg not found under "
+        ConsoleError.WriteLine("z42b: dev workload installed but z42.testagent.zbin not found under "
             + home + "/runtimes/*/workloads/dev/");
     }
     return agent;
@@ -251,7 +251,7 @@ string _sdkHome() {
     return "";
 }
 
-// Scan <home>/runtimes/<ver>/workloads/dev/z42.testagent.zpkg for the highest installed version
+// Scan <home>/runtimes/<ver>/workloads/dev/z42.testagent.zbin for the highest installed version
 // that has it: the agent ships with a runtime generation, so it comes from the same version
 // `_resolveRuntimeDir` takes the runtime pack from. "" if none installed.
 string _findInstalledAgent(string home) {
@@ -261,5 +261,5 @@ string _findInstalledAgent(string home) {
 }
 
 string _testAgentIn(string runtimes, string ver) {
-    return Path.Join(Path.Join(Path.Join(Path.Join(runtimes, ver), "workloads"), "dev"), "z42.testagent.zpkg");
+    return Path.Join(Path.Join(Path.Join(Path.Join(runtimes, ver), "workloads"), "dev"), "z42.testagent.zbin");
 }

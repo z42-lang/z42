@@ -27,7 +27,7 @@ test-agent 与一份 app-run 代码全平台共享；而且这条嵌入路径同
 ## 2. test-agent：on-device 的那一份 runner
 
 `src/toolchain/workload/dev/agent`（命名空间 `Z42.TestHost.Agent`）是一个薄前端，
-打包成 app.zpkg，经嵌入前端跑。**一份 z42 字节码，四平台同一个 runner**——
+打包成 app.zbin，经嵌入前端跑。**一份 z42 字节码，四平台同一个 runner**——
 这消除了 R1–R7 native driver 的四语言重复。
 
 一次性命令（经 `Environment.GetCommandLineArgs()` 拿到转发的 `-- <args>`）：

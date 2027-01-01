@@ -352,7 +352,7 @@ public static partial class ImportedSymbolLoader {
         if (previous != null) {
             r.ImplDiagnostics.Error(DiagnosticCodes.InvalidImpl,
                 "duplicate `" + key + "` in packages `" + previous.Value + "` and `" + packageName + "`",
-                new Span(0, 0, 1, 1, packageName + ".zpkg"));
+                new Span(0, 0, 1, 1, packageName + ".zbin"));
         } else {
             r.ImplOrigins.Put(key, new StrBox(packageName));
         }

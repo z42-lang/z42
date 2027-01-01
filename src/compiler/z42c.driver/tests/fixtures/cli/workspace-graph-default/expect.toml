@@ -5,11 +5,11 @@ desc = "显式图缺省在进程内构建（没有编译器插件、没给 --pac
 args = ["build", "--workspace", "--release"]
 exit = 0
 stdout_contains = ["building in this VM"]
-exists = ["out/gd.app/release/dist/gd.app.zpkg"]
+exists = ["out/gd.app/release/dist/gd.app.zbin"]
 
 [[step]]
 tool = "run"
-target = "out/gd.app/release/dist/gd.app.zpkg"
+target = "out/gd.app/release/dist/gd.app.zbin"
 exit = 0
 stdout_equals = "42"
 

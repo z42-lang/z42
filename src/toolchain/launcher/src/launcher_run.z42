@@ -40,7 +40,7 @@ sealed class RunOptions {
 void _printRunHelp() {
     Console.WriteLine("z42 run — build and run a project, example, or compiled app");
     Console.WriteLine("");
-    Console.WriteLine("usage: z42 run [options] [<file.z42> | <project-dir> | <manifest> | <app.zbin> | <app.zpkg>] [-- <program args>]");
+    Console.WriteLine("usage: z42 run [options] [<file.z42> | <project-dir> | <manifest> | <app.zbin>] [-- <program args>]");
     Console.WriteLine("");
     Console.WriteLine("Without a target, the nearest z42.toml in the current directory or its parents is");
     Console.WriteLine("built (only what changed) and run.");
@@ -167,6 +167,11 @@ int _validateRunOptions(RunOptions opt) {
 }
 
 string _resolveRunTarget(RunOptions opt, ref int errCode) {
+    if (opt.App.ToLower().EndsWith(".zpkg") && !Directory.Exists(opt.App)) {
+        ConsoleError.WriteLine("z42 run: use z42 package unpack for .zpkg archives and run the .zbin entry point");
+        errCode = 2;
+        return "";
+    }
     if (opt.App.EndsWith(".z42")) {
         string sfManifest = _synthSingleFileManifest(opt.App);
         if (sfManifest.Length == 0) { errCode = 2; return ""; }
@@ -212,10 +217,10 @@ void _execRunVm(string app, RunOptions opt) {
 }
 
 bool _isCompiledTarget(string path) {
-    return path.EndsWith(".zbin") || path.EndsWith(".zpkg") || path.EndsWith(".zbc");
+    return path.EndsWith(".zbin") || path.EndsWith(".zbc");
 }
 
-// 待构建的源码目标：目录，或清单文件（`z42.toml` / `<name>.z42.toml`）。`.zbin`/`.zpkg`/`.zbc` 直接运行。
+// 待构建的源码目标：目录，或清单文件（`z42.toml` / `<name>.z42.toml`）。`.zbin`/`.zbc` 直接运行。
 bool _isSourceProject(string app) {
     if (_isCompiledTarget(app)) { return false; }
     if (app.EndsWith(".toml")) { return true; }
@@ -347,7 +352,7 @@ string _buildAndResolveRun(string manifest, string binName, bool isRelease, bool
     string projDir = Path.GetDirectoryName(manifest);
     if (projDir.Length == 0) { projDir = "."; }
     string distDir = BuildLayout.Resolve(pm, projDir, isRelease).DistDir;
-    string zpkg = Path.Join(distDir, target + ".zpkg");
+    string zpkg = Path.Join(distDir, target + ".zbin");
     if (!File.Exists(zpkg)) {
         ConsoleError.WriteLine("z42 run: build produced no " + zpkg);
         errCode = 1;
@@ -389,7 +394,7 @@ void _listExes(ProjectManifest pm) {
 
 // 复用 z42b 的 example 发现、父包构建、派生清单与依赖同置，构建后返回产物 zpkg 路径。
 string _buildAndResolveExample(string manifest, string exampleName, bool isRelease, ref int errCode) {
-    string z42b = Path.Join(_home(), "programs/z42b/z42.builder.zpkg");
+    string z42b = Path.Join(_home(), "programs/z42b/z42.builder.zbin");
     if (!File.Exists(z42b)) {
         ConsoleError.WriteLine("z42 run: z42b not found at " + z42b + " — reinstall z42");
         errCode = 2;

@@ -3,7 +3,7 @@ desc = "用户工程显式引用编译器域库：不声明看不见；按名声
 # shipped/ = stdlib flat 减去编译器域包（用户看到的 libs）
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "shipped/"
 
 [[step]]
@@ -18,29 +18,29 @@ paths = ["shipped/z42c.*", "shipped/z42.binary.*", "shipped/z42.project.*", "shi
 # sdk/programs/z42c/ = 编译器域包（假 SDK），经 Z42_HOME 交给 z42c；继承来的 Z42_PORTABLE_VM 删掉，免得混进种子 SDK
 [[step]]
 tool = "copy"
-from = "{compiler}/z42c.*.zpkg"
+from = "{compiler}/z42c.*.zbin"
 to = "sdk/programs/z42c/"
 
 [[step]]
 tool = "copy"
-from = "{compiler}/z42.binary.zpkg"
+from = "{compiler}/z42.binary.zbin"
 to = "sdk/programs/z42c/"
 
 [[step]]
 tool = "copy"
-from = "{compiler}/z42.project.zpkg"
+from = "{compiler}/z42.project.zbin"
 to = "sdk/programs/z42c/"
 
 [[step]]
 tool = "copy"
-from = "{compiler}/z42.build.zpkg"
+from = "{compiler}/z42.build.zbin"
 to = "sdk/programs/z42c/"
 
 [[step]]
 tool = "copy"
-from = "{compiler}/z42.scripting.zpkg"
+from = "{compiler}/z42.scripting.zbin"
 to = "sdk/programs/z42c/"
-exists = ["sdk/programs/z42c/z42c.syntax.zpkg"]
+exists = ["sdk/programs/z42c/z42c.syntax.zbin"]
 
 # ① 不声明 + using Z42.Syntax ⇒ 编不过，且错误与 Z42.Syntax 的类型有关
 [[step]]
@@ -58,8 +58,8 @@ libs = "shipped"
 env = { Z42_HOME = "{case}/sdk" }
 env_remove = ["Z42_PORTABLE_VM"]
 exit = 0
-exists = ["decl/artifacts/release/dist/z42c.syntax.zpkg"]
-absent = ["decl/artifacts/release/dist/z42.core.zpkg"]
+exists = ["decl/artifacts/release/dist/z42c.syntax.zbin"]
+absent = ["decl/artifacts/release/dist/z42.core.zbin"]
 
 # ③ 已删除的 ${compiler_libs} 路径宏 ⇒ 当场报「已删除」并给出按名写法
 [[step]]

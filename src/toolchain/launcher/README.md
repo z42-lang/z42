@@ -7,7 +7,7 @@ SDK 的唯一命令入口 `z42`：新建 / 构建 / 运行 / 测试工程、发�
 不管理多个运行时版本（SDK 单版本，运行应用用同址 `bin/z42vm`），不做自更新（由安装脚本负责）。
 
 `z42` 本身是通用 apphost stub（`src/toolchain/workload/desktop/platform/apphost`），打包时 patch 成
-payload=`programs/launcher/launcher.zpkg`；本目录只有 launcher 核心的 z42 源。
+payload=`programs/launcher/launcher.zbin`；本目录只有 launcher 核心的 z42 源。
 
 ## 功能索引
 
@@ -67,5 +67,5 @@ README）：新手路径（new → run → build → clean / 版本 / 帮助 / �
 | `src/launcher_ide.z42` | VS Code 源码工作区、任务和调试配置 |
 | `src/launcher_mobile_static.z42` | 移动端静态库与组件注册头文件 |
 | `src/launcher_workload.z42` | `workload` 子命令 |
-| `z42.toml` | launcher 工程清单（产出 `launcher.zpkg` + 根 `z42` apphost） |
+| `z42.toml` | launcher 工程清单（产出 `launcher.zbin` + 根 `z42` apphost） |
 | `tests/fixtures/package/` | 发行包夹具（`xtask package sdk --verify` 在打包出的 SDK 上跑；格式见该目录 README） |

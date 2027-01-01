@@ -35,7 +35,7 @@ string _writeSharedPkg(string dir, string name, string typeName) {
     CompileArtifacts art = PackageCompile.Compile(_pkgInputs(name,
         "namespace Shared.Ns;\npublic class " + typeName + " { public int V() { return 1; } }\n"));
     Assert.Equal(0, art.ErrorCount);
-    string p = Path.Join(dir, name + ".zpkg");
+    string p = Path.Join(dir, name + ".zbin");
     File.WriteAllBytes(p, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     return p;
 }

@@ -16,18 +16,18 @@ class BenchPrepareFixture : BenchPrepareOps {
         if (this.Compiles == this.FailAt) { return 17; }
         string baseline = Path.Join(this.Root, "base-src");
         if (tree.EndsWith("/src/compiler")) {
-            _gateAssert(File.ReadAllText(Path.Join(libs, "z42.core.zpkg")) == "pr-flat"
-                && File.Exists(Path.Join(libs, "z42c.keep.zpkg")) && !File.Exists(Path.Join(libs, "z42c.new.zpkg")),
+            _gateAssert(File.ReadAllText(Path.Join(libs, "z42.core.zbin")) == "pr-flat"
+                && File.Exists(Path.Join(libs, "z42c.keep.zbin")) && !File.Exists(Path.Join(libs, "z42c.new.zbin")),
                 "base compilation uses PR stdlib and declared base compiler providers, excluding new-only namespaces");
-            _benchFixtureFile(Path.Join(baseline, "artifacts/build/compiler/driver/release/dist/z42c.driver.zpkg"), "base-driver");
-            _benchFixtureFile(Path.Join(baseline, "artifacts/build/compiler/driver/release/dist/z42.core.zpkg"), "base-bundled-old");
+            _benchFixtureFile(Path.Join(baseline, "artifacts/build/compiler/driver/release/dist/z42c.driver.zbin"), "base-driver");
+            _benchFixtureFile(Path.Join(baseline, "artifacts/build/compiler/driver/release/dist/z42.core.zbin"), "base-bundled-old");
         } else if (_strIn(args, "--internal-of")) {
-            _gateAssert(libs == _libsDir(this.Root) && driver == Path.Join(this.Root, ".ab-base-alllibs/z42c.driver.zpkg")
+            _gateAssert(libs == _libsDir(this.Root) && driver == Path.Join(this.Root, ".ab-base-alllibs/z42c.driver.zbin")
                 && _strIn(args, "--internal-of") && _strIn(args, "z42.harness"), "carried plugin has the base driver, PR flat lookup and explicit host authorization");
         } else {
-            _gateAssert(libs == Path.Join(this.Root, ".ab-base-alllibs") && File.ReadAllText(Path.Join(libs, "z42.core.zpkg")) == "pr-flat",
+            _gateAssert(libs == Path.Join(this.Root, ".ab-base-alllibs") && File.ReadAllText(Path.Join(libs, "z42.core.zbin")) == "pr-flat",
                 "PR stdlib overrides the base driver's bundled seed before base stdlib is built");
-            _benchFixtureFile(Path.Join(baseline, "artifacts/build/libraries/core/release/dist/z42.core.zpkg"), "base-final");
+            _benchFixtureFile(Path.Join(baseline, "artifacts/build/libraries/core/release/dist/z42.core.zbin"), "base-final");
         }
         return 0;
     }
@@ -56,12 +56,12 @@ string _benchPrepareFixture(string root, string change) {
     _gitOutput(new string[]{ "-C", root, "add", "." });
     _gitOutput(new string[]{ "-C", root, "commit", "-qam", "head" });
     _benchFixtureFile(Path.Join(root, "artifacts/build/runtime/release-dynamic/z42vm"), "pr-vm");
-    _benchFixtureFile(Path.Join(root, "artifacts/build/compiler/z42c.driver/release/dist/z42c.driver.zpkg"), "pr-driver");
-    _benchFixtureFile(Path.Join(root, "artifacts/build/compiler/z42c.driver/release/dist/z42.core.zpkg"), "pr-bundled-old");
-    _benchFixtureFile(Path.Join(root, "artifacts/build/compiler/z42c.driver/release/dist/z42c.keep.zpkg"), "keep");
-    _benchFixtureFile(Path.Join(root, "artifacts/build/compiler/z42c.driver/release/dist/z42c.new.zpkg"), "new-only");
-    _benchFixtureFile(Path.Join(root, "artifacts/intermediate/libraries/flat/release/z42.core.zpkg"), "pr-flat");
-    _benchFixtureFile(Path.Join(root, "artifacts/build/libraries/core/release/dist/z42.core.zpkg"), "pr-final");
+    _benchFixtureFile(Path.Join(root, "artifacts/build/compiler/z42c.driver/release/dist/z42c.driver.zbin"), "pr-driver");
+    _benchFixtureFile(Path.Join(root, "artifacts/build/compiler/z42c.driver/release/dist/z42.core.zbin"), "pr-bundled-old");
+    _benchFixtureFile(Path.Join(root, "artifacts/build/compiler/z42c.driver/release/dist/z42c.keep.zbin"), "keep");
+    _benchFixtureFile(Path.Join(root, "artifacts/build/compiler/z42c.driver/release/dist/z42c.new.zbin"), "new-only");
+    _benchFixtureFile(Path.Join(root, "artifacts/intermediate/libraries/flat/release/z42.core.zbin"), "pr-flat");
+    _benchFixtureFile(Path.Join(root, "artifacts/build/libraries/core/release/dist/z42.core.zbin"), "pr-final");
     return base_;
 }
 
@@ -74,8 +74,8 @@ void _benchPrepareChecks() {
             var ops = new BenchPrepareFixture();
             BenchPrepared tools = _benchPrepare(root, base_, ops);
             _gateAssert(tools.Code == 0 && ops.Compiles == (change == "pre-plugin" ? 2 : 3) && ops.Runtimes == (change == "runtime" ? 1 : 0), "only production runtime changes rebuild the base VM");
-            _gateAssert(File.ReadAllText(Path.Join(tools.Base.Libs, "z42.core.zpkg")) == "base-final"
-                && File.ReadAllText(Path.Join(tools.Head.Libs, "z42.core.zpkg")) == "pr-final", "each measured side uses its own final stdlib, not bundled seeds");
+            _gateAssert(File.ReadAllText(Path.Join(tools.Base.Libs, "z42.core.zbin")) == "base-final"
+                && File.ReadAllText(Path.Join(tools.Head.Libs, "z42.core.zbin")) == "pr-final", "each measured side uses its own final stdlib, not bundled seeds");
             _gateAssert(tools.Base.Vm.Length == tools.Head.Vm.Length && tools.Base.Libs.Length == tools.Head.Libs.Length
                 && (change == "runtime" ? tools.Base.Vm != tools.Head.Vm : tools.Base.Vm == tools.Head.Vm), "measured paths are equal-length or share the exact unchanged VM");
             _gateAssert(_flowCommit(Path.Join(root, "head-src"), "HEAD") == _flowCommit(root, "HEAD"), "the head worktree uses the tested commit");
@@ -102,7 +102,7 @@ void _benchPrepareChecks() {
         try { _benchPrepare(root, protectedAlias, new BenchPrepareFixture()); } catch (Exception e) { aliasRejected = true; }
         _gateAssert(aliasRejected && File.ReadAllText(Path.Join(root, "artifacts/build/runtime/ab")) == "keep alias data", "an existing non-symlink runtime path is never overwritten");
         string corrupt = _benchPrepareFixture(root, "none");
-        _benchFixtureFile(Path.Join(root, "artifacts/build/compiler/z42c.driver/release/dist/z42c.keep.zpkg"), "");
+        _benchFixtureFile(Path.Join(root, "artifacts/build/compiler/z42c.driver/release/dist/z42c.keep.zbin"), "");
         bool corruptRejected = false;
         try { _benchPrepare(root, corrupt, new BenchPrepareFixture()); } catch (Exception e) { corruptRejected = true; }
         _gateAssert(corruptRejected, "empty compiler providers cannot silently produce an incomplete baseline");

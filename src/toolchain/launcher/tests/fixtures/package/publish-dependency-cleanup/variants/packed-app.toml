@@ -5,14 +5,14 @@ pack = true
 [sources]
 include = ["Main.z42"]
 [dependencies]
-"republish.leaf" = { path = "../vendor/republish.leaf.zpkg" }
+"republish.leaf" = { path = "../vendor/republish.leaf.zbin" }
 [build]
 dist_dir = "dist"
 [platform.desktop]
 apphost = true
 publish_dir = "published"
 bin = "bin/app"
-payload = "programs/app.zpkg"
+payload = "programs/app.zbin"
 
 [profile.release.runtime]
 gc-mode = "stw"

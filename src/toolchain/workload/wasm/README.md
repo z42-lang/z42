@@ -2,7 +2,7 @@
 
 ## 职责
 
-把 z42 VM 包成 WebAssembly + JS facade（`@z42/wasm`），供浏览器 / Node.js / wasm runtime 运行 packed `.zpkg`；
+把 z42 VM 包成 WebAssembly + JS facade（`@z42/wasm`），供浏览器 / Node.js / wasm runtime 运行 packed `.zbin`；
 并含 wasm 平台 workload 的 appbuilder（`export`）、测试宿主与 R1–R7 契约测试。仅 interp，无文件系统。
 
 ## 功能索引
@@ -26,13 +26,13 @@ import { Z42VM } from '@z42/wasm';
 import { bundleStdlibNode } from '@z42/wasm/stdlib-resolver';
 import { readFile } from 'node:fs/promises';
 
-const app = await readFile('app.zpkg');
+const app = await readFile('app.zbin');
 const libraries = await bundleStdlibNode(new URL('./libs/', import.meta.url));
 const vm = new Z42VM({
-    fileResolver: name => name === 'app.zpkg' ? app : libraries(name),
+    fileResolver: name => name === 'app.zbin' ? app : libraries(name),
     stdoutHandler: bytes => process.stdout.write(bytes),
 });
-try { vm.runApp('app.zpkg', undefined, []); }
+try { vm.runApp('app.zbin', undefined, []); }
 finally { vm.dispose(); }
 ```
 
@@ -45,11 +45,11 @@ import { bundleApplicationBrowser } from '@z42/wasm/stdlib-resolver';
 
 await init();
 const fileResolver = await bundleApplicationBrowser(
-    new URL('https://cdn.example.com/app/hello.zpkg'),
+    new URL('https://cdn.example.com/app/hello.zbin'),
     new URL('https://cdn.example.com/libs/'),
 );
 const vm = new Z42VM({ fileResolver });
-try { vm.runApp('hello.zpkg', undefined, []); }
+try { vm.runApp('hello.zbin', undefined, []); }
 finally { vm.dispose(); }
 ```
 

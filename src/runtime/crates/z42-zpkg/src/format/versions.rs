@@ -416,7 +416,7 @@ pub(crate) fn verify_zpkg_version(data: &[u8]) -> Result<()> {
 //
 // Why a distinct error type rather than the former `bail!("…")` strings: the
 // strict-pin policy above makes a version mismatch **unrecoverable** — a z42vm
-// can read exactly one format generation, so a mismatched .zpkg can never be
+// can read exactly one format generation, so a mismatched .zbin can never be
 // substituted or partially used. Callers that (correctly) downgrade an ordinary
 // "could not read this artifact" to a warning must NOT do so here: continuing
 // boots a world without a stdlib and the failure resurfaces much later as a
@@ -429,7 +429,7 @@ pub(crate) fn verify_zpkg_version(data: &[u8]) -> Result<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatKind { Zbc, Zpkg }
 
-/// A .zbc / .zpkg whose format version is not the one this runtime is pinned to.
+/// A .zbc / .zbin whose format version is not the one this runtime is pinned to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormatVersionMismatch {
     pub kind: FormatKind,

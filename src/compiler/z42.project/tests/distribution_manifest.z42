@@ -17,9 +17,9 @@ void _reject(string text) {
 
 [Test]
 void test_self_contained_package_needs_no_dependencies() {
-    var m = DistributionManifest.ParseText(_header() + "[managed]\nfiles=['lib/graphics.zpkg','lib/codec.zpkg']");
+    var m = DistributionManifest.ParseText(_header() + "[managed]\nfiles=['lib/graphics.zbin','lib/codec.zbin']");
     Assert.Equal(2, m.Managed.Length);
-    Assert.Equal("lib/codec.zpkg", m.Managed[1]);
+    Assert.Equal("lib/codec.zbin", m.Managed[1]);
     Assert.Equal(0, m.Dependencies.Length);
     Assert.Equal("library", m.Role);
 }
@@ -36,6 +36,7 @@ void test_package_role_is_independent_of_name() {
 
 [Test]
 void test_managed_roles() {
+    _reject(_header() + "[managed]\nfiles=['lib/a.zpkg']");
     var m = DistributionManifest.ParseText(_header() + "[managed]\nfiles=['lib/a.zbin','release/a.zbc','a.zsym']");
     Assert.Equal("graphics", m.Name);
     Assert.Equal("1.0.0", m.Version);

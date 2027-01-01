@@ -1,5 +1,5 @@
 # z42b — reflective [Test]/[Benchmark] host + desktop publish. Compiled to
-# z42.builder.zpkg (Exe-mode). xtask spawns it via z42vm to run a compiled
+# z42.builder.zbin (Exe-mode). xtask spawns it via z42vm to run a compiled
 # test/bench artifact (replacing the retired Rust z42-test-runner); the launcher
 # forwards `z42 test`/`z42 bench`/`z42 publish` here.
 #
@@ -51,7 +51,7 @@ output_dir = "../../../artifacts/build/toolchain/builder"
 
 [profile.release.runtime]
 # add-deployment-model 批 5 use：编译器组件的位置**声明在这里**，不再硬编码进代码。
-# `_findCompilerZpkg` 读 `ModuleSearch.Dirs()`（= VM 已解析的搜索序）在其中找 `z42c.pipeline.zpkg`。
+# `_findCompilerZpkg` 读 `ModuleSearch.Dirs()`（= VM 已解析的搜索序）在其中找 `z42c.pipeline.zbin`。
 #
 # 🔴 **只配一条**：`probing-paths` 是**平台分隔符**分隔的（unix `:` / windows `;`），
 # 跨平台清单里写多条就必然在一个平台上错。初稿配了两条（SDK 态 + 开发树），
@@ -70,4 +70,4 @@ probing-paths = "../z42c"
 [platform.desktop]
 apphost     = true
 bin         = "bin/z42b"
-payload     = "programs/z42b/z42.builder.zpkg"
+payload     = "programs/z42b/z42.builder.zbin"

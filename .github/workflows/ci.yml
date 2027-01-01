@@ -328,7 +328,7 @@ jobs:
         with:
           gh-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # 所有平台无关工具链 .zpkg（含 z42b / launcher / z42d / z42i / workloads）一次性编好进 artifact，
+      # 所有平台无关工具链 .zbin（含 z42b / launcher / z42d / z42i / workloads）一次性编好进 artifact，
       # 四平台 package-host 直接复用；`package ci` 只组装。
       - name: Snapshot built toolchain (package ci; zpkg products only)
         shell: bash
@@ -391,8 +391,8 @@ jobs:
         with:
           name: current-sdk-ubuntu-latest
           path: .z42
-      # .z42 无预编译 xtask.zpkg 与 apphost：.github/ci/xtask 先用这套 current-sdk 的 z42vm + z42c.driver.zpkg
-      # 编译 xtask.zpkg，再直接在这套工具链上解包共享 goldens 并执行 INTERP e2e（含 cross-zpkg 与 multi-exe）。
+      # .z42 无预编译 xtask.zbin 与 apphost：.github/ci/xtask 先用这套 current-sdk 的 z42vm + z42c.driver.zbin
+      # 编译 xtask.zbin，再直接在这套工具链上解包共享 goldens 并执行 INTERP e2e（含 cross-zpkg 与 multi-exe）。
       - name: Compile xtask and run INTERP e2e via ONLY the downloaded current-sdk
         shell: bash
         run: ./.github/ci/xtask --toolchain "$PWD/.z42" test e2e --mode interp --no-rebuild --goldens-archive .z42/goldens.tar --jobs 4

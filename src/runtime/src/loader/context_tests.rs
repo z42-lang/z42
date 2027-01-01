@@ -390,7 +390,7 @@ fn publication_rechecks_the_dependency_after_resolver_reentry() {
     let assembly = registry.load_into(owner, "library", mk_module(&["Demo.Lib"])).unwrap();
     let module = registry.assembly_module(assembly).unwrap();
     let mut imports = PrivateImports::default();
-    imports.bind("library.zpkg".into(), SharedTarget { assembly, module }, crate::object::Value::Null);
+    imports.bind("library.zbin".into(), SharedTarget { assembly, module }, crate::object::Value::Null);
     registry.unload(owner);
     assert!(matches!(registry.load_linked(client, "entry", mk_module(&[]), imports, false),
         Err(super::ContextLoadError::Inactive)));

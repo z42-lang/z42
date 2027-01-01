@@ -268,8 +268,10 @@ jobs:
           xtask bench --micro-ab --owners "${BENCH_OWNERS?benchmark scope is required}" --threshold-time 0.15 \
               --base-vm "${{ steps.prepare.outputs.base_vm }}" \
               --base-libs "${{ steps.prepare.outputs.base_libs }}" \
+              --base-driver "${{ steps.prepare.outputs.base_driver }}" \
               --pr-vm "${{ steps.prepare.outputs.head_vm }}" \
-              --pr-libs "${{ steps.prepare.outputs.head_libs }}"
+              --pr-libs "${{ steps.prepare.outputs.head_libs }}" \
+              --pr-driver "${{ steps.prepare.outputs.head_driver }}"
 
       - name: Upload A/B results
         if: always()

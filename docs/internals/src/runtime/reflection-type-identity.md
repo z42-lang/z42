@@ -118,7 +118,7 @@ VM 向 `MemberInfo` 的单个 `long` 字段写入 handle。反射子类复用 `M
 
 ### 零拷贝 `mmap` `RMET` 元数据直映
 
-`MemberInfo`（12 B `ZpkgMemberHeader`）、`Type`（40 B `ZpkgTypeDef`）、`FieldInfo`（32 B `ZpkgFieldDef`）与 `MethodBase` / `MethodInfo`（32 B `ZpkgMethodDef`）本身就是映射 `.zpkg` 只读 `mmap` `RMET` 表的双平面类（无额外影子结构体）。
+`MemberInfo`（12 B `ZpkgMemberHeader`）、`Type`（40 B `ZpkgTypeDef`）、`FieldInfo`（32 B `ZpkgFieldDef`）与 `MethodBase` / `MethodInfo`（32 B `ZpkgMethodDef`）本身就是映射 `.zbin` 只读 `mmap` `RMET` 表的双平面类（无额外影子结构体）。
 
 - VM 分配反射对象时通过 `RuntimeLoader::find_{type,field,method}_meta_ptr` 解析对应 `RMET` 行首地址，写入 `$native_ptr` 与快速布尔标记 `_hasNativeMeta`。
 - 绑定态下，`Type` 的 `IsAbstract` / `IsSealed` / `IsValueType` / `IsRecord` / `IsInterface` / `IsEnum` / `IsDelegate` / `IsClass` / `IsGenericType` / `IsGenericTypeDefinition` / `Visibility`（含 6 个 C# 派生可见性属性），以及 `FieldInfo` / `MethodBase` / `MethodInfo` 的静态性、可见性与修饰符属性全部直接读取 `mmap` `extern` 字段，热路径 **0 次 FFI**；数组/合成/接口抽象方法等未绑定对象平滑回退到托管槽或私有 `[Native]` 后备。

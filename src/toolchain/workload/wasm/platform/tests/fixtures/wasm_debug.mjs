@@ -35,7 +35,7 @@ for (const flags of [[], ['--profiler'], ['--debugger'], ['--profiler', '--debug
     const stops = [];
     const vm = new Z42VM({fileResolver, breakpoints: debug ? breakpoints : [], onBreakpoint: p => stops.push(p)});
     try {
-        const m = vm.loadBytes(app, 'engine.zpkg');
+        const m = vm.loadBytes(app, 'engine.zbin');
         const invoke = (name, args) => vm.invoke(vm.resolveEntry(m, 'EngineComponentProbe.' + name), args);
         assert.equal(invoke('Echo', [40]), 41);
         assert.equal(stops.length, debug ? 1 : 0);

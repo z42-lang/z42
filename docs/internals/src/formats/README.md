@@ -3,7 +3,7 @@
 zbc（字节码）、zpkg（包）、IR —— **编译器与运行时之间的协议**：z42c 产出、z42vm 消费。
 两边的人都要查，所以独立成部分。
 
-本节的 zpkg 指编译容器。发布类库的 `.zbin` 使用同一编码。`z42 package pack` 生成的同后缀 `.zpkg` 是分发归档，见[分发包清单](../compiler/project-model.md#分发包清单的读取边界)。
+本节的 zpkg 指编译容器。发布类库的 `.zbin` 使用同一编码。`z42 package pack` 生成的 `.zpkg` 是分发归档，见[分发包清单](../compiler/project-model.md#分发包清单的读取边界)。
 
 | 格式 | 是什么 | 权威实现 |
 |---|---|---|

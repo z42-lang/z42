@@ -187,7 +187,7 @@ void _relCanonicalEntries(string archive) {
 void _relZipRoundtrip(string work) {
     string source = Path.Join(work, "zip input's files");
     Directory.Create(Path.Join(source, "libs/nested")); Directory.Create(Path.Join(source, "empty"));
-    File.WriteAllText(Path.Join(source, "libs/nested/with spaces.zpkg"), "nested bytes");
+    File.WriteAllText(Path.Join(source, "libs/nested/with spaces.zbin"), "nested bytes");
     File.WriteAllBytes(Path.Join(source, "libs/nested/payload"), _relBinaryPayload());
     File.WriteAllText(Path.Join(source, ".hidden"), "hidden bytes");
     string archive = Path.Join(work, "zip output's archive.zip");
@@ -195,7 +195,7 @@ void _relZipRoundtrip(string work) {
     _relCanonicalEntries(archive);
     string target = Path.Join(work, "zip output"); Directory.Create(target);
     _relExtractArchive(archive, target).Run().EnsureSuccess();
-    _gateAssert(File.ReadAllText(Path.Join(target, "libs/nested/with spaces.zpkg")) == "nested bytes", "zip preserves nested paths");
+    _gateAssert(File.ReadAllText(Path.Join(target, "libs/nested/with spaces.zbin")) == "nested bytes", "zip preserves nested paths");
     _relCheckBinary(Path.Join(target, "libs/nested/payload"));
     _gateAssert(File.ReadAllText(Path.Join(target, ".hidden")) == "hidden bytes", "zip preserves hidden files");
     _gateAssert(Directory.Exists(Path.Join(target, "empty")), "zip preserves empty directories");

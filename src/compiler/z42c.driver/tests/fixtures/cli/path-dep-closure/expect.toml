@@ -1,8 +1,8 @@
-desc = "两层 path 依赖：闭包自动建、全体（含 bar 没声明的 baz）colocate 进 bar/dist、bar.zpkg 直跑（见 README）"
+desc = "两层 path 依赖：闭包自动建、全体（含 bar 没声明的 baz）colocate 进 bar/dist、bar.zbin 直跑（见 README）"
 args = ["build", "bar/pathdep.bar.z42.toml", "--release"]
 exit = 0
-exists = ["bar/artifacts/release/dist/pathdep.foo.zpkg", "bar/artifacts/release/dist/pathdep.baz.zpkg"]
+exists = ["bar/artifacts/release/dist/pathdep.foo.zbin", "bar/artifacts/release/dist/pathdep.baz.zbin"]
 
 [run]
-target = "bar/artifacts/release/dist/pathdep.bar.zpkg"
+target = "bar/artifacts/release/dist/pathdep.bar.zbin"
 exit = 0

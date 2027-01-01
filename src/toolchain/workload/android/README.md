@@ -2,9 +2,9 @@
 
 ## 职责
 
-把 z42 VM 编进 Gradle AAR 模块（`io.z42.vm.Z42VM`），Kotlin / Compose app 引入后运行 packed `.zpkg`；
+把 z42 VM 编进 Gradle AAR 模块（`io.z42.vm.Z42VM`），Kotlin / Compose app 引入后运行 packed `.zbin`；
 并含 Android 平台 workload 的 appbuilder（`export`）与 R1–R7 嵌入契约测试。默认使用 interp，arm64/x64 可显式选择独立 JIT 组件。
-不做：编译 `.z42`（host 端 z42c 构建 packed `.zpkg` 后装进 assets）。
+不做：编译 `.z42`（host 端 z42c 构建 packed `.zbin` 后装进 assets）。
 
 ## 功能索引
 
@@ -27,7 +27,7 @@ val resolver = AssetZpkgResolver(assets, directories = listOf(filesDir))
 Z42VM(fileResolver = resolver, stdoutHandler = { bytes ->
     runOnUiThread { textView.append(String(bytes)) }
 }).use { vm ->
-    vm.runApp("hello.zpkg")
+    vm.runApp("hello.zbin")
 }
 ```
 
@@ -42,7 +42,7 @@ Z42VM(fileResolver = resolver, stdoutHandler = { bytes ->
 
 产物在宿主工程副本 `artifacts/intermediate/toolchain/workload/android/host/`（不写本目录）：
 `z42vm/build/outputs/aar/z42vm-release.aar`、`jniLibs/{arm64-v8a,x86_64}/libz42.so`、
-`assets/stdlib/*.zpkg`（按逻辑文件名读取）。
+`assets/stdlib/*.zbin`（按逻辑文件名读取）。
 
 ## Runtime 组装
 

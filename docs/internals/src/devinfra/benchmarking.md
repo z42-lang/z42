@@ -121,7 +121,7 @@ PR 新增或改名的基准在 base 无对应 ⇒ 信息性 skip。
     --pr-vm <head-vm> --pr-libs <head-flat-libs> --threshold-time 0.15
 ```
 
-`--base-driver` / `--pr-driver` 可显式指定；默认取对应 libs 下的 `z42c.driver.zpkg`。
+`--base-driver` / `--pr-driver` 可显式指定；默认取对应 libs 下的 `z42c.driver.zbin`。
 两侧各自启动独立 xtask 捕获进程，避免仓库根与工具探测缓存跨树复用。首轮先采 PR，之后逐轮交换先跑的一侧。
 首轮无可疑项直接通过；否则两侧各重采两轮，再由 `--micro-diff` 判定。捕获失败立即返回其退出码，
 结果缺失或判定输入错误不会按“无回归”放行；报告仍写入 `artifacts/reports/benches/micro-*.json`。

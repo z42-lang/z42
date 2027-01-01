@@ -10,7 +10,7 @@ pub struct ZbcSidecarData {
     pub functions: Vec<DebugFuncEntry>,
 }
 
-/// Decoded contents of a `.zpkg` sidecar (zpkg with `FlagSymOnly` set).
+/// Decoded contents of a `.zbin` sidecar (zpkg with `FlagSymOnly` set).
 /// Mirrors C# `ZpkgReader.ZpkgSidecarData`.
 #[derive(Debug)]
 pub struct ZpkgSidecarData {
@@ -77,7 +77,7 @@ pub fn parse_zbc_sidecar(data: &[u8]) -> Result<ZbcSidecarData> {
     Ok(ZbcSidecarData { build_id, functions })
 }
 
-/// Parses a `.zpkg` sidecar (SymOnly zpkg): META + STRS + MDBG + BLID.
+/// Parses a `.zbin` sidecar (SymOnly zpkg): META + STRS + MDBG + BLID.
 pub fn parse_zpkg_sidecar(data: &[u8]) -> Result<ZpkgSidecarData> {
     if data.len() < 16 || &data[0..4] != ZPKG_MAGIC {
         bail!("not a zpkg sidecar (bad magic)");
@@ -173,10 +173,10 @@ enum LazySidecarKind {
     },
 }
 
-/// Shared lazy debug-symbol sidecar for all functions in one `.zbc` or `.zpkg`.
+/// Shared lazy debug-symbol sidecar for all functions in one `.zbc` or `.zbin`.
 ///
 /// The `.zsym` file is neither read from disk nor parsed until a function's
-/// `line_table()` or `local_vars()` is queried. For `.zpkg` sidecars, decoding
+/// `line_table()` or `local_vars()` is queried. For `.zbin` sidecars, decoding
 /// is scoped to the queried module and separates `line_table` (stack traces)
 /// from `local_vars` (debugger), so a stack trace never decodes unrelated
 /// modules or allocates local-variable tables.
@@ -261,7 +261,7 @@ impl LazySidecar {
         }
     }
 
-    /// True if module `module_idx` has materialized its line table (`.zpkg` sidecars).
+    /// True if module `module_idx` has materialized its line table (`.zbin` sidecars).
     #[cfg(test)]
     pub(crate) fn is_module_lines_loaded(&self, module_idx: usize) -> bool {
         match &self.kind {

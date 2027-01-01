@@ -75,7 +75,7 @@
    `z42c.semantics/tests/typecheck/crosspkg_duplicate/`。
 3. **跨包负例（fixture）**——在 [z42c.pipeline 的 fixtures](../compiler/z42c.pipeline/tests/fixtures/cross-zpkg) 里放
    `expected_build_error.txt`（**不是** `expected_output.txt`），内容为 stderr 必须包含的子串；
-   `main` 编过了判红，错误文本对不上也判红。走真实三包 + 真 .zpkg 元数据，慢但覆盖真实接线。
+   `main` 编过了判红，错误文本对不上也判红。走真实三包 + 真 .zbin 元数据，慢但覆盖真实接线。
    范例见 `cross-zpkg/dup_fqn_crosspkg/`、`class_internal_access`、`interface_internal_access`。
 
 ## 用例文件约定

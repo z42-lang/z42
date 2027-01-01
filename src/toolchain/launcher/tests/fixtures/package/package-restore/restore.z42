@@ -21,12 +21,12 @@ void Check(string path, string expected) {
 void CheckLibraries() {
     string sdk = Path.GetDirectoryName(Environment.GetCommandLineArgs()[0]);
     Directory.Create("compiled");
-    File.Copy(Path.Join(sdk, "libs/z42.core.zpkg"), "compiled/lib.zpkg");
+    File.Copy(Path.Join(sdk, "libs/z42.core.zbin"), "compiled/lib.zbin");
     File.Copy(Path.Join(sdk, "libs/z42.core.zsym"), "compiled/debug.zsym");
-    File.WriteAllText("compiled/z42.toml", "[package]\nname='core'\nversion='1.0.0'\n[managed]\nfiles=['lib.zpkg','debug.zsym']\n");
+    File.WriteAllText("compiled/z42.toml", "[package]\nname='core'\nversion='1.0.0'\n[managed]\nfiles=['lib.zbin','debug.zsym']\n");
     string digest = Cache("compiled");
     string dir = Package("restore").Arg(digest).Run().EnsureSuccess().Stdout.Trim();
-    if (!File.Exists(Path.Join(dir, "z42.core.zpkg")) || !File.Exists(Path.Join(dir, "z42.core.zsym"))) {
+    if (!File.Exists(Path.Join(dir, "z42.core.zbin")) || !File.Exists(Path.Join(dir, "z42.core.zsym"))) {
         throw new Exception("logical library name or matching symbols missing");
     }
 }

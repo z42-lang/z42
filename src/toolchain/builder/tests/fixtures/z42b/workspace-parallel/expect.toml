@@ -3,7 +3,7 @@ desc = "complete diamond graph builds the shared leaf once and reuses completed 
 args = ["build", "{case}", "--package-jobs", "1"]
 exit = 0
 stdout_count = [["] demo.d: succeeded", "1"], [": succeeded", "4"]]
-exists = ["artifacts/demo.a/debug/dist/demo.a.zpkg", "artifacts/demo.a/debug/dist/demo.d.zpkg"]
+exists = ["artifacts/demo.a/debug/dist/demo.a.zbin", "artifacts/demo.a/debug/dist/demo.d.zbin"]
 [[step]]
 tool = "copy"
 from = "artifacts/demo.a/debug/dist"
@@ -15,7 +15,7 @@ paths = ["artifacts"]
 args = ["build", "{case}", "--package-jobs", "2"]
 exit = 0
 stdout_count = [["] demo.d: succeeded", "1"], [": succeeded", "4"]]
-same_bytes = [["reference/demo.a.zpkg", "artifacts/demo.a/debug/dist/demo.a.zpkg"], ["reference/demo.b.zpkg", "artifacts/demo.a/debug/dist/demo.b.zpkg"], ["reference/demo.c.zpkg", "artifacts/demo.a/debug/dist/demo.c.zpkg"], ["reference/demo.d.zpkg", "artifacts/demo.a/debug/dist/demo.d.zpkg"]]
+same_bytes = [["reference/demo.a.zbin", "artifacts/demo.a/debug/dist/demo.a.zbin"], ["reference/demo.b.zbin", "artifacts/demo.a/debug/dist/demo.b.zbin"], ["reference/demo.c.zbin", "artifacts/demo.a/debug/dist/demo.c.zbin"], ["reference/demo.d.zbin", "artifacts/demo.a/debug/dist/demo.d.zbin"]]
 [[step]]
 args = ["build", "{case}", "--package-jobs", "0"]
 exit = "nonzero"
@@ -32,7 +32,7 @@ args = ["build", "{case}", "--package-jobs", "2"]
 exit = "nonzero"
 stdout_count = [["] demo.d: failed", "1"], [": blocked", "3"]]
 stdout_not_contains = [": succeeded"]
-absent = ["artifacts/demo.a/debug/dist/demo.a.zpkg", "artifacts/demo.b/debug/dist/demo.b.zpkg", "artifacts/demo.c/debug/dist/demo.c.zpkg"]
+absent = ["artifacts/demo.a/debug/dist/demo.a.zbin", "artifacts/demo.b/debug/dist/demo.b.zbin", "artifacts/demo.c/debug/dist/demo.c.zbin"]
 [[step]]
 tool = "copy"
 from = "replacements/cycle.toml"

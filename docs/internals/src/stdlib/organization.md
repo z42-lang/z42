@@ -274,6 +274,6 @@ C# BCL 与 Rust std 是两个极端：C# 的分发单位是 assembly、CoreLib �
 
 两个 z42 独有的约束把这个选择钉死：
 
-1. **包名 = zpkg 文件名**，`z42.core.zpkg` / `z42.io.zpkg` 是物理产物。
+1. **包名 = zpkg 文件名**，`z42.core.zbin` / `z42.io.zbin` 是物理产物。
 2. **执行基座 native 语义层集中在 core**（见 §3）——这是 C# 没有、Rust 也没有的一刀，来自 z42
    「脚本 vs native」这条 C#/Rust 都不存在的分界。

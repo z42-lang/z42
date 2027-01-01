@@ -43,7 +43,7 @@ class BuildWorkloadCommand : Command {
 }
 
 // `build toolchain [z42b|zpkgs]`：不带 component = 全部 apphost；`z42b` = 只按当前 z42c 编 z42b；
-// `zpkgs` = 编齐全部平台无关的 workload + 工具链 .zpkg（CI 暂存 toolchain artifact 前用，四平台打包复用）。
+// `zpkgs` = 编齐全部平台无关的 workload + 工具链 .zbin（CI 暂存 toolchain artifact 前用，四平台打包复用）。
 class BuildToolchainCommand : Command {
     [Argument("only (re)build z42b or all platform-neutral toolchain zpkgs, no apphost publish (default: all apphosts)",
               choices: new string[]{ "z42b", "zpkgs" })]

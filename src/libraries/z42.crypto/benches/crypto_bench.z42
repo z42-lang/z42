@@ -1,6 +1,6 @@
 // Micro-benchmarks for z42.crypto hot paths — SHA-256 and BLAKE3 over small and
 // multi-chunk (>1024B, exercises the BLAKE3 tree path — a past bug surface) inputs.
-// Baseline data for the 0.4.x perf stream. Run via `z42 xtask.zpkg bench stdlib z42.crypto`.
+// Baseline data for the 0.4.x perf stream. Run via `z42 xtask.zbin bench stdlib z42.crypto`.
 
 namespace Z42CryptoBench;
 

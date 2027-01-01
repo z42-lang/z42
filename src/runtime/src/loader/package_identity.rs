@@ -9,12 +9,12 @@ pub(super) struct PackageIdentity {
 }
 
 impl PackageIdentity {
-    pub(super) fn from_program(decoded: &DecodedProgram, path: Option<&str>) -> Option<Self> {
+    pub(super) fn from_program(decoded: &DecodedProgram) -> Option<Self> {
         if !decoded.import_namespaces.is_empty() {
             return None;
         }
         Some(Self {
-            file: super::compiled_name(decoded.package_name.as_ref()?, path),
+            file: super::compiled_name(decoded.package_name.as_ref()?),
             digest: decoded.content_id.clone()?,
             dependencies: decoded.dependencies.iter().map(|dep| dep.file.clone()).collect(),
         })

@@ -3,7 +3,7 @@ outside_repo = true
 
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "libs/"
 
 # ① 阴性：插件目录还没有那份 zpkg（哪怕将来有人误放进 libs/ 也一样找不到）→ 名字条目判「未在插件目录找到」
@@ -17,14 +17,14 @@ stderr_contains = ["未找到"]
 [[step]]
 tool = "copy"
 from = "variants/not-a-zpkg.txt"
-to = "plugins/e2e.bgen.zpkg"
+to = "plugins/e2e.bgen.zbin"
 
 [[step]]
 args = ["build", "app/e2e.bapp.z42.toml", "--release"]
 libs = "libs"
 env = { Z42_PLUGINS = "{case}/plugins" }
 exit = "nonzero"
-stderr_contains = ["候选插件包", "e2e.bgen.zpkg", "读不出来"]
+stderr_contains = ["候选插件包", "e2e.bgen.zbin", "读不出来"]
 
 # ② 编出插件产物、放进插件目录
 [[step]]
@@ -33,7 +33,7 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "plug/artifacts/release/dist/e2e.bgen.zpkg"
+from = "plug/artifacts/release/dist/e2e.bgen.zbin"
 to = "plugins/"
 
 # ③ 阳性：Z42_PLUGINS 指向它 → 按名解析成功、generator 产的符号可用
@@ -45,6 +45,6 @@ exit = 0
 
 [[step]]
 tool = "run"
-target = "app/artifacts/release/dist/e2e.bapp.zpkg"
+target = "app/artifacts/release/dist/e2e.bapp.zbin"
 exit = 0
 stdout_equals = "42"

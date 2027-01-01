@@ -23,7 +23,7 @@ int _testExamples(TestDocsCommand o) {
         : (o.Sdk.Length > 0 ? o.Sdk : _devSdkDir(root));
     if (!Path.IsRooted(sdk)) { sdk = Path.Join(root, sdk); }
     string launcher = Path.Join(sdk, Platform.IsWindows() ? "z42.exe" : "z42");
-    if (!File.Exists(launcher) || !File.Exists(Path.Join(sdk, "programs/launcher/launcher.zpkg"))) {
+    if (!File.Exists(launcher) || !File.Exists(Path.Join(sdk, "programs/launcher/launcher.zbin"))) {
         ConsoleError.WriteLine("  ✗ no runnable SDK at " + sdk + " (needs z42 + programs/launcher/)");
         ConsoleError.WriteLine("    build one with: xtask build toolchain && xtask package dev-sdk   (or pass --sdk <dir>)");
         return 1;

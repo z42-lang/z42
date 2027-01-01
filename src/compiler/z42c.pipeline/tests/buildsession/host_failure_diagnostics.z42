@@ -34,8 +34,8 @@ void test_failed_edit_preserves_diagnostics_and_previous_package() {
     try {
         string lib = Path.Join(o.ProjectDir, "lib");
         Directory.Create(lib);
-        string core = Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg");
-        File.WriteAllBytes(Path.Join(lib, "z42.core.zpkg"), File.ReadAllBytes(core));
+        string core = Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zbin");
+        File.WriteAllBytes(Path.Join(lib, "z42.core.zbin"), File.ReadAllBytes(core));
         o.BaseLibs = new string[] { lib };
         o.BaseLibsN = 1;
         string path = Path.Join(o.ProjectDir, "src/use.z42");

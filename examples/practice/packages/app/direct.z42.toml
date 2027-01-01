@@ -3,6 +3,9 @@ name = "frombinary"
 version = "1.0.0"
 kind = "exe"
 
+[build]
+output_dir = "artifacts/frombinary/${profile}"
+
 [sources]
 include = ["Main.z42"]
 

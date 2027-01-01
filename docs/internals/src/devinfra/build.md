@@ -47,7 +47,7 @@
 
 ```mermaid
 graph TD
-    S{warm 种子存在?<br/>z42c.driver.zpkg + stdlib dist} -->|否| C0[_ensureSeed：<br/>从 SDK-toolchain 布局<br/>暂存种子进 in-tree]
+    S{warm 种子存在?<br/>z42c.driver.zbin + stdlib dist} -->|否| C0[_ensureSeed：<br/>从 SDK-toolchain 布局<br/>暂存种子进 in-tree]
     S -->|是| G{代际相符?<br/>产物 zpkg minor<br/>== 本树写端 minor}
     G -->|否| D0[丢弃整代产物<br/>artifacts/build/compiler + libraries]
     D0 --> C0
@@ -64,13 +64,13 @@ graph TD
 阶段三用 hard-link（零拷贝）把各成员 dist 汇聚成单目录。
 
 收尾是 **release guard**（`_releaseGuard`）：各库的 `<lib>/<profile>/dist/` 与扁平视图里不得出现测试 / 基准的
-合成包（`<lib>.test.<unit>.zpkg` / `<lib>.bench.<unit>.zpkg`）——它们只该在 `<lib>/<profile>/{tests,benches}/…`
+合成包（`<lib>.test.<unit>.zbin` / `<lib>.bench.<unit>.zbin`）——它们只该在 `<lib>/<profile>/{tests,benches}/…`
 下，生产目录里的东西会随 SDK 发给用户。某处 output_dir 漏改时这是唯一会响的地方，所以每次 `build stdlib` 都扫。
 
 ### warm 判据带代际校验（「在不在」不等于「能用」）
 
 `_ensureSeed` 判断 in-tree 产物能不能当种子，**不能只看文件在不在**——还要看它是哪一代：
-读 `z42c.driver.zpkg` 与 `z42.core.zpkg` 头里的 zpkg **格式 minor**（`'Z''P''K'0 | major:u16le
+读 `z42c.driver.zbin` 与 `z42.core.zbin` 头里的 zpkg **格式 minor**（`'Z''P''K'0 | major:u16le
 | minor:u16le`，见 `z42.binary` 的 `ZpkgSections.Assemble`），与**本源码树写端**的
 `ZpkgWriter.Minor` 比对；不等就丢弃 `artifacts/build/{compiler,libraries}` 整代产物、
 退回冷启动重新供种，并打印一行说明。
@@ -126,7 +126,7 @@ gen2 = **用 gen1 的 driver 再跑一遍同样的 `--workspace`**；**gen1 与 
 实现在 `_testSelfHostByteIdentical`（`scripts/src/test/compiler/selfhost.z42`）：
 
 ```
-snapshot gen1: 拷 canonical dist 的每个 <member>.zpkg → artifacts/intermediate/compiler/selfhost-gen1
+snapshot gen1: 拷 canonical dist 的每个 <member>.zbin → artifacts/intermediate/compiler/selfhost-gen1
 rebuild gen2:  gen1 的自包含 driver 跑 build --workspace（Z42_LIBS = stdlib 扁平视图）→ 覆盖 canonical dist
 compare:       逐成员 _sectionsEqualIgnoreBlid(gen1, gen2)
 ```
@@ -245,13 +245,13 @@ Cargo 通过 `z42-test-fixtures` 启用相关用例，`Z42_TEST_FIXTURE_DIR` 和
 
 ## 7. strict-pin：改格式必须同 commit bump 且重生基线
 
-z42c（writer）在每个 `.zbc` / `.zpkg` 头写版本常量；z42vm（reader，
+z42c（writer）在每个 `.zbc` / `.zbin` 头写版本常量；z42vm（reader，
 `src/runtime/crates/z42-zpkg/src/reader/`）加载时**精确匹配 major + minor**，不匹配直接拒
 （`zpkg minor 22 not supported (writer 0.23)`），**没有兼容回退**。推论三条：
 
 - 改 wire 格式（新 opcode / section / 字段语义）→ **writer 与 reader 的版本常量必须同一 commit 一起
   bump**，否则 strict-pin 校验失败。完整同步清单见[格式 bump 清单](format-bump.md)。
-- strict-pin 让所有旧 `.zbc` / `.zpkg` 立即失效——所以 bump 后必须 `xtask build test` 重生 golden
+- strict-pin 让所有旧 `.zbc` / `.zbin` 立即失效——所以 bump 后必须 `xtask build test` 重生 golden
   基线，并重截 z42c 的 golden hex 单测（header 的 minor 字段会变）。
 - `reader/reader_tests.rs::zpkg_version_constants_pinned` 钉住 reader 常量的当前值，防止 writer/reader
   单边漂移悄悄溜过（曾漏改一侧 → fresh 构建炸、cache 命中蒙混）。
@@ -325,7 +325,7 @@ runlibs = 拷(该轨 stdlib) → _ensureBootstrapSelfDepLibs 预建自依赖库
 for m in members(拓扑序):
     <该轨 z42vm> <该轨 driver> --mode interp -- build <隔离清单(m)> \
         --release --no-incremental --output-dir <out/m>   Z42_LIBS=runlibs
-    产物存在且非空 → 拷 <m>.zpkg 进 runlibs                # 累积：供后续成员解析
+    产物存在且非空 → 拷 <m>.zbin 进 runlibs                # 累积：供后续成员解析
     否则 → 该轨 fail
 ```
 

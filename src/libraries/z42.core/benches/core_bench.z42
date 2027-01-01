@@ -1,7 +1,7 @@
 // Micro-benchmarks for z42.core hot paths — String ops + List growth. Dogfoods
 // the [Benchmark] + Bencher machinery on the most-exercised core primitives.
 // Modest sample counts keep the correctness wave fast; run via
-// `z42 xtask.zpkg bench stdlib z42.core` (or `z42b bench <compiled.zpkg>`;
+// `z42 xtask.zbin bench stdlib z42.core` (or `z42b bench <compiled.zbin>`;
 // add `--format json` for structured bench_stats).
 
 namespace Z42CoreBench;

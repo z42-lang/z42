@@ -54,7 +54,7 @@ sealed class BuildCommand : Command {
     private CliOption<int> _jobs;
     private CliOption<int> _packageJobs;
 
-    public BuildCommand() : base("build", "compile a project or workspace to .zpkg") {
+    public BuildCommand() : base("build", "compile a project or workspace to .zbin") {
         this._opt = this.AddOption<string[]>("opt", new string[0],
             description: "enable an optimization (" + Opt.KnownNames + ")", valueName: "name");
         this._noOpt = this.AddOption<string[]>("no-opt", new string[0],

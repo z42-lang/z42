@@ -4,7 +4,7 @@ outside_repo = true
 # 依赖：编译期放进 libs/，运行期只在 sdkroot/programs/z42c/
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "libs/"
 
 [[step]]
@@ -14,12 +14,12 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "fx/artifacts/release/dist/probefx.zpkg"
+from = "fx/artifacts/release/dist/probefx.zbin"
 to = "libs/"
 
 [[step]]
 tool = "copy"
-from = "fx/artifacts/release/dist/probefx.zpkg"
+from = "fx/artifacts/release/dist/probefx.zbin"
 to = "sdkroot/programs/z42c/"
 
 # 编译输出里不许出现具体路径 —— 侧车必须逐字保留占位符
@@ -33,19 +33,19 @@ file_not_contains = [["app/artifacts/release/dist/probeapp.runtimeconfig.toml", 
 # 目标机的 libs/ 里没有它
 [[step]]
 tool = "remove"
-paths = ["libs/probefx.zpkg"]
+paths = ["libs/probefx.zbin"]
 
 # 负对照：不设 Z42_HOME ⇒ 必须跑不起来
 [[step]]
 tool = "run"
-target = "app/artifacts/release/dist/probeapp.zpkg"
+target = "app/artifacts/release/dist/probeapp.zbin"
 libs = "libs"
 env = { Z42_HOME = "" }
 exit = "nonzero"
 
 [[step]]
 tool = "run"
-target = "app/artifacts/release/dist/probeapp.zpkg"
+target = "app/artifacts/release/dist/probeapp.zbin"
 libs = "libs"
 env = { Z42_HOME = "{case}/sdkroot" }
 exit = 0

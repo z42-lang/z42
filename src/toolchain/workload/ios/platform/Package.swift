@@ -35,8 +35,8 @@ let package = Package(
         //   变更 define-platform-test-contract/specs/platform-test-contract/spec.md
         //
         // Resources are produced by build.sh:
-        //   Tests/Z42VMTests/Resources/test-fixtures/{hello,multi_line}.zpkg
-        //   Tests/Z42VMTests/Resources/stdlib/*.zpkg
+        //   Tests/Z42VMTests/Resources/test-fixtures/{hello,multi_line}.zbin
+        //   Tests/Z42VMTests/Resources/stdlib/*.zbin
         // Use `.copy` (not `.process`) to preserve subdirectory layout
         // so `Bundle.module.url(..., subdirectory: "test-fixtures")` and
         // `subdirectory: "stdlib"` resolve correctly.
@@ -47,7 +47,7 @@ let package = Package(
             resources: [
                 .copy("Resources/test-fixtures"),
                 .copy("Resources/stdlib"),
-                // add-wasm-testhost G6: embedded test-host corpus (agent app.zpkg
+                // add-wasm-testhost G6: embedded test-host corpus (agent app.zbin
                 // + flat stdlib zpkgs + test bundle), populated by
                 // `xtask test app desktop --platform ios`.
                 .copy("Resources/embedded"),

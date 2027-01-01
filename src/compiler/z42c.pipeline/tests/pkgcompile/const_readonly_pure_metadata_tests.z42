@@ -49,7 +49,7 @@ string _stageDepZpkg(string prodSrc, string pkgName, string subDir, string[] bas
     Assert.Equal(0, prodArt.ErrorCount);
     string tmpDir = Path.Join(_tmpRoot(), subDir);
     Directory.Create(tmpDir);
-    string zpkgPath = Path.Join(tmpDir, pkgName + ".zpkg");
+    string zpkgPath = Path.Join(tmpDir, pkgName + ".zbin");
     File.WriteAllBytes(zpkgPath, ZpkgWriter.WritePacked(prodArt.Z, true).ToBytes());
     return zpkgPath;
 }

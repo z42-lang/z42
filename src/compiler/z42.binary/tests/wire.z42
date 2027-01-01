@@ -1,4 +1,4 @@
-// 读侧线格式编解码单测。Wire/Sections 由 .zbc、.zpkg 和 .zsym 三个读者共享。
+// 读侧线格式编解码单测。Wire/Sections 由 .zbc、.zbin 和 .zsym 三个读者共享。
 namespace Z42PackageWireTests;
 
 using Z42.Binary;

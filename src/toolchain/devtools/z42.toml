@@ -1,4 +1,4 @@
-# z42d — developer toolchain (muxer apphost). Compiled to z42.devtools.zpkg
+# z42d — developer toolchain (muxer apphost). Compiled to z42.devtools.zbin
 # (Exe-mode). Single Std.Cli nested router fronting the source-/dev-facing tools
 # `fmt` / `doc` / `dbg` / `prof` / `lint`. Mirrors z42b (builder): one exe, one
 # router, launcher forwards `z42 fmt` → `z42d fmt`.
@@ -48,4 +48,4 @@ probing-paths = ["../z42c", "../package"]
 [platform.desktop]
 apphost     = true
 bin         = "bin/z42d"
-payload     = "programs/z42d/z42.devtools.zpkg"
+payload     = "programs/z42d/z42.devtools.zbin"

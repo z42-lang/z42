@@ -6,7 +6,7 @@
 //! Rust consumer, so this logic was folded back in as an apphost module
 //! (merge-hostrun-into-apphost).
 //!
-//! "Find a bare z42vm + libs and exec `z42vm app.zpkg`" — no `launcher.zpkg`,
+//! "Find a bare z42vm + libs and exec `z42vm app.zbin`" — no `launcher.zbin`,
 //! no muxer, single VM. Zero external dependencies (pure std).
 
 use std::env;
@@ -43,8 +43,8 @@ pub fn home_z42() -> Option<PathBuf> {
 }
 
 /// A located z42vm + libs for running a deployed app's zpkg **directly**
-/// (apphost run path). There is no `launcher.zpkg`: the apphost bypasses the
-/// launcher core and runs `z42vm app.zpkg` itself.
+/// (apphost run path). There is no `launcher.zbin`: the apphost bypasses the
+/// launcher core and runs `z42vm app.zbin` itself.
 #[derive(Debug, Clone)]
 pub struct AppRuntime {
     pub vm: PathBuf,
@@ -53,7 +53,7 @@ pub struct AppRuntime {
 
 /// Probe a directory for a runnable z42vm (+ adjacent `libs`). z42vm may sit
 /// directly in `<dir>` (installed layout) or in `<dir>/bin` (portable package).
-/// Does **not** require `launcher.zpkg` — the apphost runs the app's zpkg directly.
+/// Does **not** require `launcher.zbin` — the apphost runs the app's zpkg directly.
 pub fn probe_app_runtime(dir: &Path) -> Option<AppRuntime> {
     let direct = dir.join(vm_name());
     let nested = dir.join("bin").join(vm_name());
@@ -236,7 +236,7 @@ fn build_app_command(rt: &AppRuntime, app_zpkg: &Path, argv: &[String],
 /// z42vm derives it from the app path itself (app-config-follows-the-app).
 /// Computing the path only to hand it back to the thing that can
 /// compute it was pure duplication of a convention that belongs in one place —
-/// and the apphost's job is "find z42vm and hand it the app", nothing more. No `launcher.zpkg`, no
+/// and the apphost's job is "find z42vm and hand it the app", nothing more. No `launcher.zbin`, no
 /// muxer, single VM. Never returns.
 pub fn exec_app(rt: &AppRuntime, app_zpkg: &Path, argv: &[String]) -> ! {
     let current = env::var("Z42_LIBS").ok();
@@ -282,11 +282,11 @@ mod tests {
 
     #[test]
     fn probe_app_runtime_needs_no_launcher_zpkg() {
-        // apphost run path requires only z42vm (+ libs), NOT launcher.zpkg.
+        // apphost run path requires only z42vm (+ libs), NOT launcher.zbin.
         let d = temp_dir("app-nolaunch");
         fs::write(d.join(vm_name()), b"vm").unwrap();
         fs::create_dir_all(d.join("libs")).unwrap();
-        let rt = probe_app_runtime(&d).expect("apphost probe finds z42vm+libs without launcher.zpkg");
+        let rt = probe_app_runtime(&d).expect("apphost probe finds z42vm+libs without launcher.zbin");
         assert_eq!(rt.vm, d.join(vm_name()));
         assert_eq!(rt.libs, d.join("libs"));
     }
@@ -451,7 +451,7 @@ mod tests {
     // "inherit whatever the user set".
 
     fn child_libs_override(rt: &AppRuntime, current: Option<&str>) -> Option<Option<PathBuf>> {
-        let cmd = build_app_command(rt, Path::new("app.zpkg"), &[], current);
+        let cmd = build_app_command(rt, Path::new("app.zbin"), &[], current);
         cmd.get_envs()
             .find(|(k, _)| *k == std::ffi::OsStr::new("Z42_LIBS"))
             .map(|(_, v)| v.map(PathBuf::from))

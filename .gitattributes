@@ -24,9 +24,9 @@ Makefile    text eol=lf
 *.txt       text
 
 # z42 source: force LF on all platforms. The compiler computes a SHA256 of
-# the raw source bytes (`SourceHash`) and embeds it into `.zpkg` metadata.
+# the raw source bytes (`SourceHash`) and embeds it into `.zbin` metadata.
 # Windows `autocrlf=true` checkout converts LF → CRLF, hash drifts, and
-# `Z42.Tests.Zpkg.FormatGoldenTests.ByteEqual` fails (the committed `source.zpkg`
+# `Z42.Tests.Zpkg.FormatGoldenTests.ByteEqual` fails (the committed `source.zbin`
 # fixtures were generated from LF source). Forcing LF here keeps the hash
 # stable cross-platform.
 *.z42       text eol=lf
@@ -42,6 +42,7 @@ Makefile    text eol=lf
 *expected_output.txt text eol=lf
 
 # Cross-platform binary artifacts that must never be EOL-converted.
+*.zbin      binary
 *.zpkg      binary
 *.zbc       binary
 *.zsym      binary

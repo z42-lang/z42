@@ -95,7 +95,7 @@ public sealed class BuildOptions {
     public int             CliRemove;
     public string[]        BaseLibs;      // 依赖解析域（调用方决议：z42b = req.Deps 的父目录集）
     public int             BaseLibsN;
-    public string          OutputZpkg;    // "" = 按 BuildLayout 的 dist/<name>.zpkg
+    public string          OutputZpkg;    // "" = 按 BuildLayout 的 dist/<name>.zbin
     public string[]        Excludes;      // [sources] exclude（z42b 已并入 hooks 目录）；null = 用清单的
     public int             ExcludesCount;
     public string          ParentPkg;     // 测试 / bench 目标的父包（其 internal 可见）；"" = 普通编译
@@ -305,7 +305,7 @@ public sealed class BuildSession {
         }
         string outZpkg = o.OutputZpkg;
         if (outZpkg == "") {
-            outZpkg = Path.Join(BuildLayout.Resolve(pm, o.ProjectDir, o.IsRelease).DistDir, pm.Project.Name + ".zpkg");
+            outZpkg = Path.Join(BuildLayout.Resolve(pm, o.ProjectDir, o.IsRelease).DistDir, pm.Project.Name + ".zbin");
         }
         long packStart = report != null ? Clock.MonoNanos() : 0L;
         ZpkgWriteResult wres = PackageOutput.WritePackedWithSidecar(art.Z, kn.Strip);
@@ -369,7 +369,7 @@ public sealed class BuildSession {
 //
 // 🔴 **落点是 `programs/z42c/`，不是独立的 `compiler-libs/`**（User  裁：避免复杂）。
 // 旧实现探的 `Z42_HOME/compiler-libs` 与 `<sdk>/compiler-libs` **在发布态恒不存在** ——
-// 实测今天的 nightly SDK 里没有那个目录，`z42c.semantics.zpkg` 躺在 `programs/z42c/`；
+// 实测今天的 nightly SDK 里没有那个目录，`z42c.semantics.zbin` 躺在 `programs/z42c/`；
 // 两条组装路只有 `package dev-sdk` 那条建了它，发布 tarball 里没有 ⇒ **批 1 声称打通的「用户能写
 // generator」在发布态一直是空的**，只有开发树靠第 ③ 档命中。改指真实存在的那个目录即修复。
 //
@@ -414,7 +414,7 @@ public static class CompilerDomain {
             Array.Copy(found, expanded, n); found = expanded;
             int di = 0;
             while (di < runtime.Length) {
-                if (File.Exists(Path.Join(runtime[di], "z42c.pipeline.zpkg"))) {
+                if (File.Exists(Path.Join(runtime[di], "z42c.pipeline.zbin"))) {
                     n = CompilerDomain._add(found, n, runtime[di]);
                 }
                 di = di + 1;
@@ -438,8 +438,8 @@ public static class CompilerDomain {
         if (n == 0) { return true; }
         bool programOnly = false; int i = 0;
         while (i < n) {
-            if (File.Exists(Path.Join(found[i], "z42c.pipeline.zpkg"))) { return false; }
-            if (File.Exists(Path.Join(found[i], "z42c.driver.zpkg"))) { programOnly = true; }
+            if (File.Exists(Path.Join(found[i], "z42c.pipeline.zbin"))) { return false; }
+            if (File.Exists(Path.Join(found[i], "z42c.driver.zbin"))) { programOnly = true; }
             i = i + 1;
         }
         return programOnly;

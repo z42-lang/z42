@@ -1,4 +1,4 @@
-# z42 launcher core — z42 program compiled to launcher.zpkg (Exe-mode).
+# z42 launcher core — z42 program compiled to launcher.zbin (Exe-mode).
 # The SDK-root `z42` apphost runs it on the colocated bin/z42vm.
 [project]
 name    = "z42.launcher"
@@ -29,7 +29,7 @@ include = ["src/*.z42"]
 "z42.workload.wasm"    = { path = "../workload/wasm/appbuilder", version = "0.1.0" }      # Z42.Workload.Wasm.WasmExport.Generate
 
 [build]
-# reorg-artifacts-layout (2026-06-04): emit launcher.zpkg into the shared
+# reorg-artifacts-layout (2026-06-04): emit launcher.zbin into the shared
 # artifacts tree (mirrors src/toolchain/launcher) instead of a dist/ dir
 # inside src/. Relative from this toml's dir (src/toolchain/launcher)
 # up 3 levels to the repo root, then into artifacts/build/toolchain/launcher.
@@ -51,4 +51,4 @@ probing-paths = ["../z42c", "../package"]
 [platform.desktop]
 apphost = true
 bin     = "z42"
-payload = "programs/launcher/launcher.zpkg"
+payload = "programs/launcher/launcher.zbin"

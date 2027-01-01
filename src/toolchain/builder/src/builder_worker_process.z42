@@ -2,7 +2,7 @@ namespace Z42Builder;
 
 string _builderWorkerProgram() {
     foreach (var dir in ModuleSearch.Dirs()) {
-        string path = Path.Join(dir, "z42.builder.zpkg");
+        string path = Path.Join(dir, "z42.builder.zbin");
         if (File.Exists(path)) { return path; }
     }
     throw new Exception("cannot locate the builder worker program");

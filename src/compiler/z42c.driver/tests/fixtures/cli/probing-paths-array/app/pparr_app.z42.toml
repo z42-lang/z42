@@ -8,8 +8,8 @@ pack    = true
 include = ["app.z42"]
 
 [dependencies]
-"pparr_a" = { path = "../sh_pparr_a/pparr_a.zpkg", deploy = "shared" }
-"pparr_b" = { path = "../sh_pparr_b/pparr_b.zpkg", deploy = "shared" }
+"pparr_a" = { path = "../sh_pparr_a/pparr_a.zbin", deploy = "shared" }
+"pparr_b" = { path = "../sh_pparr_b/pparr_b.zbin", deploy = "shared" }
 
 [profile.release.runtime]
 probing-paths = ["../../../../sh_pparr_a", "../../../../sh_pparr_b"]

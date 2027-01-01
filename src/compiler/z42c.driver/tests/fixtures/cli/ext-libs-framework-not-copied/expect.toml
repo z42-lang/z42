@@ -4,12 +4,12 @@ outside_repo = true
 # libs/ = 编译期外部档（Z42_LIBS）；run/ = driver 自己运行期先加载的目录（Z42_PROBING_PATHS）。两份都是 stdlib，但目录不同。
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "libs/"
 
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "run/"
 
 # cfdep 是 path 依赖 ⇒ 私有、复制；它 DEPS 段里的 z42.text 从 libs/（框架）解析 ⇒ 不复制
@@ -18,13 +18,13 @@ args = ["build", "app/cfapp.z42.toml", "--release"]
 libs = "libs"
 env = { Z42_PROBING_PATHS = "{case}/run" }
 exit = 0
-exists = ["app/artifacts/release/dist/cfdep.zpkg"]
-absent = ["app/artifacts/release/dist/z42.text.zpkg", "app/artifacts/release/dist/z42.core.zpkg"]
+exists = ["app/artifacts/release/dist/cfdep.zbin"]
+absent = ["app/artifacts/release/dist/z42.text.zbin", "app/artifacts/release/dist/z42.core.zbin"]
 
 # 对照：产物从框架目录解析 stdlib，必须真能跑
 [[step]]
 tool = "run"
-target = "app/artifacts/release/dist/cfapp.zpkg"
+target = "app/artifacts/release/dist/cfapp.zbin"
 libs = "libs"
 exit = 0
 stdout_equals = "3"

@@ -43,7 +43,7 @@ class ChangedRun {
         tools.Set("toolchain", JsonValue.OfString(_toolchainDir(this._rootDir)));
         ChangedRun._identify(tools, "vm", _z42vm());
         if (sdk.Length > 0) {
-            ChangedRun._identify(tools, "driver", Path.Join(_toolchainDriverHome(sdk), "z42c.driver.zpkg"));
+            ChangedRun._identify(tools, "driver", Path.Join(_toolchainDriverHome(sdk), "z42c.driver.zbin"));
         }
         if (File.Exists(Path.Join(this._rootDir, "scripts/xtask.z42.toml"))) {
             ChangedRun._identify(tools, "xtask", _xtaskZpkg(this._rootDir));

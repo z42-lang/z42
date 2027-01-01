@@ -2,7 +2,7 @@
 
 ## 职责
 
-z42 标准库的 `.z42` 源码 workspace（清单 `z42.workspace.toml`）。每个目录是独立包，通过 `xtask build stdlib` 编译为 `.zpkg` 供用户程序引用。Script-First 与 native 分层约束（执行基座 native 归 `z42.core`，可选独立库持专属 native，其余纯脚本零 extern）统一见[包划分与 interop 归属](../../docs/internals/src/stdlib/organization.md)。
+z42 标准库的 `.z42` 源码 workspace（清单 `z42.workspace.toml`）。每个目录是独立包，通过 `xtask build stdlib` 编译为 `.zbin` 供用户程序引用。Script-First 与 native 分层约束（执行基座 native 归 `z42.core`，可选独立库持专属 native，其余纯脚本零 extern）统一见[包划分与 interop 归属](../../docs/internals/src/stdlib/organization.md)。
 
 ## 功能索引
 

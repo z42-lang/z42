@@ -79,7 +79,7 @@ BenchPrepared _benchPrepare(string root, string reference, BenchPrepareOps ops) 
     _benchCopyPackages(_buildMirror(root, "src/compiler"), true, result.Head.Libs, null);
     _benchCopyPackages(_libsDir(root), false, result.Head.Libs, null);
     _benchCopyPackages(_buildMirror(root, "src/libraries"), true, result.Head.Libs, null);
-    result.Head.Driver = Path.Join(result.Head.Libs, "z42c.driver.zpkg");
+    result.Head.Driver = Path.Join(result.Head.Libs, "z42c.driver.zbin");
     _benchRequireFile(result.Head.Driver); _benchRequireFile(result.Head.Vm);
     if (result.Head.Libs.Length != result.Base.Libs.Length || result.Head.Vm.Length != result.Base.Vm.Length) {
         throw new CliException("A/B measured toolchain paths differ in length");
@@ -88,6 +88,29 @@ BenchPrepared _benchPrepare(string root, string reference, BenchPrepareOps ops) 
 }
 
 int _benchBuildBase(string root, string tree, BenchTools pr, BenchTools baseline, BenchPrepareOps ops) {
+    // A pre-migration compiler cannot discover the PR's .zbin SDK members.
+    // Keep the base's own bootstrap and benchmark runner paired with that VM.
+    string prelude = Path.Join(tree, "src/runtime/src/loader/prelude.rs");
+    if (File.Exists(prelude) && File.ReadAllText(prelude).Contains("z42.core.zpkg")) {
+        string sdk = Path.Join(tree, ".z42");
+        if (!Directory.Exists(sdk)) {
+            int link = _execIn(new Process("ln").Args(new string[]{ "-s", Path.Join(root, ".z42"), sdk }), tree);
+            if (link != 0) { return link; }
+        }
+        _benchRequireFile(Path.Join(sdk, "programs/z42c/z42c.driver.zpkg"));
+        int build = _execIn(_benchSelfXtask(tree, new string[]{ "build", "stdlib" }), tree);
+        if (build != 0) { return build; }
+        baseline.Libs = Path.Join(root, ".ab-base-alllibs");
+        _resetDir(baseline.Libs);
+        _copyAll(_driverDist(tree, "release"), baseline.Libs, "*.zpkg");
+        _copyAll(_libsDir(tree), baseline.Libs, "*.zpkg");
+        baseline.Driver = Path.Join(baseline.Libs, "z42c.driver.zpkg");
+        _benchRequireFile(baseline.Driver);
+        _benchRequireFile(Path.Join(baseline.Libs, "z42.core.zpkg"));
+        _benchDriverReceipt("pr", pr.Driver);
+        _benchDriverReceipt("base", baseline.Driver);
+        return 0;
+    }
     int code = ops.Compile(Path.Join(tree, "src/compiler"), pr.Vm, pr.Driver, pr.Libs,
         new string[]{ "build", "--workspace", "--release", "--no-incremental" });
     if (code != 0) { return code; }
@@ -95,7 +118,7 @@ int _benchBuildBase(string root, string tree, BenchTools pr, BenchTools baseline
     _benchCopyPackages(_buildMirror(tree, "src/compiler"), true, baseline.Libs, null);
     // The base driver was built against PR stdlib; its bundled seed copies must lose.
     _benchCopyPackages(_libsDir(root), false, baseline.Libs, null);
-    baseline.Driver = Path.Join(baseline.Libs, "z42c.driver.zpkg"); _benchRequireFile(baseline.Driver);
+    baseline.Driver = Path.Join(baseline.Libs, "z42c.driver.zbin"); _benchRequireFile(baseline.Driver);
     _benchDriverReceipt("pr", pr.Driver); _benchDriverReceipt("base", baseline.Driver);
     string lint = Path.Join(tree, "src/libraries/z42.harness/plugins/lint/z42.z42.toml");
     if (File.Exists(lint)) {

@@ -108,7 +108,7 @@ ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Targ
         if (targetScoped && builtDist.Length > 0 && _builderAbsolute(builtDist) != _builderAbsolute(dd.Dist)) {
             builtDist = "";
         }
-        if (builtDist.Length == 0 && reuseBuilt && File.Exists(Path.Join(dd.Dist, depPm.Project.Name + ".zpkg"))) {
+        if (builtDist.Length == 0 && reuseBuilt && File.Exists(Path.Join(dd.Dist, depPm.Project.Name + ".zbin"))) {
             builtDist = dd.Dist;
         }
         if (builtDist.Length > 0) {
@@ -135,13 +135,13 @@ int _compileClosureMember(ProjectManifest depPm, Target t, string depDir, Dirs d
     string sidecar;
     int drc = _orchestrate(depPm, t, depDir, "", dists, dn, ref sidecar, targetScoped ? dn : 0, noIncremental, quiet);
     if (drc != 0) { return drc; }
-    string depBuilt = Path.Join(dd.Intermediate, "app.zpkg");
+    string depBuilt = Path.Join(dd.Intermediate, "app.zbin");
     if (!File.Exists(depBuilt)) {
-        ConsoleError.WriteLine("z42b build: path 依赖 `" + depPm.Project.Name + "` 没有产出 app.zpkg（" + depBuilt + "）");
+        ConsoleError.WriteLine("z42b build: path 依赖 `" + depPm.Project.Name + "` 没有产出 app.zbin（" + depBuilt + "）");
         return 1;
     }
     Directory.Create(dd.Dist);
-    _copyBuilderPackage(depBuilt, Path.Join(dd.Dist, depPm.Project.Name + ".zpkg"), sidecar);
+    _copyBuilderPackage(depBuilt, Path.Join(dd.Dist, depPm.Project.Name + ".zbin"), sidecar);
     if (!targetScoped) { WsSiblings.Note(depPm.Project.Name, dd.Dist); }
     return 0;
 }
@@ -232,7 +232,7 @@ BuildOutcome _buildWithDriver(string driver, BuildCommand cmd, Target t, string 
     }
     Dirs dirs = _computeDirs(pm, projDir, t.Profile, t.Family, cmd.Output);
     Process proc = _driverSingleBuildProc(driver, cmd, tomlPath, forcePacked, effOutput);
-    string pkgFile = Path.Join(dirs.Dist, (pm.ExeCount > 0 ? pm.Exes[0].Name : pm.Project.Name) + ".zpkg");
+    string pkgFile = Path.Join(dirs.Dist, (pm.ExeCount > 0 ? pm.Exes[0].Name : pm.Project.Name) + ".zbin");
     if (pm.PluginCount > 0 || pm.DepCount > 0) {
         string[] sibs = WsSiblings.AllDists();
         HookLoad hl = _loadHooks(pm, projDir, Path.Join(dirs.Intermediate, "hooks"), sibs, sibs.Length);
@@ -304,10 +304,10 @@ BuildOutcome _buildInProcess(Target t, string outRoot, string tomlPath, bool noI
     string sidecar;
     int rc = _orchestrate(m, t, sourceDir, "", cp.Dists, cp.Count, ref sidecar, 0, noIncr, quiet, output);
     if (rc != 0) { o.Rc = rc; return o; }
-    string builtZpkg = Path.Join(dirs.Intermediate, "app.zpkg");
+    string builtZpkg = Path.Join(dirs.Intermediate, "app.zbin");
     if (File.Exists(builtZpkg)) {
         Directory.Create(dirs.Dist);
-        string distZpkg = Path.Join(dirs.Dist, m.Project.Name + ".zpkg");
+        string distZpkg = Path.Join(dirs.Dist, m.Project.Name + ".zbin");
         _copyBuilderPackage(builtZpkg, distZpkg, sidecar);
         rc = _builderBundleRuntime(m, sourceDir, dirs.Dist, cp);
         if (rc == 0) { rc = _builderBundleRepoDeps(tomlPath, toml, m, dirs.Dist); }

@@ -175,7 +175,7 @@ public class AssemblyLoadContext : IDisposable {
         if (sharedDependency == null) { throw new ArgumentNullException("sharedDependency"); }
         string name = sharedDependency.PackageName;
         if (name == "") { throw new InvalidOperationException("Expected a collectible package"); }
-        string file = name + ".zpkg";
+        string file = name + ".zbin";
         return this.LoadWithSharedDependencies(zpkgPath,
             (parent, requested) => requested == file ? sharedDependency : null);
     }

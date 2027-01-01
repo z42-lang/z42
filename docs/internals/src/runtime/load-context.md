@@ -156,7 +156,7 @@ var plugin = client.Load(path, api);
 
 1. 先查 `contracts` 的唯一普通绑定。例如 `1.10.0` 满足 `1.9`。已有版本低于下限时直接失败。
 2. 没有绑定时，解析器按登记顺序收到 `AssemblyRequest`。其 `IsByName` 为真，`Name` 为清单名，
-   `MinimumVersion` 为请求下限，`Path` 为包名加 `.zpkg`。首个非空结果必须属于活动上下文且满足名称和版本。
+   `MinimumVersion` 为请求下限，`Path` 为包名加 `.zbin`。首个非空结果必须属于活动上下文且满足名称和版本。
 3. 全部未命中时抛出 `InvalidOperationException`。不会自动搜索当前目录，也不会把外部结果缓存到请求方。
    跨多个可卸载上下文挑选最高兼容版本可用 `SelectSharedDependency`。
 
@@ -168,11 +168,11 @@ var plugin = client.Load(path, api);
 var app = AssemblyLoadContext.CreateCollectible("app");
 var shared = AssemblyLoadContext.CreateCollectible("shared");
 var token = app.SubscribeResolving((requester, request) => {
-    if (request.Path == "contracts.zpkg") { return shared.LoadFromPath(request.Path); }
+    if (request.Path == "contracts.zbin") { return shared.LoadFromPath(request.Path); }
     return null;
 });
 try {
-    var assembly = app.Load("contracts.zpkg");
+    var assembly = app.Load("contracts.zbin");
     Assert.Equal(shared.Id, assembly.LoadContext.Id);
 } finally {
     token.Dispose();
@@ -198,14 +198,14 @@ try {
 ### 选择清单依赖路径
 
 如果只需更换依赖文件，可以给这一次 `Load` 传入同步函数。下面让入口使用另一个目录的
-`demo.privateversion.zpkg`，其他依赖仍在各自的请求包旁查找。
+`demo.privateversion.zbin`，其他依赖仍在各自的请求包旁查找。
 
 ```z42
 var group = AssemblyLoadContext.CreateCollectible("workers");
 try {
-    var assembly = group.Load("v1/demo.isolated.zpkg", (requester, file) => {
-        if (file == "demo.privateversion.zpkg") {
-            return "v2/demo.privateversion.zpkg";
+    var assembly = group.Load("v1/demo.isolated.zbin", (requester, file) => {
+        if (file == "demo.privateversion.zbin") {
+            return "v2/demo.privateversion.zbin";
         }
         return null;
     });
@@ -217,16 +217,16 @@ try {
 ```
 
 1. 先执行 `SubscribeResolving` 登记的入口解析器。若已返回程序集，就不再读取入口或调用依赖回调。
-2. 否则要求当前 ALC 可卸载。加载器解码入口，递归处理清单中的简单 `.zpkg` 文件名。
+2. 否则要求当前 ALC 可卸载。加载器解码入口，递归处理清单中的简单 `.zbin` 文件名。
    `requester` 是直接引用该依赖的包的实际路径，`file` 是清单文件名。
    回调在注册表锁外执行，可以查询已加载程序集。本次加载结束后加载器不保存委托。
 3. 返回非空路径时，加载器通过 VFS 读取指定文件。文件不存在时加载失败。返回 `null` 时，
    加载器在 `requester` 所在目录查找。若该目录没有文件，其他请求包仍可为同名依赖触发回调并查找自己的目录。
    若所有请求方都没找到文件，执行需要该符号的代码时仍可能失败。
 4. 无论路径来自回调还是同目录查找，文件都必须是有效的 zpkg，包内声明的名称必须等于清单文件名去掉
-   `.zpkg` 后的名称，否则加载失败。入口改名后仍按包内名称识别自身。
+   `.zbin` 后的名称，否则加载失败。入口改名后仍按包内名称识别自身。
 5. 同一次链接中，同一请求包对同名依赖只查询一次。首次成功绑定后，后续请求方直接复用该绑定。
-   例如入口和子包都依赖 `common.zpkg`，入口目录没有该文件时，重定向到其他目录的子包仍能提供它。
+   例如入口和子包都依赖 `common.zbin`，入口目录没有该文件时，重定向到其他目录的子包仍能提供它。
    链接完成后只登记一个程序集。回调抛出的异常原样传播，卸载中或链接失败时不会登记本次入口。
    回调自己发起的其他加载有独立的生命周期。
 
@@ -247,9 +247,9 @@ var common = AssemblyLoadContext.CreateCollectible("counter");
 var a = AssemblyLoadContext.CreateCollectible("a");
 var b = AssemblyLoadContext.CreateCollectible("b");
 try {
-    var counter = common.LoadFromPath("shared/demo.privateversion.zpkg");
-    var first = a.Load("a/demo.isolated.zpkg", counter);
-    var second = b.Load("b/demo.isolated.zpkg", counter);
+    var counter = common.LoadFromPath("shared/demo.privateversion.zbin");
+    var first = a.Load("a/demo.isolated.zbin", counter);
+    var second = b.Load("b/demo.isolated.zbin", counter);
     var left = new PluginInstance(first, "Isolated.Entry");
     var right = new PluginInstance(second, "Isolated.Entry");
     left.Invoke("a");
@@ -271,7 +271,7 @@ try {
   加载时不协商版本。首次执行前检查可达的直接调用。虚方法在取得实例后检查目标声明和方法体。
   静态构造器、静态字段和解释器计划都归目标程序集所有。支持通过下述方式构造共享实例，暂不支持跨程序集直接读写静态字段。
 - 目标调用 `Unload()` 后拒绝新绑定，已有调用方仍可使用它。共享堆的 GC 追踪请求方到程序集句柄的引用，
-  `GetUnloadPath(id)` 可显示 `dependency demo.privateversion.zpkg`。清理缓存不会撤销有效绑定。
+  `GetUnloadPath(id)` 可显示 `dependency demo.privateversion.zbin`。清理缓存不会撤销有效绑定。
   请求方卸载并失去最后一个外部引用后，这条边不再阻止目标回收。显式管理的目标也必须显式请求卸载。
 
 ### 按版本选择共享依赖
@@ -282,8 +282,8 @@ try {
 
 ```z42
 var choices = new Std.Reflection.Assembly[] { older, newer };
-var plugin = client.LoadWithSharedDependencies("plugin.zpkg",
-    (parent, file) => file == "demo.counter.zpkg"
+var plugin = client.LoadWithSharedDependencies("plugin.zbin",
+    (parent, file) => file == "demo.counter.zbin"
         ? AssemblyLoadContext.SelectSharedDependency(file, new Version(1, 9), choices)
         : null);
 ```
@@ -295,7 +295,7 @@ var plugin = client.LoadWithSharedDependencies("plugin.zpkg",
 
 ### 在插件中构造共享程序集的实例
 
-当 `LoadWithSharedDependencies` 的回调为 `demo.counter.zpkg` 返回一个程序集后，
+当 `LoadWithSharedDependencies` 的回调为 `demo.counter.zbin` 返回一个程序集后，
 插件可以在自己的方法中直接构造该依赖声明的公开类。例如，下面的工厂属于插件，计数器属于共享依赖。
 
 ```z42
@@ -463,10 +463,10 @@ if (formatter != null) {
 可用反射传递对象引用。直接调用由调用者同步。
 
 ```z42
-var plugin = new PluginInstance("v1/plugin.zpkg", "Demo.Entry");
+var plugin = new PluginInstance("v1/plugin.zbin", "Demo.Entry");
 try {
     string result = plugin.Invoke("hello");
-    plugin = plugin.Reload("v2/plugin.zpkg", "Demo.Entry");
+    plugin = plugin.Reload("v2/plugin.zbin", "Demo.Entry");
     string updated = plugin.Invoke("hello");
 } finally {
     plugin.Unload();
@@ -487,8 +487,8 @@ try {
 ```z42
 var group = AssemblyLoadContext.CreateCollectible("workers");
 try {
-    var first = group.Load("v1/plugin.zpkg", true);
-    var second = group.Load("v2/plugin.zpkg", true);
+    var first = group.Load("v1/plugin.zbin", true);
+    var second = group.Load("v2/plugin.zbin", true);
     var a = new PluginInstance(first, "Demo.Entry");
     var b = new PluginInstance(second, "Demo.Entry");
     string one = a.Invoke("hello");
@@ -597,7 +597,7 @@ foreach (var path in report.Paths) {
 表示 `client-b` 加载的 `demo.isolated` 仍然绑定着 `shared` 中的契约。
 
 ```text
-dependency demo.privateversion.zpkg from [context=4, assembly=8] name="client-b" package="demo.isolated" version="0.1.0" to [context=5, assembly=6] name="shared" package="demo.privateversion" version="1.10.0" -> Std.Reflection.Assembly -> Assembly
+dependency demo.privateversion.zbin from [context=4, assembly=8] name="client-b" package="demo.isolated" version="0.1.0" to [context=5, assembly=6] name="shared" package="demo.privateversion" version="1.10.0" -> Std.Reflection.Assembly -> Assembly
 ```
 
 - `dependency` 表示已发布的共享依赖绑定。`from` 指向请求方，`to` 指向契约提供方。两个客户端

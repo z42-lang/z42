@@ -2,5 +2,5 @@ desc = "members glob / exclude / 裸名 z42.toml 都按声明发现：恰 2 个�
 args = ["build", "--workspace"]
 exit = 0
 output_contains = ["2 members"]
-exists = ["artifacts/wsmhello/debug/dist/wsmhello.zpkg", "artifacts/wsmcore/debug/dist/wsmcore.zpkg"]
+exists = ["artifacts/wsmhello/debug/dist/wsmhello.zbin", "artifacts/wsmcore/debug/dist/wsmcore.zbin"]
 absent = ["artifacts/wsmsandbox"]

@@ -5,14 +5,14 @@
 
 ## 两个角色
 
-- **z42c** — 编译器本体，负责将 `.z42` 源码编译为 `.zpkg`
+- **z42c** — 编译器本体，负责将 `.z42` 源码编译为 `.zbin`
 - **z42b** — 构建编排器，负责将项目从编译推进至发布（裁剪、原生构建、打包）；其中的编译环节经 `ICompiler` 接口在同一进程内交由 z42c 完成，不另起编译器子进程
 
 ```mermaid
 graph LR
     L[launcher<br/>z42 build/publish] --> B[z42b]
     B -->|编译时·ICompiler| C[z42c]
-    C --> ZP[.zpkg]
+    C --> ZP[.zbin]
     B --> DIST[发布产物]
 ```
 
@@ -95,7 +95,7 @@ graph TD
 
 1. **定义方证明。** 若构造函数只把参数按顺序写入新对象的字段，编译器可以提取有序的参数与字段映射。
    证明范围要覆盖基类构造和字段初始化。若会遗漏可观察的副作用或改变异常顺序，保留普通构造调用。
-2. **跨包传递。** 同包编译可以直接使用分析结果。跨包时，定义方可在 [.zpkg](../formats/zpkg.md)
+2. **跨包传递。** 同包编译可以直接使用分析结果。跨包时，定义方可在 [.zbin](../formats/zpkg.md)
    中为对应的构造函数导出可选的优化摘要，记录构造函数标识、适用条件和有序映射。
    调用方通过[跨包符号导入](imported-symbols.md)获取这些信息，无需依赖实现源码。
 3. **调用方生成。** 调用方编译器核实目标和适用条件后，可生成一条“分配并按映射初始化字段”的指令。
@@ -139,7 +139,7 @@ union 类型名保留在静态签名中。解释器和 JIT 复用现有指令，
 
 ## z42b 的构建阶段
 
-z42b 位于 `src/toolchain/builder/`（`z42b.zpkg`），由 launcher 分发（`build` / `publish` / `run --rid` …），驱动一条固定的构建流水线（框架位于 `src/compiler/z42.build/`），平台相关逻辑由各 workload 以 `: WorkloadBase` 注入：
+z42b 位于 `src/toolchain/builder/`（`z42b.zbin`），由 launcher 分发（`build` / `publish` / `run --rid` …），驱动一条固定的构建流水线（框架位于 `src/compiler/z42.build/`），平台相关逻辑由各 workload 以 `: WorkloadBase` 注入：
 
 ```
 Resolve → Compile → Trim → Assets → Configure → GenerateProject → NativeBuild → Package
@@ -151,7 +151,7 @@ Resolve → Compile → Trim → Assets → Configure → GenerateProject → Na
 
 ```mermaid
 graph LR
-    S[source.z42] --> Lexer --> Parser/AST --> TypeCheck --> IrGen --> W[Zbc/ZpkgWriter → .zpkg]
+    S[source.z42] --> Lexer --> Parser/AST --> TypeCheck --> IrGen --> W[Zbc/ZpkgWriter → .zbin]
 ```
 
 **B · 项目构建编排**（z42b 的构建阶段，详见[项目构建与发布编排](../toolchain/z42b.md)）：即上文的构建流水线，其中 **Compile 阶段**经 `ICompiler` 接口调用流程 A 完成编译、产出 zpkg，随后继续裁剪与打包等阶段。z42b 把整份清单随请求传入，编译器侧由 `z42c.pipeline` 的 `BuildSession` 按清单决议全部编译旋钮——与 `z42c build` 读同一组清单段（`z42c build` 走 driver 自己的 `BuildRun.z42`，不并入 `BuildSession`；两者共用 `ManifestKnobs.Resolve` 与 `PackageCompile.Compile`）。

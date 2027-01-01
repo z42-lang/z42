@@ -141,8 +141,8 @@ void test_help_exit_0_and_content() {
 [Test]
 void test_passthrough_argument() {
     _Tree t = new _Tree();
-    Assert.Equal(30, t.Root.Invoke(new string[]{ "run", "app.zpkg", "-h", "--mode", "jit", "--", "x" }));
-    Assert.Equal("app.zpkg", t.Run.Target);
+    Assert.Equal(30, t.Root.Invoke(new string[]{ "run", "app.zbin", "-h", "--mode", "jit", "--", "x" }));
+    Assert.Equal("app.zbin", t.Run.Target);
     Assert.Equal(5, t.Run.Args.Length);
     Assert.Equal("-h", t.Run.Args[0]);
 }

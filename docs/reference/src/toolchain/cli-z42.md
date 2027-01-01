@@ -109,7 +109,7 @@ z42 build: workspace: default_members entry `apps/nope` matches no member (WS031
 ```console
 $ z42 build
 cached: 0/1 files
-wrote -> ./artifacts/debug/dist/probe.zpkg (indexed, 1 zbc)
+wrote -> ./artifacts/debug/dist/probe.zbin (indexed, 1 zbc)
 cache -> ./artifacts/debug/.cache (1 files)
 ```
 
@@ -266,15 +266,15 @@ Web、Android 和 iOS 支持通过 `--config local.toml` 中的 `[runtime]` 或 
 使用 `--no-build` 复用工程产物时，启动器检查包头、可执行标记、目标名称及索引包所需的模块文件。桌面发布多个入口时先检查所有选中包。检查不比较源码时间，也不会自动重新编译。
 
 
-目标可以是单个 `.z42` 源文件、工程目录、清单文件，或带有程序入口的 `.zpkg`、`.zbin` 编译文件。
+目标可以是单个 `.z42` 源文件、工程目录、清单文件，或带有程序入口的 `.zbin` 编译文件。
 类库没有应用入口。`z42 package pack` 生成的 `.zpkg` 分发归档由 `z42 package` 处理。
 不给目标时按[工程定位](#工程定位)向上找，先构建（`--quiet`：只留诊断，进度行不混进程序
 输出）再运行。
 
 `.zbc` 也在接受之列，但裸 `.zbc` 没有烤入口，而 `z42 run` 没有传入口函数名的旗标，
-于是会停在 `Error: no entry point`——要跑的产物用 `z42 build` 产的 `.zpkg`。
+于是会停在 `Error: no entry point`——要跑的产物用 `z42 build` 产的 `.zbin`。
 
-简写 `z42 <app.zpkg|app.zbin|app.zbc|file.z42> [-- args]` 等价于 `z42 run <目标>`。
+简写 `z42 <app.zbin|app.zbc|file.z42> [-- args]` 等价于 `z42 run <目标>`。
 
 | 旗标 | 作用 |
 |---|---|
@@ -336,7 +336,7 @@ z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
 
 构建工程并运行 `[Test]`。工程声明了测试目标（约定发现的 `tests/*.z42`，或 `[tests]` /
 `[[test]]`）时逐个构建运行，否则运行工程自身的 `[Test]`。目标也可以是已编译的
-`.zpkg` / `.zbc`，或 device 部署用的 `bundle.json`。目标是工作区时逐成员测试，
+`.zbin` / `.zbc`，或 device 部署用的 `bundle.json`。目标是工作区时逐成员测试，
 见[工作区](#工作区)。
 
 | 旗标 | 作用 |
@@ -382,7 +382,7 @@ $ z42 test
 `--format json` 输出单行 JSON：
 
 ```json
-{"tool":"z42b","module":"…/probe.test.Basic.zpkg","summary":{"total":2,"passed":1,"failed":1,"skipped":0},"results":[{"name":"…Passes$0","status":"passed","is_benchmark":false},{"name":"…Fails$0","status":"failed","is_benchmark":false,"reason":"Std.TestFailure: values not equal (expected 1, actual 2)"}]}
+{"tool":"z42b","module":"…/probe.test.Basic.zbin","summary":{"total":2,"passed":1,"failed":1,"skipped":0},"results":[{"name":"…Passes$0","status":"passed","is_benchmark":false},{"name":"…Fails$0","status":"failed","is_benchmark":false,"reason":"Std.TestFailure: values not equal (expected 1, actual 2)"}]}
 ```
 
 ## `z42 bench [options] [<目标>]`
@@ -515,7 +515,7 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 
 在桌面端发布 `kind = "lib"` 的单个类库时，命令构建 Release 版本，输出
 `.zbin` 和匹配的调试符号（若有）。使用 `--no-build` 可复用已有输出。
-例如以下命令会生成可直接引用的 `vendor/graphics.zbin`。
+例如以下命令会生成可直接引用的 `vendor/graphics.zpkg`。
 
 ```sh
 z42 publish graphics/z42.toml -o vendor
@@ -545,12 +545,12 @@ z42 publish graphics/z42.toml -o vendor
 | `android-arm64`、`android-x64` | `--format apk`（默认）或 `aab`，未签名 APK 需签名后安装 |
 | `ios-arm64` | macOS 上生成 Xcode 归档。选择 `--format ipa` 时需在 `<output_dir>/projects/ExportOptions.plist` 提供签名导出选项 |
 
-`--self-contained` 输出一个应用目录，包括可执行文件、`app.zpkg` 和 `libs/`。动态链接时还包含运行时动态库与其依赖。应用有配置侧车时，发布目录中的文件名为 `app.runtimeconfig.toml`。输出根依次取 `--output`、`[platform.desktop].publish_dir`、`<output_dir>/publish/<rid>`。
+`--self-contained` 输出一个应用目录，包括可执行文件、`app.zbin` 和 `libs/`。动态链接时还包含运行时动态库与其依赖。应用有配置侧车时，发布目录中的文件名为 `app.runtimeconfig.toml`。输出根依次取 `--output`、`[platform.desktop].publish_dir`、`<output_dir>/publish/<rid>`。
 
 自包含发布需要目标 RID 的嵌入式 apphost 和配套标准库。通过工程的 `[build]` 钩子登记这些产物，或把宿主与标准库目录分别传给 `Z42_EMBED_APPHOST` 和 `Z42_EMBED_LIBS`。使用 `[platform.desktop] link = "dynamic"` 时，还须通过钩子或 `Z42_EMBED_DYLIB` 提供运行时动态库。
 
 复用发布目录时，工具会移除自己登记过、当前不再需要且内容未被修改的文件。
-未登记的文件与用户修改过的文件会保留。托管依赖只发布应用主包 DEPS 可达且已位于 dist 的包；共用 dist 中的其他应用与无关 `.zpkg` 不会被带走或阻断发布。可达包损坏仍会报错。indexed 输入的散装字节码随主包和依赖一起发布；dist 中 native 库仍按原生库文件名规则携带。
+未登记的文件与用户修改过的文件会保留。托管依赖只发布应用主包 DEPS 可达且已位于 dist 的包；共用 dist 中的其他应用与无关 `.zbin` 不会被带走或阻断发布。可达包损坏仍会报错。indexed 输入的散装字节码随主包和依赖一起发布；dist 中 native 库仍按原生库文件名规则携带。
 多个项目共用目录时，相同依赖内容可以共享；覆盖另一个项目仍登记使用的不同内容会报 `conflicting deployment payload`，且不写入该批复制文件。请分开输出目录，或先让其他项目移除该依赖并重新构建/发布以解除归属。
 发布先为应用主包、侧车与选中依赖构建复制计划，并检查源文件内容和其他项目归属冲突；校验失败时不替换已有发布产物。该预检不锁定文件系统，也不保证回滚之后发生的 I/O 或签名失败。
 清单不再需要运行旋钮、应用属性和 SDK probing 时，构建会移除之前生成的运行侧车，发布目录也会清除其已登记副本。用户手写的运行侧车会保留。
@@ -641,7 +641,7 @@ macOS 桌面使用 `macos-arm64`，在导出目录执行 `cmake --preset xcode` 
 | `--no-install` | 只使用本机已有的 Wasm 组件。组件缺失时生成可离线编辑的工程骨架（仅 wasm） |
 | `--base-url <url>` | 下载 Wasm 组件所用的发行索引根地址（仅 wasm） |
 
-桌面导出的 CMake 工程使用本机 SDK，`payload/` 只带应用包、可选的运行配置和私有依赖。Web、Android、iOS 的应用宿主需要独立加载脚本包。生成时从应用的依赖记录逐层查找，先查应用包所在目录，再查目标 SDK 的 `libs/`，并包含启动必需的 `z42.core.zpkg`。运行和发布缺少依赖会报错。Web 离线导出缺少 SDK 时可以先生成工程，安装组件后需再次导出。
+桌面导出的 CMake 工程使用本机 SDK，`payload/` 只带应用包、可选的运行配置和私有依赖。Web、Android、iOS 的应用宿主需要独立加载脚本包。生成时从应用的依赖记录逐层查找，先查应用包所在目录，再查目标 SDK 的 `libs/`，并包含启动必需的 `z42.core.zbin`。运行和发布缺少依赖会报错。Web 离线导出缺少 SDK 时可以先生成工程，安装组件后需再次导出。
 
 重复生成到同一目录时，`.z42-platform-*` 文件记录上次复制的脚本包和运行配置。移除依赖或切换入口后，工具只会清理已登记、内容未变且本次不再需要的文件。未登记的旧版输出和手动修改的过期文件会保留。Web 预览只加载当前 `libs/files.json` 列出的依赖。若要从旧版迁移到内容完全可控的发布目录，请首次发布到空目录。
 
@@ -688,7 +688,7 @@ name = "graphics"
 version = "1.0.0"
 
 [managed]
-files = ["graphics.zpkg", "graphics.zsym"]
+files = ["graphics.zbin", "graphics.zsym"]
 ```
 
 ```sh
@@ -699,7 +699,7 @@ z42 package unpack graphics.zpkg -o extracted
 
 `pack` 生成 TAR + Zstd 分发包，`inspect` 校验并输出角色、包名、版本，`unpack` 写入新目录。
 输出目录必须尚不存在。只有显式使用 `pack --replace` 才可替换已有归档。解压后的 Tar 上限为 256 MiB。三个命令都不下载依赖或执行构建。
-编译文件和分发包均可使用 `.zpkg`，运行程序时使用包内的编译文件。
+`.zpkg` 是分发归档，解包后可运行带入口的 `.zbin`。
 
 普通库省略 `role` 时按 `library` 处理。`managed.files` 逐项列出编译文件、发布用 `.zbc`
 和可选的 `.zsym`，只收录声明的文件及资源目录。自包含库无需 `[dependencies]`。

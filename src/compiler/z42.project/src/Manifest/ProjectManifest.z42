@@ -64,7 +64,7 @@ public sealed class ProjectManifest {
     public string[] UnknownKeys;
     // ── [plugins] 插件 zpkg 引用 ─────────────────────────────────────────────
     // 独立引用段：插件（analyzer / generator / hook）加载进工具链进程运行、不链入目标程序，与
-    // [dependencies] 物理分开。中性 DepEntry：Path 空 = 按名在依赖目录找 `<name>.zpkg`；Path 以 `.zpkg`
+    // [dependencies] 物理分开。中性 DepEntry：Path 空 = 按名在依赖目录找 `<name>.zbin`；Path 以 `.zbin`
     // 结尾 = 现成产物；否则 = 插件工程目录（代建）。插件包提供哪几类由 zpkg 头的能力位说明，消费方
     // （z42c 取 analyzer / generator，z42b 取 hook）按位分流。可变公字段（默认空，ManifestLoader 构造后填）。
     // 🔴 种子 ABI：新字段**追加在类的最末尾**、不进 ctor 签名。
@@ -138,7 +138,7 @@ public sealed class ProjectManifest {
     /// include 模式本身。插件由工具链单独构建、加载进宿主进程，不该被 app 的 `**/*.z42` 扫进
     /// app zpkg（否则多出一个跨包死类，vtable fixup 刷屏）。目录排除写成 `<dir>/**`（SourceDiscovery
     /// 的前缀语义）；源集条目直接排除它声明的模式——include 就是显式分区，模式圈中的文件归插件。
-    /// 指到工程目录外（`..` 开头 / 绝对路径）或指向 `.zpkg` 产物的条目与源发现无关，跳过。
+    /// 指到工程目录外（`..` 开头 / 绝对路径）或指向 `.zbin` 产物的条目与源发现无关，跳过。
     public string[] EffectiveSourceExcludes() {
         int cap = this.Sources.ExcludeCount + 1 + this.PluginCount + this.PluginExportCount;
         int p0 = 0;
@@ -184,7 +184,7 @@ public sealed class ProjectManifest {
         if (d.EndsWith(".toml")) { d = Path.GetDirectoryName(d); }
         while (d.StartsWith("./")) { d = d.Substring(2); }
         while (d.EndsWith("/")) { d = d.Substring(0, d.Length - 1); }
-        if (d.Length == 0 || d == "." || d.StartsWith("/") || d.StartsWith("..") || d.EndsWith(".zpkg") || d.EndsWith(".zbin")) { return ""; }
+        if (d.Length == 0 || d == "." || d.StartsWith("/") || d.StartsWith("..") || d.EndsWith(".zbin")) { return ""; }
         if (d.Length >= 2 && d.Substring(1, 1) == ":") { return ""; }   // Windows 盘符绝对路径
         return d;
     }

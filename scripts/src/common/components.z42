@@ -79,10 +79,10 @@ string _desktopPublishDir(string root, string tomlPath) {
     return Path.Normalize(Path.Join(_tomlLayout(root, tomlPath).OutputDir, "publish"));
 }
 
-// built zpkg path = dist dir + [project].name + ".zpkg".
+// built zpkg path = dist dir + [project].name + ".zbin".
 string _toolchainZpkg(string root, string tomlPath) {
     return Path.Normalize(Path.Join(_toolchainDistDir(root, tomlPath),
-        _tomlField(_absToml(root, tomlPath), "project.name", "") + ".zpkg"));
+        _tomlField(_absToml(root, tomlPath), "project.name", "") + ".zbin"));
 }
 
 // dist 目录（`_toolchainZpkg` 与 payload 完整性门共用）。
@@ -90,7 +90,7 @@ string _toolchainDistDir(string root, string tomlPath) {
     return Path.Normalize(_tomlLayout(root, tomlPath).DistDir);
 }
 
-// z42b（z42.builder.zpkg）的 toml —— packages.toml `[component.z42b].project`（单一真相源），
+// z42b（z42.builder.zbin）的 toml —— packages.toml `[component.z42b].project`（单一真相源），
 // 避免各站点各写一遍字面路径；挪 z42b 的工程位置只改 packages.toml。
 string _z42bToml() { return _pkgcfgFindComponent(_pkgcfgLoad(_root()), "z42b").project; }
 

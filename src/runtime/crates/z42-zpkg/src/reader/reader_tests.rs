@@ -356,7 +356,7 @@ fn version_mismatch_survives_context_wrapping() {
     let bytes = build_zpkg_header(ZPKG_VERSION_MAJOR, ZPKG_VERSION_MINOR + 1, 0x01);
     let err = read_zpkg_modules(&bytes)
         .context("cannot read zpkg metadata")
-        .context("cannot parse zpkg `x.zpkg`")
+        .context("cannot parse zpkg `x.zbin`")
         .unwrap_err();
     assert!(as_version_mismatch(&err).is_some(), "downcast lost through context()");
 }
@@ -482,7 +482,7 @@ fn namespace_scan_rejects_out_of_range_indices() {
 
 #[test]
 fn packed_reader_loads_metadata_and_modules_from_one_buffer() {
-    let bytes = include_bytes!("../../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    let bytes = include_bytes!("../../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zbin");
     let mut reader = ZpkgReader::new(bytes).unwrap();
     let meta = reader.metadata().unwrap();
     let modules = reader.modules().unwrap();
@@ -494,7 +494,7 @@ fn packed_reader_loads_metadata_and_modules_from_one_buffer() {
 }
 
 const PACKED_TWO_MODULES: &[u8] = include_bytes!(
-    "../../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg"
+    "../../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-multi-module/source.zbin"
 );
 
 #[test]
@@ -531,7 +531,7 @@ fn string_pool_remaps_repeated_indices_in_first_use_order() {
 
 #[test]
 fn indexed_reader_loads_metadata_and_file_entries_from_one_buffer() {
-    let bytes = include_bytes!("../../../../../compiler/z42.binary/tests/fixtures/zpkg-format/indexed-minimal/source.zpkg");
+    let bytes = include_bytes!("../../../../../compiler/z42.binary/tests/fixtures/zpkg-format/indexed-minimal/source.zbin");
     let mut reader = ZpkgReader::new(bytes).unwrap();
     let meta = reader.metadata().unwrap();
     let files = reader.file_entries().unwrap();

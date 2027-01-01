@@ -25,8 +25,8 @@
 （`z42 doc` → `z42d doc`，同 `z42 test` → `z42b`）。
 
 ```
-src/toolchain/devtools/src/{cli,core,debug,lsp}/*.z42  →  z42.devtools.zpkg  →  apphost z42d
-（对照 builder/src/*.z42 → z42.builder.zpkg → z42b）
+src/toolchain/devtools/src/{cli,core,debug,lsp}/*.z42  →  z42.devtools.zbin  →  apphost z42d
+（对照 builder/src/*.z42 → z42.builder.zbin → z42b）
 ```
 
 **不做**：

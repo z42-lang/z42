@@ -12,4 +12,4 @@ dist_dir="dist"
 apphost=true
 publish_dir="published"
 bin="bin/run"
-payload="programs/app.zpkg"
+payload="programs/app.zbin"

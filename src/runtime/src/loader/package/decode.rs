@@ -20,10 +20,10 @@ pub struct DecodedProgram {
     /// registry so `Type.GetInterfaces()` sees cross-package traits.
     pub impl_pairs: Vec<(String, String)>,
     /// zpkg package name (`ZpkgFile.name`, e.g. `"repl_r1"`); `None` for a bare
-    /// `.zbc`. On load the lazy loader marks `<package_name>.zpkg` as resident so a
+    /// `.zbc`. On load the lazy loader marks `<package_name>.zbin` as resident so a
     /// later-loaded dependent's dep-resolution loop recognises an already-loaded
     /// package instead of probing disk. Fixes the spurious "cannot read dep zpkg
-    /// meta `repl_rN.zpkg`" WARN for REPL rounds compiled to bytes in memory and
+    /// meta `repl_rN.zbin`" WARN for REPL rounds compiled to bytes in memory and
     /// never written to disk. (fix-repl-inmemory-dep-warn)
     pub package_name: Option<String>,
     pub package_version: Option<String>,
@@ -68,9 +68,9 @@ pub fn decode_program_file(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
 fn decode_file(fs: &dyn Vfs, path: &str, target: Target) -> Result<Registration> {
     match Path::new(path).extension().and_then(|e| e.to_str()) {
         Some("zbc")  => load_zbc(fs, path).map(Into::into),
-        Some("zpkg" | "zbin") => load_zpkg(fs, path, target),
+        Some("zbin") => load_zpkg(fs, path, target),
         ext => bail!(
-            "unrecognised program extension {:?} in `{}`; expected .zbc, .zbin or .zpkg",
+            "unrecognised program extension {:?} in `{}`; expected .zbc or .zbin",
             ext, path
         ),
     }
@@ -330,7 +330,7 @@ fn load_zpkg_bytes_with_sidecar(
     } else {
         None
     };
-    // Release the raw `.zpkg` file buffer before merging/registry construction
+    // Release the raw `.zbin` file buffer before merging/registry construction
     // so the file bytes do not overlap with the peak metadata allocation.
     drop(raw);
     let mut program = assemble_zpkg_program(content_id, meta, module_pairs, impl_pairs, member_pool)?;

@@ -64,7 +64,7 @@ impl LazyLoader {
         for (name, program, _) in dependencies {
             // Another explicit load may have registered it while the resolver ran.
             if !self.loaded_zpkgs.contains(&name) {
-                self.register_named_program(program.into(), Some(&name))?;
+                self.register_loaded_program(program)?;
                 self.mark_zpkg_loaded_both(&name);
             }
         }
@@ -93,7 +93,7 @@ impl LazyLoader {
 
         let path_str = file_path.to_string_lossy().into_owned();
         let mut registration = Registration::from_file(&*self.vfs, &path_str)?;
-        if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(&registration.program, Some(file_name)) {
+        if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(&registration.program) {
             self.package_identities.insert(file_name.to_owned(), identity);
         }
 
@@ -152,7 +152,7 @@ impl LazyLoader {
     pub(in crate::loader) fn register_from_path(&mut self, path: &str, module: Registration) -> Result<()> {
         // support-colocated-zpkg-deps for mid-run loads: a module loaded by an
         // absolute/foreign path (e.g. z42.scripting's REPL injector loading
-        // z42c.pipeline.zpkg from the SDK's programs/z42c/) carries a transitive dep
+        // z42c.pipeline.zbin from the SDK's programs/z42c/) carries a transitive dep
         // closure (z42c.semantics + siblings) that sits NEXT TO it — outside the VM's
         // startup search_dirs (app entry dir + Z42_LIBS). Add the loaded decoded's
         // own directory to search_dirs so those siblings resolve. Appended
@@ -171,7 +171,7 @@ impl LazyLoader {
                 self.search_dirs.push(dir);
             }
         }
-        self.register_named_program(module, Some(path))
+        self.register_loaded_program(module)
     }
 
     /// In-memory sibling of [`load_module_from_path`]: load a compiled decoded
@@ -195,12 +195,7 @@ impl LazyLoader {
     pub(in crate::loader) fn register_loaded_program(
         &mut self, input: impl Into<Registration>,
     ) -> Result<()> {
-        self.register_named_program(input.into(), None)
-    }
-
-    pub(in crate::loader) fn register_named_program(
-        &mut self, registration: Registration, path: Option<&str>,
-    ) -> Result<()> {
+        let registration = input.into();
         let decoded = &registration.program;
         if let (Some(contexts), Some(name)) = (&self.contexts, &decoded.package_name) {
             let registry = contexts.lock();
@@ -273,16 +268,16 @@ impl LazyLoader {
         self.mark_zpkg_loaded(mod_key.clone());
 
         // Mark this package's canonical zpkg file name as resident. A later-loaded
-        // dependent records deps by file name (`<pkg>.zpkg`), so without this a
+        // dependent records deps by file name (`<pkg>.zbin`), so without this a
         // cross-round REPL reference (R2 uses `Repl.R1.A`) makes the dep loop above
-        // probe disk for `repl_r1.zpkg` — which never existed on disk (compiled to
+        // probe disk for `repl_r1.zbin` — which never existed on disk (compiled to
         // bytes in memory) — and emit a spurious "cannot read dep zpkg meta" WARN.
         // Registering it here lets the dep loop short-circuit on `loaded_zpkgs`.
         // (fix-repl-inmemory-dep-warn)
         if let Some(pkg) = &decoded.package_name {
-            let file = crate::loader::compiled_name(pkg, path);
+            let file = crate::loader::compiled_name(pkg);
             self.mark_zpkg_loaded(file.clone());
-            if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(decoded, path) {
+            if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(decoded) {
                 self.package_identities.entry(file).or_insert(identity);
             }
         }

@@ -1,5 +1,5 @@
 # xtask — z42 repo dev CLI.
-# Built to an Exe-zpkg, run via the launcher: `z42 xtask.zpkg <command> [args]`.
+# Built to an Exe-zpkg, run via the launcher: `z42 xtask.zbin <command> [args]`.
 [project]
 name    = "xtask"
 version = "0.1.0"
@@ -38,14 +38,14 @@ include = ["src/**/*.z42"]
 # artifacts/build/ (which is where the things xtask builds go). output_dir is
 # projectDir-relative; dist_dir is output_dir-relative (BuildLayout), hence the
 # ${output_dir} template. dist_dir = ${output_dir} keeps the flat
-# "artifacts/xtask/xtask.zpkg" layout instead of "${output_dir}/dist/...".
+# "artifacts/xtask/xtask.zbin" layout instead of "${output_dir}/dist/...".
 # cache_dir 不写 = 默认 ${output_dir}/.cache。
 output_dir = "../artifacts/xtask"
 dist_dir   = "${output_dir}"
 
 # `z42 publish scripts/xtask.z42.toml` (--rid
 # defaults to host) reads [platform.desktop] and emits a native `./xtask` apphost that runs the
-# built xtask.zpkg directly. z42c does NOT consume this section — it's read by
+# built xtask.zbin directly. z42c does NOT consume this section — it's read by
 # the desktop export patcher only.
 #   apphost = true  → the gate: only then does publish emit an apphost.
 #   publish_dir     → output LOCATION only (project-dir-relative; ".." = repo root,
@@ -54,4 +54,4 @@ dist_dir   = "${output_dir}"
 [platform.desktop]
 apphost     = true
 publish_dir = ".."
-payload = "artifacts/xtask/xtask.zpkg"
+payload = "artifacts/xtask/xtask.zbin"

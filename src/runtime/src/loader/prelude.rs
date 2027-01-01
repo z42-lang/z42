@@ -7,7 +7,7 @@ use super::{
 };
 use crate::pal::fs::Vfs;
 
-pub(crate) const PRELUDE_FILE: &str = "z42.core.zpkg";
+pub(crate) const PRELUDE_FILE: &str = "z42.core.zbin";
 
 pub(crate) struct LoadedPrelude {
     pub(crate) path: PathBuf,
@@ -62,7 +62,7 @@ pub(crate) fn load_prelude(
         anyhow::bail!("{hint}");
     }
     if !tried_candidate {
-        crate::tracing::debug!("z42.core.zpkg not found in any of {:?}", search_dirs);
+        crate::tracing::debug!("z42.core.zbin not found in any of {:?}", search_dirs);
     }
     Ok(None)
 }

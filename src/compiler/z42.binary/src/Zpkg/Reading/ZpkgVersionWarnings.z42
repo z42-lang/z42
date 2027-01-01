@@ -30,7 +30,7 @@ internal static class ZpkgVersionWarnings {
         ZpkgVersionWarnings._skewWarned[ZpkgVersionWarnings._skewWarnedCount] = ver;
         ZpkgVersionWarnings._skewWarnedCount = ZpkgVersionWarnings._skewWarnedCount + 1;
 
-        string who = origin == "" ? "a .zpkg" : "`" + origin + "`";
+        string who = origin == "" ? "a .zbin" : "`" + origin + "`";
         ConsoleError.WriteLine("warning: skipping " + who + " — it was built for z42 package format "
             + ver + ", this toolchain reads "
             + ZpkgWriter.Major.ToString() + "." + ZpkgWriter.Minor.ToString()

@@ -119,7 +119,7 @@ public sealed class DistributionManifest {
         if (!row.TryGet("files", ref list)) { throw new TomlException("missing managed.files"); }
         string[] paths = _paths(list, "managed.files", false);
         foreach (string path in paths) {
-            if (!path.EndsWith(".zpkg") && !path.EndsWith(".zbin")
+            if (!path.EndsWith(".zbin")
                 && !path.EndsWith(".zbc") && !path.EndsWith(".zsym")) {
                 throw new TomlException("unsupported managed file: " + path);
             }

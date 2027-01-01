@@ -1,6 +1,6 @@
 // xtask — multi-exe e2e runner. Each case under
 // src/compiler/z42c.pipeline/tests/fixtures/multi-exe/<name>/ is ONE project whose z42.toml declares N `[[exe]]`
-// targets sharing `[sources]`. We build it once (z42c produces dist/<exe>.zpkg
+// targets sharing `[sources]`. We build it once (z42c produces dist/<exe>.zbin
 // per target — the compile-once-restamp path), then run EACH produced zpkg
 // through z42vm, and compare concatenated stdout + stderr in zpkg path order
 // with expected_output.txt (empty when omitted). Build/run helpers are shared with cross-zpkg
@@ -52,7 +52,7 @@ int _testMultiExeImpl(string mode, string suite, string[] names, bool full) {
     return _fixtureSummary(pass, failures);
 }
 
-// Build the ONE project (→ dist/<exe>.zpkg per `[[exe]]`), then run each produced
+// Build the ONE project (→ dist/<exe>.zbin per `[[exe]]`), then run each produced
 // zpkg and diff the concatenated (sorted-by-path) stdout against expected. The
 // expected file lists each exe's output in sorted-by-zpkg-name order.
 string _runOneMultiExe(string compileVm, string runVm, string driverZpkg, string stdlibDist, string dir, string name, string mode) {
@@ -73,7 +73,7 @@ string _runOneMultiExe(string compileVm, string runVm, string driverZpkg, string
         Console.WriteLine("    build failed");
         return name + " (build)";
     }
-    string issue = _multiExeArtifactIssue(zpkgs, Path.GlobRecursive(distDir, "*.zpkg"));
+    string issue = _multiExeArtifactIssue(zpkgs, Path.GlobRecursive(distDir, "*.zbin"));
     if (issue.Length > 0) { return name + " (" + issue + ")"; }
 
     return _runMultiExeZpkgs(runVm, stdlibDist, dir, name, mode, zpkgs);
@@ -89,7 +89,7 @@ string[] _multiExeExpectedPaths(ProjectManifest manifest, string distDir) {
             throw new Exception("expected a filename for [[exe]].name");
         }
         if (!names.Add(name)) { throw new Exception("duplicate [[exe]] name: " + name); }
-        paths[i] = Path.Join(distDir, name + ".zpkg");
+        paths[i] = Path.Join(distDir, name + ".zbin");
     }
     Array.Sort(paths);
     return paths;

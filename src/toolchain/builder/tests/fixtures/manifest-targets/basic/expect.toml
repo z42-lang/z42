@@ -21,8 +21,8 @@ env = { Z42_PORTABLE_VM = "{vm}" }
 exit = 0
 stdout_contains = ["✓ compile_only (compiled)", "hello from the manifest-target example", "✓ hello (exit 0)", "2 compiled, 1 ran"]
 exists = [
-    "artifacts/example-targets/compile_only/dist/mt-basic.example.compile_only.zpkg",
-    "artifacts/example-targets/hello/dist/mt-basic.example.hello.zpkg",
+    "artifacts/example-targets/compile_only/dist/mt-basic.example.compile_only.zbin",
+    "artifacts/example-targets/hello/dist/mt-basic.example.hello.zbin",
 ]
 
 [[step]]
@@ -51,17 +51,17 @@ desc = "--examples 遵守 --out-root"
 args = ["test", "{case}/z42.toml", "--examples", "--out-root", "{case}/custom-examples"]
 env = { Z42_PORTABLE_VM = "{vm}" }
 exit = 0
-exists = ["custom-examples/example-targets/hello/dist/mt-basic.example.hello.zpkg"]
+exists = ["custom-examples/example-targets/hello/dist/mt-basic.example.hello.zbin"]
 
 [[step]]
 desc = "--build-only 只编译 test 目标并经 JSON 输出 zpkg 与 release zsym 路径，不运行测试"
 args = ["test", "{case}/z42.toml", "--name", "unit_ok", "--release", "--build-only", "--format", "json"]
 exit = 0
 stdout_starts_with = '{"tool":"z42b","built":['
-stdout_contains = ['"name":"unit_ok"', 'mt-basic.test.unit_ok.zpkg', 'mt-basic.test.unit_ok.zsym', '"status":"built","exit_code":0']
+stdout_contains = ['"name":"unit_ok"', 'mt-basic.test.unit_ok.zbin', 'mt-basic.test.unit_ok.zsym', '"status":"built","exit_code":0']
 stdout_not_contains = ["PASS"]
 exists = [
-    "artifacts/test-targets/unit_ok/dist/mt-basic.test.unit_ok.zpkg",
+    "artifacts/test-targets/unit_ok/dist/mt-basic.test.unit_ok.zbin",
     "artifacts/test-targets/unit_ok/dist/mt-basic.test.unit_ok.zsym",
 ]
 
@@ -70,7 +70,7 @@ desc = "--name 支持逗号分隔多目标，一次 --build-only 编译多个目
 args = ["test", "{case}/z42.toml", "--name", "auto_conv,unit_ok", "--release", "--build-only", "--format", "json"]
 exit = 0
 stdout_starts_with = '{"tool":"z42b","built":['
-stdout_contains = ['"name":"auto_conv"', 'mt-basic.test.auto_conv.zpkg', '"name":"unit_ok"', 'mt-basic.test.unit_ok.zpkg', '"status":"built","exit_code":0']
+stdout_contains = ['"name":"auto_conv"', 'mt-basic.test.auto_conv.zbin', '"name":"unit_ok"', 'mt-basic.test.unit_ok.zbin', '"status":"built","exit_code":0']
 stdout_not_contains = ["exit_ok", "PASS"]
 
 [[step]]
@@ -83,7 +83,7 @@ stderr_contains = ["no test target named `missing`", "available: auto_conv, exit
 desc = "--examples --name 与 --build-only 同用只编译不运行（compile_only 不会退 93）"
 args = ["test", "{case}/z42.toml", "--examples", "--name", "compile_only", "--build-only", "--format", "json"]
 exit = 0
-stdout_contains = ['"name":"compile_only"', 'mt-basic.example.compile_only.zpkg', '"status":"built","exit_code":0']
+stdout_contains = ['"name":"compile_only"', 'mt-basic.example.compile_only.zbin', '"status":"built","exit_code":0']
 
 [[step]]
 tool = "copy"

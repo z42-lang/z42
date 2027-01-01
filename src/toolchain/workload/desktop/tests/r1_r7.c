@@ -3,9 +3,9 @@
  * The desktop peer of the wasm Playwright / iOS XCTest / Android JUnit R1–R7
  * suites: a real external C consumer links libz42.a and exercises the same
  * 7 embedding-contract scenarios. Driven by DesktopBackend
- * (scripts/src/test/app/desktop.z42) via `z42 xtask.zpkg test app desktop`.
+ * (scripts/src/test/app/desktop.z42) via `z42 xtask.zbin test app desktop`.
  *
- * Usage:   r1_r7 <hello.zpkg> <multi_line.zpkg> <libs_dir>
+ * Usage:   r1_r7 <hello.zbin> <multi_line.zbin> <libs_dir>
  * Output:  one `[Rn] PASS` / `[Rn] FAIL: <msg>` line per scenario.
  * Exit:    0 iff all 7 pass, else 1 (2 = usage / setup error).
  *
@@ -62,7 +62,7 @@ typedef struct {
 static int32_t resolve_smoke_file(const Z42FileRequest* request,
                                   Z42FileWriter* writer, void* user_data) {
     SmokeFiles* files = user_data;
-    if (request->kind == Z42_FILE_KIND_ZPKG && strcmp(request->file_name, "hello.zpkg") == 0) {
+    if (request->kind == Z42_FILE_KIND_ZPKG && strcmp(request->file_name, "hello.zbin") == 0) {
         return z42_host_file_write(writer, files->app, files->size) == Z42_HOST_OK
             ? Z42_FILE_STATUS_FOUND : Z42_FILE_STATUS_ERROR;
     }
@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
 #endif
 
     if (argc != 4) {
-        fprintf(stderr, "usage: %s <hello.zpkg> <multi_line.zpkg> <libs_dir>\n", argv[0]);
+        fprintf(stderr, "usage: %s <hello.zbin> <multi_line.zbin> <libs_dir>\n", argv[0]);
         return 2;
     }
     const char* hello_path = argv[1];
@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
         if (z42_host_initialize(&c, &h) != Z42_HOST_OK) { fail("R1", "initialize"); }
         else {
             reset_capture();
-            if (z42_host_run_app(h, "hello.zpkg", NULL, 0, NULL) != Z42_HOST_OK)
+            if (z42_host_run_app(h, "hello.zbin", NULL, 0, NULL) != Z42_HOST_OK)
                 fail("R1", z42_host_last_error(h).message);
             else if (strstr(g_buf, "hello, world") == NULL)        fail("R1", "stdout mismatch");
             else pass("R1");

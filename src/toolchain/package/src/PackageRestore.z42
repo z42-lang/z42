@@ -71,7 +71,7 @@ public sealed class PackageRestore {
             this._visit(child, package, depth + 1);
         }
         foreach (var file in m.Managed) {
-            if (file.EndsWith(".zpkg") || file.EndsWith(".zbin")) { this._library(dir, file, m); }
+            if (file.EndsWith(".zbin")) { this._library(dir, file, m); }
         }
         if (this._target == null) { this._done.Add(id); return; }
         var native = this._target.Select(m);
@@ -95,7 +95,7 @@ public sealed class PackageRestore {
             throw new Exception("conflicting managed library: " + info.Name);
         }
         this._libs[key] = source;
-        string ext = path.EndsWith(".zbin") ? ".zbin" : ".zpkg";
+        string ext = ".zbin";
         this.Files.Add(new PackageFile(source, info.Name + ext, "managed", ""));
         if (!info.Packed) {
             foreach (var rel in ZpkgReader.ReadIndexedZbcRels(info)) {

@@ -65,10 +65,10 @@ bool zdHasSym(ZpkgFile z, string file, string sym) {
 void test_using_std_records_only_the_package_actually_used() {
     if (!zdHasLibs()) { return; }
     ZpkgFile z = zdCompile("namespace Demo;\nusing Std;\npublic static class A {\n    public static int F() { return Math.MaxInt(1, 2); }\n}\n");
-    Assert.Equal(true, zdHas(z, "z42.core.zpkg"));
-    Assert.Equal(false, zdHas(z, "z42.regex.zpkg"));
-    Assert.Equal(false, zdHas(z, "z42.uri.zpkg"));
-    Assert.Equal(false, zdHas(z, "z42.json.zpkg"));
+    Assert.Equal(true, zdHas(z, "z42.core.zbin"));
+    Assert.Equal(false, zdHas(z, "z42.regex.zbin"));
+    Assert.Equal(false, zdHas(z, "z42.uri.zbin"));
+    Assert.Equal(false, zdHas(z, "z42.json.zbin"));
     Assert.Equal(1, z.DepCount);
 }
 
@@ -77,18 +77,18 @@ void test_using_std_records_only_the_package_actually_used() {
 void test_unused_using_is_not_a_dependency() {
     if (!zdHasLibs()) { return; }
     ZpkgFile z = zdCompile("namespace Demo;\nusing Std.Text;\npublic static class A {\n    public static int F() { return 1; }\n}\n");
-    Assert.Equal(false, zdHas(z, "z42.text.zpkg"));
+    Assert.Equal(false, zdHas(z, "z42.text.zbin"));
 }
 
-// toml [dependencies] 声明了但源码未实际引用 ⇒ 不写进 .zpkg DEPS。
+// toml [dependencies] 声明了但源码未实际引用 ⇒ 不写进 .zbin DEPS。
 [Test]
 void test_unused_declared_dep_is_not_written_to_deps() {
     if (!zdHasLibs()) { return; }
     string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
     var z = zdCompileIn("namespace Demo; public int F() { return 1; }", new string[] { libs },
                         "demo.zd", new string[] { "z42.regex", "z42.json" });
-    Assert.False(zdHas(z, "z42.regex.zpkg"));
-    Assert.False(zdHas(z, "z42.json.zpkg"));
+    Assert.False(zdHas(z, "z42.regex.zbin"));
+    Assert.False(zdHas(z, "z42.json.zbin"));
 }
 
 [Test]
@@ -100,17 +100,17 @@ void test_only_applied_cross_package_impl_becomes_a_dependency() {
         string[] dirs = new string[] { libs, dir };
         var target = zdCompileIn("namespace Demo.Target; public class C {} public interface I { int Value(); }",
                                  dirs, "demo.target", new string[0]);
-        File.WriteAllBytes(Path.Join(dir, "demo.target.zpkg"), ZpkgWriter.WritePacked(target, false).ToBytes());
+        File.WriteAllBytes(Path.Join(dir, "demo.target.zbin"), ZpkgWriter.WritePacked(target, false).ToBytes());
         var ext = zdCompileIn("namespace Demo.Extension; using Demo.Target; impl I for C { public int Value() { return 1; } }",
                               dirs, "demo.extension", new string[] { "demo.target" });
-        File.WriteAllBytes(Path.Join(dir, "demo.extension.zpkg"), ZpkgWriter.WritePacked(ext, false).ToBytes());
+        File.WriteAllBytes(Path.Join(dir, "demo.extension.zbin"), ZpkgWriter.WritePacked(ext, false).ToBytes());
         string[] declared = new string[] { "demo.target", "demo.extension" };
         var inactive = zdCompileIn("namespace Demo.App; using Demo.Target; public C Make() { return new C(); }",
                                    dirs, "demo.app", declared);
         var active = zdCompileIn("namespace Demo.App; using Demo.Target; using Demo.Extension; public int F(C c) { return c.Value(); }",
                                  dirs, "demo.app", declared);
-        Assert.False(zdHas(inactive, "demo.extension.zpkg"));
-        Assert.True(zdHas(active, "demo.extension.zpkg"));
+        Assert.False(zdHas(inactive, "demo.extension.zbin"));
+        Assert.True(zdHas(active, "demo.extension.zbin"));
     } finally {
         Directory.Delete(dir, true);
     }
@@ -121,8 +121,8 @@ void test_only_applied_cross_package_impl_becomes_a_dependency() {
 void test_type_from_other_package_is_recorded() {
     if (!zdHasLibs()) { return; }
     ZpkgFile z = zdCompile("namespace Demo;\nusing Std.Regex;\npublic static class A {\n    public static bool F(string s) { Regex r = Regex.Compile(\"a+\"); return r.IsMatch(s); }\n}\n");
-    Assert.Equal(true, zdHas(z, "z42.regex.zpkg"));
-    Assert.Equal(false, zdHas(z, "z42.uri.zpkg"));
+    Assert.Equal(true, zdHas(z, "z42.regex.zbin"));
+    Assert.Equal(false, zdHas(z, "z42.uri.zbin"));
 }
 
 // 接收者类型源码里没写出来：`v.AsTimestamp()` 返回 `Std.Time.DateTime`（z42.core），再调它的实例方法。
@@ -159,14 +159,14 @@ void test_unwritten_receiver_type_is_recorded() {
         i = i + 1;
     }
     Assert.Equal(true, hit);
-    Assert.Equal(true, zdHas(art.Z, "z42.yaml.zpkg"));
+    Assert.Equal(true, zdHas(art.Z, "z42.yaml.zbin"));
     // 写出的形参类型 `YamlValue` 进 z42.yaml 那一项的符号表（运行期缺这个名字时只加载 z42.yaml）。
-    Assert.Equal(true, zdHasSym(art.Z, "z42.yaml.zpkg", "Std.Yaml.YamlValue"));
+    Assert.Equal(true, zdHasSym(art.Z, "z42.yaml.zbin", "Std.Yaml.YamlValue"));
 }
 
 void zdWriteProvider(string dir, string name, string typeName) {
     var z = zdCompileIn("namespace Shared; public class " + typeName + " {}", new string[0], name, new string[0]);
-    File.WriteAllBytes(Path.Join(dir, name + ".zpkg"), ZpkgWriter.WritePacked(z, false).ToBytes());
+    File.WriteAllBytes(Path.Join(dir, name + ".zbin"), ZpkgWriter.WritePacked(z, false).ToBytes());
 }
 
 CompileArtifacts zdConsumer(DepScanResult scan, string typeName) {
@@ -190,12 +190,12 @@ void test_eager_and_lazy_scans_preserve_provider_order_symbols_and_diagnostics()
         string[] dirs = new string[] { first, first, dir };
         var eager = DepScan.ScanDirs(dirs, dirs.Length, "consumer", new string[0], 0, null);
         Assert.Equal(3, eager.NsCount);
-        Assert.Equal("z42.core.zpkg", eager.FileOf("Shared"));
-        Assert.Equal("a.lib.zpkg", eager.NsFiles[1]);
-        Assert.Equal("b.lib.zpkg", eager.NsFiles[2]);
+        Assert.Equal("z42.core.zbin", eager.FileOf("Shared"));
+        Assert.Equal("a.lib.zbin", eager.NsFiles[1]);
+        Assert.Equal("b.lib.zbin", eager.NsFiles[2]);
         var ok = zdConsumer(eager, "Chosen");
         Assert.Equal(0, ok.ErrorCount);
-        Assert.True(zdHas(ok.Z, "b.lib.zpkg"));
+        Assert.True(zdHas(ok.Z, "b.lib.zbin"));
         var bad = zdConsumer(eager, "Shadowed");
         Assert.True(bad.ErrorCount > 0);
 
@@ -214,7 +214,7 @@ void test_eager_and_lazy_scans_preserve_provider_order_symbols_and_diagnostics()
             Assert.Equal(eager.ExportedCount, lazy.ExportedCount);
             var used = zdConsumer(lazy, "Chosen");
             Assert.Equal(0, used.ErrorCount);
-            Assert.True(zdHas(used.Z, "b.lib.zpkg"));
+            Assert.True(zdHas(used.Z, "b.lib.zbin"));
             var missing = zdConsumer(lazy, "Shadowed");
             Assert.Equal(bad.ErrorCount, missing.ErrorCount);
             Assert.Equal(bad.Cms[0].DiagCount, missing.Cms[0].DiagCount);

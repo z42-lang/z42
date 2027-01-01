@@ -182,10 +182,10 @@ public static class ManifestChecks {
             i = i + 1;
             if (d.Path.Length > 0 || d.Deploy == "copy") { continue; }
             if (tier != null && tier.IsMember(d.Name)) { continue; }
-            string found = ManifestChecks._firstDirHaving(libsDirs, libsDirsN, d.Name + ".zpkg");
+            string found = ManifestChecks._firstDirHaving(libsDirs, libsDirsN, d.Name + ".zbin");
             if (found.Length == 0) { continue; }
             if (frameworkDirs != null && !ManifestChecks._inDirs(frameworkDirs, frameworkN, found)) { continue; }
-            if (!ManifestChecks._providesStdNs(Path.Join(found, d.Name + ".zpkg"))) { continue; }
+            if (!ManifestChecks._providesStdNs(Path.Join(found, d.Name + ".zbin"))) { continue; }
             string at = "";
             if (tomlPath.Length > 0) {
                 at = tomlPath + "(" + ManifestChecks._tomlKeyLine(tomlPath, d.Name).ToString() + ",1): ";

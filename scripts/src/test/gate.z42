@@ -136,7 +136,7 @@ int _ensureFixtureToolchain(bool noBuild) {
     int cr = _buildDebugVmAndCompression();
     if (cr != 0) { return cr; }
     string root = _root();
-    if (!File.Exists(Path.Join(_libsDir(root), "z42.core.zpkg"))) {
+    if (!File.Exists(Path.Join(_libsDir(root), "z42.core.zbin"))) {
         int cs = _buildStdlib(); if (cs != 0) { return cs; }
     }
     return _buildCompiler();   // z42c 自建（种子）

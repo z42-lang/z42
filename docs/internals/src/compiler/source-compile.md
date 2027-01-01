@@ -5,7 +5,7 @@
 
 ## 概述
 
-单个源文件（或单个包内的源文件）从 `.z42` 编译到 `.zbc` / `.zpkg`，经过五个阶段：**词法 → 语法 → 类型检查 → IR 生成 → 写出**。前四步在内存中逐层抬升表示——从字符流到 Token、到语法树、到带类型的 Bound 树、到 IR，最后序列化成二进制。
+单个源文件（或单个包内的源文件）从 `.z42` 编译到 `.zbc` / `.zbin`，经过五个阶段：**词法 → 语法 → 类型检查 → IR 生成 → 写出**。前四步在内存中逐层抬升表示——从字符流到 Token、到语法树、到带类型的 Bound 树、到 IR，最后序列化成二进制。
 
 ```mermaid
 graph LR
@@ -13,7 +13,7 @@ graph LR
     T --> P[语法] --> A[AST·CompilationUnit]
     A --> C[类型检查] --> B[Bound 树 + SemanticModel]
     B --> G[IR 生成] --> M[IrModule]
-    M --> E[写出] --> O[.zbc / .zpkg]
+    M --> E[写出] --> O[.zbc / .zbin]
 ```
 
 ## 多包构建顺序
@@ -101,7 +101,7 @@ flowchart TD
 | 语法 | `z42c.syntax/src/Parser.z42` 及子解析器 | Pratt 表解析表达式，递归下降解析语句与声明 |
 | 类型检查 | `SymbolCollector.CollectAll`、`TypeChecker.Infer` | 建包级符号表，再逐文件绑定与检查 |
 | IR 生成 | `z42c.emission/src/IRBuilder/Generation/IrGen.z42` | Bound 树转换为带函数、类型和常量池的 `IrModule`，并执行模块内优化 |
-| 写出 | `z42.binary/src/Zbc/Encoding/ZbcWriter.z42`、`z42.binary/src/Zpkg/Writing/ZpkgBuilder.z42` | 写出 `.zbc`，由包级路径组装 `.zpkg` |
+| 写出 | `z42.binary/src/Zbc/Encoding/ZbcWriter.z42`、`z42.binary/src/Zpkg/Writing/ZpkgBuilder.z42` | 写出 `.zbc`，由包级路径组装 `.zbin` |
 
 用 `z42c dump tokens`、`dump ast`、`dump bound`、`dump ir` 观测单文件的中间产物；`dump doc` 输出文档注释。包级插件、工作区调度与文件级缓存通过相应的构建入口观察。[命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html)
 
