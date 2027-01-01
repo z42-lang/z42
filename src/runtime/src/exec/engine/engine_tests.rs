@@ -426,6 +426,62 @@ mod collectible_alc_jit_tests {
     }
 
     #[test]
+    fn private_promotion_reclaims_the_owning_baseline_only() {
+        let ctx = VmContext::new();
+        bind_jit(&ctx, 0);
+        let exec = ctx.core().exec();
+        let engines = &exec.engines;
+        let id = AssemblyId(42);
+        let mut plugin = private_add_module("Plugin", 37);
+        Arc::get_mut(&mut plugin).unwrap().prepare_private_statics(id);
+        let plans = engines.private_plans(id, &plugin).unwrap();
+        let baseline = plans.baseline_tier(engines, id).unwrap();
+        let func = &plugin.functions[0];
+        let args = &[Value::I64(5)];
+        let fallback = || ctx.exec().with_execution_context(Some((id, &plans)), None, || {
+            returned(baseline.invoke(&ctx, &plugin, func, CallArgs::Values(args), &[]))
+        });
+        assert_eq!(fallback(), Value::I64(42));
+        let jit = plans.optimizing_tier(engines, &ctx).unwrap();
+        ctx.exec().with_execution_context(Some((id, &plans)), Some(jit), || {
+            let opt = jit.backend::<OptimizingTier>().unwrap();
+            assert_eq!(returned(opt.invoke_entry(&ctx, &plugin, func, args)), Value::I64(42));
+        });
+        assert_eq!(exec.pending_plan_reclaim_len(), 1);
+        assert_eq!(exec.reclaim_inactive_plans(&[func as *const Function as usize]), 0);
+        assert!(exec.has_pending_plan_reclaim());
+        // ClearCaches may replace the slot while the original call still holds it.
+        engines.reclaim_assembly_plans(&[id]);
+        let replacement = engines.private_plans(id, &plugin).unwrap();
+        let other = replacement.baseline_tier(engines, id).unwrap();
+        ctx.exec().with_execution_context(Some((id, &replacement)), None, || {
+            assert_eq!(returned(other.invoke(&ctx, &plugin, func, CallArgs::Values(args), &[])), Value::I64(42));
+        });
+        ctx.heap().force_collect();
+        assert_eq!(exec.pending_plan_reclaim_len(), 0);
+        assert_eq!(exec.reclaimed_plan_count(), 1);
+        let ir_id = func.lowered_ir.get().unwrap().ir_id();
+        assert_eq!(other.reclaim_plans(&[ir_id]), 1);
+        assert_eq!(fallback(), Value::I64(42));
+    }
+
+    #[test]
+    fn private_promotion_does_not_pin_unloaded_plans() {
+        let ctx = VmContext::new();
+        let exec = ctx.core().exec();
+        let plans = sample_plans(&exec.engines);
+        let weak = Arc::downgrade(&plans);
+        exec.enqueue_private_reclaim(&plans, 1, 1);
+        exec.enqueue_private_reclaim(&plans, 1, 1);
+        exec.enqueue_plan_reclaim(2, 1);
+        assert_eq!(exec.pending_plan_reclaim_len(), 2);
+        drop(plans);
+        assert!(weak.upgrade().is_none());
+        assert_eq!(exec.reclaim_inactive_plans(&[1]), 0);
+        assert!(!exec.has_pending_plan_reclaim());
+    }
+
+    #[test]
     fn collectible_alc_runs_with_per_assembly_jit_and_reclaims_cleanly() {
         let ctx = VmContext::new();
         bind_jit(&ctx, 0);

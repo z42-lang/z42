@@ -8,7 +8,7 @@ fn plan_reclaim_rebuilds_dedup_index_after_most_entries_leave() {
         assert!(pending.insert(id, id as u64));
     }
     let mut ready = Vec::new();
-    pending.collect(&live, &mut ready);
+    pending.collect(&live, None, &mut ready);
     assert_eq!(ready.len(), live.len() * 3);
     assert_eq!(pending.ids.capacity(), 0);
     assert!(!pending.insert(0, 1));
@@ -36,7 +36,7 @@ fn plan_reclaim_keeps_first_address_and_defers_only_active_ids() {
     exec.reclaim_inactive_plans(&[32]);
     assert_eq!(exec.pending_plan_reclaim_len(), 2);
     {
-        let pending = exec.pending_plan_reclaim.lock();
+        let pending = &exec.pending_plan_reclaim.lock().root;
         assert_eq!(pending.ids.capacity(), 0);
         assert!(pending.entries.capacity() <= super::PendingPlans::LINEAR_LIMIT);
     }
