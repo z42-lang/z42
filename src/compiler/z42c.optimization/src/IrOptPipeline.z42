@@ -51,11 +51,9 @@ public sealed class IrOptPipeline {
         if (optSet == Opt.None) { return; }
         // 行表跟着指令走（IrLineTable）：入口标注须早于一切改写指令流的 pass（含 inline），出口按最终指令序回写。
         IrLineTable.Annotate(m);
+        bool hasStructCopy = Opt.Has(optSet, Opt.CopyProp) && IrStructParamAlias.HasStructCopyCall(m);
         NoSuspendTable noSuspend = null;
-        bool needNoSuspend = Opt.Has(optSet, Opt.StackAlloc) || Opt.Has(optSet, Opt.LoopAllocReuse)
-            || Opt.Has(optSet, Opt.Licm) || Opt.Has(optSet, Opt.ReadonlyLoad)
-            || Opt.Has(optSet, Opt.PureCall) || Opt.Has(optSet, Opt.CopyProp);
-        if (Opt.Has(optSet, Opt.CopyProp)) {
+        if (hasStructCopy) {
             noSuspend = IrNoSuspendTable.Compute(m, externalNoSuspend);
             StructReadOnlyTable preRoTable = IrStructReadOnlyTable.Compute(m, noSuspend, externalReadOnlyParams);
             IrStructParamAlias.Run(m, preRoTable, noSuspend);
@@ -67,6 +65,10 @@ public sealed class IrOptPipeline {
         // 仅 PureCall 开时算（否则 null，CSE/LICM 的纯调用分支不触发）。
         PureTable pureTable = null;
         if (Opt.Has(optSet, Opt.PureCall)) { pureTable = IrPureFunctionTable.Compute(m, externalPure, externalSpec); }
+        bool postStructCopy = Opt.Has(optSet, Opt.CopyProp) && IrStructParamAlias.HasStructCopyCall(m);
+        bool needNoSuspend = Opt.Has(optSet, Opt.StackAlloc) || Opt.Has(optSet, Opt.LoopAllocReuse)
+            || Opt.Has(optSet, Opt.Licm) || Opt.Has(optSet, Opt.ReadonlyLoad)
+            || Opt.Has(optSet, Opt.PureCall) || postStructCopy;
         if (needNoSuspend) {
             noSuspend = IrNoSuspendTable.Compute(m, externalNoSuspend);
         }
@@ -77,7 +79,7 @@ public sealed class IrOptPipeline {
             passes.Run(m.Functions[fi], check);
             fi = fi + 1;
         }
-        if (Opt.Has(optSet, Opt.CopyProp)) {
+        if (postStructCopy) {
             StructReadOnlyTable roTable = IrStructReadOnlyTable.Compute(m, noSuspend, externalReadOnlyParams);
             IrStructParamAlias.Run(m, roTable, noSuspend);
         }

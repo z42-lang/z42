@@ -16,11 +16,37 @@ namespace Z42.Optimization;
 using Z42.IR;
 
 public sealed class IrStructParamAlias {
+    public static bool HasStructCopyCall(IrModule m) {
+        if (m == null) { return false; }
+        for (int fi = 0; fi < m.FuncCount; fi = fi + 1) {
+            IrFunction f = m.Functions[fi];
+            if (!IrMethodImpl.Has(f, IrMethodImpl.NoOptimization) && IrStructParamAlias._funcHasStructCopyCall(f)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool _funcHasStructCopyCall(IrFunction f) {
+        bool hasCopy = false;
+        bool hasCall = false;
+        for (int bi = 0; bi < f.BlockCount; bi = bi + 1) {
+            IrBlock blk = f.Blocks[bi];
+            for (int ii = 0; ii < blk.InstrCount; ii = ii + 1) {
+                IrInstr ins = blk.Instrs[ii];
+                if (ins is StructCopyInstr) { hasCopy = true; }
+                else if (ins is CallInstr) { hasCall = true; }
+                if (hasCopy && hasCall) { return true; }
+            }
+        }
+        return false;
+    }
+
     public static void Run(IrModule m, StructReadOnlyTable roTable, NoSuspendTable noSuspend) {
         if (m == null || roTable == null || noSuspend == null) { return; }
         for (int fi = 0; fi < m.FuncCount; fi = fi + 1) {
             IrFunction f = m.Functions[fi];
-            if (!IrMethodImpl.Has(f, IrMethodImpl.NoOptimization) && f.BlockCount > 0) {
+            if (!IrMethodImpl.Has(f, IrMethodImpl.NoOptimization) && IrStructParamAlias._funcHasStructCopyCall(f)) {
                 IrStructParamAlias._runFunc(f, roTable, noSuspend);
             }
         }

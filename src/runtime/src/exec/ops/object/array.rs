@@ -214,22 +214,15 @@ pub(crate) fn array_size(len: &Value) -> OpResult<usize> {
     }
 }
 
-/// Maximum element count routed to `StackArena`'s 16 B/elem `Value` slab for reference/mixed arrays.
+/// Maximum element count routed to `StackArena` (packed `prim_slab` for primitives,
+/// 16 B/elem `Value` slab for reference/mixed). Arrays larger than this bypass `StackArena`
+/// for packed heap `Value::Array` so `interp`/`jit` direct-pointer indexing fastpaths apply;
+/// loop-local primitive arrays up to 4 KiB are separately hoisted and zeroed by `IrLoopAllocReuse`.
 pub(crate) const MAX_STACK_ARRAY_LEN: usize = 64;
 
-/// Maximum byte size routed to `StackArena`'s packed primitive byte slab (`prim_slab`).
-/// Covers up to `byte[4096]`, `int[1024]`, `long[512]`, `double[512]` with 1–8 B/elem density.
-pub(crate) const MAX_STACK_PRIM_ARRAY_BYTES: usize = 4096;
-
 #[inline]
-pub(crate) fn stack_array_fits(kind: ElemKind, len: usize) -> bool {
-    let mode = ArrayMode::of_kind(kind);
-    if mode.is_prim() {
-        let width = crate::exec::call::stack_alloc::StackArena::prim_mode_width(mode);
-        len.checked_mul(width).is_some_and(|bytes| bytes <= MAX_STACK_PRIM_ARRAY_BYTES)
-    } else {
-        len <= MAX_STACK_ARRAY_LEN
-    }
+pub(crate) fn stack_array_fits(_kind: ElemKind, len: usize) -> bool {
+    len <= MAX_STACK_ARRAY_LEN
 }
 
 /// `ArrayNew`：`len` 个元素的数组。
