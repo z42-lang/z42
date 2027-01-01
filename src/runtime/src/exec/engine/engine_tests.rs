@@ -424,6 +424,31 @@ mod collectible_alc_jit_tests {
     }
 
     #[test]
+    fn private_native_callbacks_resolve_the_active_module_before_the_host() {
+        let ctx = VmContext::with_module(module(false));
+        // SAFETY: the JIT factory is linked into this test binary.
+        unsafe {
+            crate::components::bridge::test_bind_execution(
+                &ctx, Some((Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init)),
+            ).unwrap();
+        }
+        let host = ctx.module().unwrap().as_ref();
+        let engines = &ctx.core().exec().engines;
+        let id = AssemblyId(42);
+        let plugin = private_add_module("Plugin", 37);
+        let plans = engines.private_plans(id, &plugin).unwrap();
+        let jit = plans.optimizing_tier(engines, &ctx).unwrap();
+        let active = || crate::exec::services::active_module(&ctx).unwrap() as *const Module;
+        assert!(std::ptr::eq(active(), host));
+        ctx.exec().with_execution_context(Some((id, &plans)), Some(jit), || {
+            assert!(std::ptr::eq(active(), plugin.as_ref()));
+            ctx.exec().with_execution_context(None, None, || assert!(std::ptr::eq(active(), host)));
+            assert!(std::ptr::eq(active(), plugin.as_ref()));
+        });
+        assert!(std::ptr::eq(active(), host));
+    }
+
+    #[test]
     fn private_entry_obeys_jit_call_threshold() {
         for (threshold, interp_tierup, promote_at) in [(0, 0, 1), (1, 0, 1), (3, 0, 3), (5, 3, 3)] {
             let ctx = jit_context(threshold, interp_tierup);
