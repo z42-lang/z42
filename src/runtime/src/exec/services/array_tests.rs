@@ -237,3 +237,118 @@ fn array_set_ref_fast_stores_reference_and_rejects_packed_or_oob() {
     );
 }
 
+#[test]
+fn array_new_zeroed_fast_tlab_and_strict_oom_fallback() {
+    let vm = VmContext::new();
+    let thread = (&*vm as *const VmContext).cast();
+    let cache = std::sync::atomic::AtomicPtr::<core::ffi::c_void>::new(core::ptr::null_mut());
+    let et = ElemType::intern("int").as_raw().cast::<core::ffi::c_void>();
+    let mut out = AbiValue::NULL;
+
+    // First call resolves and caches ArrayDesc, second hits armed TLAB fast path.
+    for _ in 0..2 {
+        let rc = unsafe {
+            (arr_svc().array_new_zeroed_fast)(
+                thread,
+                4,
+                et,
+                z42_abi::types::type_tag::I32,
+                (&cache as *const std::sync::atomic::AtomicPtr<core::ffi::c_void>).cast(),
+                &mut out,
+            )
+        };
+        assert_eq!(rc, 0);
+        let Value::Array(arr) = abi_to_val(out) else {
+            panic!("expected Array from array_new_zeroed_fast");
+        };
+        assert_eq!(arr.borrow().len(), 4);
+        assert_eq!(arr.borrow().get(0), Some(Value::I64(0)));
+        assert_eq!(arr.borrow().get(3), Some(Value::I64(0)));
+    }
+    assert!(!cache.load(std::sync::atomic::Ordering::Acquire).is_null());
+
+    // Strict OOM disables TLAB fast path and falls back cleanly.
+    vm.heap().set_strict_oom(true);
+    vm.heap().set_max_heap_bytes(Some(1));
+    let rc_oom = unsafe {
+        (arr_svc().array_new_zeroed_fast)(
+            thread,
+            4,
+            et,
+            z42_abi::types::type_tag::I32,
+            (&cache as *const std::sync::atomic::AtomicPtr<core::ffi::c_void>).cast(),
+            &mut out,
+        )
+    };
+    assert_eq!(rc_oom, 1);
+}
+
+#[test]
+fn str_from_utf8_fast_ascii_utf8_and_invalid_bytes() {
+    let vm = VmContext::new();
+    let thread = (&*vm as *const VmContext).cast();
+    let mut raw: Vec<u8> = b"row\n0".to_vec();
+    raw.extend_from_slice("你好世界".as_bytes());
+    raw.extend_from_slice(&[b'x'; 300]);
+    raw.extend_from_slice(&[0xFF, 0xFE]);
+
+    let byte_desc = ElemType::intern("byte").array_desc(crate::object::ArrayMode::Bytes, 0);
+    let arr_val = vm.heap().alloc_array_with(byte_desc, raw.len(), None, &mut |a| {
+        assert!(a.write_byte_range(0, &raw));
+    });
+    let abi_arr = val_to_abi(arr_val);
+    let mut out = AbiValue::NULL;
+
+    // Empty slice
+    assert_eq!(
+        unsafe { (arr_svc().str_from_utf8_fast)(thread, abi_arr.payload, 0, 0, &mut out) },
+        0
+    );
+    assert!(matches!(abi_to_val(out), Value::Str(s) if &*s == ""));
+
+    // Short ASCII slice (MaybeUninit + alloc_str_tlab_fast)
+    assert_eq!(
+        unsafe { (arr_svc().str_from_utf8_fast)(thread, abi_arr.payload, 0, 5, &mut out) },
+        0
+    );
+    match abi_to_val(out) {
+        Value::Str(s) => {
+            assert_eq!(&*s, "row\n0");
+            assert!(s.is_ascii());
+        }
+        other => panic!("expected ASCII Str, got {other:?}"),
+    }
+
+    // Short non-ASCII UTF-8 slice
+    assert_eq!(
+        unsafe { (arr_svc().str_from_utf8_fast)(thread, abi_arr.payload, 5, 12, &mut out) },
+        0
+    );
+    match abi_to_val(out) {
+        Value::Str(s) => {
+            assert_eq!(&*s, "你好世界");
+            assert!(!s.is_ascii());
+        }
+        other => panic!("expected UTF-8 Str, got {other:?}"),
+    }
+
+    // Long ASCII slice (> 256 bytes)
+    assert_eq!(
+        unsafe { (arr_svc().str_from_utf8_fast)(thread, abi_arr.payload, 17, 300, &mut out) },
+        0
+    );
+    match abi_to_val(out) {
+        Value::Str(s) => {
+            assert_eq!(s.len(), 300);
+            assert!(s.is_ascii());
+        }
+        other => panic!("expected long ASCII Str, got {other:?}"),
+    }
+
+    // Invalid UTF-8 rejects with rc = 1
+    assert_eq!(
+        unsafe { (arr_svc().str_from_utf8_fast)(thread, abi_arr.payload, 317, 2, &mut out) },
+        1
+    );
+}
+
