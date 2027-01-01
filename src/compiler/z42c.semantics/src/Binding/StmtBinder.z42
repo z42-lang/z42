@@ -23,6 +23,8 @@ public sealed partial class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
 
     private BoundStmt _bindBlock(BlockStmt b, TypeEnv env, Z42Type ret) {
             TypeEnv scope = env.PushScope();
+            if (b.CheckedMode == 1) { scope.InCheckedContext = true; }
+            else if (b.CheckedMode == 2) { scope.InCheckedContext = false; }
             // impl-local-fn-l2 pre-pass：先注册块内全部局部函数签名（前向引用 + 递归）。
             int pp = 0;
             while (pp < b.Count) {
@@ -72,6 +74,13 @@ public sealed partial class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
     // 集合字面量脱糖（ExprTyper._bindCollLit）绑定合成语句的入口。
     public BoundStmt BindStmt(Stmt s, TypeEnv env, Z42Type ret) { return this._bindStmt(s, env, ret); }
 
+    internal BoundStmt _bindFnBody(Stmt s, TypeEnv env, Z42Type ret) {
+        if (YieldLower.ContainsYield(s)) {
+            return YieldLower.BindGenerator(this, this._tc, s, env, ret);
+        }
+        return this._bindStmt(s, env, ret);
+    }
+
     internal BoundStmt _bindStmt(Stmt s, TypeEnv env, Z42Type ret) {
         // syntax visitor 2/3：调度 = Accept 双分派到下面的逐节点 Visit（IStmtVisitor<BoundStmt,
         // StmtCtx>；完备性由接口保证——新增 Stmt 子类漏接 = 编不过）。
@@ -96,6 +105,7 @@ public sealed partial class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
     public BoundStmt VisitVarDeclStmt(VarDeclStmt n, StmtCtx d) {
         if (n.IsRefLocal) { return RefLocalBinder.Bind(this._tc, n, d.Env); }
         BoundStmt statement = this._bindVarDecl(n, d.Env, d.Ret);
+        if (n.IsReadOnly) { d.Env.MarkReadOnlyLocal(n.Name); }
         if (this._tc.TrackOpenUnionBody && !this._tc.FoundOpenUnion && statement is BoundVarDeclStmt) {
             var variable = statement as BoundVarDeclStmt;
             if (variable.Init == null || variable.VarType is Z42ArrayType) {

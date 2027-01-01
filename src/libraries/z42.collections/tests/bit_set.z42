@@ -89,3 +89,19 @@ void test_bit_set_word_alias_and_count_snapshot() {
     set.SetAll(false);
     Assert.Equal(0, set.Count());
 }
+
+[Test]
+void test_bit_set_set_bits_generator() {
+    var set = new BitSet(130);
+    set[1] = true;
+    set[63] = true;
+    set[64] = true;
+    set[129] = true;
+    var found = new List<int>();
+    foreach (int idx in set.SetBits()) { found.Add(idx); }
+    Assert.Equal(4, found.Count);
+    Assert.Equal(1, found[0]);
+    Assert.Equal(63, found[1]);
+    Assert.Equal(64, found[2]);
+    Assert.Equal(129, found[3]);
+}

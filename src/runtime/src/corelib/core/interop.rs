@@ -435,6 +435,41 @@ pub(crate) mod typed {
         matches!(o.field_value(slot), Value::I64(addr) if addr != 0)
     }
 
+    #[builtin(name = "__pin_root")]
+    pub(crate) fn pin_root(ctx: &VmContext, obj: &Value) -> i64 {
+        if matches!(obj, Value::Null) {
+            return 0;
+        }
+        ctx.heap().pin_persistent_root(*obj).0 as i64
+    }
+
+    #[builtin(name = "__pin_addr")]
+    pub(crate) fn pin_addr(obj: &Value) -> Result<i64, BuiltinError> {
+        match obj {
+            Value::Null => Ok(0),
+            Value::Array(arr) => {
+                let b = arr.borrow();
+                if b.len() == 0 {
+                    Ok(0)
+                } else {
+                    Ok(b.raw_data_ptr() as usize as i64)
+                }
+            }
+            Value::Str(s) => Ok(s.as_bytes().as_ptr() as usize as i64),
+            _ => Err(BuiltinError::Argument(
+                "pinned target must be an array or string".into(),
+            )),
+        }
+    }
+
+    #[builtin(name = "__pin_release")]
+    pub(crate) fn pin_release(ctx: &VmContext, handle: i64) {
+        if handle != 0 {
+            ctx.heap()
+                .unpin_root(crate::gc::RootHandle(handle as u64));
+        }
+    }
+
     #[builtin(name = "__native_marshal_native_size_of", pure)]
     pub(crate) fn native_marshal_native_size_of(
         ctx: &VmContext,

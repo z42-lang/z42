@@ -599,7 +599,7 @@ public sealed class DeclBinder {
         env.EnclosingMethod = shell;
         env.IsRefReturnContext = isRefRet;
         FnAsyncFrame af = AsyncSemantics.BeginFnBody(this._tc, noSusp);
-        BoundStmt body = this._tc._stmt._bindStmt(raw, env, ret);
+        BoundStmt body = this._tc._stmt._bindFnBody(raw, env, ret);
         AsyncSemantics.RestoreFnFrame(this._tc, af);
         FlowAnalyzer.Check(body, shell, this._tc._diags);
         return body;
@@ -627,7 +627,7 @@ public sealed class DeclBinder {
             || (curSym != null && curSym.Signature != null && curSym.Signature.IsNoSuspend)
             || MaySuspendInfer.IsImplicitNoSuspendProtocol(md, curSym);
         FnAsyncFrame af = AsyncSemantics.BeginFnBody(this._tc, noSusp);
-        BoundStmt body = this._tc._stmt._bindStmt(md.Body, env, ret);
+        BoundStmt body = this._tc._stmt._bindFnBody(md.Body, env, ret);
         if (md.IsCtor && !Mod.Has(md.ModFlags, Mod.Static)) {
             Z42Type thisType = env.LookupVar("this");
             if (thisType is Z42ClassType) {

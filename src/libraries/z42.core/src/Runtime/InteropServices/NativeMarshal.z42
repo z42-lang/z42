@@ -38,4 +38,19 @@ public static class NativeMarshal {
     public static ReadOnlySpan<byte> CreateReadOnlySpan(Ptr<byte> pointer, int length) {
         return ReadOnlySpan<byte>.FromBytePtr(pointer.Address, length);
     }
+
+    /// 固定托管对象供 `pinned` 语句块使用并返回 GC 根句柄。
+    [NoSuspend]
+    [Native("__pin_root")]
+    public static extern long PinRoot(object obj);
+
+    /// 返回已固定数组或字符串的底层首字节地址（空对象或空数组返回零地址）。
+    [NoSuspend]
+    [Native("__pin_addr")]
+    public static extern IntPtr PinAddr(object obj);
+
+    /// 释放由 `PinRoot` 登记的 GC 根句柄。
+    [NoSuspend]
+    [Native("__pin_release")]
+    public static extern void PinRelease(long handle);
 }

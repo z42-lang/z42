@@ -1,0 +1,157 @@
+using Std;
+using Std.Collections;
+using Std.Runtime.InteropServices;
+
+struct Vec2 {
+    public int X;
+    public int Y;
+    public Vec2(int x, int y) { this.X = x; this.Y = y; }
+}
+
+[ExecMode("Jit")]
+int FastAdd(int a, int b) {
+    return a + b;
+}
+
+[ExecMode("Interp")]
+int SlowSub(int a, int b) {
+    return a - b;
+}
+
+IEnumerable<int> CountUpTo(int limit) {
+    for (int i = 1; i <= 10; i++) {
+        if (i > limit) { yield break; }
+        yield return i * i;
+    }
+}
+
+IEnumerable<T> RepeatValue<T>(T value, int count) {
+    for (int i = 0; i < count; i++) {
+        yield return value;
+    }
+}
+
+IEnumerator<int> PairEnumerator(int a, int b) {
+    yield return a;
+    yield return b;
+}
+
+void TestStrings() {
+    string hex = "\x41\x42\x43";
+    if (hex != "ABC") { throw new Exception("hex escape failed"); }
+    string uni = "\u4E2D\u6587";
+    if (uni != "中文") { throw new Exception("unicode escape failed"); }
+    string emoji = "\U0001F600";
+    if (emoji.Length != 1 || (int)emoji[0] != 0x1F600) { throw new Exception("U escape failed"); }
+    char ch = '\u0041';
+    if (ch != 'A') { throw new Exception("char unicode escape failed"); }
+
+    string raw4 = """"hello """world"""!"""";
+    if (raw4 != "hello \"\"\"world\"\"\"!") { throw new Exception("raw4 failed: " + raw4); }
+
+    int n = 42;
+    string iraw1 = $"""a\nb={n}""";
+    if (iraw1 != "a\\nb=42") { throw new Exception("iraw1 failed: " + iraw1); }
+    string iraw2 = $$"""{"v":{{n}}}""";
+    if (iraw2 != "{\"v\":42}") { throw new Exception("iraw2 failed: " + iraw2); }
+}
+
+void TestNameofSizeof() {
+    int localVar = 1;
+    if (nameof(localVar) != "localVar") { throw new Exception("nameof local failed"); }
+    if (nameof(Vec2.X) != "X") { throw new Exception("nameof member failed"); }
+    if (nameof(List<int>) != "List") { throw new Exception("nameof generic failed"); }
+    if (nameof(int) != "int") { throw new Exception("nameof keyword failed"); }
+
+    if (sizeof(bool) != 1 || sizeof(byte) != 1 || sizeof(sbyte) != 1) { throw new Exception("sizeof 1 failed"); }
+    if (sizeof(short) != 2 || sizeof(ushort) != 2) { throw new Exception("sizeof 2 failed"); }
+    if (sizeof(int) != 4 || sizeof(uint) != 4 || sizeof(float) != 4 || sizeof(char) != 4) { throw new Exception("sizeof 4 failed"); }
+    if (sizeof(long) != 8 || sizeof(ulong) != 8 || sizeof(double) != 8) { throw new Exception("sizeof 8 failed"); }
+    if (sizeof(Ptr<int>) != 8) { throw new Exception("sizeof Ptr failed"); }
+    if (sizeof(Vec2) != 8) { throw new Exception("sizeof Vec2 failed"); }
+}
+
+void TestCheckedUnchecked() {
+    int max = Int32.MaxValue;
+    int wrapped = unchecked(max + 1);
+    if (wrapped != Int32.MinValue) { throw new Exception("unchecked wrap failed"); }
+
+    bool caughtAdd = false;
+    try {
+        int ov1 = checked(max + 1);
+        if (ov1 == 0) { caughtAdd = false; }
+    } catch (OverflowException) {
+        caughtAdd = true;
+    }
+    if (!caughtAdd) { throw new Exception("checked add did not throw"); }
+
+    bool caughtBlock = false;
+    checked {
+        int ok = 10 * 20;
+        if (ok != 200) { throw new Exception("checked ok mul failed"); }
+        int innerWrap = unchecked(max + 1);
+        if (innerWrap != Int32.MinValue) { throw new Exception("nested unchecked failed"); }
+        try {
+            int big = 300;
+            byte ov2 = (byte)big;
+            if (ov2 == (byte)0) { caughtBlock = false; }
+        } catch (OverflowException) {
+            caughtBlock = true;
+        }
+    }
+    if (!caughtBlock) { throw new Exception("checked narrowing cast did not throw"); }
+
+    bool caughtNeg = false;
+    try {
+        int min = Int32.MinValue;
+        int ov3 = checked(-min);
+        if (ov3 == 0) { caughtNeg = false; }
+    } catch (OverflowException) {
+        caughtNeg = true;
+    }
+    if (!caughtNeg) { throw new Exception("checked neg did not throw"); }
+}
+
+void TestPinnedAndExecMode() {
+    byte[] buf = new byte[] { 10, 20, 30, 40 };
+    long before = GC.GetStats().RootsPinned;
+    pinned (Ptr<byte> p = buf) {
+        if (p.IsNull) { throw new Exception("pinned ptr was null"); }
+        var span = NativeMarshal.CreateSpan(p, buf.Length);
+        span[1] = 99;
+    }
+    long after = GC.GetStats().RootsPinned;
+    if (buf[1] != 99) { throw new Exception("pinned write failed"); }
+    if (after != before) { throw new Exception("pinned root leaked"); }
+
+    if (FastAdd(20, 22) != 42) { throw new Exception("ExecMode Jit failed"); }
+    if (SlowSub(50, 8) != 42) { throw new Exception("ExecMode Interp failed"); }
+}
+
+void TestGenerators() {
+    int sum = 0;
+    foreach (int v in CountUpTo(4)) {
+        sum += v;
+    }
+    if (sum != 1 + 4 + 9 + 16) { throw new Exception("yield IEnumerable failed"); }
+
+    string joined = "";
+    foreach (string s in RepeatValue<string>("x", 3)) {
+        joined += s;
+    }
+    if (joined != "xxx") { throw new Exception("generic yield failed"); }
+
+    int psum = 0;
+    using (var e = PairEnumerator(17, 25)) {
+        while (e.MoveNext()) { psum += e.Current; }
+    }
+    if (psum != 42) { throw new Exception("yield IEnumerator failed"); }
+}
+
+void Main() {
+    TestStrings();
+    TestNameofSizeof();
+    TestCheckedUnchecked();
+    TestPinnedAndExecMode();
+    TestGenerators();
+}
