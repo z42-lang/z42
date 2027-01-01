@@ -13,7 +13,7 @@ int _buildCompiler() {
     int rc = _buildRuntime(); if (rc != 0) { return rc; }   // cargo release z42vm 跑种子 driver
     string vm = _builtVm(root, "release");
     string stdlibFlat = _libsFlatDist(root, profile);
-    if (!File.Exists(Path.Join(stdlibFlat, "z42.core" + _seedExt(driver)))) {
+    if (!File.Exists(Path.Join(stdlibFlat, "z42.core.zbin"))) {
         int sc = _buildStdlib(); if (sc != 0) { return sc; }
     }
     string[] members = _compilerMembers(root);
