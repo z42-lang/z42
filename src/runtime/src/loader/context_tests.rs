@@ -83,6 +83,35 @@ fn vm_cost_clear_context() {
 }
 
 #[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_assembly_array() {
+    use crate::corelib::core::assemblyloadcontext::typed::lctx_assemblies;
+    for (count, rounds) in [(0, 1000), (1, 1000), (512, 64)] {
+        let ctx = crate::vm::VmContext::with_module(mk_module(&[]));
+        ctx.loader().install_lazy_loader(None, 0);
+        ctx.loader().seed_type_lookup(&dummy_type_desc("Std.Reflection.Assembly"));
+        let id = ctx.loader().create_collectible_context("client");
+        {
+            let mut registry = ctx.core().loader().context_registry.lock();
+            for _ in 0..count {
+                registry.load_into(id, "client", mk_module(&[])).unwrap();
+            }
+        }
+        let handle = ctx.heap().alloc_object(dummy_type_desc("Context"), vec![], NativeData::LoadContextHandle(id));
+        let _root = ctx.heap().pin_root(handle);
+        let start = std::time::Instant::now();
+        let first = lctx_assemblies(&ctx, &handle).unwrap();
+        println!("cold_{count} {}", start.elapsed().as_nanos());
+        let _keep = ctx.heap().pin_root(first);
+        let start = std::time::Instant::now();
+        for _ in 0..rounds {
+            std::hint::black_box(lctx_assemblies(&ctx, &handle).unwrap());
+        }
+        println!("warm_{count} {}", start.elapsed().as_nanos() / rounds);
+    }
+}
+
+#[test]
 fn cache_cleanup_snapshots_plan_ids_and_clears_only_owned_receivers() {
     use crate::metadata::private_imports::{PrivateImports, SharedTarget};
     let ctx = crate::vm::VmContext::new();
@@ -197,6 +226,7 @@ fn package_binding_is_stable_until_unload() {
     assert_eq!(r.package_assembly(a, "renamed"), None);
     assert_eq!(r.package_assembly(a, "api"), Some(first));
     let extra = load(&mut r, a, "extra");
+    let before = r.assembly_projections(a).unwrap();
     assert_eq!(load(&mut r, a, "api"), first);
     assert_eq!(r.package_assembly(a, "extra"), Some(extra));
     let mut imports = crate::metadata::private_imports::PrivateImports::default();
@@ -204,11 +234,19 @@ fn package_binding_is_stable_until_unload() {
     let second = r.load_linked(a, "copy", mk_module(&[]), imports, true).unwrap();
     assert_eq!(r.package_assembly(a, "api"), Some(first));
     assert_eq!(r.context_assemblies(a), [first, extra, second]);
+    let snapshot = r.assembly_projections(a).unwrap();
+    assert_eq!(snapshot.slots().iter().map(|(id, _)| *id).collect::<Vec<_>>(), [first, extra, second]);
+    assert_eq!(before.slots().len(), 2);
+    assert!(std::ptr::eq(snapshot.slots(), r.assembly_projections(a).unwrap().slots()));
+    for (id, slot) in snapshot.slots() {
+        assert!(Arc::ptr_eq(slot, &r.projection(&NativeData::AssemblyHandle(*id)).unwrap()));
+    }
     r.unload(a);
     assert_eq!(r.active_ids(), [ContextId::ROOT, b]);
     assert_eq!(r.package_assembly(a, "api"), None);
     assert_eq!(r.reclaim(r.liveness_snapshot(), &HashMap::new()).0, 1);
     assert_eq!(r.package_assembly(b, "api"), Some(other));
+    assert!(r.assembly_projections(a).is_none());
 }
 
 #[test]
@@ -233,6 +271,22 @@ fn unload_collectible_marks_unloading_and_is_idempotent() {
     // idempotent — second unload is a no-op
     assert_eq!(r.unload(c), UnloadOutcome::AlreadyUnloading);
     assert_eq!(flag.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn resident_projection_snapshot_excludes_retired_assemblies_after_reset() {
+    let mut r = ContextRegistry::new();
+    let root = ContextId::ROOT;
+    let original = r.assembly_projections(root).unwrap();
+    r.publish_resident(super::ResidentPackage { name: "demo".into(), ..Default::default() });
+    let loaded = r.assembly_projections(root).unwrap();
+    r.reset_resident();
+    assert_eq!(original.slots().len(), 1);
+    assert_eq!(loaded.slots().len(), 2);
+    assert_eq!(loaded.slots()[1].0, AssemblyId(1));
+    let reset = r.assembly_projections(root).unwrap();
+    assert_eq!(reset.slots().len(), 1);
+    assert!(Arc::ptr_eq(&original.slots()[0].1, &reset.slots()[0].1));
 }
 
 #[test]

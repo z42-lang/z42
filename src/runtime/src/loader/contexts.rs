@@ -82,6 +82,20 @@ pub(super) struct Retention {
 /// upgrading a GC weak reference never requires the registry lock.
 pub(crate) type Projection = Arc<parking_lot::Mutex<Option<crate::gc::WeakRef>>>;
 
+pub(crate) enum AssemblyProjections {
+    Single((AssemblyId, Projection)),
+    Shared(Arc<Vec<(AssemblyId, Projection)>>),
+}
+
+impl AssemblyProjections {
+    pub(crate) fn slots(&self) -> &[(AssemblyId, Projection)] {
+        match self {
+            Self::Single(slot) => std::slice::from_ref(slot),
+            Self::Shared(slots) => slots,
+        }
+    }
+}
+
 /// One load context: a name, whether it is collectible, its lifecycle state,
 /// and the assemblies loaded into it.
 #[derive(Debug)]
@@ -92,8 +106,19 @@ struct ContextEntry {
     state: ContextState,
     retained: Option<Retention>,
     assemblies: Vec<AssemblyId>,
+    // Materialized on first enumeration. Readers never own managed roots.
+    projections: Option<Arc<Vec<(AssemblyId, Projection)>>>,
     // Stable bindings are semantic state. ClearCaches must not discard them.
     packages: HashMap<String, AssemblyId>,
+}
+
+impl ContextEntry {
+    fn publish(&mut self, id: AssemblyId, slot: &Projection) {
+        self.assemblies.push(id);
+        if let Some(slots) = &mut self.projections {
+            Arc::make_mut(slots).push((id, slot.clone()));
+        }
+    }
 }
 
 /// Default uses the VM's live tables. Keep only the declarations that won
@@ -241,6 +266,7 @@ impl ContextRegistry {
                 state: ContextState::Active,
                 retained: None,
                 assemblies: vec![AssemblyId::ROOT],
+                projections: None,
                 packages: HashMap::new(),
             })]),
             assemblies: BTreeMap::from([(0, AssemblyEntry {
@@ -268,6 +294,7 @@ impl ContextRegistry {
         let root = self.contexts.get_mut(&0).unwrap();
         root.packages.clear();
         root.assemblies.retain(|id| !self.resident.contains_key(id));
+        root.projections = None;
         for (id, _) in self.resident.drain() { self.assemblies.remove(&id.0); }
     }
 
@@ -277,9 +304,10 @@ impl ContextRegistry {
         let aid = AssemblyId(self.next_assembly);
         self.next_assembly = self.next_assembly.checked_add(1).expect("assembly ID exhaustion");
         root.packages.insert(package.name.clone(), aid);
-        root.assemblies.push(aid);
+        let projection = Projection::default();
+        root.publish(aid, &projection);
         self.assemblies.insert(aid.0, AssemblyEntry {
-            projection: Default::default(), name: package.name.clone(),
+            projection, name: package.name.clone(),
             context: ContextId::ROOT, module: None,
         });
         package.functions.sort_unstable();
@@ -297,6 +325,7 @@ impl ContextRegistry {
             state: ContextState::Active,
             retained: None,
             assemblies: Vec::new(),
+            projections: None,
             packages: HashMap::new(),
         });
         id
@@ -352,13 +381,14 @@ impl ContextRegistry {
                 td.set_assembly_id(aid);
             }
         }
+        let projection = Projection::default();
+        owner.publish(aid, &projection);
         self.assemblies.insert(aid.0, AssemblyEntry {
-            projection: Default::default(),
+            projection,
             name: name.to_string(),
             context: ctx,
             module: Some(module),
         });
-        owner.assemblies.push(aid);
         Ok(aid)
     }
 
@@ -561,6 +591,32 @@ impl ContextRegistry {
         Some((owner.assemblies.clone(), self.static_modules.get(&ctx).cloned()))
     }
 
+    /// Keep publication order and snapshot the same weak slots as single lookups.
+    pub(super) fn assembly_projections(&mut self, ctx: ContextId) -> Option<AssemblyProjections> {
+        let owner = self.contexts.get_mut(&ctx.0)?;
+        if let Some(slots) = &owner.projections { return Some(AssemblyProjections::Shared(slots.clone())); }
+        let ids = &owner.assemblies;
+        let &first = ids.first()?;
+        if ids.len() == 1 {
+            return Some(AssemblyProjections::Single((first, self.assemblies[&first.0].projection.clone())));
+        }
+        // IDs are strictly increasing. Avoid a tree descent per item for a
+        // contiguous batch, but never scan other contexts across gaps.
+        let last = ids[ids.len() - 1];
+        let mut slots = Vec::with_capacity(ids.len());
+        if (last.0 - first.0) as usize == ids.len() - 1 {
+            for (&id, entry) in self.assemblies.range(first.0..=last.0) {
+                slots.push((AssemblyId(id), entry.projection.clone()));
+            }
+        } else {
+            for &id in ids {
+                slots.push((id, self.assemblies[&id.0].projection.clone()));
+            }
+        }
+        Some(AssemblyProjections::Shared(owner.projections.insert(Arc::new(slots)).clone()))
+    }
+
+    #[cfg(test)]
     pub(crate) fn context_assemblies(&self, ctx: ContextId) -> Vec<AssemblyId> {
         self.contexts
             .get(&ctx.0)

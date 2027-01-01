@@ -18,7 +18,7 @@ use anyhow::Result;
 use crate::exec::builtin_abi::BuiltinError;
 
 use super::reflection::make_type_object;
-use crate::loader::contexts::{AssemblyId, ContextId, ContextLoadError, UnloadOutcome};
+use crate::loader::contexts::{AssemblyId, ContextId, ContextLoadError, Projection, UnloadOutcome};
 use crate::object::{NativeData, Str, Value};
 use crate::vm::VmContext;
 
@@ -28,11 +28,15 @@ const ASM_ID_SLOT: &str = "__asmId";
 
 // ── object builders ─────────────────────────────────────────────────────────
 
-/// Publish one live managed object per registry identity. Allocation may run
-/// GC, so release the slot lock first and check again before publishing.
 fn project(ctx: &VmContext, type_name: &str, native: NativeData) -> Result<Value> {
     let slot = ctx.loader().projection(&native)
         .ok_or_else(|| anyhow::anyhow!("Unknown {type_name}"))?;
+    project_slot(ctx, type_name, native, &slot)
+}
+
+/// Publish one live managed object per registry identity. Allocation may run
+/// GC, so release the slot lock first and check again before publishing.
+fn project_slot(ctx: &VmContext, type_name: &str, native: NativeData, slot: &Projection) -> Result<Value> {
     let upgrade = |weak: &crate::gc::WeakRef| ctx.heap().upgrade_weak(weak);
     if let Some(value) = slot.lock().as_ref().and_then(upgrade) { return Ok(value); }
     let td = ctx.loader().try_lookup_type(type_name).ok_or_else(|| {
@@ -201,7 +205,10 @@ pub(crate) mod typed {
     #[builtin(name = "__lctx_assemblies")]
     pub(crate) fn lctx_assemblies(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         let cid = ctx_handle_of(this)?;
-        assembly_array(ctx, ctx.loader().context_assemblies(cid))
+        let Some(slots) = ctx.loader().assembly_projections(cid) else {
+            return Ok(ctx.heap().alloc_array(Vec::new()));
+        };
+        assembly_array(ctx, slots.slots())
     }
 
     #[builtin(name = "__lctx_package_assembly")]
@@ -211,11 +218,12 @@ pub(crate) mod typed {
         build_assembly(ctx, id).map_err(BuiltinError::from_exception)
     }
 
-    fn assembly_array(ctx: &VmContext, aids: Vec<AssemblyId>) -> Result<Value, BuiltinError> {
-        let mut out = Vec::with_capacity(aids.len());
+    fn assembly_array(ctx: &VmContext, slots: &[(AssemblyId, Projection)]) -> Result<Value, BuiltinError> {
+        let mut out = Vec::with_capacity(slots.len());
         let mut pins = ctx.heap().pinned_roots();
-        for aid in aids {
-            let assembly = build_assembly(ctx, aid).map_err(BuiltinError::from_exception)?;
+        for &(aid, ref slot) in slots {
+            let assembly = project_slot(ctx, STD_ASSEMBLY, NativeData::AssemblyHandle(aid), slot)
+                .map_err(BuiltinError::from_exception)?;
             pins.pin(assembly);
             out.push(assembly);
         }
