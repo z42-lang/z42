@@ -177,7 +177,7 @@ int _ensureBootstrapSelfDepLibs(string root, string vm, string driver, string st
     // 穿透到规范 dist，随后 `build stdlib` 增量命中就把这份对着种子 run-libs 编的预建版当规范产物留下（DEPS 成环、
     // 字节逐代翻转）。断链 = 内容复制成独立 inode（预建失败时 flat 照旧可用）。
     foreach (var p in prebuilt) {
-        _breakHardLink(Path.Join(stdlibFlat, p + _seedExt(driver)));
+        _breakHardLink(Path.Join(stdlibFlat, p + ".zbin"));
         _breakHardLink(Path.Join(stdlibFlat, p + ".zsym"));
     }
     // 逐个按清单序预建（每项进 flat 的理由与序约束见 `_bootstrapPrebuilds` 头注）。
@@ -204,19 +204,19 @@ int _prebuildOne(string vm, string driver, string toml, string name, string runL
         // z42.threading depends only on freshly prebuilt z42.core; isolate from stale seed z42.threading.zbin.
         compileLibs = Path.Join(tmp, "core-only-libs");
         Directory.Create(compileLibs);
-        File.Copy(Path.Join(stdlibFlat, "z42.core" + _seedExt(driver)), Path.Join(compileLibs, "z42.core" + _seedExt(driver)));
+        File.Copy(Path.Join(stdlibFlat, "z42.core.zbin"), Path.Join(compileLibs, "z42.core.zbin"));
     }
-    string input = _bootstrapInputManifest(toml, tmp, compileLibs, _seedExt(driver));
+    string input = _bootstrapInputManifest(toml, tmp, compileLibs);
     int rc = _z42cBuildPackage(vm, driver, input, compileLibs, tmp, runLibs);
-    string built = Path.Join(tmp, name + _seedExt(driver));
+    string built = Path.Join(tmp, name + ".zbin");
     if (!File.Exists(built)) {
-        ConsoleError.WriteLine("  ✗ bootstrap: build " + name + " failed (" + rc.ToString() + ") — no " + name + _seedExt(driver) + " produced");
+        ConsoleError.WriteLine("  ✗ bootstrap: build " + name + " failed (" + rc.ToString() + ") — no " + name + ".zbin produced");
         return 1;
     }
     if (rc != 0) {
-        ConsoleError.WriteLine("  ⚠ bootstrap: build " + name + " exited " + rc.ToString() + " but wrote " + name + _seedExt(driver) + " (tolerated: seed crashed after writing)");
+        ConsoleError.WriteLine("  ⚠ bootstrap: build " + name + " exited " + rc.ToString() + " but wrote " + name + ".zbin (tolerated: seed crashed after writing)");
     }
-    File.Copy(built, Path.Join(stdlibFlat, name + _seedExt(driver)));
+    File.Copy(built, Path.Join(stdlibFlat, name + ".zbin"));
     string sym = Path.Join(tmp, name + ".zsym");
     if (File.Exists(sym)) { File.Copy(sym, Path.Join(stdlibFlat, name + ".zsym")); }
     Directory.Delete(tmp, true);
