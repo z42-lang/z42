@@ -1,0 +1,12 @@
+namespace Std;
+
+/// `[ExecMode]` —— 指定函数或方法的首选执行模式（`"Jit"` 或 `"Interp"`）。
+public class ExecModeAttribute : Attribute {
+    /// 目标执行模式名称（`"Jit"` 或 `"Interp"`）。
+    public string Mode;
+
+    /// 创建执行模式标注。
+    public ExecModeAttribute(string mode) {
+        this.Mode = mode;
+    }
+}

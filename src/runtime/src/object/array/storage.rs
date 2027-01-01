@@ -409,6 +409,12 @@ impl ArrayObject {
         unsafe { std::cell::UnsafeCell::raw_get(self.payload.as_ptr()).add(self.elems_off()) }
     }
 
+    /// Raw element buffer address for `pinned` scopes.
+    #[inline(always)]
+    pub(crate) fn raw_data_ptr(&self) -> *mut u8 {
+        self.elems_ptr()
+    }
+
     /// Atomic loads and stores over the element area.
     #[inline(always)]
     pub(in crate::object) fn cells(&self) -> Cells<'_> {

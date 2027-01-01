@@ -324,6 +324,11 @@ public sealed class AssignTyper {
             this._tc._diags.Error(DiagnosticCodes.ConstAssignment, "cannot assign to const `" + name + "`", span);
             return false;
         }
+        if (env.IsReadOnlyLocal(name)) {
+            this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "cannot assign to `foreach` iteration variable `" + name + "`", span);
+            return false;
+        }
         return true;
     }
 

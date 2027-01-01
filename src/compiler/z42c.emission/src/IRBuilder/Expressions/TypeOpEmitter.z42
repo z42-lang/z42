@@ -98,6 +98,12 @@ public sealed class TypeOpEmitter {
     }
 
     internal TypedReg _emitTypeof(BoundTypeof e) {
+        if (e.IsSizeof) {
+            int sz = this._ctx.Gen.Layouts.UnmanagedSizeOf(e.Target);
+            TypedReg dst = this._ctx.Alloc(IrType.I32);
+            this._ctx.Emit(new ConstI32Instr(dst, sz.ToString()));
+            return dst;
+        }
         // add-generic-methods：方法级 typeof(T) → MethodTypeArgInsn 具体化（读 frame.method_type_args）。
         if (e.Source is TypeofSource.MethodParameter(methodIndex)) {
             TypedReg mdst = this._ctx.Alloc(IrType.Ref);

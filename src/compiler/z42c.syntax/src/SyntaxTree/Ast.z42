@@ -419,8 +419,9 @@ public sealed class AsExpr : Expr {
 public sealed class TypeofExpr : Expr {
     public override R Accept<R, D>(IExprVisitor<R, D> v, D d) { return v.VisitTypeofExpr(this, d); }
     public TypeExpr Type;
+    public bool IsSizeof;
     public TypeofExpr(TypeExpr type, Span span) { this.Span = span; this.Type = type; }
-    public override string Dump() { return "(typeof " + this.Type.Dump() + ")"; }
+    public override string Dump() { return (this.IsSizeof ? "(sizeof " : "(typeof ") + this.Type.Dump() + ")"; }
 }
 
 // methodof(Type.Member(参数类型列表)) → reflection Std.Reflection.MethodInfo（add-method-reference）。

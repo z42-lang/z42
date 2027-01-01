@@ -6,43 +6,99 @@ namespace Z42.Syntax;
 
 internal static class LexerEscapes {
     // 把字符串字面量的 raw lexeme（含两端引号）解码为实际值：剥引号 + 转义还原。
-    // 支持 C 系单字符转义全集 \a \b \f \n \r \t \v \0 \\ \" \'；数字/Unicode 转义延后（见 deferred）。
-    // 未知转义已被词法器拦下报 E0102，故合法程序进不了下面的 else 兜底分支。
+    // 支持 C 系单字符转义全集及 \xHH / \uHHHH / \UHHHHHHHH。
     public static string Decode(string raw) {
-        // raw 串 """...""": 剥三引号，内容逐字保留（不处理转义）。lexer 见 3 引号即走
-        // _lexRawString，故任何以 """ 起的 lexeme 必是 raw 串。
-        if (raw.Length >= 6 && raw.StartsWith("\"\"\"") && raw.EndsWith("\"\"\"")) {
-            return raw.Substring(3, raw.Length - 6);
+        if (raw.Length >= 6 && raw[0] == '"' && raw[1] == '"' && raw[2] == '"') {
+            int q = 0;
+            while (q < raw.Length && raw[q] == '"') { q++; }
+            if (q == raw.Length && (q % 2) == 0) { return ""; }
+            if (raw.Length >= q * 2) { return raw.Substring(q, raw.Length - q * 2); }
         }
         if (raw.Length < 2) { return raw; }
         int end = raw.Length - 1;
         int first = raw.IndexOf('\\');
         if (first < 1 || first + 1 >= end) { return raw.Substring(1, end - 1); }
-
-        // 每个转义对恰好少一个标量。跳过已配对的字符，避免把双反斜杠重复计数。
-        int size = end - 1;
-        for (int i = first; i + 1 < end; i++) {
-            if (raw[i] == '\\') { size--; i++; }
-        }
-        return LexerEscapes.DecodeSegment(raw, 1, end, size, false);
+        return LexerEscapes.DecodeSegment(raw, 1, end, 0, false);
     }
 
-    // size 是扫描时扣除转义对后的标量数。插值文本还要把双花括号还原为单个。
+    // 解码 [start, end) 文本段；处理单字符与 \x/\u/\U 转义，插值模式同时还原 {{ / }}。
     internal static string DecodeSegment(string raw, int start, int end, int size, bool interpolated) {
-        if (size == end - start) return raw.Substring(start, size);
-        char[] result = new char[size];
+        if (!LexerEscapes._needsDecode(raw, start, end, interpolated)) {
+            return raw.Substring(start, end - start);
+        }
+        char[] buf = new char[end - start];
         int written = 0;
-        for (int i = start; i < end; i++) {
+        int i = start;
+        while (i < end) {
             char c = raw[i];
             if (c == '\\' && i + 1 < end) {
-                i++;
-                c = LexerEscapes.DecodeChar(raw[i]);
+                int next = i + 2;
+                c = LexerEscapes._decodeEscape(raw, i, end, ref next);
+                i = next;
             } else if (interpolated && (c == '{' || c == '}') && i + 1 < end && raw[i + 1] == c) {
-                i++;
+                i = i + 2;
+            } else {
+                i = i + 1;
             }
-            result[written++] = c;
+            buf[written++] = c;
         }
-        return String.FromChars(result);
+        if (written == buf.Length) { return String.FromChars(buf); }
+        char[] exact = new char[written];
+        Array.Copy(buf, exact, written);
+        return String.FromChars(exact);
+    }
+
+    private static bool _needsDecode(string raw, int start, int end, bool interpolated) {
+        for (int i = start; i < end; i++) {
+            char c = raw[i];
+            if (c == '\\') { return true; }
+            if (interpolated && (c == '{' || c == '}')) { return true; }
+        }
+        return false;
+    }
+
+    private static char _decodeEscape(string raw, int bsPos, int end, ref int nextPos) {
+        char e = raw[bsPos + 1];
+        int hexDigits = e == 'x' ? 2 : (e == 'u' ? 4 : (e == 'U' ? 8 : 0));
+        if (hexDigits > 0 && bsPos + 2 + hexDigits <= end) {
+            int cp = LexerEscapes.ParseHex(raw, bsPos + 2, hexDigits);
+            if (cp >= 0 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF)) {
+                nextPos = bsPos + 2 + hexDigits;
+                return (char)cp;
+            }
+        }
+        nextPos = bsPos + 2;
+        return LexerEscapes.DecodeChar(e);
+    }
+
+    // 校验 bsPos 处 '\\' 转义的合法性并返回总字节长度；0 表示串尾截断，-1 表示非法。
+    public static int EscapeLen(string src, int bsPos, int limit) {
+        if (bsPos + 1 >= limit) { return 0; }
+        char e = src[bsPos + 1];
+        if (LexerEscapes.IsKnown(e)) { return 2; }
+        int hexDigits = e == 'x' ? 2 : (e == 'u' ? 4 : (e == 'U' ? 8 : 0));
+        if (hexDigits == 0) { return -1; }
+        if (bsPos + 2 + hexDigits > limit) { return -1; }
+        int cp = LexerEscapes.ParseHex(src, bsPos + 2, hexDigits);
+        if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { return -1; }
+        return 2 + hexDigits;
+    }
+
+    internal static int ParseHex(string src, int start, int count) {
+        int val = 0;
+        for (int i = 0; i < count; i++) {
+            int d = LexerEscapes._hexVal(src[start + i]);
+            if (d < 0) { return -1; }
+            val = (val << 4) | d;
+        }
+        return val;
+    }
+
+    private static int _hexVal(char c) {
+        if (c >= '0' && c <= '9') { return (int)c - (int)'0'; }
+        if (c >= 'a' && c <= 'f') { return (int)c - (int)'a' + 10; }
+        if (c >= 'A' && c <= 'F') { return (int)c - (int)'A' + 10; }
+        return -1;
     }
 
     // 普通字符串和插值字符串共享单字符解码表。引号、反斜杠和已报错的未知转义保留原字符。
@@ -61,7 +117,7 @@ internal static class LexerEscapes {
     public static string DecodeOne(char e) { return LexerEscapes.DecodeChar(e).ToString(); }
     public static string CtrlChar(int code) { return ((char)code).ToString(); }
 
-    // 合法转义集谓词（C 系单字符全集）——词法器校验与 DecodeString 映射的唯一真相。
+    // 合法单字符转义集谓词。
     public static bool IsKnown(char e) {
         return e == 'n' || e == 't' || e == 'r' || e == '0'
             || e == 'a' || e == 'b' || e == 'f' || e == 'v'

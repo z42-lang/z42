@@ -32,7 +32,7 @@ public sealed partial class StmtBinder {
             }
             MustDisposeCheck.CheckContained(this._tc._diags, env.Symbols, lret, lmd.RetType.Span);
             FnAsyncFrame lfFrame = AsyncSemantics.BeginFnBody(this._tc, lmd.IsNoSuspend);
-            BoundStmt lbody = this._bindStmt(lmd.Body, lscope, lret);
+            BoundStmt lbody = this._bindFnBody(lmd.Body, lscope, lret);
             AsyncSemantics.FinalizeLocalFn(this._tc, lfFrame, lmd, env);
             if (lmd.IsRefReturn && lmd.MaySuspend && !lmd.IsNoSuspend) {
                 this._tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
