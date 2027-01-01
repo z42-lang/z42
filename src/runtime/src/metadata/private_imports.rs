@@ -123,6 +123,13 @@ impl PrivateImports {
     }
 
     #[cfg(test)]
+    pub(crate) fn fixture_direct_call(&mut self, file: &str, name: &str) {
+        self.calls.insert(name.into(), Some(LinkedMethod {
+            dependency: self.files[file], row: 0, receiver: ReceiverGuard::new(),
+        }));
+    }
+
+    #[cfg(test)]
     pub fn fixture_symbol(&mut self, file: &str, name: &str) {
         self.owners.insert(name.to_owned(), self.files[file]);
     }

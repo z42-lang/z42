@@ -298,17 +298,10 @@ pub(crate) mod typed {
     #[builtin(name = "__lctx_drop_plans")]
     pub(crate) fn drop_plans(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> {
         let id = ctx_handle_of(this)?;
-        if ctx.loader().context_is_collectible(id) != Some(true) {
-            return Err(BuiltinError::InvalidOperation("Not a collectible context".into()));
-        }
+        let assemblies = ctx.loader().clear_context_receivers(id)
+            .ok_or_else(|| BuiltinError::InvalidOperation("Not a collectible context".into()))?;
         // Active calls hold their own Arc. Neither static values nor live
         // reflection handle identities are invalidated by trimming plans.
-        let assemblies = ctx.loader().context_assemblies(id);
-        for &assembly in &assemblies {
-            if let Some(module) = ctx.loader().assembly_module(assembly) {
-                if let Some(private) = &module.private { private.imports.clear_receivers(); }
-            }
-        }
         ctx.core().exec().engines.reclaim_assembly_plans(&assemblies);
         Ok(())
     }

@@ -47,6 +47,102 @@ fn mk_module(type_names: &[&str]) -> Module {
 }
 
 #[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_clear_context() {
+    use crate::corelib::core::assemblyloadcontext::typed::drop_plans;
+    use crate::metadata::private_imports::{PrivateImports, SharedTarget};
+    for (count, linked, rounds) in [(0, false, 20000), (1, false, 20000), (512, false, 512), (512, true, 512)] {
+        let ctx = crate::vm::VmContext::new();
+        let id = ctx.loader().create_collectible_context("client");
+        {
+            let mut registry = ctx.core().loader().context_registry.lock();
+            let owner = registry.create_collectible("owner");
+            let mut dependency = mk_module(&[]);
+            dependency.functions.push(stub_function("Demo.Read"));
+            let assembly = registry.load_into(owner, "dependency", dependency).unwrap();
+            let module = registry.assembly_module(assembly).unwrap();
+            for _ in 0..count {
+                let mut imports = PrivateImports::default();
+                if linked {
+                    let target = SharedTarget { assembly, module: module.clone() };
+                    imports.bind("dep".into(), target, crate::object::Value::Null);
+                    imports.fixture_direct_call("dep", "Demo.Read");
+                }
+                registry.load_linked(id, "client", mk_module(&[]), imports, true).unwrap();
+            }
+        }
+        let handle = ctx.heap().alloc_object(dummy_type_desc("Context"), vec![], NativeData::LoadContextHandle(id));
+        let _root = ctx.heap().pin_root(handle);
+        let start = std::time::Instant::now();
+        for _ in 0..rounds {
+            assert!(drop_plans(&ctx, &handle).is_ok());
+        }
+        println!("clear_{count}_{linked} {}", start.elapsed().as_nanos() / rounds);
+        assert_eq!(ctx.loader().context_assemblies(id).len(), count);
+    }
+}
+
+#[test]
+fn cache_cleanup_snapshots_plan_ids_and_clears_only_owned_receivers() {
+    use crate::metadata::private_imports::{PrivateImports, SharedTarget};
+    let ctx = crate::vm::VmContext::new();
+    let loader = ctx.loader();
+    assert!(loader.clear_context_receivers(ContextId::ROOT).is_none());
+    let client = loader.create_collectible_context("client");
+    assert_eq!(loader.clear_context_receivers(client), Some(vec![]));
+    let registry = &ctx.core().loader().context_registry;
+    let (plain, linked, sibling, first, other, target) = {
+        let mut r = registry.lock();
+        let owner = r.create_collectible("owner");
+        let mut dependency = mk_module(&[]);
+        dependency.functions.push(stub_function("Demo.Read"));
+        let assembly = r.load_into(owner, "dependency", dependency).unwrap();
+        let module = r.assembly_module(assembly).unwrap();
+        let plain = r.load_into(client, "plain", mk_module(&[])).unwrap();
+        let sibling = r.create_collectible("sibling");
+        let mut publish = |id| {
+            let mut imports = PrivateImports::default();
+            let target = SharedTarget { assembly, module: module.clone() };
+            imports.bind("dep".into(), target, crate::object::Value::Null);
+            imports.fixture_direct_call("dep", "Demo.Read");
+            r.load_linked(id, "caller", mk_module(&[]), imports, true).unwrap()
+        };
+        let linked = publish(client);
+        let other = publish(sibling);
+        (plain, linked, sibling, r.assembly_module(linked).unwrap(),
+            r.assembly_module(other).unwrap(), SharedTarget { assembly, module })
+    };
+    let (_, a) = first.private_call("Demo.Read").unwrap().unwrap();
+    let (_, b) = other.private_call("Demo.Read").unwrap().unwrap();
+    assert!(a.accepts(TypeId(1), || true) && b.accepts(TypeId(1), || true));
+    assert_eq!(loader.clear_context_receivers(client), Some(vec![plain, linked]));
+    assert!(!a.accepts(TypeId(1), || false));
+    assert!(b.accepts(TypeId(1), || false));
+    assert!(loader.context_active(sibling));
+
+    let (ids, held) = registry.lock().cache_cleanup(client).unwrap();
+    let late = std::thread::scope(|scope| scope.spawn(|| {
+        let mut r = registry.lock();
+        let mut imports = PrivateImports::default();
+        imports.bind("dep".into(), target, crate::object::Value::Null);
+        imports.fixture_direct_call("dep", "Demo.Read");
+        let late = r.load_linked(client, "late", mk_module(&[]), imports, true).unwrap();
+        r.unload(client);
+        late
+    }).join().unwrap());
+    assert_eq!(ids, [plain, linked]);
+    let held = held.unwrap();
+    assert_eq!(held.len(), 1);
+    assert!(Arc::ptr_eq(&held[0].1, &first));
+    assert_eq!(registry.lock().cache_cleanup(client).unwrap().1.unwrap().len(), 2);
+    assert_eq!(loader.clear_context_receivers(client), Some(vec![plain, linked, late]));
+    let mut r = registry.lock();
+    let snapshot = r.liveness_snapshot();
+    assert_eq!(r.reclaim(snapshot, &HashMap::new()).0, 1);
+    assert!(r.cache_cleanup(client).is_none());
+}
+
+#[test]
 fn concurrent_publication_binds_one_assembly_and_rejects_dependency_drift() {
     let registry = Arc::new(parking_lot::Mutex::new(ContextRegistry::new()));
     let context = registry.lock().create_collectible("parallel");
