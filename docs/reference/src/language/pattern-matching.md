@@ -266,31 +266,37 @@ Line { A: Point(a, _) } = l; // 嵌套位置子模式；亦支持 { A: { X: nx }
 lookahead 判别 `{ ... } =` 与 `T { ... } =`（`StmtParser._isDeconstructDeclStart`，配平 `}` 后见 `=`——
 块语句后不跟 `=`，无歧义）；lowering 复用 `PatternEmitter.EmitIrrefutable` 的属性分支（逐列字段直读 + 递归）。
 
+### 解构赋值 `(a, b) = (b, a)`
+
+当元组解构语句中的所有叶子目标均已是当前作用域内已声明的变量（或通配 `_`）时，语句作为**解构赋值**执行，而非重新声明局部变量：
+
+```z42
+int a = 1;
+int b = 2;
+(a, b) = (b, a);         // 先完整求值右侧元组，再依次写回 a ← 2, b ← 1
+(a, _) = (10, 20);       // _ 丢弃对应分量
+```
+
+右侧表达式先求值到临时槽位再依次赋值，天然支持原地交换；目标变量仍受 `readonly`/`const` 等既有可写性检查。
+
 ### 泛型 record 解构（`Box<T>` / `Pair<A, B>`）
 
-位置与属性模式支持**泛型 record**——`Box<int>(v)`、`Pair<int, string>(f, s)`、`Box<int> { Value: v }`。
+位置与属性模式支持**泛型 `class` 与泛型 `struct` record**——`Box<int>(v)`、`Pair<int, string>(f, s)`、`Box<int> { Value: v }`。
 
 ```z42
 [Record] class Box<T>(T Value);
-[Record] class Pair<A, B>(A First, B Second);
+[Record] struct Pair<A, B>(A First, B Second);
 
 Box<int> b = new Box<int>(42);
 switch (b) {
     case Box<int>(v):  ...    // v : int（字段类型 T 替换成实参 int）
 }
 Box<int>(dv) = b;              // 解构声明亦支持
+Pair<int, string>(k, s) = new Pair<int, string>(1, "a");  // 泛型 struct record
 if (b is Box<int>(w)) { ... }  // is 结构化模式亦支持
-Pair<int, Box<int>>(o, Box<int>(iw)) = ...;  // 嵌套泛型字段
 ```
 
-**机制（运行时擦除 + 编译期替换）**：`Box<int>` 解析成 `Z42InstantiatedType`（`Def = Box`，`TypeArgs = [int]`）。
-binder 解开 `.Def` 走 `IsRecord` / arity 校验，字段类型（声明为 `T`）经 `MemberResolver._substGeneric` 把类
-形参替换成实参（`T → int`）再递归绑定子模式——与字段访问 `b.Value` 的泛型替换同一设施。emit 侧的
-`IsInstance` 测的是**构造类型** `Box<int>`（`Box<string>` 的实例不匹配），与泛型 `is` 表达式（`x is Box<int> b`）
-同口径（见 [conversions](conversions.md)）；字段读按名 `FieldGet`。
-
-> **泛型 struct record 解构** defer（诊断 `E0402`）——struct 值语义需按实例化单态化 blob 布局
-> （`Box<int>` vs `Box<string>` 布局不同），首版限泛型 **class** record。
+**机制（编译期泛型替换 + 布局直读）**：`Box<int>` 解析成 `Z42InstantiatedType`（`Def = Box`，`TypeArgs = [int]`）。binder 解开 `.Def` 走 `IsRecord` / arity 校验，把字段类型形参替换成实参再递归绑定子模式；泛型 `struct` record 按实例化布局直读字段，装箱态先拆箱再读。
 
 ## switch 穷尽性诊断（bool / enum / 封闭类层次）
 
@@ -385,19 +391,15 @@ int area = s switch {
 > - **不走 analyzer 框架**：analyzer 跑在 AST(syntax) 层，拿不到 subject 的已解析类型与子类索引；
 >   穷尽性判定落在 **binder 语义阶段**（`ExhaustChecker._report` / `_reportClosedHierarchy`，经
 >   `DiagnosticBag.Warning` 上报）。子类集由遍历 `SymbolTable.Classes` + `IsSubclassOf` 现算（无需持久化）。
-> - **健全但非全能**：只覆盖**包内**封闭层次。做不了「**公开**的封闭 sum type」（public 基类导出给下游
->   做穷尽匹配，如 Rust `pub enum`）——那需要把封闭标记持久化进 zpkg + 跨包强制，留作将来独立 `[Closed]`
->   follow-up（与本机制正交、可叠加：给 public 轴加标记，internal 类型的检测不变）。
-> - **无格式 bump**：`IsAbstract` 是 semantics 内存标志；封闭性纯用既有 `Visibility`（已持久化、已跨包
->   强制）+ 本包 `IsSubclassOf`，不新增任何持久化位。
+> - **公开封闭层次（`[Closed]`）**：对 `public` 基类标注 `[Closed]` 可将其声明为跨包封闭层次——仅定义包内允许声明派生类（跨包继承报编译错误），封闭标记持久化进元数据，下游包 `switch` 同样享受完整的穷尽性检查（`W0700`）。
 
 ## `with` 表达式（record 非破坏式更新）
 
 `p with { Y = 99 }` 产出一个**新 record**——除指定字段外逐字段拷贝原值（Rust `Point { y: 99, ..p }` /
-C# `p with { Y = 99 }` 对应物）。record 是不可变积类型，`with` 是「基于旧值造新值」的头号人体工学特性。
+C# `p with { Y = 99 }` 对应物）。支持普通及泛型 `class` / `struct` record。
 
 ```z42
-[Record] class Point(int X, int Y);
+[Record] struct Point(int X, int Y);
 Point p = new Point(1, 2);
 Point q = p with { Y = 99 };        // q = Point(1, 99)，p 不变
 Point u = p with { X = 8 } with { Y = 9 };   // 链式
@@ -406,18 +408,9 @@ Point u = p with { X = 8 } with { Y = 9 };   // 链式
 **脱糖（读原字段作 ctor 实参 + 替换覆盖项）**：`p with { Y = 99 }` → `$t = p; new Point($t.X, 99)`——
 按主构造器声明序逐字段，覆盖项用 `with` 里的值、其余读原对象字段，收口进既有 `BoundSeqExpr`（`ConstructTyper._bindWith`）。
 
-> **为何读字段作 ctor 实参、而非「new 默认 + 逐字段 set」**：record 主构造器字段常为 readonly/init-only，
-> `new` 后赋值会撞可赋值性校验（E0415）。走 ctor 实参既避开只读问题、又天然产出不可变新值。target 先绑
-> 临时 `$t` 求值一次（非破坏式更新不重复求值 target 副作用）。
-
-适用 **record class**（`IsRecord && !IsStruct`）；覆盖字段须是该 record 的主构造器字段。非 record → 诊断；
-未知字段 → 诊断。struct record `with`、`..base` 结构更新为后续特性。`with` 是后缀表达式（绑定力 85，同
-`switch` 后缀），新增关键字**零格式 bump**（token 末尾追加不入 zbc）。
+适用 **`class` / `struct` record（含泛型 record）**；覆盖字段须是该 record 的主构造器字段。非 record 或未知字段报诊断。
 
 ## Deferred（后续独立特性）
 
-- 泛型 **struct** record 位置解构（需单态化 blob 布局；泛型 class record 已支持，见上「泛型 record 解构」）
-- `with` 的 struct record / `..base` 结构更新；`init`-only 访问器
-- **公开（public）封闭 sum type** 的穷尽性（需把封闭标记持久化进 zpkg + 跨包强制，独立 `[Closed]`
-  follow-up；包内封闭层次已支持，见「封闭类层次」）
+- `..base` 结构更新语法
 - 接口层次 / 泛型基类的穷尽性（v1 只做非泛型 class 基类）
