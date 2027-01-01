@@ -70,7 +70,10 @@ void PrepareProject() {
     Directory.Create("app");
     File.WriteAllText("app/z42.toml", "[project]\nname='sample'\nversion='0.1.0'\nkind='exe'\n[sources]\ninclude=['main.z42']\n"
         + "[dependencies]\nncleaf={zpkg='sha256:" + digest + "'}\n");
-    File.WriteAllText("app/main.z42", "using NcLeaf;\nusing Std.IO;\nvoid RejectMapping(string entries, string reason) {
+    File.WriteAllText("app/main.z42", "using NcLeaf;\nusing Std.IO;\nvoid Main() { Console.WriteLine(new Deep().Who()); }\n");
+}
+
+void RejectMapping(string entries, string reason) {
     Directory.Create("invalid");
     File.WriteAllText("invalid/z42.toml", "[package]\nname='bad'\nversion='1.0.0'\n[resources]\nimages=[" + entries + "]\n");
     var result = Package("pack").Arg("invalid").Arg("-o").Arg("invalid.zpkg").Run();
@@ -83,10 +86,7 @@ void Main() {
     RejectMapping("{from='../data',to='logo'}", "invalid package path");
     RejectMapping("{from='data',to='../logo'}", "invalid package path");
     RejectMapping("{from='data/',to='logo'}", "directory mapping");
-    RejectMapping("'logo',{from='data',to='logo'}", "conflicting package inputs"); Console.WriteLine(new Deep().Who()); }\n");
-}
-
-void Main() {
+    RejectMapping("'logo',{from='data',to='logo'}", "conflicting package inputs");
     CheckLibraries();
     CheckDependencies();
     Directory.Create("root/new");
