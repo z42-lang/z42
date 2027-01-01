@@ -27,7 +27,7 @@ use tier::OPTIMIZING_ENGINE;
 
 use std::sync::{Arc, OnceLock};
 use crate::object::identity::AssemblyId;
-use std::collections::{HashMap, HashSet};
+use rustc_hash::FxHashMap;
 use anyhow::{bail, Result};
 use crate::zpkg::ExecMode;
 use crate::object::Value;
@@ -74,7 +74,7 @@ impl AssemblyPlans {
 }
 
 pub(crate) struct EngineRegistry {
-    private: parking_lot::Mutex<HashMap<AssemblyId, Arc<AssemblyPlans>>>,
+    private: parking_lot::Mutex<FxHashMap<AssemblyId, Arc<AssemblyPlans>>>,
     baseline: OnceLock<Box<dyn BaselineEngine>>,
     #[cfg(all(test, feature = "interp"))]
     test_baseline_enabled: bool,
@@ -222,13 +222,27 @@ impl EngineRegistry {
         })
     }
 
-    pub(crate) fn reclaim_assembly_plans(&self, assemblies: &HashSet<AssemblyId>) {
-        if !assemblies.is_empty() {
-            let mut private = self.private.lock();
-            for id in assemblies {
-                private.remove(id);
+    pub(crate) fn reclaim_assembly_plans<'a>(&self, assemblies: impl IntoIterator<Item = &'a AssemblyId>) {
+        let mut ids = assemblies.into_iter().peekable();
+        if ids.peek().is_none() { return; }
+        let mut private = self.private.lock();
+        if private.is_empty() { return; }
+        // Removing the last Arc can destroy a backend. Detach under the lock,
+        // then drop outside it. A single match needs no temporary allocation.
+        let Some(first) = ids.find_map(|id| private.remove(id)) else { return };
+        let mut rest = Vec::new();
+        while !private.is_empty() {
+            let Some(plan) = ids.find_map(|id| private.remove(id)) else { break };
+            if rest.is_empty() {
+                rest.reserve(ids.size_hint().0.min(private.len()) + 1);
             }
+            rest.push(plan);
         }
+        if let Some(target) = crate::metadata::reflection::unload_index_target(private.len(), private.capacity()) {
+            private.shrink_to(target);
+        }
+        drop(private);
+        drop((first, rest));
     }
 
     #[cfg(test)]

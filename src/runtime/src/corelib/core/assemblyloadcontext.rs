@@ -309,7 +309,7 @@ pub(crate) mod typed {
                 if let Some(private) = &module.private { private.imports.clear_receivers(); }
             }
         }
-        ctx.core().exec().engines.reclaim_assembly_plans(&assemblies.into_iter().collect());
+        ctx.core().exec().engines.reclaim_assembly_plans(&assemblies);
         Ok(())
     }
 
