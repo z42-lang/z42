@@ -57,7 +57,8 @@ long _constructShared(string path, string library, string older) {
         Assert.Equal(source.Id, counter.Assembly.LoadContext.Id);
         Assert.Equal(13, (int)_privateMethod(counter, "Read").Invoke(first, new object[0]));
         Assert.Equal(12, (int)_privateMethod(factory, "DefaultValue").Invoke(caller, new object[0]));
-        object empty = _privateMethod(factory, "Empty").Invoke(caller, new object[0]);
+        MethodInfo createEmpty = _privateMethod(factory, "Empty");
+        object empty = createEmpty.Invoke(caller, new object[0]);
         Assert.Equal(source.Id, empty.GetType().Assembly.LoadContext.Id);
 
         var previous = source.LoadFresh(older);
@@ -80,6 +81,9 @@ long _constructShared(string path, string library, string older) {
         Assert.True(rejected);
         source.Unload();
         GC.ForceCollect();
+        object another = createEmpty.Invoke(caller, new object[0]);
+        Assert.True(another.GetType() == empty.GetType());
+        Assert.True(!Object.ReferenceEquals(another, empty));
         object next = make.Invoke(caller, new object[] { 3 });
         Assert.True(next.GetType() == counter);
         Assert.Equal(16, (int)_privateMethod(counter, "Read").Invoke(next, new object[0]));
