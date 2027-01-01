@@ -14,6 +14,8 @@ foreach (string s in names)      { /* ... */ }   // 也可以写显式类型
 - `in` 后面的表达式**只求值一次**，不是每轮一次。
 - 直接遍历整数[范围](control-flow.md#foreach)时，`foreach (var i in 0..n)` 和显式 `int` 循环会编译为计数循环。先把范围保存到变量再遍历时，使用枚举器。`0..n` 不包含 `n`，`0..=n` 包含 `n`。
 - 循环体里可以用 `break` / `continue`。
+- 非 `ref` 的 `foreach` 迭代变量为只读，循环体内重新赋值报编译错误（需要原地修改请使用 `foreach (ref var x in ...)`）。
+- 返回 `IEnumerable<T>` 或 `IEnumerator<T>` 的函数/方法支持 `yield return expr;` 与 `yield break;` 生成器语法。
 
 ## 原地更新数组
 
