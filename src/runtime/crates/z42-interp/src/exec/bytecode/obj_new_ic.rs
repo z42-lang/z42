@@ -51,21 +51,18 @@ impl Program {
                         )
                     } == 0
                     {
-                        let plan = unsafe { &*plan_ptr };
-                        let args_slice = unsafe { slot.args.as_slice() };
-                        if plan.stores_only
-                            && args_slice.len() + 1 == plan.param_count as usize
+                        let regs = unsafe { (*env.frame).native.regs.ptr };
+                        let mono = slot.mono_store.load(Ordering::Relaxed);
+                        if mono != MONO_EMPTY
                             && unsafe {
-                                crate::exec::instr::obj_vcall::try_receiver_stores(
-                                    env.engine,
-                                    plan,
+                                fast_mem::try_store_prim_mono(
+                                    &env.engine.services.layout,
+                                    mono,
                                     obj,
-                                    (*env.frame).regs(),
-                                    args_slice,
+                                    regs,
                                 )
                             }
                         {
-                            let regs = unsafe { (*env.frame).native.regs.ptr };
                             unsafe { fast_mem::write_reg_raw(regs, dst, obj.tag, obj.payload) };
                             let (mut sp_rem, sp_init) = unpack_sp(packed_sp);
                             sp_rem -= 1;
@@ -75,6 +72,48 @@ impl Program {
                                 pack_sp(sp_rem, sp_init)
                             };
                             return (pc_idx + 1, next_sp);
+                        }
+                        let plan = unsafe { &*plan_ptr };
+                        let args_slice = unsafe { slot.args.as_slice() };
+                        if let Some(stores) = plan.ctor_stores.as_deref() {
+                            if args_slice.len() + 1 == plan.param_count as usize
+                                && unsafe {
+                                    crate::exec::instr::obj_vcall::try_receiver_stores(
+                                        env.engine,
+                                        plan,
+                                        stores,
+                                        obj,
+                                        (*env.frame).regs(),
+                                        args_slice,
+                                    )
+                                }
+                            {
+                                if mono == MONO_EMPTY
+                                    && stores.len() == 1
+                                    && args_slice.len() == 1
+                                    && stores[0].0 == 1
+                                {
+                                    if let Some(packed) = unsafe {
+                                        fast_mem::try_pack_prim_mono_store(
+                                            &env.engine.services.layout,
+                                            obj,
+                                            args_slice[0],
+                                            stores[0].1,
+                                        )
+                                    } {
+                                        slot.mono_store.store(packed, Ordering::Relaxed);
+                                    }
+                                }
+                                unsafe { fast_mem::write_reg_raw(regs, dst, obj.tag, obj.payload) };
+                                let (mut sp_rem, sp_init) = unpack_sp(packed_sp);
+                                sp_rem -= 1;
+                                let next_sp = if sp_rem == 0 {
+                                    unsafe { refill_or_poll_safepoint(env, sp_init) }
+                                } else {
+                                    pack_sp(sp_rem, sp_init)
+                                };
+                                return (pc_idx + 1, next_sp);
+                            }
                         }
                         let next_idx = unsafe {
                             self.exec_obj_new_cached_ctor(

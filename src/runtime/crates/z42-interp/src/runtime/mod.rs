@@ -123,9 +123,10 @@ pub(crate) struct PreparedPlan {
     pub(crate) has_direct_field_reader: u8,
     pub(crate) has_special_fast: bool,
     pub(crate) max_reg: u32,
-    pub(crate) stores_only: bool,
+    pub(crate) ctor_stores: Option<Box<[(u32, *const c_void)]>>,
     pub(crate) append: Option<Box<crate::fusion::GuardedAppend>>,
     pub(crate) index_get: Option<Box<crate::fusion::GuardedIndexGet>>,
+    pub(crate) hash_lookup: Option<Box<crate::fusion::GuardedHashLookup>>,
     /// Prepared flat bytecode program, reclaimable to null during a GC pause once
     /// the function has been JIT-compiled and has zero active interpreter frames.
     program: AtomicPtr<crate::exec::bytecode::Program>,
@@ -312,9 +313,11 @@ impl BaselineEngine {
         .map(Box::new);
         let append = crate::fusion::guarded_append(ir_ref, self.fusion);
         let index_get = crate::fusion::guarded_index_get(ir_ref, self.fusion);
+        let hash_lookup = crate::fusion::guarded_hash_lookup(ir_ref, self.fusion);
         let has_special_fast = scalar_return.is_some()
             || append.is_some()
             || index_get.is_some()
+            || hash_lookup.is_some()
             || ir_ref.has_direct_field_reader != 0
             || ir_ref.forward_token != self.services.layout.unresolved_token;
         let built = Box::new(PreparedPlan {
@@ -327,9 +330,10 @@ impl BaselineEngine {
             has_direct_field_reader: ir_ref.has_direct_field_reader,
             has_special_fast,
             max_reg: ir_ref.max_reg,
-            stores_only: crate::fusion::receiver_stores(ir_ref, self.fusion),
+            ctor_stores: crate::fusion::receiver_store_plan(ir_ref, self.fusion),
             append,
             index_get,
+            hash_lookup,
             program: AtomicPtr::new(program_ptr),
         });
         let ptr = match self.plans.write() {

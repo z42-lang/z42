@@ -1025,8 +1025,11 @@ impl Program {
         let aux_sites = unsafe { ir.aux_sites() };
         let obj_new_fasts = super::prepare_helpers::prepare_obj_new_fasts(aux_sites);
 
-        let self_rec_ok =
-            allow_fusion && super::self_rec::compute_self_rec_ok(ir, &code, &call_fasts);
+        let (self_rec_ok, self_rec_null_mask, self_rec_sites) = if allow_fusion {
+            super::self_rec_meta::compute_self_rec_meta(ir, &code, &call_fasts)
+        } else {
+            (false, 0, Box::default())
+        };
         let program = Box::new(Self {
             starts: starts.into_boxed_slice(),
             code: code.into_boxed_slice(),
@@ -1035,6 +1038,8 @@ impl Program {
             vcall_leaf_pics,
             call_fasts,
             obj_new_fasts,
+            self_rec_sites,
+            self_rec_null_mask,
             min_regs: ir.max_reg as u16,
             self_rec_ok,
             has_self_call: AtomicBool::new(false),

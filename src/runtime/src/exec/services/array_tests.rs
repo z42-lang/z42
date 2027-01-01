@@ -166,3 +166,74 @@ fn array_new_invalid_size_raises_managed_exception() {
     assert_ne!(st, ComponentStatus::OK);
     assert!(vm.exec().take_exception().is_some());
 }
+
+#[test]
+fn array_set_ref_fast_stores_reference_and_rejects_packed_or_oob() {
+    let vm = VmContext::new();
+    let thread = (&*vm as *const VmContext).cast();
+    let mut frame_id = 0u32;
+
+    let mut ref_arr = AbiValue::NULL;
+    let ref_req = z42_rs::engine::services::AbiArrayNewReq {
+        size_val: AbiValue::from_i64(2),
+        elem_tag: z42_abi::types::type_tag::STR,
+        stack_alloc: 0,
+        tp_kind: 0,
+        _pad: 0,
+        tp_index: -1,
+        frame_id_ptr: &mut frame_id,
+        elem_type_raw: ElemType::intern("string").as_raw().cast(),
+        owner: AbiStr::EMPTY,
+        mta: AbiOpaqueSpan::EMPTY,
+        recv0: core::ptr::null(),
+    };
+    assert_eq!(
+        unsafe { (arr_svc().array_new)(thread, &ref_req, &mut ref_arr) },
+        ComponentStatus::OK
+    );
+
+    let s = val_to_abi(Value::Str(vm.heap().alloc_str("hello")));
+    assert_eq!(
+        unsafe { (arr_svc().array_set_ref_fast)(thread, ref_arr.payload, 1, s) },
+        0
+    );
+    let mut read_back = AbiValue::NULL;
+    assert_eq!(
+        unsafe {
+            (arr_svc().array_get)(
+                thread,
+                ref_arr,
+                AbiValue::from_i64(1),
+                0,
+                &mut frame_id,
+                &mut read_back,
+            )
+        },
+        ComponentStatus::OK
+    );
+    assert_eq!(read_back, s);
+
+    // Out-of-bounds reports `1` without raising a managed exception (caller delegates to slow path).
+    assert_eq!(
+        unsafe { (arr_svc().array_set_ref_fast)(thread, ref_arr.payload, 2, s) },
+        1
+    );
+    assert!(vm.exec().take_exception().is_none());
+
+    // Packed primitive array reports `1` without mutating elements.
+    let mut int_arr = AbiValue::NULL;
+    let int_req = z42_rs::engine::services::AbiArrayNewReq {
+        elem_tag: z42_abi::types::type_tag::I32,
+        elem_type_raw: ElemType::intern("int").as_raw().cast(),
+        ..ref_req
+    };
+    assert_eq!(
+        unsafe { (arr_svc().array_new)(thread, &int_req, &mut int_arr) },
+        ComponentStatus::OK
+    );
+    assert_eq!(
+        unsafe { (arr_svc().array_set_ref_fast)(thread, int_arr.payload, 0, AbiValue::from_i64(9)) },
+        1
+    );
+}
+
