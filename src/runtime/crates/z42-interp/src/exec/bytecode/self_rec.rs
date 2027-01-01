@@ -12,29 +12,23 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use z42_abi::types::{
     value_tag, AbiExecOutcome, AbiOutcomeKind, AbiValue, ModuleHandle, ThreadHandle,
 };
-use z42_rs::engine::ir::{IrFunction, IrInsn, IR_METHOD_FLAG_SRET};
-use z42_rs::engine::scalar::int_result;
+use z42_rs::engine::scalar::{int_result, wrap_int};
 use z42_rs::engine::services::{AbiFrameStack, AbiRegBuffer, AbiVmFrame, ABI_FRAME_REGS_TAG};
 
 use super::dispatch_helpers::{
     flush_safepoint_batch, refill_or_poll_safepoint, report_non_bool_branch, write_int_wrapped,
     ExecEnv,
 };
+use super::self_rec_meta::{
+    SelfSiteStatic, MAX_SELF_DEPTH, MAX_SELF_FRAME_REGS, SF_CONV_MASK, SF_HAS_ADD, SF_RETURNS,
+    SF_WRAP_I32,
+};
 use super::*;
 
-const MAX_SELF_DEPTH: usize = 64;
-const MAX_SELF_FRAME_REGS: usize = 32;
 const PC_UNSET: u32 = u32::MAX;
-
-const SF_HAS_ADD: u8 = 0x80;
-const SF_RETURNS: u8 = 0x40;
-const SF_CONV_MASK: u8 = 0x3F;
 
 #[derive(Clone, Copy)]
 struct SelfFrame {
-    reg_buf: AbiRegBuffer,
-    old_regs: *mut AbiValue,
-    old_slab_len: usize,
     ret_pc: *const BcOp,
     dst: u16,
     add_acc: u16,
@@ -44,9 +38,6 @@ struct SelfFrame {
 
 impl SelfFrame {
     const EMPTY: Self = Self {
-        reg_buf: AbiRegBuffer::EMPTY,
-        old_regs: core::ptr::null_mut(),
-        old_slab_len: 0,
         ret_pc: core::ptr::null(),
         dst: 0,
         add_acc: 0,
@@ -81,72 +72,6 @@ impl Drop for SelfStackGuard {
             }
         }
     }
-}
-
-/// Precompute whether `code` is eligible for the in-loop self-recursion fast path.
-pub(super) fn compute_self_rec_ok(
-    ir: &IrFunction,
-    code: &[BcOp],
-    call_fasts: &[CallFastSlot],
-) -> bool {
-    if ir.exceptions_len != 0
-        || (ir.method_flags & IR_METHOD_FLAG_SRET) != 0
-        || ir.max_reg == 0
-        || (ir.max_reg as usize) > MAX_SELF_FRAME_REGS
-        || ir.param_count > ir.max_reg
-    {
-        return false;
-    }
-    if call_fasts.iter().any(CallFastSlot::has_array_arg) {
-        return false;
-    }
-    let call_sites = unsafe { ir.call_sites() };
-    for cs in call_sites {
-        if cs.str_intrinsic != IrStrIntrinsic::None
-            || cs.has_forwarded_mta != 0
-            || cs.mta.len != 0
-            || !cs.direct_reader.entry.is_null()
-        {
-            return false;
-        }
-    }
-    let mut has_call = false;
-    for op in code {
-        match *op {
-            BcOp::Call { .. } | BcOp::CallRet { .. } => has_call = true,
-            BcOp::RetVoid
-            | BcOp::RetVal { .. }
-            | BcOp::Jump { .. }
-            | BcOp::Backedge { .. }
-            | BcOp::Branch { .. }
-            | BcOp::CmpJumpI64 { .. }
-            | BcOp::CmpImmJumpI64 { .. }
-            | BcOp::CmpSetJumpI64 { .. }
-            | BcOp::ConstI64 { .. }
-            | BcOp::ConstF64 { .. }
-            | BcOp::ConstTag { .. }
-            | BcOp::Copy { .. }
-            | BcOp::AddI64 { .. }
-            | BcOp::SubI64 { .. }
-            | BcOp::MulI64 { .. }
-            | BcOp::AddImm { .. }
-            | BcOp::SubImm { .. }
-            | BcOp::DivPow2I64 { .. }
-            | BcOp::BitAndImm { .. }
-            | BcOp::BinI64 { .. }
-            | BcOp::Unary { .. }
-            | BcOp::ConvertPrim { .. }
-            | BcOp::ArrayGetI32 { .. }
-            | BcOp::ArrayGetI64 { .. }
-            | BcOp::ArrayGetF64 { .. }
-            | BcOp::ArrayGetRef { .. }
-            | BcOp::ArrayGetGeneric { .. }
-            | BcOp::ArrayLen { .. }
-            | BcOp::FieldGet { .. } => {}
-            _ => return false,
-        }
-    }
-    has_call
 }
 
 impl Program {
@@ -193,8 +118,8 @@ impl Program {
             return None;
         }
         let base_slab_len = unsafe { (*slab.slab_ptr).len };
-        let free_slots = unsafe { (*slab.slab_ptr).cap.saturating_sub(base_slab_len) };
-        let pushed_chunk = if free_slots < frame_len * 16 {
+        let free_before = unsafe { (*slab.slab_ptr).cap.saturating_sub(base_slab_len) };
+        let pushed_chunk = if free_before < frame_len * 16 {
             if unsafe { (slab.push_chunk)(thread, frame_len * MAX_SELF_DEPTH) } != 0 {
                 return None;
             }
@@ -212,6 +137,14 @@ impl Program {
             thread,
             pop_chunk: slab.pop_chunk,
         };
+
+        let active_slab_base_len = unsafe { (*slab.slab_ptr).len };
+        let free_slots = unsafe { (*slab.slab_ptr).cap.saturating_sub(active_slab_base_len) };
+        let slab_base = unsafe { (*slab.slab_ptr).ptr.add(active_slab_base_len) };
+        let fs_cap = unsafe { (*frame_stack).cap };
+        let max_fast_depth = MAX_SELF_DEPTH
+            .min(free_slots / frame_len)
+            .min(fs_cap.saturating_sub(base_fs_len));
 
         let ir = unsafe { plan.ir() };
         let layout = &engine.services.layout;
@@ -239,12 +172,16 @@ impl Program {
         };
 
         let mut stack = [SelfFrame::EMPTY; MAX_SELF_DEPTH];
+        let mut reg_bufs = [AbiRegBuffer::EMPTY; MAX_SELF_DEPTH];
         let mut depth: usize = 0;
+        let mut init_depth: usize = 0;
         let code_base = self.code.as_ptr();
         let mut pc = code_base;
-        let mut regs: *mut AbiValue = frame.native.regs.ptr;
+        let root_regs: *mut AbiValue = frame.native.regs.ptr;
+        let mut regs: *mut AbiValue = root_regs;
         let self_plan_ptr = core::ptr::from_ref(plan);
         let unresolved = layout.unresolved_token;
+        let null_mask = self.self_rec_null_mask;
 
         macro_rules! finish_return {
             ($outcome:expr) => {{
@@ -265,8 +202,17 @@ impl Program {
                 }
             }};
         }
+        macro_rules! sync_slab_for_external {
+            () => {{
+                unsafe {
+                    (*slab.slab_ptr).len = active_slab_base_len + depth * frame_len;
+                }
+                init_depth = init_depth.min(depth);
+            }};
+        }
         macro_rules! cold_step {
             ($pc_ptr:expr) => {{
+                sync_slab_for_external!();
                 let pc_idx = unsafe { $pc_ptr.offset_from_unsigned(code_base) };
                 flush_safepoint_batch(safepoint_slot, sp_rem, sp_init);
                 match unsafe { self.self_rec_cold_step(&env, regs, frame_len, pc_idx) } {
@@ -282,6 +228,7 @@ impl Program {
                 }
             }};
             ($pc_ptr:expr, $lbl:lifetime) => {{
+                sync_slab_for_external!();
                 let pc_idx = unsafe { $pc_ptr.offset_from_unsigned(code_base) };
                 flush_safepoint_batch(safepoint_slot, sp_rem, sp_init);
                 match unsafe { self.self_rec_cold_step(&env, regs, frame_len, pc_idx) } {
@@ -297,6 +244,22 @@ impl Program {
                 }
             }};
         }
+        macro_rules! pop_frame_regs {
+            () => {{
+                depth -= 1;
+                let nl = base_fs_len + depth;
+                unsafe {
+                    let fs = &mut *frame_stack;
+                    fs.len = nl;
+                    fs.depth.store(nl, Ordering::Relaxed);
+                }
+                regs = if depth == 0 {
+                    root_regs
+                } else {
+                    unsafe { slab_base.add((depth - 1) * frame_len) }
+                };
+            }};
+        }
         macro_rules! pop_and_return_val {
             ($initial_val:expr, $lbl:lifetime) => {{
                 let mut val = $initial_val;
@@ -304,16 +267,8 @@ impl Program {
                     if depth == 0 {
                         finish_return!(AbiExecOutcome::returned(val));
                     }
-                    depth -= 1;
-                    let sf = stack[depth];
-                    unsafe {
-                        let fs = &mut *frame_stack;
-                        let nl = fs.len - 1;
-                        fs.len = nl;
-                        fs.depth.store(nl, Ordering::Relaxed);
-                        (*slab.slab_ptr).len = sf.old_slab_len;
-                    }
-                    regs = sf.old_regs;
+                    let sf = stack[depth - 1];
+                    pop_frame_regs!();
                     let to_tag = sf.tail_flags & SF_CONV_MASK;
                     if to_tag != 0 {
                         if let Some((t, p)) = convert_prim_fast(val, to_tag) {
@@ -330,8 +285,7 @@ impl Program {
                         {
                             let sum = (unsafe { reg_payload(regs, sf.add_acc) } as i64)
                                 .wrapping_add(val.payload as i64);
-                            let sum =
-                                int_result(unsafe { ir.reg_types() }, u32::from(sf.tail_dst), sum);
+                            let sum = wrap_int((sf.tail_flags & SF_WRAP_I32) != 0, sum);
                             val = AbiValue::from_i64(sum);
                             unsafe { write_reg_i64(regs, sf.tail_dst, sum) };
                         } else {
@@ -358,16 +312,8 @@ impl Program {
                     if depth == 0 {
                         finish_return!(AbiExecOutcome::VOID);
                     }
-                    depth -= 1;
-                    let sf = stack[depth];
-                    unsafe {
-                        let fs = &mut *frame_stack;
-                        let nl = fs.len - 1;
-                        fs.len = nl;
-                        fs.depth.store(nl, Ordering::Relaxed);
-                        (*slab.slab_ptr).len = sf.old_slab_len;
-                    }
-                    regs = sf.old_regs;
+                    let sf = stack[depth - 1];
+                    pop_frame_regs!();
                     pc = sf.ret_pc;
                     poll_sp!();
                     continue;
@@ -379,12 +325,13 @@ impl Program {
                 }
                 BcOp::CallRet { dst, site, block, ii } | BcOp::Call { dst, site, block, ii } => {
                     let returns = matches!(unsafe { *pc }, BcOp::CallRet { .. });
-                    let cs = unsafe { &ir.call_sites()[usize::from(site)] };
-                    let slot = self.call_plans.get(usize::from(site));
+                    let s_idx = usize::from(site);
+                    let slot = self.call_plans.get(s_idx);
                     let mut cached = slot
                         .map(|s| s.load(Ordering::Relaxed))
                         .unwrap_or(core::ptr::null_mut());
                     if cached.is_null() {
+                        let cs = unsafe { &ir.call_sites()[s_idx] };
                         let token = if !cs.token_ptr.is_null() {
                             unsafe { (&*cs.token_ptr.cast::<AtomicU32>()).load(Ordering::Relaxed) }
                         } else {
@@ -401,75 +348,105 @@ impl Program {
                         }
                     }
 
-                    let cf_opt = self.call_fasts.get(usize::from(site));
-                    let has_add = cf_opt.is_some_and(CallFastSlot::has_add);
-                    let to_tag = cf_opt.map_or(0, CallFastSlot::convert_to_tag);
-                    let tail_dst = cf_opt.map_or(dst, |cf| cf.tail_dst);
-                    let (call_dst, add_acc) = if has_add {
-                        let bs = unsafe { ir.blocks() }[usize::from(block)].insns_start as usize;
-                        if let IrInsn::Call { dst: od, .. } =
-                            unsafe { ir.insns() }[bs + usize::from(ii)]
-                        {
-                            (od as u16, dst)
-                        } else {
-                            (dst, 0)
-                        }
-                    } else {
-                        (dst, 0)
-                    };
+                    let meta = self
+                        .self_rec_sites
+                        .get(s_idx)
+                        .copied()
+                        .unwrap_or(SelfSiteStatic::INELIGIBLE);
 
                     if cached.cast_const() == self_plan_ptr
-                        && cs.has_forwarded_mta == 0
-                        && cs.mta.len == 0
-                        && depth < MAX_SELF_DEPTH
+                        && meta.arg_count <= 4
+                        && depth < max_fast_depth
                     {
-                        let slab_hdr = unsafe { &mut *slab.slab_ptr };
-                        let fs = unsafe { &mut *frame_stack };
-                        if slab_hdr.len + frame_len <= slab_hdr.cap && fs.len < fs.cap {
-                            let args_slice = unsafe { cs.args.as_slice() };
-                            let old_slab_len = slab_hdr.len;
-                            let callee_regs = unsafe { slab_hdr.ptr.add(old_slab_len) };
-                            let mut has_ref = false;
-                            for (i, &r) in args_slice.iter().enumerate() {
-                                let v = unsafe { *regs.add(r as usize) };
-                                if v.tag == value_tag::REF {
-                                    has_ref = true;
-                                    break;
+                        let callee_regs = unsafe { slab_base.add(depth * frame_len) };
+                        let args_ok = match meta.arg_count {
+                            0 => true,
+                            1 => {
+                                let v0 = unsafe { *regs.add(usize::from(meta.args[0])) };
+                                if v0.tag == value_tag::REF {
+                                    false
+                                } else {
+                                    unsafe { callee_regs.write(v0) };
+                                    true
                                 }
-                                unsafe { callee_regs.add(i).write(v) };
                             }
-                            if !has_ref {
-                                for i in args_slice.len()..frame_len {
+                            2 => {
+                                let v0 = unsafe { *regs.add(usize::from(meta.args[0])) };
+                                let v1 = unsafe { *regs.add(usize::from(meta.args[1])) };
+                                if v0.tag == value_tag::REF || v1.tag == value_tag::REF {
+                                    false
+                                } else {
+                                    unsafe {
+                                        callee_regs.write(v0);
+                                        callee_regs.add(1).write(v1);
+                                    }
+                                    true
+                                }
+                            }
+                            3 => {
+                                let v0 = unsafe { *regs.add(usize::from(meta.args[0])) };
+                                let v1 = unsafe { *regs.add(usize::from(meta.args[1])) };
+                                let v2 = unsafe { *regs.add(usize::from(meta.args[2])) };
+                                if v0.tag == value_tag::REF
+                                    || v1.tag == value_tag::REF
+                                    || v2.tag == value_tag::REF
+                                {
+                                    false
+                                } else {
+                                    unsafe {
+                                        callee_regs.write(v0);
+                                        callee_regs.add(1).write(v1);
+                                        callee_regs.add(2).write(v2);
+                                    }
+                                    true
+                                }
+                            }
+                            4 => {
+                                let v0 = unsafe { *regs.add(usize::from(meta.args[0])) };
+                                let v1 = unsafe { *regs.add(usize::from(meta.args[1])) };
+                                let v2 = unsafe { *regs.add(usize::from(meta.args[2])) };
+                                let v3 = unsafe { *regs.add(usize::from(meta.args[3])) };
+                                if v0.tag == value_tag::REF
+                                    || v1.tag == value_tag::REF
+                                    || v2.tag == value_tag::REF
+                                    || v3.tag == value_tag::REF
+                                {
+                                    false
+                                } else {
+                                    unsafe {
+                                        callee_regs.write(v0);
+                                        callee_regs.add(1).write(v1);
+                                        callee_regs.add(2).write(v2);
+                                        callee_regs.add(3).write(v3);
+                                    }
+                                    true
+                                }
+                            }
+                            _ => false,
+                        };
+                        if args_ok {
+                            if depth < init_depth {
+                                let mut m = null_mask;
+                                while m != 0 {
+                                    let r = m.trailing_zeros() as u16;
+                                    unsafe { write_reg_raw(callee_regs, r, value_tag::NULL, 0) };
+                                    m &= m - 1;
+                                }
+                            } else {
+                                for i in usize::from(meta.arg_count)..frame_len {
                                     unsafe { callee_regs.add(i).write(AbiValue::NULL) };
                                 }
-                                slab_hdr.len = old_slab_len + frame_len;
-                                let mut sf_flags = to_tag & SF_CONV_MASK;
-                                if has_add {
-                                    sf_flags |= SF_HAS_ADD;
-                                }
-                                if returns {
-                                    sf_flags |= SF_RETURNS;
-                                }
-                                stack[depth] = SelfFrame {
-                                    reg_buf: AbiRegBuffer {
-                                        ptr: callee_regs,
-                                        len: frame_len,
-                                        cap: frame_len,
-                                    },
-                                    old_regs: regs,
-                                    old_slab_len,
-                                    ret_pc: unsafe { pc.add(1) },
-                                    dst: call_dst,
-                                    add_acc,
-                                    tail_dst,
-                                    tail_flags: sf_flags,
+                                reg_bufs[depth] = AbiRegBuffer {
+                                    ptr: callee_regs,
+                                    len: frame_len,
+                                    cap: frame_len,
                                 };
-                                let tagged_regs = (&stack[depth].reg_buf as *const AbiRegBuffer)
+                                let tagged_regs = (&reg_bufs[depth] as *const AbiRegBuffer)
                                     .cast::<c_void>()
                                     .map_addr(|a| a | ABI_FRAME_REGS_TAG);
-                                let fs_len = fs.len;
+                                let fs = unsafe { &mut *frame_stack };
                                 unsafe {
-                                    fs.ptr.add(fs_len).write(AbiVmFrame {
+                                    fs.ptr.add(base_fs_len + depth).write(AbiVmFrame {
                                         func: plan.func,
                                         regs: tagged_regs,
                                         pc: PC_UNSET,
@@ -480,21 +457,58 @@ impl Program {
                                         transient_base: fs.transient_base,
                                     });
                                 }
-                                fs.len = fs_len + 1;
-                                fs.depth.store(fs_len + 1, Ordering::Relaxed);
-                                depth += 1;
-                                regs = callee_regs;
-                                pc = code_base;
-                                continue;
+                                init_depth = depth + 1;
                             }
+                            let sf_flags =
+                                meta.sf_flags_base | if returns { SF_RETURNS } else { 0 };
+                            stack[depth] = SelfFrame {
+                                ret_pc: unsafe { pc.add(1) },
+                                dst: meta.call_dst,
+                                add_acc: if meta.has_add() { dst } else { 0 },
+                                tail_dst: meta.tail_dst,
+                                tail_flags: sf_flags,
+                            };
+                            depth += 1;
+                            let nl = base_fs_len + depth;
+                            let fs = unsafe { &mut *frame_stack };
+                            fs.len = nl;
+                            fs.depth.store(nl, Ordering::Relaxed);
+                            regs = callee_regs;
+                            pc = code_base;
+                            continue;
                         }
                     }
 
-                    // Fallback: depth overflow, non-self call, or ref arg.
+                    // Fallback: depth overflow, >4 args, non-self call, or ref arg.
+                    let cs = unsafe { &ir.call_sites()[s_idx] };
+                    let cf_opt = self.call_fasts.get(s_idx);
+                    let has_add = cf_opt.is_some_and(CallFastSlot::has_add);
+                    let to_tag = cf_opt.map_or(0, CallFastSlot::convert_to_tag);
+                    let tail_dst = cf_opt.map_or(dst, |cf| cf.tail_dst);
+                    let (call_dst, add_acc) = if has_add {
+                        let od = if meta.arg_count != u8::MAX {
+                            meta.call_dst
+                        } else {
+                            let bs =
+                                unsafe { ir.blocks() }[usize::from(block)].insns_start as usize;
+                            if let z42_rs::engine::ir::IrInsn::Call { dst: d, .. } =
+                                unsafe { ir.insns() }[bs + usize::from(ii)]
+                            {
+                                d as u16
+                            } else {
+                                dst
+                            }
+                        };
+                        (od, dst)
+                    } else {
+                        (dst, 0)
+                    };
+
                     if !cached.is_null()
                         && !unsafe { (&*cached).has_special_fast }
                         && unsafe { (&*cached).call_barriers_clear() }
                     {
+                        sync_slab_for_external!();
                         let target_plan = unsafe { &*cached };
                         let regs_slice = unsafe { core::slice::from_raw_parts(regs, frame_len) };
                         let args_slice = unsafe { cs.args.as_slice() };
@@ -546,16 +560,8 @@ impl Program {
                                     if depth == 0 {
                                         finish_return!(AbiExecOutcome::VOID);
                                     }
-                                    depth -= 1;
-                                    let sf = stack[depth];
-                                    unsafe {
-                                        let fs = &mut *frame_stack;
-                                        let nl = fs.len - 1;
-                                        fs.len = nl;
-                                        fs.depth.store(nl, Ordering::Relaxed);
-                                        (*slab.slab_ptr).len = sf.old_slab_len;
-                                    }
-                                    regs = sf.old_regs;
+                                    let sf = stack[depth - 1];
+                                    pop_frame_regs!();
                                     pc = sf.ret_pc;
                                     continue;
                                 }
@@ -569,6 +575,7 @@ impl Program {
                         }
                     }
                     // Cold call execution (e.g. special-fast callee or unresolved token):
+                    sync_slab_for_external!();
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     flush_safepoint_batch(safepoint_slot, sp_rem, sp_init);
                     match unsafe { self.self_rec_cold_step(&env, regs, frame_len, pc_idx) } {

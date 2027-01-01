@@ -566,7 +566,7 @@ unsafe fn get_at_offsets(
 
 #[cfg(any(target_pointer_width = "64", all(target_pointer_width = "32", target_endian = "little")))]
 #[inline(always)]
-unsafe fn try_array_get_raw(
+pub(crate) unsafe fn try_array_get_raw(
     layout: &VmLayout,
     arr_handle: u64,
     idx_u64: u64,

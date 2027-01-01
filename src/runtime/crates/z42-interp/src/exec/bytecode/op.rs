@@ -618,6 +618,7 @@ pub(crate) const CALL_FAST_INELIGIBLE: u16 = u16::MAX;
 pub(crate) const CALL_FAST_NONE: u8 = 0;
 pub(crate) const CALL_FAST_APPEND: u8 = 1;
 pub(crate) const CALL_FAST_INDEX_GET: u8 = 2;
+pub(crate) const CALL_FAST_HASH: u8 = 3;
 /// High bit of `CallFastSlot::tail_flags`: a trailing integer `Add` was fused into the
 /// call site (`BcOp::Call.dst` carries `add_acc`, `CallFastSlot::tail_dst` carries `add_dst`).
 pub(crate) const CALL_FAST_HAS_ADD: u8 = 0x80;
@@ -628,8 +629,9 @@ pub(crate) const CALL_FAST_HAS_ARRAY_ARG: u8 = 0x40;
 pub(crate) const CALL_FAST_WRAP_I32: u8 = 0x20;
 pub(crate) const CALL_FAST_CONVERT_MASK: u8 = 0x1F;
 
-/// Per-call-site inline fast-path cache for 2-arg `GuardedAppend` (e.g. `List<T>.Add`)
-/// and `GuardedIndexGet` (e.g. `List<T>.get_Item`) calls.
+/// Per-call-site inline fast-path cache for 2-arg `GuardedAppend` (e.g. `List<T>.Add`),
+/// `GuardedIndexGet` (e.g. `List<T>.get_Item`), and `GuardedHashLookup` (`HashSet.Contains` /
+/// `Dictionary.ContainsKey` / `Dictionary.get_Item`) calls.
 /// `mono` stays `MONO_EMPTY` until pure-interpreter `exec_call_bc` proves non-null
 /// barrier pointers + a monomorphic hit, eliminating `PreparedPlan`, `IrFunction`,
 /// and `Box<...>` pointer chasing inside `BcOp::Call`.
@@ -706,6 +708,15 @@ unsafe fn try_call_fast_array_arg(
                 return true;
             }
         }
+        CALL_FAST_HASH => {
+            if let Some(val) = unsafe { GuardedHashLookup::try_lookup_mono(layout, mono, obj, arg1) }
+            {
+                unsafe {
+                    fast_mem::write_reg_raw(regs, dst, val.tag, val.payload);
+                }
+                return true;
+            }
+        }
         _ => {}
     }
     false
@@ -753,8 +764,13 @@ pub(super) unsafe fn try_call_fast(
                 return true;
             }
         }
-        CALL_FAST_INDEX_GET => {
-            if let Some(val) = unsafe { GuardedIndexGet::try_get_mono(layout, mono, obj, arg1) } {
+        CALL_FAST_INDEX_GET | CALL_FAST_HASH => {
+            let hit = if kind == CALL_FAST_INDEX_GET {
+                unsafe { GuardedIndexGet::try_get_mono(layout, mono, obj, arg1) }
+            } else {
+                unsafe { GuardedHashLookup::try_lookup_mono(layout, mono, obj, arg1) }
+            };
+            if let Some(val) = hit {
                 if flags == 0 {
                     unsafe {
                         fast_mem::write_reg_raw(regs, dst, val.tag, val.payload);
@@ -861,6 +877,7 @@ pub(crate) const OBJ_NEW_CTORLESS_SENTINEL: *mut PreparedPlan = 1 as *mut Prepar
 /// Safe to cache raw pointers because `PreparedPlan` is heap-pinned for the engine lifetime
 /// and `ObjNewSite` / `CctorRegistry` outlive compiled bytecode plans.
 pub(crate) struct ObjNewFastSlot {
+    pub(crate) mono_store: AtomicU64,
     pub(crate) plan: AtomicPtr<PreparedPlan>,
     pub(crate) ready_ptr: AtomicPtr<AtomicU32>,
     pub(crate) epoch_ptr: AtomicPtr<AtomicU32>,
@@ -874,6 +891,7 @@ unsafe impl Sync for ObjNewFastSlot {}
 impl ObjNewFastSlot {
     pub(crate) fn empty() -> Self {
         Self {
+            mono_store: AtomicU64::new(MONO_EMPTY),
             plan: AtomicPtr::new(core::ptr::null_mut()),
             ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
             epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
@@ -884,6 +902,7 @@ impl ObjNewFastSlot {
 
     pub(crate) fn new(site_ptr: *const c_void, args: z42_rs::engine::ir::AbiU32Span) -> Self {
         Self {
+            mono_store: AtomicU64::new(MONO_EMPTY),
             plan: AtomicPtr::new(core::ptr::null_mut()),
             ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
             epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
@@ -905,10 +924,16 @@ pub(crate) struct Program {
     pub(crate) call_plans: Box<[AtomicPtr<PreparedPlan>]>,
     /// Indexed by IR site through the last eligible scalar leaf PIC, or empty.
     pub(crate) vcall_leaf_pics: Box<[VCallLeafPic]>,
-    /// Per-call-site inline `GuardedAppend` / `GuardedIndexGet` slot (parallel to `call_plans`).
+    /// Per-call-site inline `GuardedAppend` / `GuardedIndexGet` / `GuardedHashLookup` slot.
     pub(crate) call_fasts: Box<[CallFastSlot]>,
     /// Indexed by auxiliary site through the last cacheable `ObjNew`, or empty.
     pub(crate) obj_new_fasts: Box<[ObjNewFastSlot]>,
+    /// Predecoded per-call-site metadata for `self_rec` (empty when `!self_rec_ok`).
+    pub(crate) self_rec_sites: Box<[super::self_rec_meta::SelfSiteStatic]>,
+    /// Bitmask of `param_count..min_regs` registers that must be cleared to `NULL` when
+    /// re-entering an already-initialized `self_rec` depth slot (registers that may ever hold
+    /// a GC reference or be read before written).
+    pub(crate) self_rec_null_mask: u32,
     /// Minimum register file length guaranteed to cover every operand in `code`.
     pub(crate) min_regs: u16,
     /// True when the function is eligible for the zero-recursion self-call fast loop.

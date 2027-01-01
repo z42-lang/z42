@@ -120,6 +120,13 @@ pub struct ArrayService {
         arr: AbiValue,
         out_len: *mut i64,
     ) -> ComponentStatus,
+    /// Fast `ArrayMode::Ref` heap element store with GC write barrier (`0` = ok, `1` = slow fallback).
+    pub array_set_ref_fast: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        arr_payload: u64,
+        idx: usize,
+        val: AbiValue,
+    ) -> u8,
     /// Direct-bind packed primitive array fast-path metadata on a [`NativeFrame`].
     pub packed_data_frame: unsafe extern "C" fn(
         frame: *mut NativeFrame,
@@ -141,6 +148,6 @@ pub struct ArrayService {
 }
 unsafe impl ComponentInterface for ArrayService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.array.v1");
-    const VERSION: u32 = 6;
+    const VERSION: u32 = 7;
 }
 
