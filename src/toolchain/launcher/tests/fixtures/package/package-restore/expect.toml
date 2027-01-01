@@ -1,4 +1,4 @@
-desc = "离线按版本恢复传递资源，选择完整的目标 Native 文件组并保护用户修改"
+desc = "按 zbin 依赖恢复传递资源并规范打包路径，选择完整的目标 Native 文件组并保护用户修改"
 tags = ["launcher"]
 
 [[step]]
@@ -65,6 +65,15 @@ stdout_contains = ["library ncleaf 0.1.0", " bytes", "ncleaf.zbin", "ncleaf.zsym
 args = ["publish", "middle/z42.toml", "-o", "middle-out"]
 exit = 0
 exists = ["middle-out/ncmid.zbin"]
+
+[[step]]
+args = ["package", "pack", "middle/z42.toml", "-o", "bridge.zpkg"]
+exit = 0
+
+[[step]]
+args = ["package", "inspect", "bridge.zpkg", "--verbose"]
+exit = 0
+stdout_contains = ["lib/ncmid.zbin", "lib/ncmid.zsym", "package.managed", "package.resources", "meta/readme.txt"]
 
 [[step]]
 args = ["run", "restore.z42", "--", "{sdk}/z42{exe}"]

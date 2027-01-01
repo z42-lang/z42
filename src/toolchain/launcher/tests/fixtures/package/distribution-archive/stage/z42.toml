@@ -2,5 +2,5 @@
 name = "graphics"
 version = "1.0.0"
 
-[managed]
+[package.managed]
 files = ["graphics.zbin", "graphics.zsym"]
