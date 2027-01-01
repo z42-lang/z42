@@ -4,7 +4,7 @@ use std::sync::{Arc, atomic::{AtomicUsize, Ordering::Relaxed}, mpsc};
 use std::time::{Duration, Instant};
 
 const PACKED: &[u8] =
-    include_bytes!("../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    include_bytes!("../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 fn concurrent_loads(fail_first: bool) {

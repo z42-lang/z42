@@ -135,12 +135,12 @@ _GoldenCase[] _collectGoldenCasesF(string root, string dirFilter, string fileFil
     return cases.ToArray();
 }
 
-// The checked-in `.zbc` wire-format byte baselines (z42.package owns the writer):
+// The checked-in `.zbc` wire-format byte baselines (z42.binary owns the writer):
 // every `<fixtures>/zbc-format/<name>/` with a `source.z42`. Regen compiles each
 // back onto its own committed `source.zbc` — that is what makes CI's
 // "regen produced no diff" check mean "the committed bytes are current".
 string _formatZbcFixtureDir(string root) {
-    return Path.Join(root, "src/compiler/z42.package/tests/fixtures/zbc-format");
+    return Path.Join(root, "src/compiler/z42.binary/tests/fixtures/zbc-format");
 }
 
 string[] _formatZbcFixtureCases(string root) {

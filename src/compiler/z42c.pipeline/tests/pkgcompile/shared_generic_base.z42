@@ -3,7 +3,7 @@ using Std.Harness;
 using Std.IO;
 using Std.Reflection;
 using Z42.Pipeline;
-using Z42.Package;
+using Z42.Binary;
 
 string _genericPackage(string dir, string name, string source, bool client) {
     CompileInputs input = _inputs(source, "lib");

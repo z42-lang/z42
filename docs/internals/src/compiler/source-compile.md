@@ -1,6 +1,6 @@
 # 源代码编译流程（z42c）
 
-> **页型**: 机制页 ｜ **代码**: `src/compiler/z42c.syntax/` · `src/compiler/z42c.symbols/` · `src/compiler/z42c.semantics/` · `src/compiler/z42c.emission/` · `src/compiler/z42.package/`
+> **页型**: 机制页 ｜ **代码**: `src/compiler/z42c.syntax/` · `src/compiler/z42c.symbols/` · `src/compiler/z42c.semantics/` · `src/compiler/z42c.emission/` · `src/compiler/z42.binary/`
 > **相关**: [架构总览](architecture.md) · [工程模型、依赖解析与工作区编译](project-model.md) · [zbc 字节码格式](../formats/zbc.md) · [zpkg 包格式](../formats/zpkg.md) · [CLI 与诊断工具](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html)
 
 ## 概述
@@ -101,7 +101,7 @@ flowchart TD
 | 语法 | `z42c.syntax/src/Parser.z42` 及子解析器 | Pratt 表解析表达式，递归下降解析语句与声明 |
 | 类型检查 | `SymbolCollector.CollectAll`、`TypeChecker.Infer` | 建包级符号表，再逐文件绑定与检查 |
 | IR 生成 | `z42c.emission/src/IRBuilder/Generation/IrGen.z42` | Bound 树转换为带函数、类型和常量池的 `IrModule`，并执行模块内优化 |
-| 写出 | `z42.package/src/Zbc/Encoding/ZbcWriter.z42`、`z42.package/src/Zpkg/Writing/ZpkgBuilder.z42` | 写出 `.zbc`，由包级路径组装 `.zpkg` |
+| 写出 | `z42.binary/src/Zbc/Encoding/ZbcWriter.z42`、`z42.binary/src/Zpkg/Writing/ZpkgBuilder.z42` | 写出 `.zbc`，由包级路径组装 `.zpkg` |
 
 用 `z42c dump tokens`、`dump ast`、`dump bound`、`dump ir` 观测单文件的中间产物；`dump doc` 输出文档注释。包级插件、工作区调度与文件级缓存通过相应的构建入口观察。[命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html)
 

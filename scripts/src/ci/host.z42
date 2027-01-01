@@ -160,7 +160,7 @@ int _ciTestHost(string path) {
 }
 
 int _ciCheckGoldenBaselines(string root) {
-    string fixtures = "src/compiler/z42.package/tests/fixtures/zbc-format";
+    string fixtures = "src/compiler/z42.binary/tests/fixtures/zbc-format";
     int rc = new Process("git").Arg("-C").Arg(root).Arg("diff").Arg("--quiet").Arg("--").Arg(fixtures).Run().ExitCode;
     if (rc == 0) { return 0; }
     ConsoleError.WriteLine("committed zbc-format baselines are stale; regenerate with xtask build test and commit the reviewed fixtures");

@@ -10,7 +10,7 @@ using Std.IO;
 using Std.Repl;
 using Std.Threading;
 using Std.Toml;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Scripting;
 using Z42.Zbc;
 

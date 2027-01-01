@@ -73,8 +73,8 @@ int _z42cWorkspaceBuild(string vm, string driver, string cwd, string libs, bool 
 }
 
 // 单包 `build <toml> --release --output-dir <out>`：把一个成员 zpkg 直接写到 <out>/<name>.zpkg
-// （非 workspace 布局）。冷启动破 z42c⇄z42.package 环用（_ensureBootstrapSelfDepLibs）：种子 driver
-// 先把当前源码的 z42.package 编进 build-libs，让 fresh z42c 对着真 z42.package 编译+运行。
+// （非 workspace 布局）。冷启动破 z42c⇄z42.binary 环用（_ensureBootstrapSelfDepLibs）：种子 driver
+// 先把当前源码的 z42.binary 编进 build-libs，让 fresh z42c 对着真 z42.binary 编译+运行。
 // `runLibs` 同 `_z42cWorkspaceBuild`。
 int _z42cBuildPackage(string vm, string driver, string tomlPath, string libs, string outputDir,
                       string runLibs) {

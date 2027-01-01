@@ -10,7 +10,7 @@
 namespace Z42.Pipeline;
 
 using Z42.IR;        // IrModule / IrClassDesc
-using Z42.Package;   // PluginCaps
+using Z42.Binary;   // PluginCaps
 
 public static class PluginCapsScan {
     public static int FromModules(IrModule[] mods, int count) {

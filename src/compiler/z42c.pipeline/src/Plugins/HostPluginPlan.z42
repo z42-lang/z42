@@ -1,7 +1,7 @@
 namespace Z42.Pipeline;
 
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 
 // 单次宿主请求的插件路由。hook-only 依赖也要从运行时移除，但不传给编译器。

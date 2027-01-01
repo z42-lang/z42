@@ -49,7 +49,7 @@ graph LR
   该能力下沉进 `z42b` / `z42c`——仓库自身就是 SDK 最大的 dogfooding 现场。
 - **保留在上层的合理边界**：
   - **冷启动与自举破环**：下载上一版 nightly 种子并通过 `scripts/install-z42.{sh,ps1}` 离线安装到 `.z42`（`setup-z42-sdk`，同一台 runner 已存在有效 `.z42` 时直接复用）、启动 `.github/ci/xtask` 垫片，
-    以及 `z42c` ⇄ `z42.package` 等跨代破环步骤无法交由尚未建好的当前 SDK 自身完成。
+    以及 `z42c` ⇄ `z42.binary` 等跨代破环步骤无法交由尚未建好的当前 SDK 自身完成。
   - **Rust 运行时**优先使用 Cargo 的原生产物。具体分工见下文。
   - **CI 基础设施**：runner 获取、Swatinem `rust-cache`、GitHub Actions artifact 传递与无检出的分支保护/状态上报步骤（`ci-ok`、`queue-status`）
     属于平台编排层。

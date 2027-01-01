@@ -243,12 +243,12 @@ int _ensureSeed(string root) {
         }
     }
     // 自举纪律：种子 driver 的兄弟集可能含当前 members 已没有的包。它运行时按 entry-dir 解析兄弟，
-    // 缺一个就 undefined。故把 driverHome 的**全部 z42c.* 兄弟**铺到 driver dist，令种子 driver
-    // 自包含可跑。gen1 起用当前成员就地覆盖，遗留兄弟无害闲置。
+    // 缺一个就 undefined。保留种子编译器的全部兄弟，包括改名后不再属于当前工作区的库。
+    // _relocateSeedRunLibs 会把非成员移到隔离的运行目录，避免旧库参与源码解析。
     string driverDist = _driverDist(root, profile);
     Directory.Create(driverDist);
-    _copyAll(driverHome, driverDist, "z42c.*.zpkg");
-    _copyAll(driverHome, driverDist, "z42c.*.zsym");
+    _copyAll(driverHome, driverDist, "*.zpkg");
+    _copyAll(driverHome, driverDist, "*.zsym");
     Directory.Create(flatDir);
     _copyAll(stdlibDir, flatDir, "z42.*.zpkg");
     _copyAll(stdlibDir, flatDir, "z42.*.zsym");

@@ -3,7 +3,7 @@
 namespace Z42.Driver;
 
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Build;
 using Z42.IR;
 using Z42.Zbc;

@@ -15,7 +15,7 @@
 namespace Z42.Pipeline;
 
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 
 public sealed class SdkLibPlan {
@@ -306,9 +306,9 @@ public static class SdkLibs {
             int pi = SdkLibs._indexOf(names, n, allowed[w]);
             CachedZpkg ce2 = DepScanCache.Get(paths[pi]);
             if (ce2.Z != null) {
-                // 🔴 DEPS 段存的是**文件名**（`z42.package.zpkg`），names 里是包名 —— 比较前先去掉后缀。
+                // 🔴 DEPS 段存的是**文件名**（`z42.binary.zpkg`），names 里是包名 —— 比较前先去掉后缀。
                 // 此前直接拿文件名比，永远对不上 ⇒ 传递闭包从未生效（只声明 z42c.semantics 的工程看不见它依赖的
-                // z42.package）。alllibs 在时编译器包本就全在 Z42_LIBS 里，看不出来；drop-alllibs 后编译器单元测试
+                // z42.binary）。alllibs 在时编译器包本就全在 Z42_LIBS 里，看不出来；drop-alllibs 后编译器单元测试
                 // （`using Z42.IR` 却只声明 z42c.semantics）当场 E0494。同一约定见 ExeDeps 的传递复制。
                 string[] deps = ZpkgReader.ReadDependencies(ce2.Z);
                 int k2 = 0;

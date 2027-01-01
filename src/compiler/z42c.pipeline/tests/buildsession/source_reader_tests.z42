@@ -2,7 +2,7 @@ namespace SourceReaderTests;
 using Std.IO;
 using Std.Harness;
 using Z42.Pipeline;
-using Z42.Package;
+using Z42.Binary;
 
 [Test]
 void test_source_reader_preserves_order_hashes_and_parallel_results() {

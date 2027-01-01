@@ -6,7 +6,7 @@ using Std.IO;
 using Std.Reflection;   // Activator（PR4d VM 执行 golden：外部 generator 产物真跑）
 using Z42.Pipeline;
 using Z42.Analyzers;   // LintConfig
-using Z42.Package;
+using Z42.Binary;
 using Z42.IR;
 using Z42.Emission;
 using Std.Harness;

@@ -5,8 +5,8 @@ using Std.Crypto;
 using Std.Collections;
 using Std.Json;
 using Z42.Build;
-using Z42.Distribution;
 using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 
 // A library has no apphost. Use the same checked output set as project packaging.

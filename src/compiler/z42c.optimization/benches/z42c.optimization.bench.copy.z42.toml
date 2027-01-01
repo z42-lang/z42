@@ -6,6 +6,6 @@ kind = "exe"
 include = ["copy_chain_bench.z42"]
 [dependencies]
 "z42c.optimization" = "0.1.0"
-"z42.package" = "0.1.0"
+"z42.binary" = "0.1.0"
 [build]
 output_dir = "../../../../artifacts/build/compiler/z42c.optimization/${profile}/benches/copy"

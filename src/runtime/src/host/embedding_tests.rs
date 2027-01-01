@@ -1249,7 +1249,7 @@ fn resolver_sidecars_belong_to_each_vm() {
             ("first.zpkg" | "second.zpkg" | "default.zpkg" | "invalid.zpkg", kind)
                 if kind == FileKind::Zpkg as u32 =>
             {
-                include_bytes!("../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg")
+                include_bytes!("../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg")
             }
             ("first.runtimeconfig.toml", kind) if kind == FileKind::RuntimeConfig as u32 => {
                 b"[runtime]\nthread-stack-bytes = 12582912\ngc-mode = \"stw\"\nno-fusion = true\n[properties]\nlabel = \"first\"\n"

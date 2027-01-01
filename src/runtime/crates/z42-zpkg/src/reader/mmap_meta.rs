@@ -1,6 +1,6 @@
 //! Zero-copy, 8-byte-aligned `PROT_READ` `mmap` reflection metadata tables (`RMET`).
 //!
-//! Layout matches `src/compiler/z42.package/src/Zpkg/Writing/ZpkgMetaWriter.z42`:
+//! Layout matches `src/compiler/z42.binary/src/Zpkg/Writing/ZpkgMetaWriter.z42`:
 //!   Header (48B) + TDEF (40B × N) + FDEF (32B × M) + MDEF (32B × K) + MSTR (UTF-8 blob).
 
 use std::sync::Arc;

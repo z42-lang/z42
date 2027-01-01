@@ -84,11 +84,11 @@ fn prelude_falls_back_after_a_version_mismatch_and_reports_the_first_if_none_loa
     let fallback = libs.join(PRELUDE_FILE);
     let package = include_bytes!(concat!(
         env!("Z42_RUNTIME_DIR"),
-        "/../compiler/z42.package/tests/fixtures/zpkg-format/indexed-minimal/source.zpkg"
+        "/../compiler/z42.binary/tests/fixtures/zpkg-format/indexed-minimal/source.zpkg"
     ));
     let zbc = include_bytes!(concat!(
         env!("Z42_RUNTIME_DIR"),
-        "/../compiler/z42.package/tests/fixtures/zpkg-format/indexed-minimal/source.zbc"
+        "/../compiler/z42.binary/tests/fixtures/zpkg-format/indexed-minimal/source.zbc"
     ));
     let mut mismatched = package.to_vec();
     mismatched[4..6].copy_from_slice(&ZPKG_VERSION_MAJOR.wrapping_add(1).to_le_bytes());
