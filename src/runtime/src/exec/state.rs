@@ -1,8 +1,50 @@
 //! Execution-owned shared VM state; concrete backends are selected by the facade.
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 
-use super::engine::EngineRegistry;
+use super::engine::{AssemblyPlans, EngineRegistry};
+
+#[derive(Default)]
+struct ReclaimQueue {
+    root: PendingPlans,
+    // Weak keeps the allocation identity unique across cache clears without
+    // keeping the module or its engines alive until the next pause.
+    private: FxHashMap<usize, (Weak<AssemblyPlans>, PendingPlans)>,
+}
+
+impl ReclaimQueue {
+    fn len(&self) -> usize {
+        self.root.entries.len()
+            + self
+                .private
+                .values()
+                .map(|(_, p)| p.entries.len())
+                .sum::<usize>()
+    }
+
+    fn collect_private(
+        &mut self,
+        active: &[usize],
+        live: Option<&FxHashSet<usize>>,
+        ready: &mut Vec<(Weak<AssemblyPlans>, Vec<u64>)>,
+    ) {
+        self.private.retain(|_, (owner, pending)| {
+            if owner.strong_count() == 0 {
+                return false;
+            }
+            let mut ids = Vec::new();
+            pending.collect(active, live, &mut ids);
+            if !ids.is_empty() {
+                ready.push((owner.clone(), ids));
+            }
+            !pending.entries.is_empty()
+        });
+        if self.private.len() < self.private.capacity() / 4 {
+            self.private.shrink_to_fit();
+        }
+    }
+}
 
 /// Keep small batches contiguous and only index IDs after a promotion burst.
 #[derive(Default)]
@@ -31,7 +73,7 @@ impl PendingPlans {
         true
     }
 
-    fn collect(&mut self, active: &[usize], ready: &mut Vec<u64>) {
+    fn collect(&mut self, active: &[usize], live: Option<&FxHashSet<usize>>, ready: &mut Vec<u64>) {
         let len = self.entries.len();
         if active.len() < len / 2 {
             ready.reserve_exact(len);
@@ -39,15 +81,8 @@ impl PendingPlans {
         if active.is_empty() {
             ready.extend(self.entries.drain(..).map(|(_, id)| id));
         } else {
-            // The stack walk can report duplicate addresses in any order.
-            let live = (self.entries.len() >= Self::LINEAR_LIMIT
-                && active.len() >= Self::LINEAR_LIMIT)
-                .then(|| active.iter().copied().collect::<FxHashSet<_>>());
             self.entries.retain(|&(addr, id)| {
-                if live
-                    .as_ref()
-                    .map_or_else(|| active.contains(&addr), |set| set.contains(&addr))
-                {
+                if live.map_or_else(|| active.contains(&addr), |set| set.contains(&addr)) {
                     return true;
                 }
                 ready.push(id);
@@ -88,7 +123,7 @@ pub(crate) struct ExecState {
     has_pending_plan_reclaim: AtomicBool,
     /// `(func_addr, ir_id)` pairs promoted to native code whose baseline bytecode `Program`
     /// may be reclaimed on the next GC pause where `func_addr` has zero active frames.
-    pending_plan_reclaim: parking_lot::Mutex<PendingPlans>,
+    pending_plan_reclaim: parking_lot::Mutex<ReclaimQueue>,
     reclaimed_plan_count: AtomicU64,
 }
 
@@ -117,7 +152,18 @@ impl ExecState {
 
     pub(crate) fn enqueue_plan_reclaim(&self, func_addr: usize, ir_id: u64) {
         let mut q = self.pending_plan_reclaim.lock();
-        if q.insert(func_addr, ir_id) {
+        if q.root.insert(func_addr, ir_id) {
+            self.has_pending_plan_reclaim.store(true, Ordering::Release);
+        }
+    }
+
+    pub(super) fn enqueue_private_reclaim(&self, owner: &Arc<AssemblyPlans>, addr: usize, id: u64) {
+        let mut q = self.pending_plan_reclaim.lock();
+        let (_, pending) = q
+            .private
+            .entry(Arc::as_ptr(owner) as usize)
+            .or_insert_with(|| (Arc::downgrade(owner), PendingPlans::default()));
+        if pending.insert(addr, id) {
             self.has_pending_plan_reclaim.store(true, Ordering::Release);
         }
     }
@@ -131,21 +177,30 @@ impl ExecState {
     /// `active_funcs`. Entries still active on any thread stack are retained for the next pause.
     pub(crate) fn reclaim_inactive_plans(&self, active_funcs: &[usize]) -> usize {
         let mut ready = Vec::new();
+        let mut private_ready = Vec::new();
         {
             let mut q = self.pending_plan_reclaim.lock();
-            if q.entries.is_empty() {
-                self.has_pending_plan_reclaim
-                    .store(false, Ordering::Release);
-                return 0;
+            // Share one stack index across all pending interpreters.
+            let live = (active_funcs.len() >= PendingPlans::LINEAR_LIMIT
+                && q.len() >= PendingPlans::LINEAR_LIMIT)
+                .then(|| active_funcs.iter().copied().collect::<FxHashSet<_>>());
+            if !q.root.entries.is_empty() {
+                q.root.collect(active_funcs, live.as_ref(), &mut ready);
             }
-            q.collect(active_funcs, &mut ready);
-            self.has_pending_plan_reclaim
-                .store(!q.entries.is_empty(), Ordering::Release);
+            if !q.private.is_empty() {
+                q.collect_private(active_funcs, live.as_ref(), &mut private_ready);
+            }
+            self.has_pending_plan_reclaim.store(
+                !q.root.entries.is_empty() || !q.private.is_empty(),
+                Ordering::Release,
+            );
         }
-        if ready.is_empty() {
-            return 0;
+        let mut reclaimed = self.engines.reclaim_baseline_plans(&ready);
+        for (owner, ids) in private_ready {
+            if let Some(plans) = owner.upgrade() {
+                reclaimed += plans.reclaim_baseline_plans(&ids);
+            }
         }
-        let reclaimed = self.engines.reclaim_baseline_plans(&ready);
         if reclaimed > 0 {
             self.reclaimed_plan_count
                 .fetch_add(reclaimed as u64, Ordering::Relaxed);
@@ -160,7 +215,7 @@ impl ExecState {
 
     #[cfg(test)]
     pub(crate) fn pending_plan_reclaim_len(&self) -> usize {
-        self.pending_plan_reclaim.lock().entries.len()
+        self.pending_plan_reclaim.lock().len()
     }
 }
 

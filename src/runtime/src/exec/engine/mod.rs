@@ -60,6 +60,17 @@ pub(super) struct AssemblyPlans {
 }
 
 impl AssemblyPlans {
+    pub(super) fn owns_function(&self, func: &Function) -> bool {
+        self.module.functions.as_ptr_range().contains(&(func as *const Function))
+    }
+
+    pub(super) fn reclaim_baseline_plans(&self, ids: &[u64]) -> usize {
+        match self.tier.get() {
+            Some(Ok(tier)) => tier.reclaim_plans(ids),
+            _ => 0,
+        }
+    }
+
     /// Only callers sharing this exact slot wait for the component. A clear
     /// can detach the slot while creation is in flight. Never republish it.
     fn baseline_tier(self: &Arc<Self>, engines: &EngineRegistry, id: AssemblyId) -> Result<&BaselineTier> {
