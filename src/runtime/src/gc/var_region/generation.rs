@@ -210,64 +210,115 @@ impl VarRegion {
     ) -> super::VarMinorSweep {
         let threshold = self.promotion_age;
         let mut out = super::VarMinorSweep::default();
-        let mut cur_ci = usize::MAX;
         let mut chunk_dead = Vec::new();
-        self.for_each_young(|r, ptr, ci| {
-            if ci != cur_ci {
-                if cur_ci != usize::MAX {
-                    r.flush_chunk_holes(cur_ci, &chunk_dead);
-                    chunk_dead.clear();
-                }
-                cur_ci = ci;
-            }
-            // SAFETY: see `for_each_young` (which only hands over blocks, never stashed slots).
-            let header = unsafe { ptr.as_ref() };
-            // **fix-old-block-left-in-young-list **: a young-set block can already
-            // be past the line, and a minor must never reclaim an old block.
-            //
-            // `adaptive-promotion` can lower the line itself without taking blocks out of the
-            // set. Such a block is then old — the mark phase skips it as old — while still in
-            // the set, so the sweep would find it unmarked and tombstone a block that may be very
-            // much alive.
-            if header.gen_age() >= threshold {
-                header.clear_minor_mark();
-                r.remove_young(ptr, ci);
-                return;
-            }
-            let bt = header.block_type();
-            let unit = bt.is_object_or_array();
-            let marked = header.is_marked(MarkKind::Minor);
-            if unit && header.gen_age() == observed_age {
-                observe(marked);
-            }
-            if marked {
-                header.clear_minor_mark();
-                if header.bump_gen_age() >= threshold {
-                    debug_assert!(
-                        promote_black.is_none_or(|k| header.is_marked(k)),
-                        "var block promoted while the cycle sweeps, without its epoch"
-                    );
-                    r.remove_young(ptr, ci);
-                    if unit {
-                        out.promoted_bytes += Self::alloc_charge_bytes(header);
+        for wi in 0..self.young_chunks.len() {
+            let mut cw = self.young_chunks[wi];
+            while cw != 0 {
+                let ci = wi * 64 + cw.trailing_zeros() as usize;
+                cw &= cw - 1;
+                let base = self.chunks[ci].base.as_ptr();
+                let dedicated = self.chunks[ci].dedicated;
+                let reuse_base = self.reuse_gen[ci];
+                let mut max_span = self.max_span_per_chunk[ci];
+                let mut removed_young = 0u32;
+                let mut chunk_reclaimed = 0u32;
+                let n_words = self.young_bits[ci].len();
+                for k in 0..n_words {
+                    let orig = self.young_bits[ci][k];
+                    if orig == 0 {
+                        continue;
                     }
-                    if bt.may_be_remembered() {
-                        out.newly_old.push(VarGcRef::pack(ptr, header.generation()));
+                    let mut w = orig;
+                    let mut clear_mask = 0u64;
+                    while w != 0 {
+                        let bit = w.trailing_zeros();
+                        let g = k * 64 + bit as usize;
+                        w &= w - 1;
+                        // SAFETY: a young bit marks the start of a carved block (or stashed slot)
+                        // in chunk `ci`.
+                        let ptr = unsafe {
+                            NonNull::new_unchecked(base.add(g << 3) as *mut GcBlockHeader)
+                        };
+                        let header = unsafe { ptr.as_ref() };
+                        let gen = header.generation.load(Ordering::Relaxed);
+                        if gen & ALIVE_GEN_BIT == 0 {
+                            #[cfg(debug_assertions)]
+                            assert!(
+                                self.stashed.contains_key(&(ptr.as_ptr() as usize)),
+                                "a dead young-set entry that no hole stash holds"
+                            );
+                            continue;
+                        }
+                        if header.gen_age() >= threshold {
+                            header.clear_minor_mark();
+                            clear_mask |= 1u64 << bit;
+                            removed_young += 1;
+                            continue;
+                        }
+                        let bt = header.block_type();
+                        let unit = bt.is_object_or_array();
+                        let marked = header.is_marked(MarkKind::Minor);
+                        if unit && header.gen_age() == observed_age {
+                            observe(marked);
+                        }
+                        if marked {
+                            header.clear_minor_mark();
+                            if header.bump_gen_age() >= threshold {
+                                debug_assert!(
+                                    promote_black.is_none_or(|mk| header.is_marked(mk)),
+                                    "var block promoted while the cycle sweeps, without its epoch"
+                                );
+                                clear_mask |= 1u64 << bit;
+                                removed_young += 1;
+                                if unit {
+                                    out.promoted_bytes += Self::alloc_charge_bytes(header);
+                                }
+                                if bt.may_be_remembered() {
+                                    out.newly_old.push(VarGcRef::pack(ptr, gen));
+                                }
+                            }
+                        } else {
+                            let charge = Self::alloc_charge_bytes(header);
+                            let dead = gen.wrapping_add(1);
+                            header.generation.store(dead, Ordering::Release);
+                            if header.needs_dead_notice() {
+                                self.flagged_dead.push(ptr.as_ptr() as usize);
+                            }
+                            // SAFETY: freshly reclaimed block still points at its initialized payload.
+                            unsafe { self.finalize_payload(ptr) };
+                            let span = dead.wrapping_sub(reuse_base);
+                            if span > max_span {
+                                max_span = span;
+                            }
+                            clear_mask |= 1u64 << bit;
+                            removed_young += 1;
+                            chunk_reclaimed += 1;
+                            out.credited += charge;
+                            if !dedicated && self.reusable_gen(ci, dead) {
+                                chunk_dead.push(ptr);
+                            }
+                        }
+                    }
+                    if clear_mask != 0 {
+                        self.young_bits[ci][k] = orig & !clear_mask;
                     }
                 }
-            } else {
-                let charge = Self::alloc_charge_bytes(header);
-                if let Some(reusable) = r.tombstone_in_raw(ptr, header.generation(), ci, false) {
-                    out.reclaimed += 1;
-                    out.credited += charge;
-                    if reusable {
-                        chunk_dead.push(ptr);
+                if removed_young != 0 {
+                    self.young_len -= removed_young as usize;
+                    self.young_per_chunk[ci] -= removed_young;
+                    if self.young_per_chunk[ci] == 0 {
+                        side_bits::clear(&mut self.young_chunks, ci);
                     }
                 }
+                if chunk_reclaimed != 0 {
+                    self.live_count -= chunk_reclaimed as usize;
+                    self.live_per_chunk[ci] -= chunk_reclaimed;
+                    self.max_span_per_chunk[ci] = max_span;
+                    out.reclaimed += chunk_reclaimed as usize;
+                }
+                self.flush_chunk_holes(ci, &chunk_dead);
+                chunk_dead.clear();
             }
-        });
-        if cur_ci != usize::MAX {
-            self.flush_chunk_holes(cur_ci, &chunk_dead);
         }
         out
     }

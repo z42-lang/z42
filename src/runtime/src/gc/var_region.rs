@@ -330,7 +330,7 @@ impl VarRegion {
     /// `z42c.semantics` build. A fn pointer is opaque to the optimizer, so the emptiness of
     /// the callee could not remove the call; only not installing it can.
     #[inline]
-    unsafe fn finalize_payload(&self, header: NonNull<GcBlockHeader>) {
+    pub(super) unsafe fn finalize_payload(&self, header: NonNull<GcBlockHeader>) {
         if let Some(glue) = self.drop_glue {
             // SAFETY: `header` is a live/just-reclaimed block; plain heap objects without
             // `OBJ_META_BIT` borrow their `TypeDesc` and are pure POD — skip `size` load
@@ -646,13 +646,16 @@ impl VarRegion {
     ) -> Option<bool> {
         // SAFETY: a handle / walk of this region → valid chunk-owned header.
         let header = unsafe { ptr.as_ref() };
-        if generation & ALIVE_GEN_BIT == 0 {
+        if generation & ALIVE_GEN_BIT == 0
+            || header.generation.load(Ordering::Relaxed) != generation
+        {
             return None;
         }
         let dead = generation.wrapping_add(1);
-        if header.generation.compare_exchange(generation, dead, Ordering::AcqRel, Ordering::Relaxed).is_err() {
-            return None;
-        }
+        // `tombstone_in_raw` holds `&mut VarRegion` exclusively and is the sole alive→dead writer
+        // of `header.generation`; a Release store suffices for concurrent weak-ref Acquire readers
+        // without paying a `LOCK CMPXCHG` per dead block during STW minor/major sweeps.
+        header.generation.store(dead, Ordering::Release);
         // Object model R6: the heap keeps entries keyed by this address (side tables, the
         // remembered set); tell it before the slot can be recycled or its chunk pooled.
         if header.needs_dead_notice() {
