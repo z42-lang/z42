@@ -8,3 +8,9 @@ include = ["lib.z42"]
 
 [dependencies]
 ncleaf = { source = "../leafsrc" }
+
+[package.managed]
+to = "lib/"
+
+[package.resources]
+info = [{ from = "readme.txt", to = "meta/readme.txt" }]
