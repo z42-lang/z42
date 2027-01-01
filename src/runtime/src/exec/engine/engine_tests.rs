@@ -192,6 +192,74 @@ fn private_plan_cleanup_shrinks_sparse_tables_and_keeps_active_calls_alive() {
     assert_eq!(engines.private.lock().capacity(), 0);
 }
 
+#[cfg(feature = "interp")]
+fn private_echo(id: AssemblyId) -> Arc<Module> {
+    let mut code = module(false);
+    code.prepare_private_statics(id);
+    Arc::new(code)
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn nested_private_call_stays_on_active_plans_after_cleanup() {
+    let ctx = VmContext::new();
+    let engines = &ctx.core().exec().engines;
+    let id = AssemblyId(41);
+    let code = private_echo(id);
+    let active = engines.private_plans(id, &code).unwrap();
+    active.baseline_tier(engines, id).unwrap();
+    let echo = || returned(invoke(&ctx, &code, &code.functions[0], &[Value::I64(17)]));
+    ctx.exec().with_execution_context(Some((id, &active)), None, || {
+        assert_eq!(echo(), Value::I64(17));
+        std::thread::scope(|scope| {
+            scope.spawn(|| engines.reclaim_assembly_plans(&[id])).join().unwrap();
+        });
+        assert_eq!(echo(), Value::I64(17));
+        assert_eq!(engines.private_plan_count(), 0);
+        let next = std::thread::scope(|scope| {
+            scope.spawn(|| engines.private_plans(id, &code).unwrap()).join().unwrap()
+        });
+        assert!(!Arc::ptr_eq(&active, &next));
+        let host = module(false);
+        assert_eq!(returned(invoke(&ctx, &host, &host.functions[0], &[Value::I64(9)])), Value::I64(9));
+        let other = AssemblyId(42);
+        let mut throwing = module(true);
+        throwing.prepare_private_statics(other);
+        let thrown = engines.invoke_private(&ctx, other, &Arc::new(throwing), 0, &[Value::I64(8)]).unwrap();
+        assert!(matches!(thrown, ExecOutcome::Thrown(Value::I64(8))));
+        assert_eq!(ctx.exec().private_assembly(), id);
+        assert!(Arc::ptr_eq(&active, &ctx.exec().active_private_plans().unwrap()));
+        assert_eq!(echo(), Value::I64(17));
+        assert!(next.tier.get().is_none(), "nested call initialized the replacement tier");
+    });
+    assert_eq!(ctx.exec().private_assembly(), AssemblyId(0));
+    assert!(ctx.exec().active_private_plans().is_none());
+    assert_eq!(Arc::strong_count(&active), 1);
+}
+
+#[cfg(feature = "interp")]
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_nested_private_call() {
+    let ctx = VmContext::new();
+    let engines = &ctx.core().exec().engines;
+    let id = AssemblyId(41);
+    let code = private_echo(id);
+    let args = [Value::I64(17)];
+    let enter = || returned(engines.invoke_private(&ctx, id, &code, 0, &args));
+    let nested = || returned(invoke(&ctx, &code, &code.functions[0], &args));
+    let measure = |name: &str, call: &dyn Fn() -> Value| {
+        assert_eq!(call(), args[0]);
+        let start = std::time::Instant::now();
+        for _ in 0..20000 { std::hint::black_box(call()); }
+        println!("{name} {}", start.elapsed().as_nanos() / 20000);
+    };
+    measure("entry", &enter);
+    let active = engines.private_plans(id, &code).unwrap();
+    ctx.exec().with_execution_context(Some((id, &active)), None, || measure("nested", &nested));
+    drop(active);
+}
+
 fn returned(result: Result<ExecOutcome>) -> Value {
     match result.unwrap() { ExecOutcome::Returned(Some(v)) => v, other => panic!("{other:?}") }
 }
