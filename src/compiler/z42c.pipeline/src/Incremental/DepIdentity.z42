@@ -4,7 +4,7 @@
 namespace Z42.Pipeline;
 
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 
 public static class DepIdentity {
     // 32 hex；没有任何依赖 zpkg 时也返回确定值（空集的哈希）。
@@ -19,7 +19,7 @@ public static class DepIdentity {
 
     private static string _of(string[] dirs, int dirCount, string excludeName, WsTier tier, bool surface) {
         string[] paths = ZpkgPathSort._sortedZpkgsMulti(dirs, dirCount, tier);
-        string self = excludeName + ".zpkg";
+        string self = excludeName + ".zbin";
         string[] parts = new string[paths.Length * 4];
         int k = 0;
         int i = 0;

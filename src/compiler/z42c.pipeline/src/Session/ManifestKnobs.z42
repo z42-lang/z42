@@ -64,7 +64,7 @@ public static class ManifestKnobs {
         // 1c 携带：[plugins.export] 只对 lib 有意义。plugin 工程写它 = 携带套携带（插件不在依赖图里，
         // 链会无限延伸）；exe 写它 = 无人依赖 exe，携带永不生效——都按清单错误报。
         _rejectPluginInternal(pm, label, r);
-        // deps-plugin-routing 收官：[plugins] 的按名 / .zpkg path 条目已删除（制品引用统一走
+        // deps-plugin-routing 收官：[plugins] 的按名 / .zbin path 条目已删除（制品引用统一走
         // [dependencies]，zpkg 头自述类型自动分流）。观察期 W0611 收尾，改硬错。
         // [plugins.export]（携带）与关闭值（`"x" = false`，不进 Plugins 条目）不受影响。
         _rejectPluginArtifactForms(pm, label, r);
@@ -116,7 +116,7 @@ public static class ManifestKnobs {
     // 宿主自己的编译里、必须先于宿主构建——它引用宿主 internal 类型构成环（宿主还没编出来）。
     // public：driver 在插件解析之前先查（清单错误先于一切解析报）。
     // [plugins] 已删除的制品形态（原观察期 W0611）：按名（Path=="" 且无 include——值是版本串）与
-    // `.zpkg` path。观察期收尾按 [analyzers] 先例改硬错——写了直接拦在清单层。
+    // `.zbin` path。观察期收尾按 [analyzers] 先例改硬错——写了直接拦在清单层。
     // 纯 manifest 扫描（无 IO）⇒ 两宿主（driver / z42b in-proc）单源同报。
     public static void _rejectPluginArtifactForms(ProjectManifest pm, string label, KnobResult r) {
     int i = 0;
@@ -129,9 +129,9 @@ public static class ManifestKnobs {
                 + "` 的按名条目已删除（deps-plugin-routing 收官：制品引用统一走 [dependencies]，"
                 + "按 zpkg 头自述类型自动分流、不链入产物）——把这行挪到 [dependencies] 即可，"
                 + "插件目录解析不变。");
-        } else if (e.Path.EndsWith(".zpkg")) {
+        } else if (e.Path.EndsWith(".zbin")) {
             r.AddError(label + ": [plugins] `" + e.Name
-                + "` 的 .zpkg path 条目已删除——把这条挪到 [dependencies]，同一产物自动分流。");
+                + "` 的 .zbin path 条目已删除——把这条挪到 [dependencies]，同一产物自动分流。");
         }
     }
 }

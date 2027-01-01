@@ -40,7 +40,7 @@ stderr_contains = ["missing debug application package"]
 [[step]]
 args = ["build", ".", "--rid", "browser-wasm"]
 exit = 0
-exists = ["artifacts/debug/dist/alpha.zpkg", "artifacts/debug/dist/src/Main.zbc", "artifacts/debug/dist/packed/alpha.zpkg"]
+exists = ["artifacts/debug/dist/alpha.zbin", "artifacts/debug/dist/src/Main.zbc", "artifacts/debug/dist/packed/alpha.zbin"]
 
 [[step]]
 args = ["run", ".", "--no-build"]
@@ -50,12 +50,27 @@ stdout_equals = "alpha:base"
 [[step]]
 args = ["build", ".", "--release", "--rid", "host"]
 exit = 0
-exists = ["artifacts/release/dist/alpha.zpkg"]
+exists = ["artifacts/release/dist/alpha.zbin"]
+
+[[step]]
+tool = "copy"
+from = "artifacts/release/dist/alpha.zbin"
+to = "alpha.zbin"
+
+[[step]]
+args = ["alpha.zbin", "--", "binary"]
+exit = 0
+stdout_equals = "alpha:binary"
+
+[[step]]
+args = ["run", "alpha.zbin", "--release"]
+exit = 2
+stderr_contains = ["do not apply to a compiled artifact"]
 
 [[step]]
 args = ["export", ".", "--rid", "host", "--no-build"]
 exit = 0
-exists = ["desktop/{rid}/CMakeLists.txt", "desktop/{rid}/payload/app.zpkg"]
+exists = ["desktop/{rid}/CMakeLists.txt", "desktop/{rid}/payload/app.zbin"]
 
 [[step]]
 args = ["publish", ".", "--rid", "host", "--no-build"]
@@ -86,7 +101,7 @@ stderr_contains = ["[run.browser-wasm]", "port must be an integer"]
 [[step]]
 args = ["build", ".", "--rid", "android-arm64", "--output-dir", "custom"]
 exit = 0
-exists = ["custom/alpha.zpkg"]
+exists = ["custom/alpha.zbin"]
 absent = ["custom/packed", "custom/src/Main.zbc"]
 
 [[step]]
@@ -97,13 +112,13 @@ stderr_contains = ["pack=false", "incompatible with --release"]
 [[step]]
 args = ["build", ".", "--release", "--rid", "browser-wasm"]
 exit = 0
-exists = ["artifacts/release/dist/alpha.zpkg", "artifacts/debug/dist/src/Main.zbc"]
+exists = ["artifacts/release/dist/alpha.zbin", "artifacts/debug/dist/src/Main.zbc"]
 absent = ["artifacts/release/dist/packed", "artifacts/release/dist/src/Main.zbc"]
 
 [[step]]
 args = ["export", ".", "--rid", "host", "--no-build", "-o", "from-packed"]
 exit = 0
-same_bytes = [["artifacts/release/dist/alpha.zpkg", "from-packed/payload/app.zpkg"]]
+same_bytes = [["artifacts/release/dist/alpha.zbin", "from-packed/payload/app.zbin"]]
 
 [[step]]
 args = ["run", ".", "--rid", "--release"]

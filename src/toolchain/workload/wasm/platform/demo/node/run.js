@@ -19,7 +19,7 @@ import { Z42VM } from '../../pkg-nodejs/z42.js';
 import { bundleStdlibNode } from '../../js/stdlib-resolver.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ZPKG_PATH = path.join(HERE, '..', '..', 'js', 'fixtures', 'hello.zpkg');
+const ZPKG_PATH = path.join(HERE, '..', '..', 'js', 'fixtures', 'hello.zbin');
 
 async function main() {
     if (!fs.existsSync(ZPKG_PATH)) {
@@ -42,10 +42,10 @@ async function main() {
 
     const app = fs.readFileSync(ZPKG_PATH);
     const vm = new Z42VM({
-        fileResolver: name => name === 'hello.zpkg' ? app : resolver(name),
+        fileResolver: name => name === 'hello.zbin' ? app : resolver(name),
         stdoutHandler,
     });
-    try { vm.runApp('hello.zpkg', undefined, []); }
+    try { vm.runApp('hello.zbin', undefined, []); }
     finally { vm.dispose(); }
 
     // 4. Assert output.

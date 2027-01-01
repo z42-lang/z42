@@ -10,6 +10,7 @@ class MicroCapture {
         string mode = this.Mode.Length > 0 ? this.Mode : "interp";
         // Separate processes keep repo-root and tool-discovery caches isolated per tree.
         string xroot = this.Root.Length > 0 ? this.Root : _root();
+        if (driver.EndsWith(".zpkg")) { xroot = tree; }
         var process = _benchSelfXtask(xroot, new string[]{ "bench", "stdlib", "--json", output, "--no-build", "--mode", mode,
             "--vm", vm, "--libs", libs, "--driver", driver });
         if (owners.Length > 0) { process.Args(new string[]{ "--owners", owners }); }
@@ -99,7 +100,7 @@ int _microCapturePair(
         string output = head ? current : previous;
         if (File.Exists(output)) { File.Delete(output); }
         int rc = capture.Capture(_microPath(root, tree), _microPath(root, vm), libs,
-            driver.Length > 0 ? _microPath(root, driver) : Path.Join(libs, "z42c.driver.zpkg"), output, owners);
+            driver.Length > 0 ? _microPath(root, driver) : Path.Join(libs, "z42c.driver.zbin"), output, owners);
         if (rc != 0) { return rc; }
         if (!File.Exists(output)) { ConsoleError.WriteLine("micro capture did not write " + output); return 2; }
     }

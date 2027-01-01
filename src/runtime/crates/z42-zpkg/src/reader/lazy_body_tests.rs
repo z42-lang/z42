@@ -3,7 +3,7 @@
 use super::*;
 
 const PACKED_TWO_MODULES: &[u8] = include_bytes!(
-    "../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg"
+    "../../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-multi-module/source.zbin"
 );
 
 #[test]

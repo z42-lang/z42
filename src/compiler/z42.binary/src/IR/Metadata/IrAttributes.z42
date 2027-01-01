@@ -1,0 +1,239 @@
+namespace Z42.IR;
+
+// 属性引用（add-attribute-reflection）：TYPE/SIGS 段每条 attr-ref =（属性类型短名, 工厂函数名）。
+public sealed class IrAttrRef {
+    public string TypeName;
+    public string FactoryFunc;
+    public IrAttrRef(string typeName, string factoryFunc) { this.TypeName = typeName; this.FactoryFunc = factoryFunc; }
+}
+
+public static class IrImplementedInterface {
+    public static string Closed = "$ClosedInterface";
+    public static string Template = "$InterfaceTemplate";
+}
+
+// add-deprecated-directive（PR5，零格式-bump）：`[Deprecated]` 经既有 attr-ref 块持久化的哨兵（TypeName=Sentinel、
+// FactoryFunc=消息）。生产方 ClassDescBuilder._attrRefs 追加、消费方 TsigReconcile/反射按 TypeName 识别并剥离。
+// 常量放 z42.binary（叶子库）供 z42c.semantics（生产）与 z42.binary/TsigReconcile（消费）共用；`$` 前缀不撞 D8 `*Attribute`。
+// feat/multicast-base-class（跨包段）：开放泛型基的**声明全拼写**（`Std.MulticastDelegate<Action<TArg, TResult>>`）
+// 经类级 attr-ref 哨兵持久化——TYPE 的 BaseName 刻意剥 <...>（查找键），实参只随这个哨兵走。
+// 生产方 ClassDescBuilder（开放泛型基分支）、消费方 TsigReconcile → ExportedClass → ImportedSymbolLoader
+// （重建 BaseRef 供 #1923 的 `_substBaseHop` 逐跳代换）。`$` 前缀不撞 D8 `*Attribute`。
+public static class IrBaseRef {
+    public static string Sentinel = "$BaseRef";
+    // attrs 中是否含基类拼写哨兵。
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        int i = 0; while (i < count) { if (attrs[i] != null && attrs[i].TypeName == IrBaseRef.Sentinel) { return true; } i = i + 1; }
+        return false;
+    }
+    // 哨兵负载（声明全拼写）；无哨兵 → ""。
+    public static string Spelling(IrAttrRef[] attrs, int count) {
+        int i = 0; while (i < count) { if (attrs[i] != null && attrs[i].TypeName == IrBaseRef.Sentinel) { return attrs[i].FactoryFunc; } i = i + 1; }
+        return "";
+    }
+}
+
+public static class IrDeprecation {
+    public static string Sentinel = "$Deprecated";
+    // attrs 中是否含弃用哨兵。
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        int i = 0; while (i < count) { if (attrs[i].TypeName == IrDeprecation.Sentinel) { return true; } i = i + 1; }
+        return false;
+    }
+    // 弃用消息（哨兵的 FactoryFunc；无哨兵 → ""）。
+    public static string Msg(IrAttrRef[] attrs, int count) {
+        int i = 0; while (i < count) { if (attrs[i].TypeName == IrDeprecation.Sentinel) { return attrs[i].FactoryFunc; } i = i + 1; }
+        return "";
+    }
+}
+
+public static class IrMustDispose {
+    public static string Sentinel = "$MustDispose";
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrMustDispose.Sentinel) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+}
+
+// 非默认 `[StructLayout]` 跨包元数据哨兵：仅在布局异于类型默认（struct 非默认 Sequential、class 非默认 Auto，
+// 或指定了 Pack/Align/Size）时持久化 `"kind:pack:align:size[:off0,off1,...]"`，供导入端 `StructLayout` 精确复现内联尺寸与对齐。
+public static class IrStructLayout {
+    public static string Sentinel = "$StructLayout";
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrStructLayout.Sentinel) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+    public static string Spec(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrStructLayout.Sentinel) { return attrs[i].FactoryFunc; }
+            i = i + 1;
+        }
+        return "";
+    }
+}
+
+// 含 `extern` 字段类的堆外 Native 平面跨包元数据哨兵：
+// 载荷格式 `"<totalSize>:<align>;<name>=<offset>:<vis>:<type>,..."`（零 .zbc/.zbin wire 格式 bump）。
+public static class IrNativePlane {
+    public static string Sentinel = "$NativePlane";
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrNativePlane.Sentinel) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+    public static string Spec(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrNativePlane.Sentinel) { return attrs[i].FactoryFunc; }
+            i = i + 1;
+        }
+        return "";
+    }
+}
+
+// 类级非私有 `const` 字段跨包元数据哨兵：载荷格式 `<seg(vis)><seg(name)><seg(typeName)><constBlob>`。
+public static class IrConstField {
+    public static string Sentinel = "$Const";
+
+    private static string _seg(string s) {
+        if (s == null) { s = ""; }
+        return s.Length.ToString() + ":" + s;
+    }
+
+    public static string Encode(string vis, string name, string typeName, string blob) {
+        return IrConstField._seg(vis) + IrConstField._seg(name) + IrConstField._seg(typeName) + blob;
+    }
+
+    public static ExportedField Decode(string payload) {
+        if (payload == null || payload.Length == 0) { return null; }
+        int pos = 0;
+        string vis = IrConstField._readSeg(payload, ref pos);
+        string name = IrConstField._readSeg(payload, ref pos);
+        string typeName = IrConstField._readSeg(payload, ref pos);
+        if (pos < 0 || pos >= payload.Length || name == "") { return null; }
+        string blob = payload.Substring(pos, payload.Length - pos);
+        ExportedField ef = new ExportedField(name, typeName, vis == "" ? "public" : vis, true);
+        ef.IsConst = true;
+        ef.ConstBlob = blob;
+        return ef;
+    }
+
+    private static string _readSeg(string s, ref int pos) {
+        if (pos < 0 || pos >= s.Length) { pos = -1; return ""; }
+        int colon = pos;
+        while (colon < s.Length && s.CharAt(colon) != ':') { colon = colon + 1; }
+        if (colon >= s.Length || colon == pos) { pos = -1; return ""; }
+        int len = (int)NumericLiteral.ParseInteger(s.Substring(pos, colon - pos));
+        int start = colon + 1;
+        if (len < 0 || start + len > s.Length) { pos = -1; return ""; }
+        pos = start + len;
+        return s.Substring(start, len);
+    }
+}
+
+// 非虚具体函数的跨包纯度与可投机摘要哨兵（仅在开启 `Opt.PureCall` 的包构建中发出）。
+public static class IrPureSummary {
+    public static string PureSentinel = "$PureIr";
+    public static string SpeculatableSentinel = "$SpeculatableIr";
+
+    public static bool IsPure(IrFunction f) {
+        return IrAsync.Has(f, IrPureSummary.PureSentinel);
+    }
+
+    public static bool IsSpeculatable(IrFunction f) {
+        return IrAsync.Has(f, IrPureSummary.SpeculatableSentinel);
+    }
+}
+
+public static class IrReadonlyStruct {
+    public static string Sentinel = "$ReadOnlyStruct";
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        return IrAsync.Has(attrs, count, IrReadonlyStruct.Sentinel);
+    }
+}
+
+public static class IrReadonlyMember {
+    public static string Sentinel = "$ReadOnlyMember";
+    public static bool Has(IrFunction f) {
+        return IrAsync.Has(f, IrReadonlyMember.Sentinel);
+    }
+}
+
+public static class IrRefReturn {
+    public static string Sentinel = "$RefReturn";
+    public static bool Has(IrFunction f) {
+        return IrAsync.Has(f, IrRefReturn.Sentinel);
+    }
+}
+
+public static class IrInlineArray {
+    public static string Sentinel = "$InlineArray";
+    public static string ElemPrefix = "$elem";
+
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        return IrInlineArray.Length(attrs, count) > 0;
+    }
+
+    public static int Length(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrInlineArray.Sentinel) {
+                string s = attrs[i].FactoryFunc;
+                if (s == null || s.Length == 0) { return 0; }
+                int v = (int)NumericLiteral.ParseInteger(s);
+                return v > 0 ? v : 0;
+            }
+            i = i + 1;
+        }
+        return 0;
+    }
+
+    public static bool IsSyntheticFieldName(string name) {
+        return name != null && name.StartsWith(IrInlineArray.ElemPrefix);
+    }
+}
+
+// 非虚具体非挂起函数的跨包只读 struct 物理形参摘要哨兵（FactoryFunc = "0,2" 逗号分隔物理参数下标）。
+public static class IrReadonlyParam {
+    public static string Sentinel = "$ReadOnlyParam";
+
+    public static string Spec(IrFunction f) {
+        if (f == null || f.Attrs == null) { return ""; }
+        int i = 0;
+        while (i < f.AttrCount && i < f.Attrs.Length) {
+            if (f.Attrs[i] != null && f.Attrs[i].TypeName == IrReadonlyParam.Sentinel) {
+                return f.Attrs[i].FactoryFunc != null ? f.Attrs[i].FactoryFunc : "";
+            }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    public static bool Contains(string spec, int physIdx) {
+        if (spec == null || spec.Length == 0 || physIdx < 0) { return false; }
+        string target = physIdx.ToString();
+        int n = spec.Length;
+        int start = 0;
+        while (start < n) {
+            int comma = start;
+            while (comma < n && spec.CharAt(comma) != ',') { comma = comma + 1; }
+            if (comma - start == target.Length && spec.Substring(start, comma - start) == target) {
+                return true;
+            }
+            start = comma + 1;
+        }
+        return false;
+    }
+}

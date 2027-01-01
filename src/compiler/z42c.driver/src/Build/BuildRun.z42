@@ -11,7 +11,7 @@ using Std.IO;
 using Z42.Project;
 using Z42.Pipeline;
 
-// `z42c build <toml>`：manifest → 源发现 → 逐文件编译 → packed zpkg → dist/<name>.zpkg。
+// `z42c build <toml>`：manifest → 源发现 → 逐文件编译 → packed zpkg → dist/<name>.zbin。
 // 单工程与 workspace 成员共用本路径（成员经 memberDomain / tier 区分，见下）。
 // cacheDirOverride：workspace 构建由 WorkspaceLayoutPlan 给出成员 cache 目录（成员 toml 通常无 [build]，按单工程解析会落进
 // 源码树）；"" = 按本工程 manifest 解析（BuildLayout）。
@@ -71,7 +71,7 @@ int _buildWithLayout(string tomlPath, bool isRelease, string outputDirOverride, 
     // （摊不平一次依赖面归一）、带插件 / `--fix` / 多 exe 的构建仍用完整身份。产物能否原样沿用另有一道闸，
     // 见 `CliDependencyState`。
     CliDependencyState deps = CliDependencyState.Observe(pm, effOptSet, isRelease, libsDirs, libsDirsN, scanTier,
-        bd.EffCacheDir, Path.Join(distDir, pm.Project.Name + ".zpkg"),
+        bd.EffCacheDir, Path.Join(distDir, pm.Project.Name + ".zbin"),
         isPacked && srcs.Length >= 8 && azPaths == null && !fix && pm.ExeCount == 0
             && !noIncremental && pm.Build.Incremental && (outputDirOverride == "" || cacheDirOverride != ""), isExe);
     PackageReplay replay = PackageReplay.Create(pm, bd, kn, deps.Files, srcs, sh.Hashes, !noIncremental && !fix && internalOf == "" && azPaths == null);

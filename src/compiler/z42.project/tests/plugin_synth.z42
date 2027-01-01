@@ -48,12 +48,12 @@ void test_synth_set_rooted_single_file_discovers_one() {
 [Skip(platform: "wasm", reason: "wasm 沙箱没有真实文件系统，造不了临时源树")]
 void test_effective_excludes_cover_in_tree_include_and_path_entries() {
     // 树内条目必须进有效排除——源集条目把 include 模式本身加进去（显式分区：模式圈中的文件归插件）；
-    // 树内工程 path 条目排除 `<目录>/**`。树外条目（../plug、.zpkg）与源发现无关，不进。
+    // 树内工程 path 条目排除 `<目录>/**`。树外条目（../plug、.zbin）与源发现无关，不进。
     string toml = "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[plugins]\n"
         + "\"demo.a\" = { include = [\"hooks/**/*.z42\"] }\n"
         + "\"demo.b\" = { path = \"igen\" }\n"
         + "\"demo.c\" = { path = \"../plug\" }\n"
-        + "\"demo.d\" = { path = \"../x.zpkg\" }\n";
+        + "\"demo.d\" = { path = \"../x.zbin\" }\n";
     ProjectManifest m = ManifestLoader.ParseText(toml);
     string[] ex = m.EffectiveSourceExcludes();
     Assert.Equal(2, ex.Length);

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 const PACKED_MINIMAL: &[u8] = include_bytes!(concat!(
     env!("Z42_RUNTIME_DIR"),
-    "/../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg"
+    "/../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zbin"
 ));
 
 // Minimal zpkg builder: MAGIC + a directory with one NSPC section holding the
@@ -32,10 +32,11 @@ fn write_file(dir: &PathBuf, name: &str, bytes: &[u8]) {
 #[test]
 fn scan_skips_non_zpkg_and_bad_magic() {
     let dir = tmp_dir("skip");
-    // A .txt (wrong ext), a .zpkg with bad magic, and an empty .zpkg.
+    // A .txt (wrong ext), a .zbin with bad magic, and an empty .zbin.
     write_file(&dir, "notes.txt", b"hello");
-    write_file(&dir, "bad.zpkg", b"XXXXrest");
-    write_file(&dir, "short.zpkg", b"ZP");
+    write_file(&dir, "legacy.zpkg", PACKED_MINIMAL);
+    write_file(&dir, "bad.zbin", b"XXXXrest");
+    write_file(&dir, "short.zbin", b"ZP");
     let got = scan_zpkg_candidates(&crate::pal::fs::LocalFs, &[dir.clone()]);
     // None are valid zpkgs → no candidates, and crucially no panic on short/bad.
     assert!(got.is_empty(), "expected no candidates, got {got:?}");
@@ -45,11 +46,11 @@ fn scan_skips_non_zpkg_and_bad_magic() {
 #[test]
 fn mounted_package_is_found_by_file_name_and_namespace() {
     let fs = crate::pal::fs::MemoryFs::new();
-    fs.mount("/libs/greeter.zpkg", PACKED_MINIMAL.to_vec());
+    fs.mount("/libs/greeter.zbin", PACKED_MINIMAL.to_vec());
     let dirs = [PathBuf::from("/libs")];
-    let expected = dirs[0].join("greeter.zpkg");
+    let expected = dirs[0].join("greeter.zbin");
 
-    let candidate = ZpkgCandidate::build_in_dirs(&fs, &dirs, "greeter.zpkg").unwrap();
+    let candidate = ZpkgCandidate::build_in_dirs(&fs, &dirs, "greeter.zbin").unwrap();
     assert_eq!(candidate.file_path, expected);
     assert!(candidate.namespaces.iter().any(|name| name == "Demo.Minimal"));
     assert_eq!(crate::loader::resolve_namespace(&fs, "Demo.Minimal", &dirs).unwrap(), vec![expected]);
@@ -63,16 +64,16 @@ fn namespace_lookup_scans_once_per_load_and_preserves_search_order() {
     let dirs = [preferred.clone(), preferred.clone(), fallback.clone()];
     let mut lookup = NamespaceLookup::new(&fs, &dirs);
 
-    fs.mount("/preferred/z.zpkg", PACKED_MINIMAL.to_vec());
-    fs.mount("/preferred/a.zpkg", PACKED_MINIMAL.to_vec());
-    fs.mount("/fallback/a.zpkg", PACKED_MINIMAL.to_vec());
+    fs.mount("/preferred/z.zbin", PACKED_MINIMAL.to_vec());
+    fs.mount("/preferred/a.zbin", PACKED_MINIMAL.to_vec());
+    fs.mount("/fallback/a.zbin", PACKED_MINIMAL.to_vec());
     assert!(lookup.matching("Demo").next().is_none(), "match whole namespaces");
-    fs.mount("/preferred/b.zpkg", PACKED_MINIMAL.to_vec());
+    fs.mount("/preferred/b.zbin", PACKED_MINIMAL.to_vec());
 
     let paths: Vec<_> = lookup.matching("Demo.Minimal").map(|c| c.file_path.clone()).collect();
-    assert_eq!(paths, [preferred.join("a.zpkg"), preferred.join("z.zpkg"), fallback.join("a.zpkg")]);
+    assert_eq!(paths, [preferred.join("a.zbin"), preferred.join("z.zbin"), fallback.join("a.zbin")]);
     let refreshed = crate::loader::resolve_namespace(&fs, "Demo.Minimal", &dirs).unwrap();
-    assert_eq!(refreshed, [preferred.join("a.zpkg"), preferred.join("b.zpkg"), preferred.join("z.zpkg"), fallback.join("a.zpkg")]);
+    assert_eq!(refreshed, [preferred.join("a.zbin"), preferred.join("b.zbin"), preferred.join("z.zbin"), fallback.join("a.zbin")]);
 }
 
 
@@ -90,10 +91,34 @@ fn scan_within_dir_is_sorted_deterministic() {
     // primitive does not depend on read_dir order by checking two valid-ext files
     // with bad magic both get skipped regardless of on-disk order.
     let dir = tmp_dir("sorted");
-    write_file(&dir, "z_last.zpkg", b"XXXXbody");
-    write_file(&dir, "a_first.zpkg", b"XXXXbody");
+    write_file(&dir, "z_last.zbin", b"XXXXbody");
+    write_file(&dir, "a_first.zbin", b"XXXXbody");
     // Bad magic → skipped; the point is no panic and stable (empty) output.
     let got = scan_zpkg_candidates(&crate::pal::fs::LocalFs, &[dir.clone()]);
     assert!(got.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn zbin_uses_compiled_reader_and_keeps_its_dependency_name() {
+    use crate::loader::{decode_program_file, FileKind};
+    use crate::loader::package_identity::PackageIdentity;
+
+    let fs = crate::pal::fs::MemoryFs::new();
+    fs.mount("/libs/demo.minimal.zbin", PACKED_MINIMAL.to_vec());
+    fs.mount("/libs/debug.zsym", PACKED_MINIMAL.to_vec());
+    let dirs = [PathBuf::from("/libs")];
+    let expected = dirs[0].join("demo.minimal.zbin");
+    let image = decode_program_file(&fs, "/libs/demo.minimal.zbin").unwrap();
+    assert_eq!(image.package_name.as_deref(), Some("demo.minimal"));
+    assert!(decode_program_file(&fs, "/libs/debug.zsym").is_err());
+    assert_eq!(crate::loader::resolve_namespace(&fs, "Demo.Minimal", &dirs).unwrap(), vec![expected]);
+    assert_eq!(FileKind::for_dependency("demo.minimal.zbin").unwrap(), FileKind::Zpkg);
+    assert!(FileKind::for_dependency("demo.minimal.zpkg").is_err());
+    assert!(FileKind::for_dependency("../demo.minimal.zbin").is_err());
+    assert!(FileKind::for_dependency("demo.minimal.zsym").is_err());
+    let identity = PackageIdentity::from_bytes("demo.minimal.zbin", PACKED_MINIMAL).unwrap();
+    assert_eq!(identity.file, "demo.minimal.zbin");
+    assert_eq!(image.content_id.as_deref(), Some(identity.digest.as_str()));
+    assert!(PackageIdentity::from_bytes("renamed.zbin", PACKED_MINIMAL).is_none());
 }

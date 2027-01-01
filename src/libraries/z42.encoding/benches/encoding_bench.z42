@@ -1,5 +1,5 @@
 // Micro-benchmarks for z42.encoding hot paths — Base64 / Hex / UTF-8 roundtrips.
-// Baseline data for the 0.4.x perf stream. Run via `z42 xtask.zpkg bench stdlib z42.encoding`.
+// Baseline data for the 0.4.x perf stream. Run via `z42 xtask.zbin bench stdlib z42.encoding`.
 
 namespace Z42EncodingBench;
 

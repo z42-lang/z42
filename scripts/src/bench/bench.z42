@@ -42,7 +42,7 @@ class BenchEnv {
     public string ResultsDir;   // artifacts/reports/benches
     public string Vm;           // release z42vm
     public string Libs;         // 纯 stdlib flat：场景只用 stdlib，z42c.driver 的 dist 自包含 ⇒ 编译与运行的 Z42_LIBS 都是它
-    public string Driver;       // z42c.driver.zpkg（场景经 z42c 编译）
+    public string Driver;       // z42c.driver.zbin（场景经 z42c 编译）
     public VmCaps Caps;
     public string[] Modes;
     public BenchEnv() {

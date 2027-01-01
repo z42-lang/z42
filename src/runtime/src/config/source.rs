@@ -178,7 +178,7 @@ where
 /// # 为什么约定住在这里
 ///
 /// `z42c build` 把工程 `[profile.*]` 烤成这个文件放在 zpkg 旁边。此前**必须有人
-/// 主动把路径设进 `Z42_APP_CONFIG`** 才算数——于是 `z42vm <app.zpkg>` 直跑、以及
+/// 主动把路径设进 `Z42_APP_CONFIG`** 才算数——于是 `z42vm <app.zbin>` 直跑、以及
 /// 一切嵌入形态（wasm / iOS / Android / 桌面自包含）都拿不到 app 自己的运行配置，
 /// 因为那些环境里根本没有"用户设环境变量"这回事。
 ///
@@ -194,7 +194,7 @@ where
 ///
 /// app-config-follows-the-app。
 pub(crate) fn sidecar_for(app_file: &Path) -> Option<PathBuf> {
-    // `with_extension` 替换最后一个扩展名：app.zpkg → app.runtimeconfig.toml
+    // `with_extension` 替换最后一个扩展名：app.zbin → app.runtimeconfig.toml
     //（不是追加），与 z42c 的产出名、launcher 的 `_runtimeConfigPath`、
     // publish 的 `_pubSidecarOf` 一致。
     let path = app_file.with_extension("runtimeconfig.toml");

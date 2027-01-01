@@ -1,5 +1,5 @@
 # xtask — z42 repo dev CLI.
-# Built to an Exe-zpkg, run via the launcher: `z42 xtask.zpkg <command> [args]`.
+# Built to an Exe-zpkg, run via the launcher: `z42 xtask.zbin <command> [args]`.
 [project]
 name    = "xtask"
 version = "0.1.0"
@@ -13,7 +13,7 @@ include = ["src/**/*.z42"]
 # z42c 从那儿解析每个 `using Std.*`（Cli/IO/Toml/Json/Regex；z42.core 是 prelude）——
 # 对这个 dev 工具来说显式列表是冗余的。（库/SDK 工程仍然显式声明依赖。）
 #
-# 编译器域的 SDK 包（`Z42.Package`、`Z42.Syntax`、`Z42.Project`：读清单 / 布局解析；`Z42.Build`：构建编排）是 **SDK 库**：按名声明、
+# 编译器域的 SDK 包（`Z42.Syntax`、`Z42.Project`：读清单 / 布局解析；`Z42.Build`：构建编排）是 **SDK 库**：按名声明、
 # `deploy = "sdk"`。xtask 本就强依赖 SDK —— 本地 `./xtask` 与 CI 垫片都用仓库根 `.z42/`
 # 这份 SDK 编它、跑它 ⇒ 编译期从这份 SDK 的编译器目录（`programs/z42c/`）解析，**不复制**进 artifacts/xtask/；
 # 运行期侧车自动带 `${Z42_HOME}/programs/z42c`，VM 由自己的位置（`.z42/bin/z42vm` ⇒ `.z42`）展开，取的是同一份。
@@ -28,7 +28,6 @@ include = ["src/**/*.z42"]
 "xtask.hooks" = { include = ["src/hooks.z42"] }
 
 [dependencies]
-"z42.package" = { version = "*", deploy = "sdk" }
 "z42c.syntax" = { version = "*", deploy = "sdk" } # 流程规划读 stdlib 源码的 namespace 声明（真实词法器）
 "z42.project" = { version = "*", deploy = "sdk" }
 "z42.build"   = { version = "*", deploy = "sdk" }
@@ -39,14 +38,14 @@ include = ["src/**/*.z42"]
 # artifacts/build/ (which is where the things xtask builds go). output_dir is
 # projectDir-relative; dist_dir is output_dir-relative (BuildLayout), hence the
 # ${output_dir} template. dist_dir = ${output_dir} keeps the flat
-# "artifacts/xtask/xtask.zpkg" layout instead of "${output_dir}/dist/...".
+# "artifacts/xtask/xtask.zbin" layout instead of "${output_dir}/dist/...".
 # cache_dir 不写 = 默认 ${output_dir}/.cache。
 output_dir = "../artifacts/xtask"
 dist_dir   = "${output_dir}"
 
 # `z42 publish scripts/xtask.z42.toml` (--rid
 # defaults to host) reads [platform.desktop] and emits a native `./xtask` apphost that runs the
-# built xtask.zpkg directly. z42c does NOT consume this section — it's read by
+# built xtask.zbin directly. z42c does NOT consume this section — it's read by
 # the desktop export patcher only.
 #   apphost = true  → the gate: only then does publish emit an apphost.
 #   publish_dir     → output LOCATION only (project-dir-relative; ".." = repo root,
@@ -55,4 +54,4 @@ dist_dir   = "${output_dir}"
 [platform.desktop]
 apphost     = true
 publish_dir = ".."
-payload = "artifacts/xtask/xtask.zpkg"
+payload = "artifacts/xtask/xtask.zbin"

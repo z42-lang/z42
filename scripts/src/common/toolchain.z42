@@ -37,7 +37,7 @@ string _z42vm() {
 
 // ── toolchain selector (--toolchain <dir>) ───────────────────────────────────
 
-// The SDK toolchain root in `.z42` layout (programs/z42c/*.zpkg + libs/ + bin/), or
+// The SDK toolchain root in `.z42` layout (programs/z42c/*.zbin + libs/ + bin/), or
 // "" when unset. Read from Z42_HOME — the single "SDK root" var, set either by the
 // launcher/install or by the global `--toolchain <dir>` option (which exports
 // Z42_HOME so every helper + spawned child sees it). A MANAGED Z42_HOME uses a different layout

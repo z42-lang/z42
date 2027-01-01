@@ -3,6 +3,10 @@ namespace Z42Xtask;
 using Z42.Project;
 
 string _bootstrapInputManifest(string toml, string staging, string compileLibs) {
+    return _bootstrapInputManifest(toml, staging, compileLibs, ".zbin");
+}
+
+string _bootstrapInputManifest(string toml, string staging, string compileLibs, string ext) {
     if (WorkspaceMemberDeps.EnclosingMemberNames(staging).Length != 0) {
         throw new Exception("bootstrap input staging must be outside a source workspace: " + staging);
     }
@@ -23,7 +27,7 @@ string _bootstrapInputManifest(string toml, string staging, string compileLibs) 
     root.Set("sources", sourceTable);
     _bootstrapRebasePlugins(root, sourceDir);
     _bootstrapIsolateBuildDir(root, staging);
-    _bootstrapNameOnlyDeps(root, compileLibs);
+    _bootstrapNameOnlyDeps(root, compileLibs, ext);
     string input = Path.Join(staging, manifest.Project.Name + ".z42.toml");
     File.WriteAllText(input, TomlValue.Stringify(root));
     return input;
@@ -61,13 +65,13 @@ void _bootstrapIsolateBuildDir(TomlValue root, string staging) {
 }
 
 // All path prerequisites have already been prebuilt into compile-libs in dependency order.
-void _bootstrapNameOnlyDeps(TomlValue root, string compileLibs) {
+void _bootstrapNameOnlyDeps(TomlValue root, string compileLibs, string ext) {
     if (!root.ContainsKey("dependencies")) { return; }
     TomlValue deps = root.Get("dependencies");
     foreach (var name in deps.Keys()) {
         TomlValue entry = deps.Get(name);
         if (!entry.IsTable() || !entry.ContainsKey("path")) { continue; }
-        if (!File.Exists(Path.Join(compileLibs, name + ".zpkg"))) {
+        if (!File.Exists(Path.Join(compileLibs, name + ext))) {
             throw new Exception("bootstrap prerequisite was not prebuilt: " + name);
         }
         TomlValue named = TomlValue.OfTable();

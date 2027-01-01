@@ -117,7 +117,7 @@ void test_host_broken_meta_and_cache_writer_failure_are_safe() {
 
 BuildOptions _dependency(string name, string source) {
     BuildOptions dep = _options(name, source);
-    dep.OutputZpkg = Path.Join(dep.ProjectDir, "out/host." + name + ".zpkg");
+    dep.OutputZpkg = Path.Join(dep.ProjectDir, "out/host." + name + ".zbin");
     _ok(dep);
     return dep;
 }
@@ -222,7 +222,7 @@ string _buildCarriedAnalyzerFixture(string root) {
     CollectingReporter prep = new CollectingReporter();
     BuildOptions po = new BuildOptions(ppm, plugDir, BuildRole.HostTarget, false, prep);
     if (stdLibs.Length > 0) { po.BaseLibs = new string[1]; po.BaseLibs[0] = stdLibs; po.BaseLibsN = 1; }
-    po.OutputZpkg = Path.Join(root, "plugins/host.caz.zpkg");
+    po.OutputZpkg = Path.Join(root, "plugins/host.caz.zbin");
     if (new BuildSession(po).Run().Code != BuildExit.Ok) { throw new Exception("plug build failed: " + prep.ErrorsText()); }
     string carDir = Path.Join(root, "carrier");
     Directory.Create(Path.Join(carDir, "src"));
@@ -233,7 +233,7 @@ string _buildCarriedAnalyzerFixture(string root) {
     CollectingReporter crep = new CollectingReporter();
     BuildOptions co = new BuildOptions(cpm, carDir, BuildRole.HostTarget, false, crep);
     if (stdLibs.Length > 0) { co.BaseLibs = new string[1]; co.BaseLibs[0] = stdLibs; co.BaseLibsN = 1; }
-    co.OutputZpkg = Path.Join(root, "deps/host.carrier.zpkg");
+    co.OutputZpkg = Path.Join(root, "deps/host.carrier.zbin");
     if (new BuildSession(co).Run().Code != BuildExit.Ok) { throw new Exception("carrier build failed: " + crep.ErrorsText()); }
     return Path.Join(root, "deps");
 }
@@ -256,7 +256,7 @@ void test_host_carried_analyzer_keeps_ir_cache_and_stays_live() {
         o.BaseLibs = stdLibs.Length > 0 ? new string[2] : new string[1];
         if (stdLibs.Length > 0) { o.BaseLibs[0] = stdLibs; o.BaseLibs[1] = depDir; o.BaseLibsN = 2; }
         else { o.BaseLibs[0] = depDir; o.BaseLibsN = 1; }
-        o.OutputZpkg = Path.Join(conDir, "out/app.zpkg"); o.Incremental = true;
+        o.OutputZpkg = Path.Join(conDir, "out/app.zbin"); o.Incremental = true;
 
         CollectingReporter cold = new CollectingReporter(); o.Reporter = cold; _ok(o);
         Assert.True(cold.WarningsText().Contains("HC9001"));

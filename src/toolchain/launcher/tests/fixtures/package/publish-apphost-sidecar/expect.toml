@@ -5,7 +5,7 @@ tags = ["launcher"]
 tool = "z42c"
 args = ["build", "{case}/app/app.z42.toml", "--release"]
 exit = 0
-exists = ["app/app.zpkg"]
+exists = ["app/app.zbin"]
 
 # Z42_APPHOST_TEMPLATE 代替已安装的 desktop workload（launcher 解析出 workload 里的 apphost-<rid> 后转给 z42b 的就是它）
 [[step]]
@@ -32,7 +32,7 @@ stdout_contains = ["APPHOST_OK", "GC_SRC=app-config"]
 args = ["publish", "{case}/root-driver/scripts/driver.z42.toml"]
 env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
 exit = 0
-exists = ["root-driver/driver{exe}", "root-driver/artifacts/driver/driver.zpkg"]
+exists = ["root-driver/driver{exe}", "root-driver/artifacts/driver/driver.zbin"]
 
 [[step]]
 args = ["export", "{case}/root-driver/scripts/driver.z42.toml", "--rid", "host"]

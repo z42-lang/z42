@@ -1,4 +1,4 @@
-desc = "CLI 构建插件输出独立 enum 文案，打开插件和只改文案均不改变 release app.zpkg"
+desc = "CLI 构建插件输出独立 enum 文案，打开插件和只改文案均不改变 release app.zbin"
 
 [[step]]
 tool = "z42c"
@@ -17,8 +17,8 @@ absent = ["app/artifacts/release/dist/demo.cli-doc.cli-help.json"]
 
 [[step]]
 tool = "copy"
-from = "app/artifacts/release/build/app.zpkg"
-to = "reference/app.zpkg"
+from = "app/artifacts/release/build/app.zbin"
+to = "reference/app.zbin"
 
 [[step]]
 tool = "copy"
@@ -30,7 +30,7 @@ args = ["build", "{case}/app", "--release"]
 exit = 0
 file_contains = [["app/artifacts/release/dist/demo.cli-doc.cli-help.json", '"Example.Mode.JitOnly": "仅使用 JIT"']]
 file_not_contains = [["app/artifacts/release/dist/demo.cli-doc.cli-help.json", "Public JIT summary."], ["app/artifacts/release/dist/demo.cli-doc.cli-help.json", "Other plugin copy"]]
-same_bytes = [["reference/app.zpkg", "app/artifacts/release/build/app.zpkg"]]
+same_bytes = [["reference/app.zbin", "app/artifacts/release/build/app.zbin"]]
 
 [[step]]
 tool = "copy"
@@ -42,4 +42,4 @@ args = ["build", "{case}/app", "--release"]
 exit = 0
 file_contains = [["app/artifacts/release/dist/demo.cli-doc.cli-help.json", '"Example.Mode.JitOnly": "使用 JIT 执行"']]
 file_not_contains = [["app/artifacts/release/dist/demo.cli-doc.cli-help.json", "仅使用 JIT"]]
-same_bytes = [["reference/app.zpkg", "app/artifacts/release/build/app.zpkg"]]
+same_bytes = [["reference/app.zbin", "app/artifacts/release/build/app.zbin"]]

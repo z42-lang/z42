@@ -5,7 +5,7 @@
 //   <output>/
 //     index.html          entry page (ESM module script)
 //     index.js            generated runner (real SDK API)
-//     app.zpkg            packed application
+//     app.zbin            packed application
 //     z42.js         from <sdk>/pkg-web/
 //     z42.wasm    from <sdk>/pkg-web/
 //     stdlib-resolver.js  from the workload
@@ -17,13 +17,13 @@ namespace Z42.Workload.Wasm;
 using Std.IO;
 using Std.Crypto;
 using Std.Json;
-using Z42.Package;
+using Z42.Binary;
 
 public static class WasmExport {
     public static bool HasSdk(string sdkDir, string workloadDir) {
         return File.Exists(Path.Join(sdkDir, "pkg-web/z42.js"))
             && File.Exists(Path.Join(sdkDir, "pkg-web/z42.wasm"))
-            && File.Exists(Path.Join(sdkDir, "libs/z42.core.zpkg"))
+            && File.Exists(Path.Join(sdkDir, "libs/z42.core.zbin"))
             && File.Exists(Path.Join(workloadDir, "js/stdlib-resolver.js"));
     }
 
@@ -33,7 +33,7 @@ public static class WasmExport {
         }
         ZpkgInfo app = ZpkgReader.Open(File.ReadAllBytes(zpkgSrc), zpkgSrc);
         if (app == null || !app.Packed) {
-            throw new Exception("Wasm export requires a packed .zpkg. Run z42 build --release with pack enabled.");
+            throw new Exception("Wasm export requires a packed .zbin. Run z42 build --release with pack enabled.");
         }
         if (entryOverride.Length == 0 && app.Entry.Length == 0) {
             throw new Exception("application has no entry point; pass --entry or build an executable");
@@ -77,9 +77,9 @@ void _writeWebPages(string dir, bool publish, string html, string js, string ent
         File.WriteAllTextAtomic(marker, hashes);
     }
     if (runner.Length == 0) {
-        Console.WriteLine("  ✓ app.zpkg  Check the entry in your index.js (requested: " + entry + ")");
+        Console.WriteLine("  ✓ app.zbin  Check the entry in your index.js (requested: " + entry + ")");
     } else {
-        Console.WriteLine("  ✓ app.zpkg  index.js  (entry: " + entry + ")");
+        Console.WriteLine("  ✓ app.zbin  index.js  (entry: " + entry + ")");
     }
 }
 
@@ -148,11 +148,11 @@ string _wasmJs(string entryPoint, string[] args, bool config) {
     c = c + "const log = s => { output.textContent += s; };\n\n";
     c = c + "async function main() {\n";
     c = c + "  await init();\n\n";
-    c = c + "  const fileResolver = await bundleApplicationBrowser(new URL('./app.zpkg', import.meta.url), undefined, "
+    c = c + "  const fileResolver = await bundleApplicationBrowser(new URL('./app.zbin', import.meta.url), undefined, "
         + (config ? "true" : "false") + ");\n";
     c = c + "  const stdoutHandler = bytes => log(new TextDecoder().decode(bytes));\n";
     c = c + "  const vm = new Z42VM({ fileResolver, stdoutHandler });\n";
-    c = c + "  try { vm.runApp('app.zpkg', " + JsonValue.Stringify(JsonValue.OfString(entryPoint)) + ", " + JsonValue.Stringify(argv) + "); }\n";
+    c = c + "  try { vm.runApp('app.zbin', " + JsonValue.Stringify(JsonValue.OfString(entryPoint)) + ", " + JsonValue.Stringify(argv) + "); }\n";
     c = c + "  finally { vm.dispose(); }\n";
     c = c + "}\n\n";
     c = c + "main().catch(err => log('[error] ' + (err.stack ?? err) + '\\n'));\n";

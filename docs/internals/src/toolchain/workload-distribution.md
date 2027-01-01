@@ -1,6 +1,6 @@
 # workload 分发：装什么、从哪来、怎么铺
 
-> 代码：`src/toolchain/launcher/src/launcher_workload.z42`、`src/toolchain/distribution/`、`scripts/src/package/release.z42`
+> 代码：`src/toolchain/launcher/src/launcher_workload.z42`、`src/toolchain/package/`、`scripts/src/package/release.z42`
 >
 > 命令与旗标怎么敲 → [工具链参考](https://z42-lang.github.io/z42/reference/toolchain/index.html)；
 > 谁在消费这些 workload → [平台发布与导出](platform-export.md)。
@@ -15,7 +15,7 @@
 | 类 | 成员 | 内容 |
 |---|---|---|
 | **平台 workload** | `ios` / `android` / `wasm` / `desktop` | 平台工具链工程（SwiftPM / Gradle / npm 包）+ 原生绑定；ios/android/wasm 另带该平台的 **runtime pack** |
-| **能力 workload** | `dev` | 平台无关的开发与测试载荷（`templates/` 工程模板 + `z42.testagent.zpkg` on-device test-agent） |
+| **能力 workload** | `dev` | 平台无关的开发与测试载荷（`templates/` 工程模板 + `z42.testagent.zbin` on-device test-agent） |
 
 `desktop` 是平台 workload 里的例外：它**不含 runtime pack**（桌面复用宿主已装的运行时），
 只带每个桌面 RID 的 apphost stub `apphost-<rid>`。这也是为什么 desktop workload 是
@@ -49,7 +49,7 @@ SDK 是单版本的，由安装脚本装与更新。
 `release-index.json` 资产作为稳定契约（对标 rustup channel manifest / dotnet release-index）。
 
 生成方是 `xtask package release` 的最后一步（`_releaseGenIndex`），release 与 nightly 共用同一份实现，
-**schema 只有这一处定义**。Launcher 与 `z42d` 加载 SDK 中同一份 `z42.distribution.zpkg`。一次联网安装只读取一次发行索引，
+**schema 只有这一处定义**。Launcher 与 `z42d` 加载 SDK 中同一份 `z42.package.zbin`。一次联网安装只读取一次发行索引，
 并从中查询所需的 workload、Runtime 或 `editors` 条目。共享客户端校验发行标签和归档摘要，在暂存目录解包后替换目标目录。
 平台组装由 launcher 完成，编辑器扩展内容由 `z42d` 验证。以下是与 Runtime 和 workload 相关的字段：
 
@@ -73,7 +73,7 @@ SDK 是单版本的，由安装脚本装与更新。
 - **4 个桌面 RID 有 `sdk` + `runtime` 两个键**（linux-x64 / linux-arm64 / macos-arm64 / windows-x64）；
   **5 个平台 RID 只有 `runtime`**（ios-arm64 / iossim-arm64 / android-arm64 / android-x64 / browser-wasm）。
 - **5 个 workload 条目**：ios / android / wasm / desktop / dev。
-- `archive` 自带扩展名（windows 是 `.zip`，其余 `.tar.gz`）→ 解压逻辑按名分派，顺手解决 Windows。
+- SDK 在 Windows 上用 `.zip`，其余平台用 `.tar.gz`，供安装脚本直接解压。Runtime、Workload 和编辑器扩展统一用 TAR + Zstd 的 `.zpkg`。组件安装时校验根清单 `z42.toml` 的 `[package].role`，Runtime 和 Workload 落盘时恢复为 `manifest.toml`。
 - `sha256` 内置 → 校验不必再单独读 `SHA256SUMS`（后者作为并行资产保留）。
 - `workloads.<wl>.runtimes` 列出装它时要一并拉的目标 runtime RID：
   android 是两个 ABI、ios 是真机 + 模拟器——一条命令带齐，对齐 `dotnet workload install`。
@@ -147,7 +147,7 @@ C 头以 `src/runtime/include/` 为源，发布在 Runtime 包的 `native/includ
 | 组件 | 位置 |
 |---|---|
 | `workload install/list/uninstall`、铺设策略 | `src/toolchain/launcher/src/launcher_workload.z42` |
-| index 读取、下载校验、tar.gz / zip 解包与替换 | `src/toolchain/distribution/` |
+| index 读取、下载校验、组件角色检查、解包与替换 | `src/toolchain/package/` |
 | `release-index.json` 生成与校验 | `scripts/src/package/release.z42` |
 | workload 包的组装 | `scripts/src/package/desktop.z42`、`scripts/src/package/dev_workload.z42` |
 | 各 workload 的内容 | `src/toolchain/workload/<plat>/`、`src/toolchain/workload/dev/` |

@@ -3,7 +3,7 @@ outside_repo = true
 
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "libs/"
 
 [[step]]
@@ -15,13 +15,13 @@ exit = 0
 # 产物拷到别处：间接依赖 ncleaf 必须在
 [[step]]
 tool = "copy"
-from = "app/artifacts/release/dist/*.zpkg"
+from = "app/artifacts/release/dist/*.zbin"
 to = "run/"
-exists = ["run/ncapp.zpkg", "run/ncmid.zpkg", "run/ncleaf.zpkg"]
+exists = ["run/ncapp.zbin", "run/ncmid.zbin", "run/ncleaf.zbin"]
 
 [[step]]
 tool = "run"
-target = "run/ncapp.zpkg"
+target = "run/ncapp.zbin"
 libs = "libs"
 exit = 0
 output_contains = ["leaf"]

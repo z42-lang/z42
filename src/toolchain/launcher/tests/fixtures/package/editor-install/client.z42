@@ -12,7 +12,8 @@ void Verify(bool condition, string message) {
 }
 
 byte[] Extension(string text) {
-    return Gzip.Compress(Tar.Write(new TarEntry[] {
+    return Zstd.Compress(Tar.Write(new TarEntry[] {
+        new TarEntry("z42.toml", Utf8.GetBytes("[package]\nname = \"vscode\"\nversion = \"1.0.0\"\nrole = \"editor\"\n"), 420),
         new TarEntry("package.json", Utf8.GetBytes("{\"publisher\":\"z42\",\"name\":\"z42-lang\"}"), 420),
         new TarEntry("extension.js", Utf8.GetBytes(text), 420)
     }));
@@ -45,8 +46,7 @@ void Serve(TcpListener server, byte[] index, string archive, byte[] payload) {
     }
 }
 
-ProcessResult Install(string exe, string home, string tag, byte[] archive, bool validHash) {
-    string fileName = "z42-editor-test-vscode.tar.gz";
+ProcessResult Install(string exe, string home, string tag, byte[] archive, bool validHash, string fileName = "z42-editor-test-vscode.zpkg") {
     string digest = validHash ? Sha256.HashHex(archive) : Sha256.HashHex(new byte[0]);
     byte[] index = Utf8.GetBytes("{\"tag\":\"" + tag + "\",\"editors\":{\"vscode\":{\"archive\":\""
         + fileName + "\",\"sha256\":\"" + digest + "\"}}}");
@@ -76,6 +76,11 @@ void Main() {
     string entry = Path.Join(dest, "extension.js");
     Install(exe, home, tag, Extension("first"), true).EnsureSuccess();
     Verify(File.ReadAllText(entry) == "first", "first extension was not installed");
+    Verify(!File.Exists(Path.Join(dest, "z42.toml")), "component manifest leaked into extension");
+
+    var legacy = Install(exe, home, tag, Extension("second"), true, "z42-editor-test-vscode.tar.gz");
+    Verify(legacy.ExitCode == 1 && legacy.Stderr.Contains("invalid archive"), "legacy editor archive was not rejected by index");
+    Verify(File.ReadAllText(entry) == "first", "legacy archive changed the installed extension");
 
     var failed = Install(exe, home, tag, Extension("second"), false);
     Verify(failed.ExitCode == 1 && failed.Stderr.Contains("checksum mismatch"), "checksum error was not reported");

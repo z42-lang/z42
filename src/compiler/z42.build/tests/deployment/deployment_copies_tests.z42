@@ -23,22 +23,22 @@ void test_retire_owned_files_keeps_modified_unowned_and_other_owners() {
         string source = Path.Join(dir, "source");
         File.WriteAllText(source, "original");
         DeploymentCopies a = _plan(dir, "a");
-        a.Add("retire.zpkg", source, Utf8.GetBytes("original"));
-        a.Add("modified.zpkg", source, Utf8.GetBytes("original"));
-        a.Add("shared.zpkg", source, Utf8.GetBytes("original"));
+        a.Add("retire.zbin", source, Utf8.GetBytes("original"));
+        a.Add("modified.zbin", source, Utf8.GetBytes("original"));
+        a.Add("shared.zbin", source, Utf8.GetBytes("original"));
         a.Apply();
         DeploymentCopies b = _plan(dir, "b");
-        b.Add("shared.zpkg", source, Utf8.GetBytes("original"));
+        b.Add("shared.zbin", source, Utf8.GetBytes("original"));
         b.Apply();
-        File.WriteAllText(Path.Join(dir, "modified.zpkg"), "user");
-        File.WriteAllText(Path.Join(dir, "unowned.zpkg"), "user");
+        File.WriteAllText(Path.Join(dir, "modified.zbin"), "user");
+        File.WriteAllText(Path.Join(dir, "unowned.zbin"), "user");
         _plan(dir, "a").Apply();
-        Assert.False(File.Exists(Path.Join(dir, "retire.zpkg")));
-        Assert.Equal("user", File.ReadAllText(Path.Join(dir, "modified.zpkg")));
-        Assert.Equal("user", File.ReadAllText(Path.Join(dir, "unowned.zpkg")));
-        Assert.True(File.Exists(Path.Join(dir, "shared.zpkg")));
+        Assert.False(File.Exists(Path.Join(dir, "retire.zbin")));
+        Assert.Equal("user", File.ReadAllText(Path.Join(dir, "modified.zbin")));
+        Assert.Equal("user", File.ReadAllText(Path.Join(dir, "unowned.zbin")));
+        Assert.True(File.Exists(Path.Join(dir, "shared.zbin")));
         _plan(dir, "b").Apply();
-        Assert.False(File.Exists(Path.Join(dir, "shared.zpkg")));
+        Assert.False(File.Exists(Path.Join(dir, "shared.zbin")));
     } finally { Directory.Delete(dir, true); }
 }
 
@@ -49,21 +49,21 @@ void test_copy_retry_preserves_receipt_when_source_changes_after_plan() {
         string source = Path.Join(dir, "source");
         File.WriteAllText(source, "first");
         DeploymentCopies plan = _plan(dir, "a");
-        plan.Add("dep.zpkg", source, Utf8.GetBytes("first"));
+        plan.Add("dep.zbin", source, Utf8.GetBytes("first"));
         plan.Apply();
         File.WriteAllText(source, "second");
         plan = _plan(dir, "a");
-        plan.Add("dep.zpkg", source, Utf8.GetBytes("second"));
+        plan.Add("dep.zbin", source, Utf8.GetBytes("second"));
         File.WriteAllText(source, "changed");
         bool failed = false;
         try { plan.Apply(); } catch (Exception e) { failed = e.Message.Contains("changed while deploying"); }
         Assert.True(failed);
-        Assert.Equal("first", File.ReadAllText(Path.Join(dir, "dep.zpkg")));
+        Assert.Equal("first", File.ReadAllText(Path.Join(dir, "dep.zbin")));
         File.WriteAllText(source, "second");
         plan.Apply();
-        Assert.Equal("second", File.ReadAllText(Path.Join(dir, "dep.zpkg")));
+        Assert.Equal("second", File.ReadAllText(Path.Join(dir, "dep.zbin")));
         _plan(dir, "a").Apply();
-        Assert.False(File.Exists(Path.Join(dir, "dep.zpkg")));
+        Assert.False(File.Exists(Path.Join(dir, "dep.zbin")));
     } finally { Directory.Delete(dir, true); }
 }
 
@@ -77,13 +77,13 @@ void test_keeps_project_output_and_rejects_escaping_relative_paths() {
         string source = Path.Join(dir, "source");
         File.WriteAllText(source, "payload");
         DeploymentCopies old = _plan(dir, "a");
-        old.Add("app.zpkg", source, Utf8.GetBytes("payload"));
+        old.Add("app.zbin", source, Utf8.GetBytes("payload"));
         old.Apply();
         DeploymentCopies next = _plan(dir, "a");
-        next.Keep("app.zpkg");
+        next.Keep("app.zbin");
         next.Apply();
-        Assert.True(File.Exists(Path.Join(dir, "app.zpkg")));
-        string[] bad = new string[] { "../outside.zpkg", "nested/../../outside", ".", "/outside", "a\\b.zpkg", "a\tb.zpkg" };
+        Assert.True(File.Exists(Path.Join(dir, "app.zbin")));
+        string[] bad = new string[] { "../outside.zbin", "nested/../../outside", ".", "/outside", "a\\b.zbin", "a\tb.zbin" };
         foreach (var rel in bad) {
             bool failed = false;
             try { next.Add(rel, source, Utf8.GetBytes("payload")); } catch (Exception e) { failed = true; }
@@ -99,7 +99,7 @@ void test_shared_payload_update_fails_before_writes_until_other_owner_releases()
         string source = Path.Join(dir, "source");
         File.WriteAllText(source, "original");
         DeploymentCopies a = _plan(dir, "a");
-        a.Add("dep.zpkg", source, Utf8.GetBytes("original"));
+        a.Add("dep.zbin", source, Utf8.GetBytes("original"));
         a.Apply();
         string receipt = "";
         foreach (var name in Directory.Enumerate(dir)) {
@@ -107,23 +107,23 @@ void test_shared_payload_update_fails_before_writes_until_other_owner_releases()
         }
         string originalReceipt = File.ReadAllText(receipt);
         DeploymentCopies b = _plan(dir, "b");
-        b.Add("dep.zpkg", source, Utf8.GetBytes("original"));
+        b.Add("dep.zbin", source, Utf8.GetBytes("original"));
         b.Apply();
         File.WriteAllText(source, "changed");
         a = _plan(dir, "a");
-        a.Add("new.zpkg", source, Utf8.GetBytes("changed"));
-        a.Add("dep.zpkg", source, Utf8.GetBytes("changed"));
+        a.Add("new.zbin", source, Utf8.GetBytes("changed"));
+        a.Add("dep.zbin", source, Utf8.GetBytes("changed"));
         bool failed = false;
-        try { a.Apply(); } catch (Exception e) { failed = e.Message.Contains("conflicting deployment payload: dep.zpkg"); }
+        try { a.Apply(); } catch (Exception e) { failed = e.Message.Contains("conflicting deployment payload: dep.zbin"); }
         Assert.True(failed);
-        Assert.Equal("original", File.ReadAllText(Path.Join(dir, "dep.zpkg")));
-        Assert.False(File.Exists(Path.Join(dir, "new.zpkg")));
+        Assert.Equal("original", File.ReadAllText(Path.Join(dir, "dep.zbin")));
+        Assert.False(File.Exists(Path.Join(dir, "new.zbin")));
         Assert.Equal(originalReceipt, File.ReadAllText(receipt));
         _plan(dir, "b").Apply();
         a.Apply();
-        Assert.Equal("changed", File.ReadAllText(Path.Join(dir, "dep.zpkg")));
+        Assert.Equal("changed", File.ReadAllText(Path.Join(dir, "dep.zbin")));
         _plan(dir, "a").Apply();
-        Assert.False(File.Exists(Path.Join(dir, "dep.zpkg")));
+        Assert.False(File.Exists(Path.Join(dir, "dep.zbin")));
     } finally { Directory.Delete(dir, true); }
 }
 
@@ -134,38 +134,38 @@ void test_each_other_owner_must_accept_planned_bytes() {
         string source = Path.Join(dir, "source");
         File.WriteAllText(source, "first");
         DeploymentCopies a = _plan(dir, "a");
-        a.Add("dep.zpkg", source, Utf8.GetBytes("first"));
+        a.Add("dep.zbin", source, Utf8.GetBytes("first"));
         a.Apply();
         string receipt = "";
         foreach (var name in Directory.Enumerate(dir)) {
             if (name.StartsWith(".z42-publish-")) { receipt = Path.Join(dir, name); }
         }
         string firstBody = File.ReadAllText(receipt);
-        File.Delete(Path.Join(dir, "dep.zpkg"));
+        File.Delete(Path.Join(dir, "dep.zbin"));
         File.WriteAllText(source, "second");
         DeploymentCopies b = _plan(dir, "b");
-        b.Add("dep.zpkg", source, Utf8.GetBytes("second"));
+        b.Add("dep.zbin", source, Utf8.GetBytes("second"));
         bool failed = false;
         try { b.Apply(); } catch (Exception e) { failed = e.Message.Contains("conflicting deployment payload"); }
         Assert.True(failed);
         Assert.Equal(firstBody, File.ReadAllText(receipt));
-        Assert.False(File.Exists(Path.Join(dir, "dep.zpkg")));
+        Assert.False(File.Exists(Path.Join(dir, "dep.zbin")));
         _plan(dir, "a").Apply();
         b.Apply();
         // Recreate a valid older receipt claiming different bytes beside B's receipt.
         File.WriteAllText(receipt, firstBody);
         DeploymentCopies c = _plan(dir, "c");
-        c.Add("dep.zpkg", source, Utf8.GetBytes("second"));
+        c.Add("dep.zbin", source, Utf8.GetBytes("second"));
         failed = false;
         try { c.Apply(); } catch (Exception e) { failed = e.Message.Contains("conflicting deployment payload"); }
         Assert.True(failed);
-        Assert.Equal("second", File.ReadAllText(Path.Join(dir, "dep.zpkg")));
+        Assert.Equal("second", File.ReadAllText(Path.Join(dir, "dep.zbin")));
         _plan(dir, "a").Apply();
         c.Apply();
         _plan(dir, "b").Apply();
-        Assert.Equal("second", File.ReadAllText(Path.Join(dir, "dep.zpkg")));
+        Assert.Equal("second", File.ReadAllText(Path.Join(dir, "dep.zbin")));
         _plan(dir, "c").Apply();
-        Assert.False(File.Exists(Path.Join(dir, "dep.zpkg")));
+        Assert.False(File.Exists(Path.Join(dir, "dep.zbin")));
     } finally { Directory.Delete(dir, true); }
 }
 
@@ -178,7 +178,7 @@ void test_validate_checks_sources_without_creating_output() {
         File.WriteAllText(source, "first");
         DeploymentCopies plan = _plan(output, "a");
         plan.Validate();
-        plan.Add("dep.zpkg", source, Utf8.GetBytes("first"));
+        plan.Add("dep.zbin", source, Utf8.GetBytes("first"));
         plan.Validate();
         Assert.False(Directory.Exists(output));
         File.WriteAllText(source, "changed");
@@ -196,15 +196,15 @@ void test_validate_owner_conflict_preserves_existing_payload() {
         string source = Path.Join(dir, "source");
         File.WriteAllText(source, "first");
         DeploymentCopies a = _plan(dir, "a");
-        a.Add("dep.zpkg", source, Utf8.GetBytes("first"));
+        a.Add("dep.zbin", source, Utf8.GetBytes("first"));
         a.Apply();
         File.WriteAllText(source, "second");
         DeploymentCopies b = _plan(dir, "b");
-        b.Add("dep.zpkg", source, Utf8.GetBytes("second"));
+        b.Add("dep.zbin", source, Utf8.GetBytes("second"));
         bool failed = false;
         try { b.Validate(); } catch (Exception e) { failed = e.Message.Contains("conflicting deployment payload"); }
         Assert.True(failed);
-        Assert.Equal("first", File.ReadAllText(Path.Join(dir, "dep.zpkg")));
+        Assert.Equal("first", File.ReadAllText(Path.Join(dir, "dep.zbin")));
     } finally { Directory.Delete(dir, true); }
 }
 
@@ -213,16 +213,16 @@ void test_existing_receipt_compares_snapshot_even_if_caller_changes_array() {
     string dir = File.CreateTempDir("deploy-snapshot");
     try {
         string source = Path.Join(dir, "source");
-        string output = Path.Join(dir, "dep.zpkg");
+        string output = Path.Join(dir, "dep.zbin");
         File.WriteAllText(source, "old");
         DeploymentCopies initial = _plan(dir, "owner");
-        initial.Add("dep.zpkg", source, Utf8.GetBytes("old"));
+        initial.Add("dep.zbin", source, Utf8.GetBytes("old"));
         initial.Apply();
 
         File.WriteAllText(source, "new");
         byte[] planned = Utf8.GetBytes("new");
         DeploymentCopies update = _plan(dir, "owner");
-        update.Add("dep.zpkg", source, planned);
+        update.Add("dep.zbin", source, planned);
         planned[0] = (byte)111;
         planned[1] = (byte)108;
         planned[2] = (byte)100;
@@ -240,15 +240,15 @@ void test_receipt_and_payload_match_with_and_without_memoized_digests() {
         File.WriteAllText(source, "payload");
         File.WriteAllText(Path.Join(memo, "source"), "payload");
         DeploymentCopies a = _plan(plain, "a");
-        a.Add("dep.zpkg", Path.Join(plain, "source"), Utf8.GetBytes("payload"));
+        a.Add("dep.zbin", Path.Join(plain, "source"), Utf8.GetBytes("payload"));
         a.Apply();
         Blake3Memo hashes = Blake3Memo.Open(memo);
         DeploymentCopies b = new DeploymentCopies(memo, "a", ".z42-publish-", hashes);
-        b.Add("dep.zpkg", Path.Join(memo, "source"), Utf8.GetBytes("payload"));
+        b.Add("dep.zbin", Path.Join(memo, "source"), Utf8.GetBytes("payload"));
         b.Apply();
         hashes.Save();
         Assert.Equal(_receipt(plain), _receipt(memo));
-        Assert.Equal("payload", File.ReadAllText(Path.Join(memo, "dep.zpkg")));
+        Assert.Equal("payload", File.ReadAllText(Path.Join(memo, "dep.zbin")));
         Blake3Memo reopened = Blake3Memo.Open(memo);
         Assert.Equal(_digest(Utf8.GetBytes("payload")), reopened.Of(Utf8.GetBytes("payload")));
         Assert.Equal(0, reopened.Added);

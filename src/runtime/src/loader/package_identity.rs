@@ -14,7 +14,7 @@ impl PackageIdentity {
             return None;
         }
         Some(Self {
-            file: format!("{}.zpkg", decoded.package_name.as_ref()?),
+            file: super::compiled_name(decoded.package_name.as_ref()?),
             digest: decoded.content_id.clone()?,
             dependencies: decoded.dependencies.iter().map(|dep| dep.file.clone()).collect(),
         })
@@ -24,7 +24,7 @@ impl PackageIdentity {
         let meta = read_zpkg_meta(bytes).ok()?;
         // Indexed packages' files are verified at load time. The manifest
         // alone does not prove their current contents on a lazy edge.
-        if !meta.is_packed || file != format!("{}.zpkg", meta.name) {
+        if !meta.is_packed || super::compiled_stem(file) != Some(meta.name.as_str()) {
             return None;
         }
         Some(Self {

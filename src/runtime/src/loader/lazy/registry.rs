@@ -152,7 +152,7 @@ impl LazyLoader {
     pub(in crate::loader) fn register_from_path(&mut self, path: &str, module: Registration) -> Result<()> {
         // support-colocated-zpkg-deps for mid-run loads: a module loaded by an
         // absolute/foreign path (e.g. z42.scripting's REPL injector loading
-        // z42c.pipeline.zpkg from the SDK's programs/z42c/) carries a transitive dep
+        // z42c.pipeline.zbin from the SDK's programs/z42c/) carries a transitive dep
         // closure (z42c.semantics + siblings) that sits NEXT TO it — outside the VM's
         // startup search_dirs (app entry dir + Z42_LIBS). Add the loaded decoded's
         // own directory to search_dirs so those siblings resolve. Appended
@@ -268,16 +268,17 @@ impl LazyLoader {
         self.mark_zpkg_loaded(mod_key.clone());
 
         // Mark this package's canonical zpkg file name as resident. A later-loaded
-        // dependent records deps by file name (`<pkg>.zpkg`), so without this a
+        // dependent records deps by file name (`<pkg>.zbin`), so without this a
         // cross-round REPL reference (R2 uses `Repl.R1.A`) makes the dep loop above
-        // probe disk for `repl_r1.zpkg` — which never existed on disk (compiled to
+        // probe disk for `repl_r1.zbin` — which never existed on disk (compiled to
         // bytes in memory) — and emit a spurious "cannot read dep zpkg meta" WARN.
         // Registering it here lets the dep loop short-circuit on `loaded_zpkgs`.
         // (fix-repl-inmemory-dep-warn)
         if let Some(pkg) = &decoded.package_name {
-            self.mark_zpkg_loaded(format!("{pkg}.zpkg"));
+            let file = crate::loader::compiled_name(pkg);
+            self.mark_zpkg_loaded(file.clone());
             if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(decoded) {
-                self.package_identities.entry(format!("{pkg}.zpkg")).or_insert(identity);
+                self.package_identities.entry(file).or_insert(identity);
             }
         }
 

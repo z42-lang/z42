@@ -8,7 +8,7 @@
 // 合法形态（deps-plugin-routing 收官后只剩两种）：
 //   · 源集条目 `{ include, exclude }`（对齐 [tests]）→ `PluginSynth.SynthSet` 合成最小清单（落 synthBaseDir）；
 //   · `path` → 插件工程目录（目录里有工程清单）→ 定位返回。
-// 已删除（返回 Error 指路改写）：`path` 指单个 `.z42` / 无清单源目录；按名与 `.zpkg` path 条目
+// 已删除（返回 Error 指路改写）：`path` 指单个 `.z42` / 无清单源目录；按名与 `.zbin` path 条目
 // 在清单层拦（`ManifestKnobs._rejectPluginArtifactForms`），不经这里。
 //
 // synthBaseDir 由调用方给：z42c = 消费方 cache 目录（随缓存清）；z42b = `<interDir>/synth`。

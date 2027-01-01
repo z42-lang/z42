@@ -95,7 +95,7 @@ public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
     }
 
     // One build+run of r1_r7: `cc r1_r7.c -I <include> -o <bin> <lib> [-Wl,-rpath,<rpath>] <platform libs>`,
-    // then `<bin> <hello.zpkg> <multi_line.zpkg> <libs_dir>`. `lib` is a path, never `-L dir -lz42`: with both
+    // then `<bin> <hello.zbin> <multi_line.zbin> <libs_dir>`. `lib` is a path, never `-L dir -lz42`: with both
     // libz42.a and libz42.{so,dylib} in one dir the linkers pick the dynamic one, so the static leg would
     // silently test dynamic linking (and on Linux exit 127 at run time). A non-empty `rpath` marks the
     // dynamic leg: the platform static-link libs are not needed (the shared lib carries its own deps).
@@ -137,8 +137,8 @@ public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
             return leg;
         }
         Process run = new Process(bin)
-            .Arg(Path.Join(fixtures, "hello.zpkg"))
-            .Arg(Path.Join(fixtures, "multi_line.zpkg"))
+            .Arg(Path.Join(fixtures, "hello.zbin"))
+            .Arg(Path.Join(fixtures, "multi_line.zbin"))
             .Arg(libs)
             .Env("Z42_NATIVE_PATH", rpath);
         if (Platform.IsWindows() && rpath.Length > 0) { run = run.WorkingDirectory(rpath); }

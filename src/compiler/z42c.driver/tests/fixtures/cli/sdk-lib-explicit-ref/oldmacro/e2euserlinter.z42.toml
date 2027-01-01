@@ -7,4 +7,4 @@ kind    = "exe"
 include = ["*.z42"]
 
 [dependencies]
-"z42c.syntax" = { path = "${compiler_libs}/z42c.syntax.zpkg" }
+"z42c.syntax" = { path = "${compiler_libs}/z42c.syntax.zbin" }

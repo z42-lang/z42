@@ -1,6 +1,6 @@
 // Micro-benchmark for z42.toml hot path — document parse (tables / arrays /
 // scalars; pure-string entry, no z42.io). Baseline data for the 0.4.x perf stream.
-// Run via `z42 xtask.zpkg bench stdlib z42.toml`.
+// Run via `z42 xtask.zbin bench stdlib z42.toml`.
 
 namespace Z42TomlBench;
 

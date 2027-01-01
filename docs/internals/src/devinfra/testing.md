@@ -134,7 +134,7 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 用例仍会运行，要求退出码为 0 且 stdout 与 stderr 都为空。配置了编译诊断期望时，内容必须非空。
 
 **multi-exe**（同级 `multi-exe/<name>/`）每个目录需要一个项目清单，且至少声明两个名称不同的
-`[[exe]]` 目标。工程编译一次，实际的 `.zpkg` 文件须与声明逐一对应，再按产物路径排序执行。
+`[[exe]]` 目标。工程编译一次，实际的 `.zbin` 文件须与声明逐一对应，再按产物路径排序执行。
 对这两个类别，`--file <name>` 精确匹配夹具目录名；找不到时在构建前返回 2。
 这两套夹具都要求每个运行进程退出码为 0，提供 `expected_output.txt` 时 stdout + stderr 必须完全一致；
 输出相同也不能掩盖非零退出码。期望编译失败的 cross-zpkg 用例只检查构建失败与诊断，不进入运行阶段。
@@ -215,7 +215,7 @@ CI 只在 Windows 腿跑 `cargo test`，容易静默腐烂——改 ClassDesc / 
 |---|---|---|
 | `src/tests/<category>/<name>/` | `source.z42`，输出契约可附 `expected_output.txt` | `xtask test e2e` |
 | `src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/<name>/` | target / ext / main 三个 toml 工程 | `xtask test e2e --dir cross-zpkg` |
-| `src/compiler/z42.package/tests/fixtures/{zbc,zpkg}-format/<name>/` | 入库的 `.zbc` / `.zpkg` 字节基线 | `xtask test runtime`（`git diff` 即格式漂移探针） |
+| `src/compiler/z42.binary/tests/fixtures/{zbc,zpkg}-format/<name>/` | 入库的 `.zbc` / `.zbin` 字节基线 | `xtask test runtime`（`git diff` 即格式漂移探针） |
 | `src/benches/` | 计时场景 | `xtask bench` |
 | `src/compiler/z42c.<member>/tests/` | 按阶段分（lexer / parser / decl / stmt / dump…） | `xtask test compiler` |
 | `src/libraries/<lib>/tests/` | 顶层 `*.z42` 是 `[Test]`；`<name>/source.z42` 是 golden | `test stdlib` / `test e2e` |
@@ -407,7 +407,7 @@ nightly 周期——两个断链窗口叠加。
 ```
 
 三阶段：`build` 造平台原生工程（apphost / rust-lld / xcframework / AAR）；`assets` 编
-fixture `.zpkg` + 收 stdlib zpkg 进平台 bundle；`run` 跑测试（C ABI harness / Playwright /
+fixture `.zbin` + 收 stdlib zpkg 进平台 bundle；`run` 跑测试（C ABI harness / Playwright /
 `xcodebuild test` / emulator）。省略 step 就是三段全跑。平台测试**不在** GREEN gate 里
 （各需重型工具链），CI 各平台独立 job。从零的本地配方见[平台构建与嵌入](build-platforms.md)。
 

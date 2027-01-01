@@ -83,17 +83,17 @@ var a = AssemblyLoadContext.CreateCollectible("A");
 var b = AssemblyLoadContext.CreateCollectible("B");
 var shared = AssemblyLoadContext.CreateCollectible("S");
 try {
-    var contracts = shared.LoadFromPath("contracts.zpkg");
+    var contracts = shared.LoadFromPath("contracts.zbin");
     var subA = a.SubscribeResolving((requester, request) => {
-        if (request.Path == "contracts.zpkg") { return contracts; }
+        if (request.Path == "contracts.zbin") { return contracts; }
         return null;
     });
     var subB = b.SubscribeResolving((requester, request) => {
-        if (request.Path == "contracts.zpkg") { return contracts; }
+        if (request.Path == "contracts.zbin") { return contracts; }
         return null;
     });
-    var first = a.Load("contracts.zpkg");
-    var second = b.Load("contracts.zpkg");
+    var first = a.Load("contracts.zbin");
+    var second = b.Load("contracts.zbin");
     Assert.True(Object.ReferenceEquals(first, second));
     Assert.Equal(shared.Id, second.LoadContext.Id);
 } finally {

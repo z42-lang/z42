@@ -13,11 +13,11 @@ static int32_t resolve_file(const Z42FileRequest *request,
     const AppFiles *files = data;
     const char *path = NULL;
     if (request->kind == Z42_FILE_KIND_ZPKG &&
-        strcmp(request->file_name, "hello-host.zpkg") == 0) {
+        strcmp(request->file_name, "hello-host.zbin") == 0) {
         path = files->app;
     }
     if (request->kind == Z42_FILE_KIND_ZPKG &&
-        strcmp(request->file_name, "z42.core.zpkg") == 0) {
+        strcmp(request->file_name, "z42.core.zbin") == 0) {
         path = files->core;
     }
     if (path == NULL) {
@@ -50,7 +50,7 @@ static int32_t resolve_file(const Z42FileRequest *request,
 
 int main(int argc, char **argv) {
     if (argc != 3) {
-        fprintf(stderr, "usage: %s <hello-host.zpkg> <z42.core.zpkg>\n", argv[0]);
+        fprintf(stderr, "usage: %s <hello-host.zbin> <z42.core.zbin>\n", argv[0]);
         return 2;
     }
 
@@ -67,7 +67,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "initialize: %s\n", z42_host_last_error(NULL).message);
         return 1;
     }
-    Z42HostStatus status = z42_host_run_app(host, "hello-host.zpkg", NULL, 0, NULL);
+    Z42HostStatus status = z42_host_run_app(host, "hello-host.zbin", NULL, 0, NULL);
     if (status != Z42_HOST_OK) {
         fprintf(stderr, "run: %s\n", z42_host_last_error(host).message);
     }

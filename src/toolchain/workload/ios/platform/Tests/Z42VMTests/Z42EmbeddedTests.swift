@@ -7,8 +7,8 @@
 // into the test bundle under Resources/embedded/ by `xtask test app desktop
 // --platform ios`.
 //
-//   Resources/embedded/app/z42.testagent.zpkg
-//   Resources/embedded/libs/*.zpkg
+//   Resources/embedded/app/z42.testagent.zbin
+//   Resources/embedded/libs/*.zbin
 //   Resources/embedded/bundle/manifest.json + *.zbc
 
 import XCTest
@@ -43,7 +43,7 @@ final class Z42EmbeddedTests: XCTestCase {
     }
 
     func testEmbeddedBundle() throws {
-        let app = try embeddedDir("app") + "/z42.testagent.zpkg"
+        let app = try embeddedDir("app") + "/z42.testagent.zbin"
         let libs = try embeddedDir("libs")
         let manifest = try embeddedDir("bundle") + "/manifest.json"
         // Report goes to a writable temp file (an app has no useful stdout).

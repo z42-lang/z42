@@ -2,7 +2,7 @@
 // interface so the shared phases (① build project ② build test assets) are expressed once,
 // with only the platform-specific bits delegated to a backend.
 //
-// Phase ② (compile R1–R7 fixtures → .zpkg + gather stdlib zpkgs) is SHARED here
+// Phase ② (compile R1–R7 fixtures → .zbin + gather stdlib zpkgs) is SHARED here
 // (_platformAssets) — the part most prone to drift. Backends only declare WHERE assets
 // land (AssetLayout).
 //
@@ -100,7 +100,7 @@ int _platformAll(IPlatformBackend b, ITestRunnerBackend runner, string root) {
 // declared destinations. The only platform variance is the destination paths
 // (and the optional browser fetch-list), captured by AssetLayout.
 int _platformAssets(IPlatformBackend b, string root) {
-    // fixtures 用 z42c 编（z42vm + z42c.driver.zpkg）。driverHome = driver 自己的 release dist
+    // fixtures 用 z42c 编（z42vm + z42c.driver.zbin）。driverHome = driver 自己的 release dist
     // （自包含，colocated 解析）；Std.IO 依赖走 Z42_LIBS。
     string driverHome = _driverHome(root);
     if (driverHome.Length == 0) {
@@ -108,11 +108,11 @@ int _platformAssets(IPlatformBackend b, string root) {
         return 1;
     }
     string vm = _hostToolVm(root, "release", true);
-    string driverZpkg = Path.Join(driverHome, "z42c.driver.zpkg");
+    string driverZpkg = Path.Join(driverHome, "z42c.driver.zbin");
     string stdlibDist = _libsDir(root);
     AssetLayout layout = b.Assets(root);
 
-    // (a) fixtures: src/toolchain/workload/dev/fixtures/{hello,multi_line}.z42 → <fixturesDir>/*.zpkg
+    // (a) fixtures: src/toolchain/workload/dev/fixtures/{hello,multi_line}.z42 → <fixturesDir>/*.zbin
     Directory.Create(layout.fixturesDir);
     int c = _compileFixture(vm, driverZpkg, stdlibDist, root, "hello", layout.fixturesDir);       if (c != 0) { return c; }
     c = _compileFixture(vm, driverZpkg, stdlibDist, root, "multi_line", layout.fixturesDir);      if (c != 0) { return c; }
@@ -195,17 +195,17 @@ int _compileFixture(string vm, string driverZpkg, string stdlibDist, string root
         .Arg("build").Arg(manifest).Arg("--release").Arg("--output-dir").Arg(destDir));
 }
 
-// Copy *.zpkg from libsDir into destDir (clearing stale zpkgs first). Unlike
+// Copy *.zbin from libsDir into destDir (clearing stale zpkgs first). Unlike
 // _pkgCopyLibs (which hardcodes <pkgDir>/libs/), destDir is arbitrary so each
 // platform's bundle convention works.
 int _copyZpkgsTo(string libsDir, string destDir) {
     Directory.Create(destDir);
     foreach (var f in Directory.Enumerate(destDir)) {
-        if (f.EndsWith(".zpkg")) { File.Delete(Path.Join(destDir, f)); }
+        if (f.EndsWith(".zbin")) { File.Delete(Path.Join(destDir, f)); }
     }
     int n = 0;
     foreach (var f in Directory.Enumerate(libsDir)) {
-        if (f.EndsWith(".zpkg")) { File.Copy(Path.Join(libsDir, f), Path.Join(destDir, f)); n = n + 1; }
+        if (f.EndsWith(".zbin")) { File.Copy(Path.Join(libsDir, f), Path.Join(destDir, f)); n = n + 1; }
     }
     Console.WriteLine("  stdlib: " + n + " zpkgs -> " + destDir);
     return 0;
@@ -217,7 +217,7 @@ int _copyZpkgsTo(string libsDir, string destDir) {
 void _writeFilesJson(string stdlibDir) {
     List<string> items = new List<string>();
     foreach (var f in _sortedStrings(Directory.Enumerate(stdlibDir))) {
-        if (f.EndsWith(".zpkg")) { items.Add("  \"" + f + "\""); }
+        if (f.EndsWith(".zbin")) { items.Add("  \"" + f + "\""); }
     }
     string json = "[\n" + String.Join(",\n", items.ToArray()) + (items.Count > 0 ? "\n" : "") + "]\n";
     File.WriteAllText(Path.Join(stdlibDir, "files.json"), json);

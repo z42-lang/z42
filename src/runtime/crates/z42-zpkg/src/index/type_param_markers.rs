@@ -61,8 +61,19 @@ pub fn parse_marker(s: &str) -> Option<(Marker<'_>, usize)> {
     } else {
         return None;
     };
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    let index: usize = rest[..digits].parse().ok()?;
+    // Find the end and decode the index in one pass.
+    let mut digits = 0;
+    let mut index = 0usize;
+    for byte in rest.bytes() {
+        if !byte.is_ascii_digit() {
+            break;
+        }
+        index = index.checked_mul(10)?.checked_add(usize::from(byte - b'0'))?;
+        digits += 1;
+    }
+    if digits == 0 {
+        return None;
+    }
     let head = s.len() - rest.len() + digits;
     if method {
         return Some((Marker::Method(index), head));
@@ -88,36 +99,47 @@ pub fn substitute_cow<'s>(
     s: &'s str,
     mut resolve: impl FnMut(Marker<'_>) -> Option<Cow<'s, str>>,
 ) -> Cow<'s, str> {
-    if let Some((marker, len)) = parse_marker(s) {
+    if let Some((marker, len)) = s.starts_with('$').then(|| parse_marker(s)).flatten() {
         if len == s.len() {
             return resolve(marker).unwrap_or(Cow::Borrowed(s));
         }
-    }
-    let mut out = String::with_capacity(s.len() + 16);
-    let mut i = 0;
-    let mut replaced = false;
-    while let Some(off) = s[i..].find('$') {
-        let at = i + off;
-        out.push_str(&s[i..at]);
-        match parse_marker(&s[at..]) {
-            Some((m, len)) => {
-                match resolve(m) {
-                    Some(name) => {
-                        out.push_str(&name);
-                        replaced = true;
-                    }
-                    None => out.push_str(&s[at..at + len]),
-                }
-                i = at + len;
-            }
-            None => {
-                out.push('$');
-                i = at + 1;
-            }
+        // A lone leading marker with a suffix (e.g. `$mta:0[]`) needs
+        // neither a second parse nor spare space for further replacements.
+        let suffix = &s[len..];
+        if !suffix.contains('$') {
+            let Some(name) = resolve(marker) else { return Cow::Borrowed(s) };
+            let mut out = String::with_capacity(name.len() + suffix.len());
+            out.push_str(&name);
+            out.push_str(suffix);
+            return Cow::Owned(out);
         }
     }
-    out.push_str(&s[i..]);
-    if replaced { Cow::Owned(out) } else { Cow::Borrowed(s) }
+    // Scan past unresolved markers and literal dollars without copying them.
+    // Only a successful replacement consumes the pending verbatim span.
+    let mut out = String::new();
+    let mut pending = 0;
+    let mut i = 0;
+    while let Some(off) = s[i..].find('$') {
+        let at = i + off;
+        let Some((m, len)) = parse_marker(&s[at..]) else {
+            i = at + 1;
+            continue;
+        };
+        i = at + len;
+        if let Some(name) = resolve(m) {
+            if pending == 0 {
+                out = String::with_capacity(s.len() + 16);
+            }
+            out.push_str(&s[pending..at]);
+            out.push_str(&name);
+            pending = i;
+        }
+    }
+    if pending == 0 {
+        return Cow::Borrowed(s);
+    }
+    out.push_str(&s[pending..]);
+    Cow::Owned(out)
 }
 
 /// The keyword spellings of built-in types (`type_names::canonical_arg`) — the only dot-free

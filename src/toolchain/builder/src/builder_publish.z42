@@ -74,7 +74,7 @@ int _pubDesktop(PublishCommand r, string rid) {
     // --self-contained (embed-workload-publish): produce a SELF-CONTAINED app that
     // embeds the z42 runtime (links libz42, runs in-process via z42_host_run_app),
     // vs the default apphost that spawns an external z42vm. Static/dynamic link per
-    // `[platform.desktop] link`. Distinct output shape (app dir: exe + app.zpkg +
+    // `[platform.desktop] link`. Distinct output shape (app dir: exe + app.zbin +
     // libs/), so it takes its own path and returns before the spawn-stub logic.
     if (r.SelfContained) {
         if (exeNames.Length > 1 && chosen.Length == 0) {
@@ -127,7 +127,7 @@ int _pubDesktop(PublishCommand r, string rid) {
         outPath = Path.Join(root, isWin ? (projName + ".exe") : projName);
     }
 
-    if (payloadRel.Length == 0) { payloadRel = projName + ".zpkg"; }
+    if (payloadRel.Length == 0) { payloadRel = projName + ".zbin"; }
     string appZpkg = _pubStage(zpkgSrc, Path.Join(root, payloadRel), projName, tomlPath, toml, rid);
 
     string outDir = Path.GetDirectoryName(outPath);
@@ -140,7 +140,7 @@ int _pubDesktop(PublishCommand r, string rid) {
 }
 
 // Self-contained desktop publish (embed-workload-publish): copy the PREBUILT
-// embed apphost + stage app.zpkg + libs so the app embeds the z42 runtime
+// embed apphost + stage app.zbin + libs so the app embeds the z42 runtime
 // (runs in-process via z42_host_run_app), no external z42vm. `link` (static |
 // dynamic, from [platform.desktop] link) selects which prebuilt host; dynamic
 // also ships libz42.<dyn> beside the exe. The embed apphost + stdlib + (dynamic)
@@ -148,7 +148,7 @@ int _pubDesktop(PublishCommand r, string rid) {
 // supplies them via env (Z42_EMBED_APPHOST / Z42_EMBED_LIBS / Z42_EMBED_DYLIB),
 // mirroring the spawn stub's Z42_APPHOST_TEMPLATE.
 //
-// Output app dir layout: <appDir>/{<projName>[.exe], app.zpkg, libs/*.zpkg
+// Output app dir layout: <appDir>/{<projName>[.exe], app.zbin, libs/*.zbin
 // [, libz42.<dyn>]}. The embed apphost resolves these relative to its own path.
 // ── helpers (minimal toml/path set, mirrored from launcher; Decision 4) ─────────
 
@@ -268,7 +268,7 @@ int _pubAll(string[] names, string manifest, TomlValue toml, bool reuse, string 
         string name = names[i];
         string src = _pubEnsureBuilt(manifest, toml, name, reuse || i > 0);
         if (src.Length == 0) { return 1; }
-        string app = _pubStage(src, Path.Join(root, name + ".zpkg"), name, manifest, toml, rid);
+        string app = _pubStage(src, Path.Join(root, name + ".zbin"), name, manifest, toml, rid);
         string output = Path.Join(root, rid.StartsWith("windows-") ? name + ".exe" : name);
         int rc = _pubProduceApphost(app, output, stub, rid);
         if (rc != 0) { return rc; }
@@ -276,9 +276,9 @@ int _pubAll(string[] names, string manifest, TomlValue toml, bool reuse, string 
     return 0;
 }
 
-// 已构建产物：<dist_dir>/<name>.zpkg（workspace 成员 → 成员布局，见 BuildLayout）。
+// 已构建产物：<dist_dir>/<name>.zbin（workspace 成员 → 成员布局，见 BuildLayout）。
 string _pubResolveZpkg(string tomlPath, TomlValue toml, string name) {
-    return Path.Join(_pubLayout(tomlPath).DistDir, name + ".zpkg");
+    return Path.Join(_pubLayout(tomlPath).DistDir, name + ".zbin");
 }
 
 // This project's own `[dependencies]` key names ("" if the section is missing).
@@ -343,7 +343,7 @@ int _builderBundleRepoDeps(string tomlPath, TomlValue toml, ProjectManifest mani
     }
     while (qh < qt) {
         string name = queue[qh]; qh = qh + 1;
-        string policy = _builderPrebuiltDeploy(manifest, name + ".zpkg");
+        string policy = _builderPrebuiltDeploy(manifest, name + ".zbin");
         if (policy == "shared" || policy == "sdk" || _builderIsFileReference(manifest, name)) { continue; }
         // 真·stdlib 成员：框架、只依赖框架 → 不复制、不递归（省遍历）。
         if (srcRoot.Length > 0 && Directory.Exists(Path.Join(Path.Join(srcRoot, "libraries"), name))) { continue; }
@@ -352,11 +352,11 @@ int _builderBundleRepoDeps(string tomlPath, TomlValue toml, ProjectManifest mani
         if (depTomlPath.Length == 0) { continue; }   // 无源 toml → 保守跳过，不阻断 publish。
         TomlValue depToml = TomlValue.Parse(File.ReadAllText(depTomlPath));
         // 复制判定：不在 shipped libs/ 才复制。
-        bool inLibs = (libsDir.Length > 0) && File.Exists(Path.Join(libsDir, name + ".zpkg"));
+        bool inLibs = (libsDir.Length > 0) && File.Exists(Path.Join(libsDir, name + ".zbin"));
         if (!inLibs) {
             string depZpkg = _pubEnsureBuilt(depTomlPath, depToml, name, reuse);
             if (depZpkg.Length == 0) { return 1; }
-            string dst = Path.Join(payloadDir, name + ".zpkg");
+            string dst = Path.Join(payloadDir, name + ".zbin");
             if (depZpkg != dst) { File.Copy(depZpkg, dst); }   // overwrite：dst 已存在 = 上一次的旧字节（fix-publish-stale-payload）
         }
         // 递归本依赖的依赖（穿透越界 lib）。
@@ -365,7 +365,7 @@ int _builderBundleRepoDeps(string tomlPath, TomlValue toml, ProjectManifest mani
         while (si < sub.Length) {
             string s = sub[si]; si = si + 1;
             ProjectManifest member = ManifestLoader.Load(depTomlPath);
-            string subPolicy = _builderPrebuiltDeploy(member, s + ".zpkg");
+            string subPolicy = _builderPrebuiltDeploy(member, s + ".zbin");
             if (subPolicy == "shared" || subPolicy == "sdk") { continue; }
             if (s != ownName && !_pubContains(seen, seenN, s)) { seen[seenN] = s; seenN = seenN + 1; queue[qt] = s; qt = qt + 1; }
         }
@@ -449,7 +449,7 @@ string _pubResolveDepToml(string parentTomlPath, TomlValue parentToml, string de
     if (path.Length > 0) {
         string base = Path.GetDirectoryName(parentTomlPath);
         if (base.Length == 0) { base = "."; }
-        if (path.EndsWith(".zpkg") || path.EndsWith(".ZPKG")) { return ""; }
+        if (_builderBinary(path) || path.EndsWith(".ZBIN")) { return ""; }
         ManifestLocation dloc = ManifestLocator.FromArgument(Path.Join(base, path));
         if (dloc.Kind == ManifestLocateKind.Project) { return dloc.ManifestPath; }
         return "";   // declared path but no single project manifest there → conservative skip
@@ -465,7 +465,7 @@ string _pubDepPath(TomlValue toml, string name) {
     TomlValue pv = null;
     if (!toml.TryGet("dependencies", ref deps)) { return ""; }
     if (!deps.TryGet(name, ref d))              { return ""; }
-    if (d.TryGet("path", ref pv) && pv.IsString()) { return pv.AsString(); }
+    if ((d.TryGet("path", ref pv) || d.TryGet("source", ref pv)) && pv.IsString()) { return pv.AsString(); }
     return "";
 }
 

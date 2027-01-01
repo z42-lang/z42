@@ -50,12 +50,12 @@ void _crossPrintFailure(string dir, int code, string outp) {
 }
 
 void _copyZpkgs(string srcDir, string dstDir) {
-    _copyAll(srcDir, dstDir, "*.zpkg");
+    _copyAll(srcDir, dstDir, "*.zbin");
 }
 
 // stdlib 只读：临时 Z42_LIBS 用硬链接，结束后删目录只断链；不支持时 _linkAll 回落 copy。
 void _copyStdlibZpkgs(string distDir, string dstDir) {
-    _linkAll(distDir, dstDir, "*.zpkg");
+    _linkAll(distDir, dstDir, "*.zbin");
     _linkAll(distDir, dstDir, "*.zsym");
 }
 
@@ -68,7 +68,7 @@ string _fixtureDist(string pkgDir) {
 
 string _firstZpkg(string dir) {
     if (!Directory.Exists(dir)) return "";
-    string[] hits = Path.Glob(dir, "*.zpkg");
+    string[] hits = Path.Glob(dir, "*.zbin");
     if (hits.Length == 0) return "";
     return hits[0];
 }

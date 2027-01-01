@@ -190,7 +190,7 @@ int _componentVerifyBundle(string root, string rid, string profile) {
     string pkg = _componentBundlePath(root, rid, profile);
     string work = _xtaskWork(root, "component-c-" + rid + "-" + profile);
     _resetDir(work);
-    string probe = Path.Join(work, "engine.zpkg");
+    string probe = Path.Join(work, "engine.zbin");
     string vm = rid == _detectHostRid() ? _pkgHostVm(_componentCargoOut(root, profile)) : _hostToolVm(root, "release");
     Process compile = _z42cProcMode(vm, _libsDir(root), _driverZpkg(root, "release"), "interp")
         .Arg("build").Arg(Path.Join(root, "src/runtime/tests/data/engine_component/engine.z42.toml"))
@@ -202,7 +202,7 @@ int _componentVerifyBundle(string root, string rid, string profile) {
         c = _componentDebugProbe(root, debug); if (c != 0) { return c; }
         string exe = _componentCBuild(root, pkg, rid, work, false, false, false, false, false, true);
         if (exe.Length == 0) { return 1; }
-        c = _componentCRun(exe, pkg, rid, Path.Join(debug, "engine.zpkg"), "interp", "no-compression");
+        c = _componentCRun(exe, pkg, rid, Path.Join(debug, "engine.zbin"), "interp", "no-compression");
         if (c != 0) { return c; }
     }
     c = _componentCVerifyStatic(root, pkg, rid, probe, work); if (c != 0) { return c; }

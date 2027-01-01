@@ -30,7 +30,7 @@ extern "C" {
 /* Handle to the process's host session. NULL = invalid. */
 typedef struct Z42Host*   Z42HostRef;
 
-/* Handle to a loaded .zbc or .zpkg program. NULL = invalid. */
+/* Handle to a loaded .zbc or .zbin program. NULL = invalid. */
 typedef struct Z42Module* Z42ModuleRef;
 
 /* Handle to a resolved entry (function / static method). NULL = invalid. */

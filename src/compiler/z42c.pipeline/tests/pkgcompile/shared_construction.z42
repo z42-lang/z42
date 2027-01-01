@@ -3,7 +3,7 @@ using Std.Harness;
 using Std.IO;
 using Std.Reflection;
 using Z42.Pipeline;
-using Z42.Package;
+using Z42.Binary;
 
 string _counterLibrary(string dir, string file, string constructors) {
     CompileInputs inputs = _inputs("namespace CounterLib; public class Counter {"
@@ -30,7 +30,7 @@ string _counterFactory(string dir) {
     call.DepCount = 1;
     CompileArtifacts art = PackageCompile.Compile(call);
     Assert.Equal(0, art.ErrorCount);
-    string path = Path.Join(dir, "demo.factory.zpkg");
+    string path = Path.Join(dir, "demo.factory.zbin");
     File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     return path;
 }
@@ -61,7 +61,7 @@ long _constructShared(string path, string library, string older) {
         Assert.Equal(source.Id, empty.GetType().Assembly.LoadContext.Id);
 
         var previous = source.LoadFresh(older);
-        Type missing = client.LoadResolved(path, (parent, file) => file == "demo.counter.zpkg"
+        Type missing = client.LoadResolved(path, (parent, file) => file == "demo.counter.zbin"
             ? DependencyResolution.Share(previous) : null, true).GetTypes()[0];
         bool rejected = false;
         try { make.Invoke(Activator.CreateInstance(missing), new object[] { 9 }); }
@@ -95,11 +95,11 @@ long _constructShared(string path, string library, string older) {
 void test_shared_construction() {
     string dir = File.CreateTempDir("shared-construction");
     try {
-        string library = _counterLibrary(dir, "demo.counter.zpkg",
+        string library = _counterLibrary(dir, "demo.counter.zbin",
             " public Counter() { count = count + 1; this.n = count; }"
             + " public Counter(int start) { int step = start / start; count = count + step; this.n = count + start; }");
         string path = _counterFactory(dir);
-        string older = _counterLibrary(dir, "older.zpkg", "");
+        string older = _counterLibrary(dir, "older.zbin", "");
         long id = _constructShared(path, library, older);
         GC.ForceCollect();
         Assert.True(AssemblyLoadContext.GetUnloadPath(id)[0].Contains("HostRoot.Saved"));

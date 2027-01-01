@@ -80,8 +80,8 @@ void _builderValidateWorkers(WorkspaceLayoutPlan plan, string profile) {
 
 void _builderValidateWorkerInputs(WorkspaceLayoutPlan plan, int node, ProjectManifest pm) {
     // [plugins] 条目在 graph worker 里已无合法形态：源码形态（源集 / 工程 path）本来就要拒——
-    // worker 拿不到插件源的构建序；按名 / `.zpkg` 制品形态已删除（deps-plugin-routing 收官）——
-    // 预构建插件产物改走 [dependencies] 的 `.zpkg` path（下方放行）。
+    // worker 拿不到插件源的构建序；按名 / `.zbin` 制品形态已删除（deps-plugin-routing 收官）——
+    // 预构建插件产物改走 [dependencies] 的 `.zbin` path（下方放行）。
     int p = 0;
     while (p < pm.PluginCount) {
         throw new Exception("package graph workers require prebuilt plugin inputs: " + pm.Plugins[p].Name);
@@ -100,11 +100,11 @@ void _builderValidateWorkerInputs(WorkspaceLayoutPlan plan, int node, ProjectMan
     j = 0;
     while (j < pm.DepCount) {
         DepEntry de = pm.Deps[j]; j = j + 1;
-        // `.zpkg` path 依赖是自带输入的预构建产物（deps-plugin-routing：读头分流——插件包走工具链、
-        // 不进运行期解析域；与原 [plugins] .zpkg 预构建输入同一角色，不查成员表/Z42_LIBS）。
-        if (de.Path.Length > 0 && de.Path.EndsWith(".zpkg")) { continue; }
+        // `.zbin` path 依赖是自带输入的预构建产物（deps-plugin-routing：读头分流——插件包走工具链、
+        // 不进运行期解析域；与原 [plugins] .zbin 预构建输入同一角色，不查成员表/Z42_LIBS）。
+        if (de.Path.Length > 0 && _builderBinary(de.Path)) { continue; }
         string name = de.Name;
-        if (WorkspacePlan.IndexOfName(plan.Names, plan.Count, name) < 0 && !File.Exists(Path.Join(libs, name + ".zpkg"))) {
+        if (WorkspacePlan.IndexOfName(plan.Names, plan.Count, name) < 0 && !File.Exists(Path.Join(libs, name + ".zbin"))) {
             throw new Exception("builder graph external dependencies must already be framework inputs: " + name);
         }
     }
@@ -146,7 +146,7 @@ void _builderSeedPrerequisites(WorkspaceCompileDomain domain) {
     while (i < domain.Members.Length) {
         if (domain.Visible[i]) {
             string dist = domain.Directories[i]; string name = domain.Members[i];
-            if (!File.Exists(Path.Join(dist, name + ".zpkg"))) { throw new Exception("missing completed prerequisite: " + name); }
+            if (!File.Exists(Path.Join(dist, name + ".zbin"))) { throw new Exception("missing completed prerequisite: " + name); }
             WsSiblings.Note(name, dist);
         }
         i = i + 1;
@@ -158,7 +158,7 @@ Inputs _builderDomainInputs(WorkspaceCompileDomain domain) {
     int i = 0;
     while (i < domain.Members.Length) {
         if (domain.Visible[i]) {
-            string[] one = new string[1]; one[0] = Path.Join(domain.Directories[i], domain.Members[i] + ".zpkg");
+            string[] one = new string[1]; one[0] = Path.Join(domain.Directories[i], domain.Members[i] + ".zbin");
             deps = _concat(deps, one);
         }
         i = i + 1;
@@ -171,7 +171,7 @@ Inputs _builderDomainInputs(WorkspaceCompileDomain domain) {
 
 // A framework/SDK directory may contain stale member copies. Only the owned primary is an input.
 string[] _builderExternalInputs(WorkspaceCompileDomain domain, string directory) {
-    string[] files = Path.Glob(directory, "*.zpkg");
+    string[] files = _builderBinaries(directory);
     string[] accepted = new string[files.Length];
     int count = 0; int i = 0;
     while (i < files.Length) {
@@ -192,9 +192,9 @@ int _builderBundleCompleted(string payload) {
     while (i < domain.Members.Length) {
         if (domain.Visible[i]) {
             string name = domain.Members[i]; string dist = domain.Directories[i];
-            string source = Path.Join(dist, name + ".zpkg");
+            string source = Path.Join(dist, name + ".zbin");
             if (!File.Exists(source)) { ConsoleError.WriteLine("missing completed package: " + name); return 1; }
-            _copyBuilderPackage(source, Path.Join(payload, name + ".zpkg"), true);
+            _copyBuilderPackage(source, Path.Join(payload, name + ".zbin"), true);
         }
         i = i + 1;
     }

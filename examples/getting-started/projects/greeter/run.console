@@ -18,11 +18,11 @@ Hello, 小明!
 # ANCHOR_END: run
 # ANCHOR: build
 $ z42 build
-no changes; preserved -> ./artifacts/debug/dist/greeter.zpkg
+no changes; preserved -> ./artifacts/debug/dist/greeter.zbin
 cached: 2/2 files
 # ANCHOR_END: build
 # ANCHOR: run-artifact
-$ z42 run artifacts/debug/dist/greeter.zpkg -- 小明
+$ z42 run artifacts/debug/dist/greeter.zbin -- 小明
 Hello, 小明!
 # ANCHOR_END: run-artifact
 # ANCHOR: clean

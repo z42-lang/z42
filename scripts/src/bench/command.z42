@@ -44,11 +44,11 @@ class BenchCommand : Command {
     public double ThresholdPauseMax = Double.Parse(BenchThresholds.PauseMaxRel);
     [Option("A/B: base z42vm binary")] public string BaseVm = "";
     [Option("A/B: base flat libs dir (stdlib + z42c siblings)")] public string BaseLibs = "";
-    [Option("A/B: base z42c.driver.zpkg")] public string BaseDriver = "";
+    [Option("A/B: base z42c.driver.zbin")] public string BaseDriver = "";
     // PR 侧工具链显式传入（三项同给；不给 = 树内那套）。CI 用它让两侧同形（路径等长、libs 同配方）。
     [Option("A/B: PR-side z42vm (default: in-tree)")] public string PrVm = "";
     [Option("A/B: PR-side flat libs dir (default: in-tree stdlib flat)")] public string PrLibs = "";
-    [Option("A/B: PR-side z42c.driver.zpkg (default: in-tree)")] public string PrDriver = "";
+    [Option("A/B: PR-side z42c.driver.zbin (default: in-tree)")] public string PrDriver = "";
 
     public BenchCommand() : base("bench", "benchmarks") {
         this.SetDefaultAction("e2e hyperfine scenarios");

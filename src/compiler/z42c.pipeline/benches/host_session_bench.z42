@@ -25,17 +25,17 @@ public sealed class HostFixture {
         File.WriteAllText(Path.Join(this.Root, "z42.toml"),
             "[project]\nname = \"bench.host.session\"\nversion = \"0.1.0\"\nkind = \"lib\"\n");
         ProjectManifest pm = ManifestLoader.Load(Path.Join(this.Root, "z42.toml"));
-        this._request = new CompileRequest(this.Root, Path.Join(this.Root, "out/app.zpkg"),
+        this._request = new CompileRequest(this.Root, Path.Join(this.Root, "out/app.zbin"),
             new string[0], release ? "release" : "debug", release, incremental, "lib", new string[0], 0);
         this._request.Manifest = pm;
         this._compiler = new Z42cCompiler();
     }
 
     public void UseCore() {
-        string core = Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg");
+        string core = Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zbin");
         string lib = Path.Join(this.Root, "lib");
         Directory.Create(lib);
-        string path = Path.Join(lib, "z42.core.zpkg");
+        string path = Path.Join(lib, "z42.core.zbin");
         File.WriteAllBytes(path, File.ReadAllBytes(core));
         this._request.Deps = new string[] { path };
     }
@@ -150,7 +150,7 @@ byte[] dependency(string dir, string version, string extra) {
     File.WriteAllText(Path.Join(dir, "src/dep.z42"), "namespace Dep;\npublic class Item { public int Value; " + extra + " }\n");
     CollectingReporter rep = new CollectingReporter();
     BuildOptions o = new BuildOptions(ManifestLoader.Load(manifest), dir, BuildRole.HostTarget, false, rep);
-    o.OutputZpkg = Path.Join(dir, "out/bench.dep.zpkg");
+    o.OutputZpkg = Path.Join(dir, "out/bench.dep.zbin");
     if (new BuildSession(o).Run().Code != BuildExit.Ok) { throw new Exception(rep.ErrorsText()); }
     return File.ReadAllBytes(o.OutputZpkg);
 }
@@ -158,8 +158,8 @@ byte[] dependency(string dir, string version, string extra) {
 ProjectManifest lifetimeProject(string dir, string libs) {
     Directory.Create(Path.Join(dir, "src"));
     Directory.Create(libs);
-    string core = Path.Join(libs, "z42.core.zpkg");
-    File.WriteAllBytes(core, File.ReadAllBytes(Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg")));
+    string core = Path.Join(libs, "z42.core.zbin");
+    File.WriteAllBytes(core, File.ReadAllBytes(Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zbin")));
     File.WriteAllText(Path.Join(dir, "src/service.z42"), "namespace Client;\n"
         + "public interface IG { int Hi(); }\npublic class G : IG { public int Hi() { return 1; } }\n"
         + "public class Svc { [Forward(typeof(IG))] private G _g; public Svc() { this._g = new G(); } }\n");
@@ -203,7 +203,7 @@ void generations(string root, bool stages) {
     string dir = Path.Join(root, "app");
     string libs = Path.Join(root, "libs");
     ProjectManifest pm = lifetimeProject(dir, libs);
-    string dep = Path.Join(libs, "bench.dep.zpkg");
+    string dep = Path.Join(libs, "bench.dep.zbin");
     string cache = Path.Join(BuildLayout.Resolve(pm, dir, false).CacheDir, "host-target");
     string expected = "";
     string warnings = "";
@@ -228,7 +228,7 @@ void generations(string root, bool stages) {
         o.Incremental = true;
         o.MeasureCompilation = true;
         o.BaseLibs = new string[] { libs }; o.BaseLibsN = 1;
-        o.OutputZpkg = Path.Join(dir, "out/app.zpkg");
+        o.OutputZpkg = Path.Join(dir, "out/app.zbin");
         BuildSession session = new BuildSession(o);
         long start = Clock.MonoNanos();
         BuildResult result = session.Run();
@@ -264,8 +264,8 @@ void lifetime(bool stages) {
         Console.WriteLine("closed_heap_bytes=" + GC.UsedBytes().ToString());
     } finally {
         // The decoder memo belongs to the process, not to a BuildSession.
-        DepScanCache.InvalidateOutput(Path.Join(root, "libs/bench.dep.zpkg"));
-        DepScanCache.InvalidateOutput(Path.Join(root, "libs/z42.core.zpkg"));
+        DepScanCache.InvalidateOutput(Path.Join(root, "libs/bench.dep.zbin"));
+        DepScanCache.InvalidateOutput(Path.Join(root, "libs/z42.core.zbin"));
         Directory.Delete(root, true);
     }
     GC.ForceCollect();

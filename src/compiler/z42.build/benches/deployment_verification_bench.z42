@@ -21,12 +21,12 @@ void bench_verify_unchanged_deployment_payload(Bencher b) {
         File.WriteAllBytes(source, payload);
 
         var first = new DeploymentCopies(dist, "payload-bench", ".z42-deps-");
-        first.Add("dependency.zpkg", source, payload);
+        first.Add("dependency.zbin", source, payload);
         first.Apply();
 
         b.iter(() => {
             var plan = new DeploymentCopies(dist, "payload-bench", ".z42-deps-");
-            plan.Add("dependency.zpkg", source, payload);
+            plan.Add("dependency.zbin", source, payload);
             plan.Apply();
         });
     } finally { Directory.Delete(dir, true); }
@@ -46,14 +46,14 @@ void bench_verify_unchanged_deployment_payload_memoized(Bencher b) {
 
         Blake3Memo warm = Blake3Memo.Open(cache);
         var first = new DeploymentCopies(dist, "payload-bench", ".z42-deps-", warm);
-        first.Add("dependency.zpkg", source, payload);
+        first.Add("dependency.zbin", source, payload);
         first.Apply();
         warm.Save();
 
         b.iter(() => {
             Blake3Memo hashes = Blake3Memo.Open(cache);
             var plan = new DeploymentCopies(dist, "payload-bench", ".z42-deps-", hashes);
-            plan.Add("dependency.zpkg", source, payload);
+            plan.Add("dependency.zbin", source, payload);
             plan.Apply();
             hashes.Save();
         });

@@ -67,7 +67,7 @@ pub(crate) enum UnloadOutcome {
 }
 
 /// Counts of retaining edges in the last completed major sweep, never handles.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 pub(super) struct Retention {
     pub(super) contexts: usize,
     pub(super) assemblies: usize,
@@ -127,6 +127,9 @@ struct AssemblyEntry {
     module: Option<Arc<Module>>,
 }
 
+/// Shared with cache cleanup. Only a concurrent publication copies the list.
+pub(super) type StaticModules = Arc<Vec<(AssemblyId, Arc<Module>)>>;
+
 /// Per-`VmCore` registry of load contexts and assemblies. Guarded by a
 /// `Mutex` on `VmCore`. Root context (id 0) + root assembly (id 0) are
 /// pre-populated by [`ContextRegistry::new`].
@@ -140,13 +143,13 @@ pub(crate) struct ContextRegistry {
     pub(super) resident: HashMap<AssemblyId, ResidentPackage>,
     /// Explicitly unloading contexts and opt-in automatic contexts. Ordinary
     /// active contexts never participate in the per-object ownership scan.
-    pending: ContextLiveness,
+    pending: Arc<ContextLiveness>,
     /// Number of contexts in `Unloading` state. GC gates its per-object liveness
     /// hook on this being > 0 (zero-cost when no unload is in flight). `Arc` so
     /// the GC can read it cheaply without locking the registry.
     unloading_count: Arc<AtomicUsize>,
-    /// Only modules declaring traced static slots participate in root scans.
-    static_modules: HashMap<ContextId, Vec<AssemblyId>>,
+    /// Modules with traced static slots or private imports.
+    static_modules: HashMap<ContextId, StaticModules>,
     pub(super) static_owners: Arc<AtomicUsize>,
 }
 
@@ -246,7 +249,7 @@ impl ContextRegistry {
                 context: ContextId::ROOT,
                 module: None,
             })]),
-            pending: ContextLiveness::default(),
+            pending: Arc::default(),
             resident: HashMap::new(),
             static_modules: HashMap::new(),
             static_owners: Arc::new(AtomicUsize::new(0)),
@@ -338,11 +341,13 @@ impl ContextRegistry {
         self.next_assembly = self.next_assembly.checked_add(1).expect("assembly ID exhaustion");
         let module = Arc::new(module);
         if module.private.as_ref().is_some_and(|p| p.has_references()) {
-            self.static_modules.entry(ctx).or_default().push(aid);
+            Arc::make_mut(self.static_modules.entry(ctx).or_default()).push((aid, module.clone()));
             self.static_owners.store(self.static_modules.len(), Ordering::Release);
         }
         if owner.is_collectible {
-            if self.pending.unloading.contains(&ctx) { self.pending.track(ctx, aid, &module); }
+            if self.pending.unloading.contains(&ctx) {
+                Arc::make_mut(&mut self.pending).track(ctx, aid, &module);
+            }
             for td in module.type_registry.values() {
                 td.set_assembly_id(aid);
             }
@@ -362,8 +367,7 @@ impl ContextRegistry {
     ) {
         for (&id, assemblies) in &self.static_modules {
             let unconditional = !self.pending.unloading.contains(&id);
-            for &aid in assemblies {
-                let module = self.assemblies[&aid.0].module.as_ref().expect("private module");
+            for &(aid, ref module) in assemblies.iter() {
                 visit(id, aid, unconditional, module);
             }
         }
@@ -385,7 +389,7 @@ impl ContextRegistry {
     pub(super) fn enable_automatic(&mut self, ctx: ContextId) {
         let entry = &self.contexts[&ctx.0];
         assert!(entry.is_collectible && entry.state == ContextState::Active && entry.assemblies.is_empty());
-        if self.pending.unloading.insert(ctx) {
+        if Arc::make_mut(&mut self.pending).unloading.insert(ctx) {
             self.unloading_count.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -406,23 +410,17 @@ impl ContextRegistry {
             ContextState::Active => {
                 entry.state = ContextState::Unloading;
                 entry.packages = HashMap::new();
-                if self.pending.unloading.insert(ctx) {
+                if !self.pending.unloading.contains(&ctx) {
+                    let pending = Arc::make_mut(&mut self.pending);
+                    pending.unloading.insert(ctx);
                     for &aid in &entry.assemblies {
-                        self.pending.track(ctx, aid, self.assemblies[&aid.0].module.as_ref().unwrap());
+                        pending.track(ctx, aid, self.assemblies[&aid.0].module.as_ref().unwrap());
                     }
                     self.unloading_count.fetch_add(1, Ordering::Relaxed);
                 }
                 UnloadOutcome::Marked
             }
             ContextState::Unloading | ContextState::Reclaimed => UnloadOutcome::AlreadyUnloading,
-        }
-    }
-
-    pub(super) fn publish_retention(&mut self, observed: HashMap<ContextId, Retention>) {
-        for (id, counts) in observed {
-            if let Some(entry) = self.contexts.get_mut(&id.0) {
-                entry.retained = Some(counts);
-            }
         }
     }
 
@@ -442,34 +440,56 @@ impl ContextRegistry {
     }
 
     /// Later unloads cannot join an in-progress sweep.
-    pub(crate) fn liveness_snapshot(&self) -> ContextLiveness {
+    pub(crate) fn liveness_snapshot(&self) -> Arc<ContextLiveness> {
         self.pending.clone()
     }
 
     /// Reclaim unreferenced contexts that were already unloading when marking finished.
     /// An unload between sweep slices waits for the next complete liveness scan.
-    pub(crate) fn reclaim(
-        &mut self, snapshot: &ContextLiveness, live: &HashSet<ContextId>,
+    pub(super) fn reclaim(
+        &mut self, snapshot: Arc<ContextLiveness>, live: &HashMap<ContextId, Retention>,
     ) -> (usize, HashSet<AssemblyId>, HashSet<TypeId>) {
-        let to_reclaim: Vec<ContextId> = snapshot.unloading
-            .iter()
-            .copied()
-            .filter(|id| {
-                // An automatic owner may publish a new assembly between
-                // sweep slices. Its instances are absent from this snapshot.
-                !live.contains(id) && self.contexts.get(&id.0).is_some_and(|owner| {
-                    owner.assemblies.last().is_none_or(|aid| snapshot.asm_to_ctx.contains_key(&aid.0))
-                })
-            })
-            .collect();
+        let mut to_reclaim = Vec::new();
+        for &id in &snapshot.unloading {
+            let Some(owner) = self.contexts.get_mut(&id.0) else { continue };
+            if let Some(&counts) = live.get(&id) {
+                owner.retained = Some(counts);
+                continue;
+            }
+            // An automatic owner may publish a new assembly between
+            // sweep slices. Its instances are absent from this snapshot.
+            if owner.assemblies.last().is_none_or(|aid| snapshot.asm_to_ctx.contains_key(&aid.0)) {
+                to_reclaim.push(id);
+            }
+        }
 
+        // Release this sweep's reader before mutating the index. Only another
+        // outstanding snapshot (e.g. diagnostics) needs a private copy.
+        drop(snapshot);
+        if to_reclaim.is_empty() {
+            return (0, HashSet::new(), HashSet::new());
+        }
+        // Compare against the current registry, not the sweep's older view.
+        // With no survivors, discard the indexes without copying or pruning them.
+        let mut remaining = if to_reclaim.len() == self.pending.unloading.len() {
+            if let Some(index) = Arc::get_mut(&mut self.pending) {
+                *index = ContextLiveness::default();
+            } else {
+                self.pending = Arc::default();
+            }
+            None
+        } else {
+            Some(Arc::make_mut(&mut self.pending))
+        };
         let mut assemblies = HashSet::new();
         let mut types = HashSet::new();
         for cid in &to_reclaim {
             self.static_modules.remove(cid);
             let context = self.contexts.remove(&cid.0).expect("verified unloading context");
             for &aid in &context.assemblies {
-                self.pending.asm_to_ctx.remove(&aid.0);
+                if let Some(index) = &mut remaining {
+                    index.asm_to_ctx.remove(&aid.0);
+                }
                 if let Some(entry) = self.assemblies.remove(&aid.0) {
                     if let Some(module) = entry.module {
                         // A reflective query can hold an Arc past registry removal.
@@ -477,31 +497,27 @@ impl ContextRegistry {
                         if let Some(private) = &module.private { private.clear_references(); }
                         assemblies.insert(aid);
                         for td in module.type_registry.values() {
-                            let address = Arc::as_ptr(td) as usize;
-                            self.pending.td_to_ctx.remove(&address);
-                            self.pending.definitions.remove(&td.id);
+                            if let Some(index) = &mut remaining {
+                                index.td_to_ctx.remove(&(Arc::as_ptr(td) as usize));
+                                index.definitions.remove(&td.id);
+                            }
                             types.insert(td.id);
                         }
                         // `module` drops here → Arc<TypeDesc>/functions/strings freed.
                     }
                 }
             }
-            self.pending.unloading.remove(cid);
+            if let Some(index) = &mut remaining {
+                index.unloading.remove(cid);
+            }
             self.unloading_count.fetch_sub(1, Ordering::Relaxed);
         }
-        if !to_reclaim.is_empty() {
-            self.static_owners.store(self.static_modules.len(), Ordering::Release);
-            if let Some(target) = crate::metadata::reflection::unload_index_target(
-                self.static_modules.len(), self.static_modules.capacity(),
-            ) {
-                self.static_modules.shrink_to(target);
-            }
+        use crate::metadata::reflection::unload_index_target;
+        self.static_owners.store(self.static_modules.len(), Ordering::Release);
+        if let Some(target) = unload_index_target(self.static_modules.len(), self.static_modules.capacity()) {
+            self.static_modules.shrink_to(target);
         }
-        if self.pending.is_empty() {
-            self.pending = ContextLiveness::default();
-        } else if !to_reclaim.is_empty() {
-            use crate::metadata::reflection::unload_index_target;
-            let pending = &mut self.pending;
+        if let Some(pending) = remaining {
             if let Some(target) = unload_index_target(pending.asm_to_ctx.len(), pending.asm_to_ctx.capacity()) {
                 pending.asm_to_ctx.shrink_to(target);
             }
@@ -535,6 +551,14 @@ impl ContextRegistry {
 
     pub(crate) fn package_assembly(&self, ctx: ContextId, name: &str) -> Option<AssemblyId> {
         self.contexts.get(&ctx.0)?.packages.get(name).copied()
+    }
+
+    /// Snapshot both lists under one guard. Every linked receiver belongs to
+    /// an import, so its module is already indexed for conditional GC roots.
+    pub(super) fn cache_cleanup(&self, ctx: ContextId) -> Option<(Vec<AssemblyId>, Option<StaticModules>)> {
+        let owner = self.contexts.get(&ctx.0)?;
+        if !owner.is_collectible { return None; }
+        Some((owner.assemblies.clone(), self.static_modules.get(&ctx).cloned()))
     }
 
     pub(crate) fn context_assemblies(&self, ctx: ContextId) -> Vec<AssemblyId> {

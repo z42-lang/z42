@@ -10,8 +10,8 @@ exists = ["app/aexe{exe}", "app/bexe{exe}"]
 args = ["publish", "app", "--bin", "aexe", "-o", "delivery", "--no-build"]
 env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
 exit = 0
-exists = ["delivery/aexe{exe}", "delivery/aexe.zpkg"]
-absent = ["delivery/bexe{exe}", "delivery/bexe.zpkg"]
+exists = ["delivery/aexe{exe}", "delivery/aexe.zbin"]
+absent = ["delivery/bexe{exe}", "delivery/bexe.zbin"]
 
 [[step]]
 tool = "copy"
@@ -27,8 +27,8 @@ stdout_contains = ["A_OK"]
 
 [[step]]
 tool = "copy"
-from = "app/dist/aexe.zpkg"
-to = "app/dist/bexe.zpkg"
+from = "app/dist/aexe.zbin"
+to = "app/dist/bexe.zbin"
 
 [[step]]
 args = ["publish", "app", "-o", "invalid", "--no-build"]

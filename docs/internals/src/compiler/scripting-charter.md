@@ -16,7 +16,7 @@
 
 z42 设计目标是"全栈系统语言"，host-equivalent 动态编译能力（运行时 `Eval(source)` / `Compile(source)`）应该全平台可用。问题是：mobile/WASM 不适合 ship 一个原生 toolchain（NativeAOT 矩阵脆 + 包体 15–30 MB）。
 
-观察：z42c 全部由 z42 编写，compiler 自身 = 一组 `.zpkg`，跟随 VM 走，零额外 toolchain。这意味着 **"全平台 compiler" 是白送的** —— 只要 compiler 已经被组织成包形态。
+观察：z42c 全部由 z42 编写，compiler 自身 = 一组 `.zbin`，跟随 VM 走，零额外 toolchain。这意味着 **"全平台 compiler" 是白送的** —— 只要 compiler 已经被组织成包形态。
 
 本 charter 定义这件事的**目标形态**，让自举工作 + scripting 工作向同一方向收敛。
 
@@ -50,7 +50,7 @@ compiler 域的包都在 [`src/compiler/`](https://github.com/z42-lang/z42/blob/
 | 包 | 层级 | 命名空间 | 主要类型 |
 |---|:---:|------|------|
 | `z42c.core` | L1 | `Z42.Core` | `Diagnostic` / `Span` / `DiagnosticBag` / `LanguageFeatures` |
-| `z42.package` | L1 | `Z42.IR` / `Z42.Package` | IR 模型 / `ZbcReader` / `ZbcWriter` / `ZpkgBuilder` / `BinaryFormat` |
+| `z42.binary` | L1 | `Z42.IR` / `Z42.Binary` | IR 模型 / `ZbcReader` / `ZbcWriter` / `ZpkgBuilder` / `BinaryFormat` |
 | `z42c.syntax` | L1 | `Z42.Syntax` | `Lexer` / `Parser` / AST 节点 |
 | `z42c.optimization` | L2 | `Z42.Optimization` | `IrOptPipeline` / `Opt` / 各优化 pass |
 | `z42c.symbols` | L2 | `Z42.Symbols` | `SymbolCollector` / `SymbolTable` / `Z42Type` / `StructLayout` |
@@ -62,7 +62,7 @@ compiler 域的包都在 [`src/compiler/`](https://github.com/z42-lang/z42/blob/
 | `z42c.driver` | L3 | `Z42.Driver` | CLI 命令路由（build / check / disasm / explain / test）|
 
 层级分配理由：
-- **L1**（`z42c.core` / `z42.package` / `z42c.syntax`）：纯数据结构 + 字节流；任何独立工具可单独消费（fmt / lsp / disasm 等）
+- **L1**（`z42c.core` / `z42.binary` / `z42c.syntax`）：纯数据结构 + 字节流；任何独立工具可单独消费（fmt / lsp / disasm 等）
 - **L2**（`z42c.optimization` / `z42c.semantics` / `z42c.emission` / `z42.project` / `z42c.pipeline`）：需要 `z42.io` 文件能力（加载 zpkg / 写 zbc）
 - **L3**（`z42.scripting` / `z42c.driver`）：消费 pipeline 的 API 层 + CLI
 
@@ -75,7 +75,7 @@ z42.core (prelude)
   ↓
 z42c.core ──────────────┐
                          ↓
-z42.package ────────┐    │
+z42.binary ────────┐    │
                      ↓   ↓
                 z42c.syntax
                      ↓
@@ -184,7 +184,7 @@ ScriptOptions opts = ScriptOptions.Default;
 | Doc | 关系 |
 |-----|------|
 | [`compiler-architecture.md`](../formats/zpkg.md) | compiler 形态以 z42-written 源（`src/compiler/`）+ 本 charter 为 SoT |
-| `compilation.md` | 编译产物粒度策略；自举后维持不变（z42 compiler 产出同一种 .zbc / .zpkg）|
+| `compilation.md` | 编译产物粒度策略；自举后维持不变（z42 compiler 产出同一种 .zbc / .zbin）|
 | [`project.md`](https://z42-lang.github.io/z42/reference/toolchain/z42-toml.html) | manifest schema；自举后 `z42.project` 实现这套 schema |
 | [`runtime/embedding.md`](../runtime/embedding.md) | VM 嵌入 API；scripting 在其上加 in-memory module 加载（C2 引入）|
 | [`runtime/hot-reload.md`](../runtime/hot-reload.md) | runtime 加载模块；scripting 与 hot-reload 共享 `Vm.LoadInMemoryModule(bytes)` 接口 |

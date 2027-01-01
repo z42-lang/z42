@@ -2,7 +2,7 @@
 
 ## 职责
 
-提供 SwiftPM 宿主接口（`import Z42VM`），Swift / SwiftUI iOS app 运行 packed `.zpkg`。运行时按 RID 发布 libz42.a 与 z42.framework；SwiftPM 所需的静态适配封装在本地生成，不在 runtime 包重复分发；
+提供 SwiftPM 宿主接口（`import Z42VM`），Swift / SwiftUI iOS app 运行 packed `.zbin`。运行时按 RID 发布 libz42.a 与 z42.framework；SwiftPM 所需的静态适配封装在本地生成，不在 runtime 包重复分发；
 并含 iOS 平台 workload 的 appbuilder（`export`）与 R1–R7 嵌入契约测试。默认 interp；模拟器可显式选择 JIT，真机不包含 JIT 实现。
 不做：编译 `.z42`（host 端 z42c 预编）。
 
@@ -24,7 +24,7 @@ import Z42VM
 
 let vm = try Z42VM(fileResolver: BundleZpkgResolver(),
                    stdoutHandler: { bytes in print(String(decoding: bytes, as: UTF8.self)) })
-try vm.runApp("app.zpkg")
+try vm.runApp("app.zbin")
 ```
 
 构建：
@@ -35,7 +35,7 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
 ./xtask test app ios                 # bundle + assets，再在模拟器上跑
 ```
 
-分步时，`test app ios bundle` 先把原生 runtime 建成 runtime pack（`artifacts/intermediate/toolchain/workload/ios/runtime/native/`，模拟器 + macOS host 切片），再由 z42b 连同嵌入语料铺进宿主工程；`test app ios assets` 放 R1–R7 夹具与 stdlib。宿主工程副本在 `artifacts/intermediate/toolchain/workload/ios/host/`（不写本目录）：`Z42VM.xcframework/`、`Resources/stdlib/*.zpkg`。`test app ios build` 只建 runtime pack，切片是全部三个（真机 + 模拟器 + macOS host）。
+分步时，`test app ios bundle` 先把原生 runtime 建成 runtime pack（`artifacts/intermediate/toolchain/workload/ios/runtime/native/`，模拟器 + macOS host 切片），再由 z42b 连同嵌入语料铺进宿主工程；`test app ios assets` 放 R1–R7 夹具与 stdlib。宿主工程副本在 `artifacts/intermediate/toolchain/workload/ios/host/`（不写本目录）：`Z42VM.xcframework/`、`Resources/stdlib/*.zbin`。`test app ios build` 只建 runtime pack，切片是全部三个（真机 + 模拟器 + macOS host）。
 
 模拟器选择 JIT：`Z42VM(..., execMode: .jit)`；运行时提供独立 `libz42_jit.a` / `z42_jit.framework`。真机请求 JIT 明确报错。
 

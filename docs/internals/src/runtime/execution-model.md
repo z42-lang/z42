@@ -22,7 +22,7 @@ Source Code
     ┌──────────┬──────────┬──────────┐
     ↓          ↓          ↓          ↓
 [Interpreter] [JIT]    [AOT]    [Package]
-  (Execute      (Hot     (Offline   (.zpkg
+  (Execute      (Hot     (Offline   (.zbin
    directly)   compile) compile)    dist)
 ```
 

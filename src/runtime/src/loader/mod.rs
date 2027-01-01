@@ -88,3 +88,11 @@ pub use ffi::{z42_native_register_shared, z42_native_register_static};
 
 #[cfg(test)]
 pub(crate) mod test_support;
+
+fn compiled_stem(file: &str) -> Option<&str> {
+    file.strip_suffix(".zbin")
+}
+
+fn compiled_name(package: &str) -> String {
+    format!("{package}.zbin")
+}

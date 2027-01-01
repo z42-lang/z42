@@ -12,7 +12,7 @@ BuildOptions _options(string name, string text) {
         "[project]\nname = \"host." + name + "\"\nversion = \"0.1.0\"\nkind = \"lib\"\n");
     ProjectManifest pm = ManifestLoader.Load(Path.Join(dir, "z42.toml"));
     BuildOptions o = new BuildOptions(pm, dir, BuildRole.HostTarget, false, new CollectingReporter());
-    o.OutputZpkg = Path.Join(dir, "out/app.zpkg");
+    o.OutputZpkg = Path.Join(dir, "out/app.zbin");
     o.Incremental = true;
     return o;
 }
@@ -191,8 +191,8 @@ void test_host_forward_reuses_unchanged_original_units_and_invalidates_on_remova
         // 只提供 Forward 所需的 core，避免宿主的 z42.harness 自动携带外部分析器。
         string lib = Path.Join(o.ProjectDir, "lib");
         Directory.Create(lib);
-        string core = Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg");
-        File.WriteAllBytes(Path.Join(lib, "z42.core.zpkg"), File.ReadAllBytes(core));
+        string core = Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zbin");
+        File.WriteAllBytes(Path.Join(lib, "z42.core.zbin"), File.ReadAllBytes(core));
         o.BaseLibs = new string[] { lib };
         o.BaseLibsN = 1;
         File.WriteAllText(Path.Join(o.ProjectDir, "src/use.z42"), "int Read() { return new Svc().Hi(); }\n");

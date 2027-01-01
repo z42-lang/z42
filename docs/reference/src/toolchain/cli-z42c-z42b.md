@@ -12,7 +12,7 @@
 
 SDK 的 `bin/` 下有四个可以直接敲的可执行工具（均支持 `-h/--help` 与 `-V/--version`）：
 
-- **`z42c`** — 纯编译器。对工程、工作区（恒为全部成员）或单个源文件做平台无关编译，产出 `.zpkg` / `.zbc`。不感知 `--rid`、`default_members` 或 `BuildHooks`。
+- **`z42c`** — 纯编译器。对工程、工作区（恒为全部成员）或单个源文件做平台无关编译，产出 `.zbin` / `.zbc`。不感知 `--rid`、`default_members` 或 `BuildHooks`。
 - **`z42b`** — 项目生命周期与构建编排器。拥有 `new` / `build` / `test` / `bench` / `clean` 与桌面端 `publish`；`z42` 将项目类命令单向转发给它，它再把纯包编译委派给同址 `bin/z42c`（无 `bin/z42c` 的开发树回退进程内 `Z42cCompiler`）。
 - **`z42d`** — 开发者工具，提供 `doc`（查询文档）、`install`（安装编辑器集成）、`symbolicate`（还原崩溃栈）、`query diagnostics`（JSON 语法诊断）、`query definition|references`（方法导航）、`serve`（本地预览）与 `lsp` / `dbg` 会话。
 - **`z42i`** — 交互式 REPL 宿主（支持 `-c/--command <expr>` 单次求值；`z42 repl` 转发至此）。
@@ -33,7 +33,7 @@ z42c 还提供 `z42c dump <keywords|tokens|ast|doc|bound|ir>` 编译阶段转储
 
 ## `z42c build [<目标>] [options]`
 
-编译工程并将 `.zpkg` 写入分发目录。debug 默认使用 indexed 布局，release 默认使用 packed 布局。目标可以是目录或清单文件。省略目标时按[工程定位](cli-z42.md#工程定位)规则从当前目录向上找。显式指定目录时只在该目录查找清单。
+编译工程并将 `.zbin` 写入分发目录。debug 默认使用 indexed 布局，release 默认使用 packed 布局。目标可以是目录或清单文件。省略目标时按[工程定位](cli-z42.md#工程定位)规则从当前目录向上找。显式指定目录时只在该目录查找清单。
 `z42c build path/to/workspace` 和 `z42c build path/to/workspace/suite.z42.toml` 构建指定的工作区。`z42c build --workspace path/to/member` 从指定成员确定所属工作区。z42c 的工作区构建恒编**全部**成员、
 不看 `default_members`——按 `default_members` 或 `-p` 选成员是编排器 z42b 的职责（`z42 build` 统一经 z42b 编排，
 见 [`z42` · 工作区](cli-z42.md#工作区)）。
@@ -41,14 +41,14 @@ z42c 还提供 `z42c dump <keywords|tokens|ast|doc|bound|ir>` 编译阶段转储
 ```console
 $ z42c build
 cached: 0/1 files
-wrote -> ./artifacts/debug/dist/hello.zpkg (indexed, 1 zbc)
+wrote -> ./artifacts/debug/dist/hello.zbin (indexed, 1 zbc)
 cache -> ./artifacts/debug/.cache (1 files)
 ```
 
 | 选项 | 作用 |
 |---|---|
 | `--release` | release profile（默认 debug） |
-| `--packed` | 单工程产出 packed `.zpkg` 而不改变其 profile |
+| `--packed` | 单工程产出 packed `.zbin` 而不改变其 profile |
 | `--workspace` | 按拓扑序编译工作区全部成员 |
 | `-o` / `--output` / `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`。单工程：generator 生成的源码写到 `<dir>/generated/<name>`，**不写增量缓存**（该模式本就不读缓存，写了只会在工程目录旁留下残留）。与 `--workspace` 连用时全部成员共用它，成员一律 packed，缓存按成员落 `<dir>/.cache/<name>`（见 [z42.toml · pack](z42-toml.md)） |
 | `--no-incremental` | 全量重建，忽略构建缓存 |
@@ -112,7 +112,7 @@ analyzer 在报诊断的同时可以携带一个「代码修复」（一组文�
 
 ## `z42c emit-zbc <file.z42> <out.zbc> [--opt-all]`
 
-把单个源文件编译为裸 `.zbc`，供编译器和字节码工具使用。可部署程序请用 `z42 build --release` 生成 packed `.zpkg`。
+把单个源文件编译为裸 `.zbc`，供编译器和字节码工具使用。可部署程序请用 `z42 build --release` 生成 packed `.zbin`。
 有编译错误时逐条打印诊断、退出 1、**不写产物**；
 无错但有 warning 时照样把 warning 打出来。
 
@@ -150,7 +150,7 @@ z42c 自己是 z42 程序，运行期加载它自己依赖的库走 VM 的搜索
 
 ## `z42b`
 
-z42b 编译为 `z42.builder.zpkg`，只拥有项目生命周期、构建编排与桌面端发布（不提供 `run` 或 `export`，不反向调用 `z42`）：
+z42b 编译为 `z42.builder.zbin`，只拥有项目生命周期、构建编排与桌面端发布（不提供 `run` 或 `export`，不反向调用 `z42`）：
 
 | z42b 命令 | 用户入口 | 说明 |
 |---|---|---|
@@ -227,7 +227,7 @@ stdout 返回 JSON 数组，每项含本地文件的 `uri` 与标识符的 `rang
 
 ## `z42d dbg --dap`
 
-在启用调试钩子的原生运行时上，先启动 IDE 远程附加会话，再执行 `z42vm app.zpkg --debug --debug-transport tcp --debug-port 4711 --debug-timeout-ms 15000`。令牌取自 `Z42_DEBUG_TOKEN`，调试模式使用解释器，应用参数放在 `--` 后。
+在启用调试钩子的原生运行时上，先启动 IDE 远程附加会话，再执行 `z42vm app.zbin --debug --debug-transport tcp --debug-port 4711 --debug-timeout-ms 15000`。令牌取自 `Z42_DEBUG_TOKEN`，调试模式使用解释器，应用参数放在 `--` 后。
 
 远程附加使用 `z42d dbg --dap --remote`。客户端经标准输入输出发送 DAP `attach`，提供 `sourceRoot`、`packageName`、`port` 与一次性十六进制 `token`（32 至 128 位）。提供精确的 `browserOrigin` 时使用 WebSocket，省略时使用 TCP。监听地址固定为 `127.0.0.1`。完成断点配置后再启动调试宿主。
 
@@ -238,14 +238,14 @@ stdout 返回 JSON 数组，每项含本地文件的 `uri` 与标识符的 `rang
   "type": "z42",
   "request": "launch",
   "name": "Debug the package",
-  "program": "${workspaceFolder}/artifacts/debug/dist/app.zpkg",
+  "program": "${workspaceFolder}/artifacts/debug/dist/app.zbin",
   "sourceRoot": "${workspaceFolder}",
   "cwd": "${workspaceFolder}",
   "args": []
 }
 ```
 
-`program` 指向带调试行表的 `.zpkg`，`sourceRoot` 是编译该包时的工程目录。`cwd` 默认为适配器的工作目录，`program` 和 `sourceRoot` 的相对路径从 `cwd` 解析。`args` 传给被调试程序。
+`program` 指向带调试行表的 `.zbin`，`sourceRoot` 是编译该包时的工程目录。`cwd` 默认为适配器的工作目录，`program` 和 `sourceRoot` 的相对路径从 `cwd` 解析。`args` 传给被调试程序。
 
 首版支持入口包的行断点、暂停、继续、单步和调用栈。最内层帧可查看只读字节码寄存器。断点按实际可执行行绑定，同名文件按包内路径区分。托管控制台输出显示在调试控制台，程序的标准输入到达 EOF。
 

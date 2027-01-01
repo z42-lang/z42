@@ -181,7 +181,7 @@ z42c build: multiple Main candidates; select one with [sources].include or separ
 z42c build: kind=exe but no Main() found
 ```
 
-入口名会被烤进 `.zpkg`。直接用 `z42vm` 跑一个没有烤入口的模块，必须把函数名作为第二个位置参数传进去。
+入口名会被烤进 `.zbin`。直接用 `z42vm` 跑一个没有烤入口的模块，必须把函数名作为第二个位置参数传进去。
 
 ## 诊断
 

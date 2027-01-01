@@ -33,8 +33,8 @@ exit=0
 
 [[step]]
 tool="check"
-absent=["shared/published/programs/selection.leaf.zpkg"]
-exists=["dist/selection.leaf.zpkg"]
+absent=["shared/published/programs/selection.leaf.zbin"]
+exists=["dist/selection.leaf.zbin"]
 
 [[step]]
 tool="exec"
@@ -50,8 +50,8 @@ exit=0
 
 [[step]]
 tool="check"
-absent=["host/published/programs/selection.leaf.zpkg"]
-exists=["dist/selection.leaf.zpkg"]
+absent=["host/published/programs/selection.leaf.zbin"]
+exists=["dist/selection.leaf.zbin"]
 
 [[step]]
 tool="exec"
@@ -74,13 +74,13 @@ stdout_equals="42"
 
 [[step]]
 tool="copy"
-from="private/published/programs/app.zpkg"
-to="saved.zpkg"
+from="private/published/programs/app.zbin"
+to="saved.zbin"
 
 [[step]]
 tool="copy"
 from="invalid.txt"
-to="dist/selection.leaf.zpkg"
+to="dist/selection.leaf.zbin"
 
 [[step]]
 args=["publish","{case}/private/z42.toml","--no-build"]
@@ -90,12 +90,12 @@ stderr_contains=["stale runtime deployment record"]
 
 [[step]]
 tool="check"
-same_bytes=[["saved.zpkg","private/published/programs/app.zpkg"]]
+same_bytes=[["saved.zbin","private/published/programs/app.zbin"]]
 
 [[step]]
 tool="copy"
-from="vendor/selection.leaf.zpkg"
-to="dist/selection.leaf.zpkg"
+from="vendor/selection.leaf.zbin"
+to="dist/selection.leaf.zbin"
 
 [[step]]
 args=["publish","{case}/private/z42.toml","--no-build"]
@@ -104,13 +104,13 @@ exit=0
 
 [[step]]
 tool="copy"
-from="dist/selection.private.zpkg"
-to="manual-dist/selection.private.zpkg"
+from="dist/selection.private.zbin"
+to="manual-dist/selection.private.zbin"
 
 [[step]]
 tool="copy"
-from="vendor/selection.leaf.zpkg"
-to="manual-dist/selection.leaf.zpkg"
+from="vendor/selection.leaf.zbin"
+to="manual-dist/selection.leaf.zbin"
 
 [[step]]
 args=["publish","{case}/manual/z42.toml","--no-build"]
@@ -120,6 +120,36 @@ exit=0
 [[step]]
 tool="exec"
 target="manual/published/bin/run{exe}"
+env={Z42_HOME="{sdk}"}
+exit=0
+stdout_equals="42"
+
+[[step]]
+tool="copy"
+from="private/Main.z42"
+to="binary/Main.z42"
+
+[[step]]
+tool="copy"
+from="vendor/selection.leaf.zbin"
+to="binary-vendor/selection.leaf.zbin"
+
+[[step]]
+tool="z42b"
+args=["build","{case}/binary/z42.toml","--release"]
+exit=0
+exists=["binary/dist/selection.leaf.zbin"]
+
+[[step]]
+args=["publish","{case}/binary/z42.toml","--no-build"]
+env={Z42_APPHOST_TEMPLATE="{apphost_template}"}
+exit=0
+exists=["binary/published/programs/selection.leaf.zbin"]
+absent=["binary/published/programs/selection.leaf.zpkg"]
+
+[[step]]
+tool="exec"
+target="binary/published/bin/run{exe}"
 env={Z42_HOME="{sdk}"}
 exit=0
 stdout_equals="42"

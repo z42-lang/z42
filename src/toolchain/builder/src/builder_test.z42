@@ -1,6 +1,6 @@
 // z42b test / bench — reflective [Test]/[Benchmark] runner (retire-test-runner).
 //
-// A compiled test/bench module (.zbc / .zpkg) is loaded into the live VM, its
+// A compiled test/bench module (.zbc / .zbin) is loaded into the live VM, its
 // [Test] / [Benchmark] functions are discovered by runtime reflection and run via
 // Std.Harness.Runner.RunModule, which exits 0 (all passed) / 1 (any failure).
 //
@@ -13,7 +13,7 @@ using Std.Collections;
 using Std.Harness;   // Runner / BundleRunner / TestReport（测试执行器）
 using Std.Json;
 using Z42.Build;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;   // ProjectManifest / ManifestLoader（z42b-owns-test-targets：按目标建/跑）
 
 int _cmdTest(DevTargetRequest r)  { return _runModule(r, "test"); }
@@ -24,7 +24,7 @@ int _cmdBench(DevTargetRequest r) { return _runModule(r, "bench"); }
 // compiled artifact contains only the relevant category of entries.
 //
 // Two target forms (add-z42b-compile-then-test — unify-test-pipeline stage ②):
-//   • <file.zbc|.zpkg>          → run the already-compiled module directly
+//   • <file.zbc|.zbin>          → run the already-compiled module directly
 //                                 (exactly how xtask drives the corpus).
 //   • <project.z42.toml> / none → compile-then-test: build the project via the
 //                                 injected in-process compiler (_buildProject,
@@ -81,7 +81,7 @@ int _runModule(DevTargetRequest r, string verb) {
     }
 
     // Already-compiled artifact → run as-is (dep closure resolved from VM search dirs).
-    if ((target.EndsWith(".zbc") || target.EndsWith(".zpkg")) && !Directory.Exists(target)) {
+    if ((target.EndsWith(".zbc") || _builderBinary(target)) && !Directory.Exists(target)) {
         string name = Path.GetFileNameWithoutExtension(target);
         return _runTestArtifactModes(target, format, name, modes, false, null, _junitFileFor(reportDir, name, false));
     }
@@ -517,14 +517,14 @@ string _buildDevTarget(DevTargetRequest r, ProjectManifest m, DevTarget t, strin
     if (orc != 0) { rc = orc; return ""; }
 
     Dirs dirs = _computeDirs(derived, sourceDir, tgt.Profile);
-    string built = Path.Join(dirs.Intermediate, "app.zpkg");
+    string built = Path.Join(dirs.Intermediate, "app.zbin");
     if (!File.Exists(built)) {
         ConsoleError.WriteLine("z42b " + kind + ": target `" + t.Name + "` produced no runnable artifact");
         rc = 1;
         return "";
     }
     Directory.Create(dirs.Dist);
-    string dist = Path.Join(dirs.Dist, derived.Project.Name + ".zpkg");
+    string dist = Path.Join(dirs.Dist, derived.Project.Name + ".zbin");
     bool release = tgt.Profile == "release";
     _copyBuilderPackage(built, dist, sidecar);
     rc = _stageDevTargetDependencies(derived, sourceDir, parentDist, dirs.Dist, release, targetClosure, depDirs);
@@ -546,7 +546,7 @@ int _runTestArtifactModes(string path, string format, string name, string[] mode
 
 int _runTestArtifact(string path, string format, string name, string execMode = "", bool isolate = false,
                      JsonValue targetReport = null, string junitFile = "") {
-    if (path.EndsWith(".zpkg") && File.Exists(path)) {
+    if (_builderBinary(path) && File.Exists(path)) {
         ZpkgInfo info;
         try { info = ZpkgReader.Open(File.ReadAllBytes(path), path); }
         catch (Exception e) { ConsoleError.WriteLine("z42b: cannot read " + path + ": " + e.Message); return 1; }
@@ -657,19 +657,19 @@ int _junitFailed(TestResult[] results) {
 // section-wide and per-target file references have the same precedence as during compilation.
 int _stageDevTargetDependencies(ProjectManifest target, string sourceDir, string parentDist, string dist, bool release,
                                 ClosurePlan closure, string[] depDirs) {
-    var copies = new BuilderPrebuiltCopies(dist, target.Project.Name + ".zpkg");
+    var copies = new BuilderPrebuiltCopies(dist, target.Project.Name + ".zbin");
     try {
         _builderPlanPrebuilt(copies, target, sourceDir, depDirs, depDirs.Length, closure.Count);
         for (int i = 0; i < closure.Count; i++) {
-            copies.CopyTargetSibling(target, closure.Dists[i], closure.Names[i] + ".zpkg", release);
+            copies.CopyTargetSibling(target, closure.Dists[i], closure.Names[i] + ".zbin", release);
         }
         for (int i = 0; i < WsSiblings.Count(); i++) {
             string dir = WsSiblings.Dist(i);
-            string file = WsSiblings.Name(i) + ".zpkg";
+            string file = WsSiblings.Name(i) + ".zbin";
             if (File.Exists(Path.Join(dir, file))) { copies.CopyTargetSibling(target, dir, file, release); }
         }
         if (parentDist.Length > 0) {
-            foreach (var path in Path.Glob(parentDist, "*.zpkg")) {
+            foreach (var path in Path.Glob(parentDist, "*.zbin")) {
                 copies.CopyTargetSibling(target, parentDist, Path.GetFileName(path), release);
             }
         }
@@ -733,7 +733,7 @@ bool _isDeviceRid(string rid) {
         || rid == "android-arm64" || rid == "android-x64";
 }
 
-// Stage destDir/{app,libs,bundle}: the test-agent app.zpkg, all flat stdlib zpkgs,
+// Stage destDir/{app,libs,bundle}: the test-agent app.zbin, all flat stdlib zpkgs,
 // and the bundle (manifest + case files). For wasm, also emit files.json (a sorted
 // {vfs,url} list of every staged file — the browser fetch-list). Deterministic:
 // libs/bundle enumerations are sorted before staging (load-order determinism rule).
@@ -744,13 +744,13 @@ int _stageDeployable(string bundleDir, string agent, string libs, string destDir
 
     // app/ — the test-agent.
     string appDir = Path.Join(destDir, "app"); Directory.Create(appDir);
-    File.Copy(agent, Path.Join(appDir, "z42.testagent.zpkg"));
-    files = _appendFileEntry(files, "/app/z42.testagent.zpkg", "app/z42.testagent.zpkg");
+    File.Copy(agent, Path.Join(appDir, "z42.testagent.zbin"));
+    files = _appendFileEntry(files, "/app/z42.testagent.zbin", "app/z42.testagent.zbin");
 
     // libs/ — all flat stdlib zpkgs (every agent + case dep resolves from here).
     string libsOut = Path.Join(destDir, "libs"); Directory.Create(libsOut);
     foreach (var z in _sortedDir(libs)) {
-        if (!z.EndsWith(".zpkg")) { continue; }
+        if (!_builderBinary(z)) { continue; }
         File.Copy(Path.Join(libs, z), Path.Join(libsOut, z));
         files = _appendFileEntry(files, "/libs/" + z, "libs/" + z);
     }
@@ -805,7 +805,7 @@ string _buildParentForTargets(ProjectManifest m, Target tgt, string sourceDir, b
     // 不做「dist 比源新」之类的时间戳判断：依赖包变了而本包源没变时它会给出错误的「新鲜」。
     if (reuse) {
         Dirs rd = _computeDirs(m, sourceDir, tgt.Profile);
-        if (File.Exists(Path.Join(rd.Dist, m.Project.Name + ".zpkg"))) { return rd.Dist; }
+        if (File.Exists(Path.Join(rd.Dist, m.Project.Name + ".zbin"))) { return rd.Dist; }
     }
     string sidecar;
     int rc = _orchestrate(m, tgt, sourceDir, "", closure.Dists, closure.Count, ref sidecar);
@@ -814,13 +814,13 @@ string _buildParentForTargets(ProjectManifest m, Target tgt, string sourceDir, b
         return "";
     }
     Dirs dirs = _computeDirs(m, sourceDir, tgt.Profile);
-    string built = Path.Join(dirs.Intermediate, "app.zpkg");
+    string built = Path.Join(dirs.Intermediate, "app.zbin");
     if (!File.Exists(built)) {
         ConsoleError.WriteLine("z42b: parent package `" + m.Project.Name + "` produced no artifact");
         return "";
     }
     Directory.Create(dirs.Dist);
-    string dist = Path.Join(dirs.Dist, m.Project.Name + ".zpkg");
+    string dist = Path.Join(dirs.Dist, m.Project.Name + ".zbin");
     _copyBuilderPackage(built, dist, sidecar);
     WsSiblings.Note(m.Project.Name, dirs.Dist);
     return dirs.Dist;

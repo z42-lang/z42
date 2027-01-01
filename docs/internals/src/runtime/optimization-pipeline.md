@@ -31,7 +31,7 @@ z42 源码 ──z42c──> z42 IR
 | 加载后才能确定的绑定或引擎内部表示 | VM 加载或准备函数时处理，复用结果 | 解析调用目标、将指令解码为解释器内部表示 |
 | 实际接收者类型、调用频率等动态信息 | VM 按需收集和使用，假设失效时回退 | 调用点缓存、热点方法的 JIT 编译 |
 
-跨包时，定义方可以在 `.zpkg` 中提供可验证的优化摘要，让调用方编译器据此选择指令。
+跨包时，定义方可以在 `.zbin` 中提供可验证的优化摘要，让调用方编译器据此选择指令。
 [构造函数的设计示例](../compiler/architecture.md#用指令和跨包摘要表达优化机会)说明了如何将分析前置，以及依赖变化时如何保证正确性。
 
 **特化以运算语义为依据。** 可以借鉴其他语言的类型化指令、指令融合和循环不变量外提等通用技术。
@@ -90,7 +90,7 @@ z42 源码 ──z42c──> z42 IR
 **位置**：`src/compiler/z42c.optimization/src/`。
 `Pipeline` 管理开关、执行顺序与行表更新，`Analysis` 计算寄存器、逃逸和循环信息，`Transform` 实施改写。
 循环分配复用在改写前调用 `Verification/LoopReuseSafety.z42` 判断对象和数组能否安全复用。
-优化包只依赖 IR 模型 `z42.package`，
+优化包只依赖 IR 模型 `z42.binary`，
 由 `z42c.emission` 的 `IrGen.Generate` 在出 IR 后调用。挂
 `IrGen.Generate` 末尾。
 
@@ -160,7 +160,7 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 
 > **dump / golden 路径特例**：`IrDump.BuildModuleD`（`dump ir` / `emit-zbc`、golden .zbc regen 与单文件基准）用 `IrDump.EmitZbcDefaultOpt()`（`Opt.All` 去掉内联、逃逸分析等跨函数 pass；`--opt-all` 开全集）；`IrDump._buildF`（`DumpFunc`/`DumpZbcHex` 单测）另减去 `Opt.LoopRotate` 以保持单函数文本断言的原始块标签稳定。内联行为由真实 release 自建（D7）+ `DumpFuncOpt(src,key,optSet)` 专项单测覆盖。
 
-**读/写计数**（`IrRegCounts.Reads` / `Defs`，各 pass 唯一实现）：一趟扫全函数，`reads[reg]`（每指令读操作数 + 每块终结子读）、`defs[reg]`（每指令定义寄存器）。**枚举来源 = z42.package 的统一操作数接口**
+**读/写计数**（`IrRegCounts.Reads` / `Defs`，各 pass 唯一实现）：一趟扫全函数，`reads[reg]`（每指令读操作数 + 每块终结子读）、`defs[reg]`（每指令定义寄存器）。**枚举来源 = z42.binary 的统一操作数接口**
 （`IrInstr.DefReg / ReadCount / ReadAt`、`IrTerminator.ReadReg`）——每条指令自己回答操作数，
 `IrOptInfo` 不逐 opcode 镜像 `ZbcWriter._regtInstr`（REGT 收集同走该接口），新增指令实现接口即被所有 pass 正确计入。参数寄存器 seed 为 live-out（out/ref 参数最终值由调用方读，函数内看不到）。
 
@@ -342,7 +342,7 @@ pre-header）。
   可变状态 → **无需失效表**，比 readonly 简单）。**LICM**（`IrLicm._isHoistablePureCall`）：全 args 循环不变的
   **可投机**（见上）的纯调用提到 pre-header。
 - **与 inline 的分工**：小函数被 `Inline` 抢先消化（展开成算术，常规 CSE/LICM 处理）；pure-call 的价值在
-  **非内联或跨包函数**（大 / **递归** / 跨 `.zpkg` 辅助函数）。**正确性主门** `src/tests/optimization/pure_call_hoist.z42`（开/关一致）。
+  **非内联或跨包函数**（大 / **递归** / 跨 `.zbin` 辅助函数）。**正确性主门** `src/tests/optimization/pure_call_hoist.z42`（开/关一致）。
 
 **pass 2h 常量条件死分支消除与短路跳线（`Opt.DeadBranch=1024`；跑在 const-fold 后、licm/cse 前）**：
 喂料来自 [`const` 编译期常量](https://z42-lang.github.io/z42/reference/language/const.html)替换（`const bool` 引用 → `ConstBoolInstr`）、const-fold（常量比较 → `ConstBoolInstr`）与 `&&`/`||` 短路求值。分步迭代：
@@ -379,7 +379,7 @@ Div/Rem(除零陷阱)、FieldGet/ArrayGet(NPE/越界)、Call*/*Set 等不在白�
   `IrInlineForward` 还会合成至多四层只转发寄存器的包装调用，每层成本为一次调用加实参数，累计成本受单个候选和调用者剩余预算约束。整条链必须到达可验证的叶函数，递归、取址、挂起屏障、禁止内联的中间函数和超预算路径均保留原调用。
   单块扫描没有发现合格的多块目标时跳过第二轮扫描。
 - **curated 指令集**：内联通过统一操作数接口 `Clone` + `SetDefReg` / `SetReadAt` 克隆并重命名寄存器，`IsInlinable` 只表达「哪些指令内联安全」的**策略**。允许集合覆盖：const*（i32/i64/f64/bool/char/str/null）/ copy / 算术（add/sub/mul/div/rem）/ 比较（eq/ne/lt/le/gt/ge）/ 位·一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/ 对象与具体值类型操作（field_get/field_set 及不含 `$mta:`/`$cta:` 型参标记的 `struct_alloc`/`struct_copy`/`struct_fget_prim`/`struct_fset_prim`）/ 数组操作（array_get/array_set/array_len）/ 字符串操作（str_concat/to_str）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 `is_instance` 与 `as_cast`。共享泛型体中的方法级或类级型参仍由原激活解析。其他指令（包括堆分配和普通调用）会阻止整个函数内联。
-- **整包装配期跨 CU 写时复制内联（`IrInline.RunPackage`）**：多文件包在 `PackageCompile._assembleZpkg` 中对无歧义跨 CU 直接调用执行写时复制内联——仅在实际发生跨 CU 内联时深克隆目标 `IrFunction` 与浅克隆目标 `IrModule`，把来自被调模块的 `ConstStrInstr` 字符串池条目驻留重映射到调用方模块池，并对修改函数重跑 `IrFunctionPasses`、`IrCompactRegs` 与 `IrLineTable.RebuildFunc`。文件级增量缓存（`IncrementalCacheWriter`）始终持久化未混入跨 CU 体的原始 `cms[i].Module`，保证增量命中与全量重编产出逐字节一致的 `.zpkg`。
+- **整包装配期跨 CU 写时复制内联（`IrInline.RunPackage`）**：多文件包在 `PackageCompile._assembleZpkg` 中对无歧义跨 CU 直接调用执行写时复制内联——仅在实际发生跨 CU 内联时深克隆目标 `IrFunction` 与浅克隆目标 `IrModule`，把来自被调模块的 `ConstStrInstr` 字符串池条目驻留重映射到调用方模块池，并对修改函数重跑 `IrFunctionPasses`、`IrCompactRegs` 与 `IrLineTable.RebuildFunc`。文件级增量缓存（`IncrementalCacheWriter`）始终持久化未混入跨 CU 体的原始 `cms[i].Module`，保证增量命中与全量重编产出逐字节一致的 `.zbin`。
 - **字符串包装函数**：接收者为 `IrType.Str` 时，允许函数体保留无参虚调用 `get_Length` 或对包外 `Std.String` 的 `get_Length`、`get_ByteLength`、`IndexOfAnyAscii` 直接调用。仅接受参数数量匹配且不带方法类型实参的调用。内联只移除包装函数这一层，保留字符串操作的分派、异常和执行顺序。同模块/同包同名函数不走这条例外。
 - **展开（D5）**：`offset = caller.MaxReg`（fresh reg 区，> 所有 caller reg → 无碰撞）；callee reg `r` → caller
   reg `r+offset`。① **形参绑定**：`ref` 形参（`IrInlineRef` 已消去同块 `load_local_addr`）直映射到调用方局部槽位，并强制同调用点所有非 `ref` 逻辑形参在入口拷贝快照以保留读写别名（如 `AddSelf(ref a, a)`）语义；**只读**形参及末尾 `sret` 槽 → body 中直接**代入调用方

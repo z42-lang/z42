@@ -7,7 +7,7 @@ use super::{DecodedProgram, lazy::ZpkgCandidate, locate::namespace_index::Namesp
 /// Build the declared-but-not-loaded zpkg candidate set for the lazy loader.
 ///
 /// Sources (in order, deduped by zpkg file name):
-///   1. `.zpkg` decoded's `dependencies` (DEPS section)
+///   1. `.zbin` decoded's `dependencies` (DEPS section)
 ///   2. `.zbc`  decoded's `import_namespaces` — reverse-lookup into search dirs
 ///      for zpkgs declaring each namespace
 /// Entries already in `initially_loaded` (e.g. eager-loaded z42.core, or AOT-merged
@@ -66,7 +66,7 @@ pub(crate) fn build_declared_candidates(
     declared
 }
 
-// fix-version-mismatch-diagnosis : a .zpkg whose format version is
+// fix-version-mismatch-diagnosis : a .zbin whose format version is
 // not this runtime's is **not** a "skip it and carry on" condition. The strict
 // pin (see format/versions.rs) means z42vm reads exactly one generation, so
 // a mismatched package can never be substituted — warning and continuing boots a
@@ -82,7 +82,7 @@ pub(super) fn version_mismatch_hint(file: &str, e: &anyhow::Error) -> Option<Str
     let m = crate::zpkg::format::as_version_mismatch(e)?;
     Some(format!(
         "`{file}` was built for a different z42 format version than this runtime: {m}.\n\
-         z42vm and every .zpkg it loads must be the same generation — there is no \
+         z42vm and every .zbin it loads must be the same generation — there is no \
          cross-version compatibility (strict-pin policy).\n\
          Fix by rebuilding the libraries against this runtime (`{remedy}`), or by \
          running the z42vm that produced them (`Z42_PORTABLE_VM=<matching z42vm>`).",

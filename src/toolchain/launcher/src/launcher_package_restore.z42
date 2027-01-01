@@ -1,0 +1,82 @@
+namespace Z42Launcher;
+
+using Std.Cli;
+using Std.Collections;
+using Std.IO;
+using Z42.Build;
+using Z42.Package;
+using Z42.Project;
+
+sealed class PackageRestoreCommand : Command {
+    [Argument(name: "sha256", required: true, description: "cached root package digest")]
+    public string Id = "";
+    [Option(shortName: "o", description: "workload output directory (iOS: app source directory)")]
+    public string Output = "";
+    [Option(description: "target os-arch")]
+    public string Rid = "";
+    [Option(description: "target ABI")]
+    public string Abi = "";
+    [Option(description: "target C library")]
+    public string Libc = "";
+    [Option(description: "target OS version")]
+    public string OsVersion = "";
+    [Option(description: "target C library version")]
+    public string LibcVersion = "";
+
+    public PackageRestoreCommand() : base("restore", "restore cached packages into a workload layout") {}
+
+    public override int Run() {
+        bool libraries = this.Output == "" && this.Rid == "" && this.Abi == "" && this.Libc == ""
+            && this.OsVersion == "" && this.LibcVersion == "";
+        if (!libraries && (this.Output == "" || RuntimeTarget.Family(this.Rid) == "")) {
+            ConsoleError.WriteLine("z42 package restore: deployment requires --output <directory> and a supported --rid <os-arch>");
+            return 2;
+        }
+        var target = new PackageTarget(this.Rid);
+        target.Abi = this.Abi;
+        target.Libc = this.Libc;
+        target.LibcVersion = this.LibcVersion;
+        target.OsVersion = this.OsVersion;
+        string stage = Directory.CreateTempDir("z42-restore-");
+        try {
+            var closure = new PackageRestore(stage, libraries ? null : target);
+            closure.Resolve(this.Id);
+            string output = libraries ? PackageCache.LibraryDirectory(this.Id) : this.Output;
+            _restorePayload(closure, target.Rid, output);
+            if (libraries) { Console.WriteLine(output); }
+            return 0;
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42 package restore: " + error.Message);
+            return 1;
+        } finally { Directory.Delete(stage, true); }
+    }
+}
+
+// Match the SDK host generators: Android assets and jniLibs, iOS's folder reference,
+// browser libraries beside the app, and the private CMake payload directory.
+void _restorePayload(PackageRestore closure, string rid, string output) {
+    bool libraries = rid == "";
+    if (libraries && closure.Files.Count == 0) { throw new Exception("package has no compiled libraries"); }
+    string family = RuntimeTarget.Family(rid);
+    string libs = family == "desktop" ? "payload" : "libs";
+    if (family == "android") { libs = "app/src/main/assets"; }
+    string resources = family == "wasm" ? "resources" : Path.Join(libs, "resources");
+    string nativeDir = family == "android" ? "app/src/main/jniLibs/" + _androidAbi(rid) : Path.Join(libs, "native");
+    var copies = new DeploymentCopies(output, closure.Name, ".z42-restore-");
+    var seen = new Dictionary<string, string>();
+    foreach (var file in closure.Files) {
+        string rel = libraries ? file.Path : Path.Join(libs, file.Path);
+        if (file.Kind == "native") { rel = Path.Join(nativeDir, Path.GetFileName(file.Path)); }
+        if (file.Kind == "resource") { rel = Path.Join(Path.Join(resources, file.Group), file.Path); }
+        string key = rel.ToLower();
+        if (seen.ContainsKey(key)) {
+            if (seen[key] == file.Source) { continue; }
+            throw new Exception("conflicting package files: " + rel);
+        }
+        seen[key] = file.Source;
+        copies.Add(rel, file.Source, File.ReadAllBytes(file.Source));
+    }
+    copies.Validate();
+    Directory.Create(output);
+    if (libraries) { copies.Apply(); } else { copies.ApplyEditable(); }
+}

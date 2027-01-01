@@ -13,7 +13,7 @@ exit = 7
 output_contains = ["exit_code (Main, exit 7)"]
 
 [[step]]
-args = ["test", "artifacts/test-targets/exit_code/dist/entry.targets.test.exit_code.zpkg"]
+args = ["test", "artifacts/test-targets/exit_code/dist/entry.targets.test.exit_code.zbin"]
 env = { Z42_PORTABLE_VM = "{vm}" }
 exit = 7
 

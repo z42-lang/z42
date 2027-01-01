@@ -4,7 +4,7 @@
 #   后端 5 包    z42c.optimization / z42c.semantics / z42c.emission / z42c.pipeline / z42c.driver
 #   编译期扩展    z42c.plugin（analyzer + generator 契约与引擎合一，双命名空间 Z42.Analyzers / Z42.Generators）
 #   可移植前端    z42c.core / z42c.syntax（Lexer/Parser/AST/Span/Diagnostic）
-#   格式与模型    z42.package（IR + zbc/zpkg 后端）/ z42.project（工程清单）/ z42.build（构建管线）
+#   格式与模型    z42.binary（IR + zbc/zpkg 后端）/ z42.project（工程清单）/ z42.build（构建管线）
 #   eval 内核     z42.scripting（Z42.Scripting）
 #
 # 🔴 **物理位置就是「这是编译器域」的声明**：`src/libraries/` 只放用户 stdlib（`Std.*`），
@@ -33,7 +33,7 @@ members = ["*"]
 default_members = [
     "z42c.core",
     "z42c.syntax",
-    "z42.package",
+    "z42.binary",
     "z42.project",
     "z42c.symbols",
     "z42c.optimization",
@@ -56,15 +56,15 @@ cache_dir  = "${output_dir}/cache"
 [workspace.build.graph]
 "z42.build" = ["z42.project", "z42c.pipeline"]
 "z42.doc" = ["z42c.syntax", "z42c.core", "z42.project"]
-"z42.package" = []
+"z42.binary" = []
 "z42.project" = []
 "z42.scripting" = ["z42c.syntax", "z42c.core", "z42c.pipeline"]
 "z42c.core" = []
-"z42c.driver" = ["z42.project", "z42c.emission", "z42.package", "z42c.pipeline", "z42c.core", "z42c.optimization", "z42c.syntax", "z42.build", "z42c.symbols", "z42c.semantics"]
-"z42c.emission" = ["z42c.semantics", "z42c.core", "z42c.symbols", "z42c.syntax", "z42.package", "z42c.optimization"]
-"z42c.optimization" = ["z42.package"]
-"z42c.pipeline" = ["z42.project", "z42.package", "z42c.syntax", "z42c.emission", "z42c.symbols", "z42c.core", "z42c.plugin", "z42c.optimization"]
-"z42c.plugin" = ["z42c.core", "z42c.syntax", "z42c.symbols", "z42.package"]
-"z42c.semantics" = ["z42c.symbols", "z42c.core", "z42c.syntax", "z42.package"]
-"z42c.symbols" = ["z42c.syntax", "z42c.core", "z42.package"]
+"z42c.driver" = ["z42.project", "z42c.emission", "z42.binary", "z42c.pipeline", "z42c.core", "z42c.optimization", "z42c.syntax", "z42.build", "z42c.symbols", "z42c.semantics"]
+"z42c.emission" = ["z42c.semantics", "z42c.core", "z42c.symbols", "z42c.syntax", "z42.binary", "z42c.optimization"]
+"z42c.optimization" = ["z42.binary"]
+"z42c.pipeline" = ["z42.project", "z42.binary", "z42c.syntax", "z42c.emission", "z42c.symbols", "z42c.core", "z42c.plugin", "z42c.optimization"]
+"z42c.plugin" = ["z42c.core", "z42c.syntax", "z42c.symbols", "z42.binary"]
+"z42c.semantics" = ["z42c.symbols", "z42c.core", "z42c.syntax", "z42.binary"]
+"z42c.symbols" = ["z42c.syntax", "z42c.core", "z42.binary"]
 "z42c.syntax" = ["z42c.core"]

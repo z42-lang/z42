@@ -143,7 +143,7 @@ sealed class BuildCommand : Command {
     public CliOption<int> Jobs;
     public CliOption<int> PackageJobs;
 
-    public BuildCommand() : base("build", "compile a project or workspace to .zpkg") {
+    public BuildCommand() : base("build", "compile a project or workspace to .zbin") {
         this.Opt = this.AddOption<string[]>("opt", new string[0],
             description: "enable an optimization", valueName: "name");
         this.NoOpt = this.AddOption<string[]>("no-opt", new string[0],
@@ -220,7 +220,7 @@ sealed class DevTargetRequest {
 }
 
 sealed class TestCommand : Command {
-    [Argument(name: "target", description: "<manifest|dir|file.zpkg|file.zbc|bundle.json> (default: nearest manifest; a workspace tests its default_members)")]
+    [Argument(name: "target", description: "<manifest|dir|file.zbin|file.zbc|bundle.json> (default: nearest manifest; a workspace tests its default_members)")]
     public string Target = "";
     [Option(description: "test every workspace member (default: default_members)")] public bool Workspace = false;
     [Option(description: "output format: pretty|json")] public string Format = "pretty";
@@ -258,7 +258,7 @@ sealed class TestCommand : Command {
 }
 
 sealed class BenchCommand : Command {
-    [Argument(name: "target", description: "<manifest|dir|file.zpkg|file.zbc> (default: nearest manifest; a workspace benches its default_members)")]
+    [Argument(name: "target", description: "<manifest|dir|file.zbin|file.zbc> (default: nearest manifest; a workspace benches its default_members)")]
     public string Target = "";
     [Option(description: "bench every workspace member (default: default_members)")] public bool Workspace = false;
     [Option(description: "output format: pretty|json (json adds bench_stats)")] public string Format = "pretty";

@@ -6,7 +6,7 @@ $ z42 build --release --quiet
 $ z42 export --rid browser-wasm --no-build --no-install --output web
 ...
 $ ls web
-app.zpkg
+app.zbin
 index.html
 index.js
 libs/

@@ -36,7 +36,7 @@ export async function bundleStdlibBrowser(baseUrl) {
 export async function bundleApplicationBrowser(appUrl, librariesUrl = new URL('./libs/', appUrl), hasConfig) {
     const url = new URL(appUrl);
     const appName = decodeURIComponent(url.pathname.split('/').at(-1));
-    if (!appName.endsWith('.zpkg')) throw new Error('expected a packed .zpkg application URL');
+    if (!appName.endsWith('.zbin')) throw new Error('expected a packed .zbin application URL');
     const configName = appName.slice(0, -5) + '.runtimeconfig.toml';
     const configUrl = namedFileUrl(configName, url);
     const [app, config, libraries] = await Promise.all([

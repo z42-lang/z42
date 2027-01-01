@@ -46,7 +46,7 @@ fn single_observer_receives_event() {
     r.add(obs.clone());
 
     let n = r.fire(&RuntimeEvent::ModuleLoaded {
-        name: "z42.core.zpkg".into(),
+        name: "z42.core.zbin".into(),
         byte_size: Some(123456),
     });
     assert_eq!(n, 1);
@@ -79,13 +79,13 @@ fn event_payload_preserved() {
 
     r.module_loads().loaded("user.zbc".into(), None);
     r.fire(&RuntimeEvent::Custom       { source: "demo", message: "hi".into() });
-    r.module_loads().loaded("z42.io.zpkg".into(), Some(42));
+    r.module_loads().loaded("z42.io.zbin".into(), Some(42));
 
     let seen = obs.seen.lock().clone();
     assert_eq!(seen, vec![
         "ModuleLoaded(user.zbc)".to_string(),
         "Custom(demo)".to_string(),
-        "ModuleLoaded(z42.io.zpkg)".to_string(),
+        "ModuleLoaded(z42.io.zbin)".to_string(),
     ]);
 }
 

@@ -49,7 +49,7 @@ graph LR
   该能力下沉进 `z42b` / `z42c`——仓库自身就是 SDK 最大的 dogfooding 现场。
 - **保留在上层的合理边界**：
   - **冷启动与自举破环**：下载上一版 nightly 种子并通过 `scripts/install-z42.{sh,ps1}` 离线安装到 `.z42`（`setup-z42-sdk`，同一台 runner 已存在有效 `.z42` 时直接复用）、启动 `.github/ci/xtask` 垫片，
-    以及 `z42c` ⇄ `z42.package` 等跨代破环步骤无法交由尚未建好的当前 SDK 自身完成。
+    以及 `z42c` ⇄ `z42.binary` 等跨代破环步骤无法交由尚未建好的当前 SDK 自身完成。
   - **Rust 运行时**优先使用 Cargo 的原生产物。具体分工见下文。
   - **CI 基础设施**：runner 获取、Swatinem `rust-cache`、GitHub Actions artifact 传递与无检出的分支保护/状态上报步骤（`ci-ok`、`queue-status`）
     属于平台编排层。
@@ -69,7 +69,7 @@ graph LR
 | 实现语言 | z42（不是 bash / cargo-xtask） | dogfooding：工具链本身是语言与 stdlib 最大的真实用例（`Std.Cli`/`Std.IO`/`Std.Toml`/`Std.Process` 都被它压出来的）；跨平台无 shell 方言差 |
 | 命令路由 | `Std.Cli` 声明式 `Command` 树 | 每层的 `-h` 由命令树自动渲染；命令面是数据结构，可静态审阅 |
 | 工具链选择 | 全局 `--toolchain <dir>` → 环境变量 `Z42_HOME` | 一处声明、处处生效，命令实现不必逐个透传参数（见 §5）|
-| 运行形态 | 原生 apphost 可执行（仓库根 `./xtask`，内嵌 launcher + `xtask.zpkg`）| 单文件、不依赖 PATH 上的 launcher；与用户发布自己的 app 走同一套 apphost 机制 |
+| 运行形态 | 原生 apphost 可执行（仓库根 `./xtask`，内嵌 launcher + `xtask.zbin`）| 单文件、不依赖 PATH 上的 launcher；与用户发布自己的 app 走同一套 apphost 机制 |
 
 代价是**自举依赖**：编 xtask 需要 z42c 和 stdlib，而它们又由 xtask 编排构建（见 §6）。
 
@@ -154,8 +154,8 @@ namespace 扁平（全仓 `Z42Xtask`）、工程 `include = ["**/*.z42"]` 递归
 
 ```mermaid
 graph TD
-    A[install-z42.sh / .bat / .command<br/>唯一的非 z42 环节] -->|下载上一版 nightly| B[种子: z42c.driver.zpkg<br/>+ stdlib dist + z42vm]
-    B -->|种子 z42c 编 scripts/xtask.z42.toml| C[artifacts/xtask/xtask.zpkg]
+    A[install-z42.sh / .bat / .command<br/>唯一的非 z42 环节] -->|下载上一版 nightly| B[种子: z42c.driver.zbin<br/>+ stdlib dist + z42vm]
+    B -->|种子 z42c 编 scripts/xtask.z42.toml| C[artifacts/xtask/xtask.zbin]
     C -->|z42 publish → ./xtask| D[xtask 原生 apphost]
     D -->|build compiler / build stdlib| E[自建 z42c + stdlib<br/>就地替换种子产物]
     E -.->|下一轮用自建产物：warm 路径| D

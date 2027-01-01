@@ -12,4 +12,4 @@ dist_dir = "dist"
 [platform.desktop]
 apphost = true
 publish_dir = "."
-payload = "payload/pnapp.zpkg"
+payload = "payload/pnapp.zbin"

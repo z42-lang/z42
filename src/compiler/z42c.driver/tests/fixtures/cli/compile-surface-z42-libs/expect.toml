@@ -4,7 +4,7 @@ outside_repo = true
 # libs/ = 只有 stdlib；only/ = 只有 cldep；full/ = stdlib + cldep
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "libs/"
 
 [[step]]
@@ -14,17 +14,17 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "dep/artifacts/release/dist/cldep.zpkg"
+from = "dep/artifacts/release/dist/cldep.zbin"
 to = "only/"
 
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "full/"
 
 [[step]]
 tool = "copy"
-from = "dep/artifacts/release/dist/cldep.zpkg"
+from = "dep/artifacts/release/dist/cldep.zbin"
 to = "full/"
 
 # ① cldep 只在 probing 里 ⇒ 编译期必须找不到它（probing 只管运行期加载）
@@ -40,7 +40,7 @@ output_contains = ["cldep"]
 args = ["build", "app/clapp.z42.toml", "--release"]
 libs = "full"
 exit = 0
-exists = ["app/artifacts/release/dist/clapp.zpkg"]
+exists = ["app/artifacts/release/dist/clapp.zbin"]
 
 # ③ workspace 路径同口径：a. 只在 probing ⇒ 失败；b. 在 Z42_LIBS ⇒ 成功
 [[step]]

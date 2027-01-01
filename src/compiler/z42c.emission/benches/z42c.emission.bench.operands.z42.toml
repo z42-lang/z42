@@ -11,6 +11,6 @@ include = ["operand_bench.z42"]
 "z42c.syntax" = "0.1.0"
 "z42c.symbols" = "0.1.0"
 "z42c.optimization" = "0.1.0"
-"z42.package" = "0.1.0"
+"z42.binary" = "0.1.0"
 [build]
 output_dir = "../../../../artifacts/build/compiler/z42c.emission/${profile}/benches/operands"

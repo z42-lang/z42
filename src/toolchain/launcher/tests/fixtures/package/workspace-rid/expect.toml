@@ -4,8 +4,8 @@ tags = ["launcher"]
 [[step]]
 args = ["build", ".", "--rid", "host", "--jobs", "1"]
 exit = 0
-exists = ["artifacts/one/debug/dist/one.zpkg", "artifacts/one/debug/dist/src/Main.zbc"]
-absent = ["artifacts/two/debug/dist/two.zpkg"]
+exists = ["artifacts/one/debug/dist/one.zbin", "artifacts/one/debug/dist/src/Main.zbc"]
+absent = ["artifacts/two/debug/dist/two.zbin"]
 
 [[step]]
 args = ["run", ".", "--no-build"]
@@ -15,12 +15,12 @@ stdout_equals = "one"
 [[step]]
 args = ["build", "one", "--workspace", "--rid", "{rid}", "--jobs", "1"]
 exit = 0
-exists = ["artifacts/two/debug/dist/two.zpkg", "artifacts/two/debug/dist/src/Main.zbc"]
+exists = ["artifacts/two/debug/dist/two.zbin", "artifacts/two/debug/dist/src/Main.zbc"]
 
 [[step]]
 tool = "copy"
-from = "artifacts/two/debug/dist/two.zpkg"
-to = "artifacts/one/debug/dist/one.zpkg"
+from = "artifacts/two/debug/dist/two.zbin"
+to = "artifacts/one/debug/dist/one.zbin"
 
 [[step]]
 args = ["run", "one", "--no-build"]
@@ -34,7 +34,7 @@ exit = 0
 [[step]]
 tool = "copy"
 from = "one/src/Main.z42"
-to = "artifacts/one/release/dist/one.zpkg"
+to = "artifacts/one/release/dist/one.zbin"
 
 [[step]]
 args = ["export", "one", "--rid", "host", "--no-build", "-o", "ide"]

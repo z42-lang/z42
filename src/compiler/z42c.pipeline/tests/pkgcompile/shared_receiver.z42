@@ -3,7 +3,7 @@ using Std.Harness;
 using Std.IO;
 using Std.Reflection;
 using Z42.Pipeline;
-using Z42.Package;
+using Z42.Binary;
 
 // Both contexts load the exact same file. A name or package comparison
 // would incorrectly allow the second instance to cross this boundary.
@@ -69,7 +69,7 @@ void test_shared_receiver() {
         dep.Name = "demo.counter";
         CompileArtifacts lib = PackageCompile.Compile(dep);
         Assert.Equal(0, lib.ErrorCount);
-        string path = Path.Join(dir, "demo.counter.zpkg");
+        string path = Path.Join(dir, "demo.counter.zbin");
         File.WriteAllBytes(path, ZpkgWriter.WritePacked(lib.Z, false).ToBytes());
         CompileInputs call = _inputs("namespace CounterClient; using CounterLib; public class Caller {"
             + " public int Current(Counter value) { return value.Read(); }"
@@ -82,7 +82,7 @@ void test_shared_receiver() {
         call.DepCount = 1;
         CompileArtifacts art = PackageCompile.Compile(call);
         Assert.Equal(0, art.ErrorCount);
-        string client = Path.Join(dir, "demo.counter.client.zpkg");
+        string client = Path.Join(dir, "demo.counter.client.zbin");
         File.WriteAllBytes(client, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
         long id = _exerciseSharedReceiver(path, client);
         GC.ForceCollect();

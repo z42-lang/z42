@@ -18,4 +18,4 @@ pack    = true
 [platform.desktop]
 apphost = true
 bin     = "bin/z42c"
-payload = "programs/z42c/z42c.driver.zpkg"
+payload = "programs/z42c/z42c.driver.zbin"

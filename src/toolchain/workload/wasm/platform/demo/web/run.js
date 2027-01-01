@@ -2,7 +2,7 @@
 //
 // Mirrors `demo/node/run.js`: load corelib via stdlib bundle resolver,
 // invoke `Hello.Main` (from the shared `src/toolchain/workload/dev/fixtures/hello.z42`
-// fixture), capture stdout. The only difference is that the .zpkg +
+// fixture), capture stdout. The only difference is that the .zbin +
 // stdlib zpkgs are loaded via `fetch()` instead of `fs`, and the host
 // writes captured output into the page DOM instead of stdout.
 //
@@ -12,7 +12,7 @@
 import init, { Z42VM } from '../../pkg-web/z42.js';
 import { bundleStdlibBrowser } from '../../js/stdlib-resolver.js';
 
-const ZPKG_URL    = new URL('../../js/fixtures/hello.zpkg', import.meta.url);
+const ZPKG_URL    = new URL('../../js/fixtures/hello.zbin', import.meta.url);
 const STDLIB_URL = new URL('../../js/stdlib/',            import.meta.url);
 
 const logEl    = document.getElementById('log');
@@ -44,7 +44,7 @@ async function main() {
     const vm = new Z42VM({ fileResolver: resolver, stdoutHandler });
 
     const zpkgBytes = new Uint8Array(await (await fetch(ZPKG_URL)).arrayBuffer());
-    const module   = vm.loadBytes(zpkgBytes, 'hello.zpkg');
+    const module   = vm.loadBytes(zpkgBytes, 'hello.zbin');
     const entry    = vm.resolveEntry(module, 'Hello.Main');
     vm.invoke(entry);
     vm.dispose();

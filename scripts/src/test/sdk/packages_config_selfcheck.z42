@@ -1,7 +1,7 @@
 // xtask — packages.toml parser self-check.
 //
 // xtask is an exe (scripts/xtask.z42.toml kind="exe"), not a stdlib zpkg — the
-// [Test]-attribute reflection runner (`z42 xtask.zpkg test stdlib`) only discovers
+// [Test]-attribute reflection runner (`z42 xtask.zbin test stdlib`) only discovers
 // stdlib library members, so it cannot see this module. A plain functional self-check
 // living in xtask itself, asserting via throw-on-mismatch rather than [Test]-attribute discovery.
 // One of three layers of the packages.toml self-check (see test/sdk/package_selfcheck.z42).
@@ -77,9 +77,9 @@ int _testPackagesConfig() {
     _pkgAssertEq("sdk.include[8].name", "docs", sdkComps[8].name);
     _pkgAssertEq("sdk.include[8].kind", "stdlib-docs", sdkComps[8].kind);
     _pkgAssertEq("sdk.include[8].dest", "docs/", sdkComps[8].dest);
-    _pkgAssertEq("sdk.include[9].name", "distribution", sdkComps[9].name);
-    _pkgAssertEq("sdk.include[9].kind", "zpkg", sdkComps[9].kind);
-    _pkgAssertEq("sdk.include[9].dest", "programs/distribution/", sdkComps[9].dest);
+    _pkgAssertEq("sdk.include[9].name", "package", sdkComps[9].name);
+    _pkgAssertEq("sdk.include[9].kind", "zbin", sdkComps[9].kind);
+    _pkgAssertEq("sdk.include[9].dest", "programs/package/", sdkComps[9].dest);
 
     // SDK 的工具链 apphost 各编译一次，已自举的 z42c 只发布。
     string[] projects = _toolchainApphostTomls();

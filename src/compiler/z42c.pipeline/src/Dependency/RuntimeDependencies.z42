@@ -1,7 +1,7 @@
 namespace Z42.Pipeline;
 
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 
 // 路径依赖已由入口构建，插件已分流。校验和生成声明列表使用同一次遍历，避免两者选择不同的包。
@@ -13,7 +13,7 @@ public static class RuntimeDependencies {
         for (int i = 0; i < pm.DepCount; i++) {
             string name = pm.Deps[i].Name;
             if (RuntimeDependencies._routed(routed, name)) { continue; }
-            string file = name + ".zpkg";
+            string file = name + ".zbin";
             string path = RuntimeDependencies._findInLibs(dirs, count, file);
             if (path == "") {
                 reporter.Fail("[dependencies] `" + name + "` 未找到 " + file

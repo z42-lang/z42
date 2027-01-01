@@ -97,7 +97,7 @@ z42vm script.zbc --stats          # 人读的文本块（等价 --stats=text）
 z42vm script.zbc --stats=json     # 单行 JSON，供工具抓取
 ```
 
-⚠️ 可选值**必须写成 `--stats=json`**。不带等号时 `--stats` 只视为默认 `text`，紧跟其后的位置参数仍作为 `<FILE>`（`z42vm --stats app.zpkg` 不会误把 `app.zpkg` 当作格式名）。
+⚠️ 可选值**必须写成 `--stats=json`**。不带等号时 `--stats` 只视为默认 `text`，紧跟其后的位置参数仍作为 `<FILE>`（`z42vm --stats app.zbin` 不会误把 `app.zbin` 当作格式名）。
 
 输出的是一份 `ProfileSnapshot`：7 个 counter（builtin / native call、JIT 编译数与耗时、
 异常 throw/catch…）+ 堆派生的 allocations + GC 分代 + 并发探针。程序正常退出后打到 stderr。
@@ -173,7 +173,7 @@ add_runtime_observer(ctx, Arc::new(JsonLineExporter));
 z42c 默认产出 debug 符号信息：
 
 - **debug build 的 `.zbc`**：`DBUG` section 内嵌 `LineTable` + `LocalVarTable`；
-- **release build 的 `.zbc` / `.zpkg` + `.zsym` sidecar**：split-debug-symbols。
+- **release build 的 `.zbc` / `.zbin` + `.zsym` sidecar**：split-debug-symbols。
 
 VM 运行时自动探测同目录的 `.zsym` 并按 **build_id 配对**合并，trace 里就带上源码
 `file:line:col` + 局部变量名。build_id 是 16 字节内容标签，编译器同时写进主文件的 `BLID`
@@ -192,7 +192,7 @@ z42d symbolicate <trace> -s <file.zsym | 一个装 .zsym 的目录>   # -s 可�
 
 ## 8. 附加调试器
 
-调 Rust 侧（VM 本体、或想看编译器执行本身时附到跑 `z42c.driver.zpkg` 的那个 z42vm 进程）：
+调 Rust 侧（VM 本体、或想看编译器执行本身时附到跑 `z42c.driver.zbin` 的那个 z42vm 进程）：
 
 ```bash
 lldb -- ./artifacts/build/runtime/debug/z42vm <file.zbc>

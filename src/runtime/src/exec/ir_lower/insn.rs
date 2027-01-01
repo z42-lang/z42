@@ -210,6 +210,14 @@ pub(super) fn lower_insn(
             } else {
                 IrDirectFieldReader::NONE
             };
+            let guarded_exclude = callees
+                .filter(|_| {
+                    (1..=2).contains(&insn.args.len())
+                        && insn.method_type_args.is_empty()
+                        && str_intrinsic == IrStrIntrinsic::None
+                        && direct_reader.entry.is_null()
+                })
+                .map_or(0, |c| c.guarded_exclude(method_id, &insn.func));
             let args = srcs!(&insn.args);
             let (mta, has_forwarded_mta) = lowered_mta_span(&insn.method_type_args);
             let site = tables.push_call(IrCallSite {
@@ -222,7 +230,8 @@ pub(super) fn lower_insn(
                 linear_offset: func.linear_offset(bi as u32, ii as u32),
                 has_forwarded_mta,
                 str_intrinsic,
-                _pad: [0; 6],
+                guarded_exclude,
+                _pad: [0; 5],
             });
             IrInsn::Call { dst: insn.dst, site }
         }

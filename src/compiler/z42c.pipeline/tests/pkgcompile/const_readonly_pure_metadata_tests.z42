@@ -3,7 +3,7 @@ namespace Z42cPipelinePkgCompileTests;
 using Std.Harness;
 using Std.IO;
 using Z42.IR;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Pipeline;
 
 string _dumpCompiledFunc(CompileArtifacts art, string suffix) {
@@ -49,7 +49,7 @@ string _stageDepZpkg(string prodSrc, string pkgName, string subDir, string[] bas
     Assert.Equal(0, prodArt.ErrorCount);
     string tmpDir = Path.Join(_tmpRoot(), subDir);
     Directory.Create(tmpDir);
-    string zpkgPath = Path.Join(tmpDir, pkgName + ".zpkg");
+    string zpkgPath = Path.Join(tmpDir, pkgName + ".zbin");
     File.WriteAllBytes(zpkgPath, ZpkgWriter.WritePacked(prodArt.Z, true).ToBytes());
     return zpkgPath;
 }

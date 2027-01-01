@@ -50,7 +50,7 @@ pub(crate) fn load_bytecode_in_memory(ctx: &VmContext, bytes_arr: &Value) -> any
 }
 
 /// `__run_goldens_isolated(paths: string[], entries: string[], libsDir: string)
-/// -> string[]` — run each golden program (a self-contained app.zpkg/.zbc) in a
+/// -> string[]` — run each golden program (a self-contained app.zbin/.zbc) in a
 /// FRESH isolated VM and return its captured stdout, in input order
 /// (mature-embed-testhost P1). Each case gets its own `VmContext` via
 /// the facade-supplied application service (fresh heap + static-fields + function table), so goldens

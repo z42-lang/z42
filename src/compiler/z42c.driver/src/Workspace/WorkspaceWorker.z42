@@ -78,7 +78,7 @@ bool _validateWorkspaceGraphBuild(WorkspaceLayoutPlan plan, bool inProcess, bool
         int p = 0;
         while (p < pm.PluginCount) {
             DepEntry plugin = pm.Plugins[p];
-            if (plugin.IncludeCount > 0 || (plugin.Path.Length > 0 && !plugin.Path.EndsWith(".zpkg"))) {
+            if (plugin.IncludeCount > 0 || (plugin.Path.Length > 0 && !plugin.Path.EndsWith(".zbin"))) {
                 throw new Exception("package graph workers require prebuilt plugin inputs: " + plugin.Name);
             }
             p = p + 1;
@@ -186,9 +186,9 @@ string _workspaceWorkerProgram() {
     string[] dirs = ModuleSearch.Dirs();
     int i = 0;
     while (i < dirs.Length) {
-        string path = Path.Join(dirs[i], "z42c.driver.zpkg");
+        string path = Path.Join(dirs[i], "z42c.driver.zbin");
         if (File.Exists(path)) { return path; }
         i = i + 1;
     }
-    throw new Exception("cannot locate z42c.driver.zpkg for package workers");
+    throw new Exception("cannot locate z42c.driver.zbin for package workers");
 }

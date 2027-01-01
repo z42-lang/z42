@@ -1,5 +1,5 @@
 // Micro-benchmarks for z42.uri hot paths — full URI parse + percent-codec kernel.
-// Baseline data for the 0.4.x perf stream. Run via `z42 xtask.zpkg bench stdlib z42.uri`.
+// Baseline data for the 0.4.x perf stream. Run via `z42 xtask.zbin bench stdlib z42.uri`.
 
 namespace Z42UriBench;
 

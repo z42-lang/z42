@@ -14,7 +14,7 @@
 ```
 ┌──────────────────────────────────────────────────────────┐
 │  脚本层   src/libraries/*.z42                            │
-│  绝大多数 stdlib 逻辑；编译成 .zpkg，与用户代码同等对待   │
+│  绝大多数 stdlib 逻辑；编译成 .zbin，与用户代码同等对待   │
 ├──────────────────────────────────────────────────────────┤
 │  codegen 特化   z42c.emission/{Operator,Expr}Emitter     │
 │  primitive 算子直降 IR 指令，既不过 VM dispatch 也不占    │
@@ -227,7 +227,7 @@ VM 找 stdlib zpkg 的顺序（`src/runtime/src/cli.rs::resolve_libs_dir`）：
 明确配置的路径即使不存在也不切换到另一份 SDK。开发树运行由 xtask 通过 `Z42_LIBS` 注入对应扁平视图；
 main 不探测 cwd 或 artifacts 布局。
 
-每个目录都是**扁平视图**：`<包名>.zpkg`（或 `.zbc`）平铺，无 namespace 索引——VM 与嵌入宿主读每个
+每个目录都是**扁平视图**：`<包名>.zbin`（或 `.zbc`）平铺，无 namespace 索引——VM 与嵌入宿主读每个
 zpkg 的 `NSPC` 段自行建映射。
 
 ## 7. 为什么 native 声明集中不影响裁剪

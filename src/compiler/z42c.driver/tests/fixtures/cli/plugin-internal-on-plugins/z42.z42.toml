@@ -7,4 +7,4 @@ kind    = "exe"
 include = ["src/**/*.z42"]
 
 [plugins]
-"any.plugin" = { path = "missing.zpkg", internal = true }   # path 存在与否不重要——internal ban 先于一切插件解析
+"any.plugin" = { path = "missing.zbin", internal = true }   # path 存在与否不重要——internal ban 先于一切插件解析

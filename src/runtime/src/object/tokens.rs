@@ -151,7 +151,7 @@ define_token!(
     /// `0..n` equal to their `Module.functions` index (so a resolved `MethodId`
     /// and the same function's `FnId` are numerically equal); functions of
     /// lazily loaded packages get the next ids as their package registers.
-    /// Runtime-only: never written to `.zbc` / `.zpkg`. Ids stay below
+    /// Runtime-only: never written to `.zbc` / `.zbin`. Ids stay below
     /// [`IMPORT_BASE`]; `is_import` / `import_idx` do not apply.
     FnId
 );

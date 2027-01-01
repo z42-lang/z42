@@ -1,7 +1,7 @@
 namespace Z42.Workload;
 
 using Z42.Build;
-using Z42.Package;
+using Z42.Binary;
 
 /// WASM 平台 workload —— 接管 `configure → package` 尾相位。host 任意；
 /// runtime pack：wasm（z42.wasm + C ABI glue）。无签名。
@@ -24,9 +24,9 @@ public class WasmWorkload : WorkloadBase {
 
     /// 生成 web/npm 工程。export 模式跑到此后停。
     public override void GenerateProject(IPipelineContext ctx) {
-        // 1. 渲染 index.html + index.js（经 JS FileResolver 回调加载 app.zpkg）
+        // 1. 渲染 index.html + index.js（经 JS FileResolver 回调加载 app.zbin）
         // 2. 链 pkg-web / pkg-nodejs
-        // 3. app.zpkg + stdlib → js/stdlib/
+        // 3. app.zbin + stdlib → js/stdlib/
     }
 
     /// rust-lld / npm pack 打包 glue。

@@ -1143,6 +1143,22 @@ pub(crate) fn translate_function(
                             && args_slice.len() == 2
                             && cs.mta.len == 0
                             && cs.direct_reader.entry.is_null()
+                            && (cs.guarded_exclude
+                                & z42_rs::engine::ir::GUARDED_EXCLUDE_INDEX_GET)
+                                == 0
+                            && reg_types
+                                .get(args_slice[1] as usize)
+                                .copied()
+                                .is_none_or(|t| {
+                                    matches!(
+                                        t,
+                                        IrType::Unknown
+                                            | IrType::I8
+                                            | IrType::I16
+                                            | IrType::I32
+                                            | IrType::I64
+                                    )
+                                })
                             && cx
                                 .str_intrinsic_of_call(cs.str_intrinsic, cs.mta, args_slice)
                                 .is_none();

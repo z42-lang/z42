@@ -265,7 +265,7 @@ void _checkChangedPlans(FlowConfig cfg) {
         && _strIn(_flowOutputs(cfg, removedBench), "bench_integration"), "benchmark removal keeps quick discovery and CI integration");
     FlowPlan subPlan = _flowSelect(cfg, new string[]{ "src/compiler/z42c.emission/tests/unit/a.z42" }, root);
     _gateAssert(String.Join(",", _flowStages(cfg, subPlan)) == "compiler", "compiler sub-project tests select compiler only");
-    foreach (var member in new string[]{ "z42.package", "z42.scripting" }) {
+    foreach (var member in new string[]{ "z42.binary", "z42.scripting" }) {
         FlowPlan plan = _flowSelect(cfg, new string[]{ "src/compiler/" + member + "/tests/unit/a.z42" }, root);
         _gateAssert(String.Join(",", _flowStages(cfg, plan)) == "stdlib"
             && _flowUnitProjects(cfg, plan, "test", "").Length == 1,
@@ -320,8 +320,8 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
         _flowSelect(cfg, new string[]{ "src/libraries/z42.text/tests/case.z42" }, root))) == "xtask test stdlib z42.text",
         "top-level library test files stay unit-only");
     // 入库字节基线的读者是 Rust 的 strict-pin 测试，规划要带上完整 Rust harness。
-    foreach (var file in new string[]{ "src/compiler/z42.package/tests/fixtures/zbc-format/empty/source.zbc",
-        "src/compiler/z42.package/tests/fixtures/zpkg-format/sym-only-sidecar/source.zpkg" }) {
+    foreach (var file in new string[]{ "src/compiler/z42.binary/tests/fixtures/zbc-format/empty/source.zbc",
+        "src/compiler/z42.binary/tests/fixtures/zpkg-format/sym-only-sidecar/source.zbin" }) {
         FlowPlan baseline = _flowSelect(cfg, new string[]{ file }, root);
         string[] stages = _flowStages(cfg, baseline);
         _gateAssert(_strIn(stages, "compiler") && _strIn(stages, "stdlib") && _strIn(stages, "rust-units")
@@ -329,7 +329,7 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
             "committed format baselines keep their Rust reader tests: " + file);
     }
     // 同一个测试还按文本读这两个源文件里的版本常量：挪动或改名常量也要让它跑到。
-    foreach (var file in new string[]{ "src/compiler/z42.package/src/Zbc/ZbcFormat.z42", "src/compiler/z42.package/src/ZpkgWriter.z42" }) {
+    foreach (var file in new string[]{ "src/compiler/z42.binary/src/Zbc/ZbcFormat.z42", "src/compiler/z42.binary/src/ZpkgWriter.z42" }) {
         FlowPlan pin = _flowSelect(cfg, new string[]{ file }, root);
         string[] pinFlags = _flowOutputs(cfg, pin);
         _gateAssert(pin.Publish && _strIn(pinFlags, "compiler_checks") && _strIn(pinFlags, "bench_stdlib")

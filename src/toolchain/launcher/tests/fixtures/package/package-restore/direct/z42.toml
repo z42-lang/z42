@@ -1,0 +1,10 @@
+[project]
+name = "direct"
+version = "0.1.0"
+kind = "exe"
+
+[sources]
+include = ["main.z42"]
+
+[dependencies]
+ncleaf = { zbin = "../vendor/ncleaf.zbin" }

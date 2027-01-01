@@ -38,7 +38,7 @@ cargo test --locked -p z42 --profile release-dynamic --lib vm_cost_type_assembly
 
 ### 打包依赖
 
-`packed_register` 只计已解码依赖的注册时间，`packed_load` 包含公开接口解码和注册，`packed_load_and_drop` 还包括销毁 VM 的时间。`packed_direct` 通过 `load_module_bytes_into_vm` 直接加载并注册。所有场景均排除输入文件读取和 VM 创建。默认使用多模块夹具，也可将 `Z42_BENCH_PACKAGE` 设为本地 `.zpkg` 路径。对比时两侧使用同一份输入。
+`packed_register` 只计已解码依赖的注册时间，`packed_load` 包含公开接口解码和注册，`packed_load_and_drop` 还包括销毁 VM 的时间。`packed_direct` 通过 `load_module_bytes_into_vm` 直接加载并注册。所有场景均排除输入文件读取和 VM 创建。默认使用多模块夹具，也可将 `Z42_BENCH_PACKAGE` 设为本地 `.zbin` 路径。对比时两侧使用同一份输入。
 
 在 `src/runtime` 下执行以下命令，单独测量两条加载路径从解码开始到注册完成的分配次数、累计分配量、峰值和仍存活的堆分配，统计时 VM 仍然存活。计时实验关闭 `dhat-heap`。
 

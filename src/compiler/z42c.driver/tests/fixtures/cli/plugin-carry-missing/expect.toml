@@ -9,7 +9,7 @@ exit = 0
 args = ["build", "lib/e2e.clib.z42.toml", "--release"]
 exit = 0
 
-# 不设 Z42_PLUGINS（插件目录里没有 e2e.cgen.zpkg）⇒ 携带解析失败，点名携带方 e2e.clib
+# 不设 Z42_PLUGINS（插件目录里没有 e2e.cgen.zbin）⇒ 携带解析失败，点名携带方 e2e.clib
 [[step]]
 args = ["build", "app/e2e.capp.z42.toml", "--release"]
 exit = "nonzero"

@@ -7,4 +7,4 @@ kind    = "exe"
 include = ["*.z42"]
 
 [dependencies]
-"z42.io" = { path = "../vendor/z42.io.zpkg", deploy = "shared" }
+"z42.io" = { path = "../vendor/z42.io.zbin", deploy = "shared" }

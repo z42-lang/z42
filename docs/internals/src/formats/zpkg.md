@@ -1,6 +1,8 @@
 # zpkg 包格式
 
-> 代码：`src/compiler/z42.package/src/`（`ZpkgWriter.z42`、`Zpkg/Writing/ZpkgIndexedWriter.z42`、`Zpkg/Writing/ZpkgMetaWriter.z42`、`ZpkgReader.z42`）
+本文描述 VM 读取的编译容器，包括应用主文件和发布后的 `.zbin` 类库。由 `z42 package pack` 生成的 `.zpkg` 归档使用 TAR + Zstd，根目录包含 `z42.toml`，应交给 `z42 package inspect` 检查。
+
+> 代码：`src/compiler/z42.binary/src/`（`ZpkgWriter.z42`、`Zpkg/Writing/ZpkgIndexedWriter.z42`、`Zpkg/Writing/ZpkgMetaWriter.z42`、`ZpkgReader.z42`）
 > 读端：`src/runtime/crates/z42-zpkg/src/reader/`（`zpkg.rs`、`zpkg_index.rs`、`mmap_meta.rs`、`sidecar.rs`）
 
 zpkg 把一个包的元数据和编译单元组织成一个容器。**packed** 把模块段体写入主文件，**indexed** 写入模块目录并引用独立的 `.zbc` 文件。剥离调试信息的 packed 包可以配套一个 `.zsym`，它使用同一容器头和独立的段集。

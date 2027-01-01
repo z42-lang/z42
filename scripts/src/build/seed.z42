@@ -38,7 +38,7 @@ string _seedSdkDir(string root) {
     return "";
 }
 
-// z42c seed dir (z42c.driver.zpkg + sibling compiler members) = <sdk>/programs/z42c. "" if no SDK.
+// z42c seed dir (z42c.driver.zbin + sibling compiler members) = <sdk>/programs/z42c. "" if no SDK.
 string _seedDriverHome(string root) {
     _vDetailed("  seed·z42c: resolving driver-home ← SDK");
     string sdk = _seedSdkDir(root);
@@ -46,7 +46,7 @@ string _seedDriverHome(string root) {
     return "";
 }
 
-// stdlib seed dir (flat z42.*.zpkg). Z42_LIBS (explicit, only when it actually holds
+// stdlib seed dir (flat z42.*.zbin). Z42_LIBS (explicit, only when it actually holds
 // stdlib — it doubles as the runtime load path, which may point at an empty output
 // dir) wins; else <sdk>/libs. "" if neither resolves.
 string _seedStdlibDir(string root) {
@@ -54,10 +54,10 @@ string _seedStdlibDir(string root) {
     string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
     if (libs.Length > 0) {
         if (!Path.IsRooted(libs)) { libs = Path.Join(root, libs); }
-        if (File.Exists(Path.Join(libs, "z42.core.zpkg"))) {
+        if (File.Exists(Path.Join(libs, "z42.core.zbin"))) {
             _vDetailed("  seed·stdlib: Z42_LIBS → " + libs + "  ✓"); return libs;
         }
-        _vDetailed("  seed·stdlib: Z42_LIBS=" + libs + "  (no z42.core.zpkg, fall back to SDK)");
+        _vDetailed("  seed·stdlib: Z42_LIBS=" + libs + "  (no z42.core.zbin, fall back to SDK)");
     } else { _vDetailed("  seed·stdlib: Z42_LIBS unset → SDK"); }
     string sdk = _seedSdkDir(root);
     if (sdk.Length > 0) { return _toolchainLibs(sdk); }
@@ -143,7 +143,7 @@ int _ensureSeed(string root) {
     string profile = "release";
     string flatDir = _libsFlatDist(root, profile);
     string inDriver = _driverZpkg(root, profile);
-    string inCore = Path.Join(flatDir, "z42.core.zpkg");
+    string inCore = Path.Join(flatDir, "z42.core.zbin");
     // 🔴 **只缺 flat ≠ 冷树**。flat 是 stdlib 成员 dist 汇聚出的视图（clean intermediate、手动删都会让它没了），
     // 而 driver 还是本树当前那一代。若落到下面的整树供种 ⇒ 用**上一代**种子覆盖当前的编译器成员 dist，
     // 而增量缓存还在 ⇒ workspace 自建「preserved」把种子产物当本代留下（gen1≠gen2）。
@@ -156,7 +156,7 @@ int _ensureSeed(string root) {
             _vNormal("  seed: flat 缺失、driver 是本代 → 只铺种子 stdlib 进 flat（不动编译器）← " + seedLibs);
             SeedStage.NoteStdlibFrom(seedLibs);
             Directory.Create(flatDir);
-            _copyAll(seedLibs, flatDir, "z42.*.zpkg");
+            _copyAll(seedLibs, flatDir, "z42.*.zbin");
             _copyAll(seedLibs, flatDir, "z42.*.zsym");
             if (File.Exists(inCore)) { return 0; }
         }
@@ -198,6 +198,9 @@ int _ensureSeed(string root) {
     }
     _vNormal("  seed: z42c   ← " + driverHome);
     _vNormal("  seed: stdlib ← " + stdlibDir);
+    if (!File.Exists(Path.Join(driverHome, "z42c.driver.zbin")) && File.Exists(Path.Join(driverHome, "z42c.driver.zpkg"))) {
+        return _bridgeSeed(root, driverHome, stdlibDir);
+    }
     // 记下出处：种子 driver 的运行期 libs 就该是它那一代，见 `_seedLibsSource` ①。
     SeedStage.NoteStdlibFrom(stdlibDir);
     // 本树上一个 driver 的代际锚与种子不同代 ⇒ 作废（否则 `_relocateSeedRunLibs` 拿它压过种子 stdlib）。
@@ -208,7 +211,7 @@ int _ensureSeed(string root) {
     // 「上一版 z42c 能编当前源」是 分阶段引入纪律（self-hosting.md），落后一代未必不能用；
     // 但一旦真的不能用，失败形态会是运行期崩在某个静态表上，那时这行是唯一的线索。
     int wantSeed = _treeZpkgMinor(root);
-    int gotSeed = _zpkgFileMinor(Path.Join(driverHome, "z42c.driver.zpkg"));
+    int gotSeed = _zpkgFileMinor(Path.Join(driverHome, "z42c.driver.zbin"));
     if (wantSeed > 0 && gotSeed > 0 && gotSeed != wantSeed) {
         ConsoleError.WriteLine("  ⚠ seed is a format generation behind: zpkg minor "
             + gotSeed.ToString() + " (this tree writes " + wantSeed.ToString() + ")");
@@ -230,30 +233,30 @@ int _ensureSeed(string root) {
     foreach (var m in _compilerMembers(root)) {
         string dst = _compilerMemberDist(root, m, profile);
         Directory.Create(dst);
-        _copyAll(driverHome, dst, m + ".zpkg");
-        if (File.Exists(Path.Join(dst, m + ".zpkg"))) {
+        _copyAll(driverHome, dst, m + ".zbin");
+        if (File.Exists(Path.Join(dst, m + ".zbin"))) {
             _seedInvalidateMember(root, m, profile, dst, driverHome);
         }
-        if (!File.Exists(Path.Join(dst, m + ".zpkg"))) {
+        if (!File.Exists(Path.Join(dst, m + ".zbin"))) {
             if (m == "z42c.driver") {
-                ConsoleError.WriteLine("error: seed missing " + m + ".zpkg in " + driverHome);
+                ConsoleError.WriteLine("error: seed missing " + m + ".zbin in " + driverHome);
                 return 1;
             }
-            _vNormal("  seed: no " + m + ".zpkg (member newer than the seed) — built from source by the workspace build");
+            _vNormal("  seed: no " + m + ".zbin (member newer than the seed) — built from source by the workspace build");
         }
     }
     // 自举纪律：种子 driver 的兄弟集可能含当前 members 已没有的包。它运行时按 entry-dir 解析兄弟，
-    // 缺一个就 undefined。故把 driverHome 的**全部 z42c.* 兄弟**铺到 driver dist，令种子 driver
-    // 自包含可跑。gen1 起用当前成员就地覆盖，遗留兄弟无害闲置。
+    // 缺一个就 undefined。保留种子编译器的全部兄弟，包括改名后不再属于当前工作区的库。
+    // _relocateSeedRunLibs 会把非成员移到隔离的运行目录，避免旧库参与源码解析。
     string driverDist = _driverDist(root, profile);
     Directory.Create(driverDist);
-    _copyAll(driverHome, driverDist, "z42c.*.zpkg");
-    _copyAll(driverHome, driverDist, "z42c.*.zsym");
+    _copyAll(driverHome, driverDist, "*.zbin");
+    _copyAll(driverHome, driverDist, "*.zsym");
     Directory.Create(flatDir);
-    _copyAll(stdlibDir, flatDir, "z42.*.zpkg");
+    _copyAll(stdlibDir, flatDir, "z42.*.zbin");
     _copyAll(stdlibDir, flatDir, "z42.*.zsym");
     if (!File.Exists(inCore)) {
-        ConsoleError.WriteLine("error: seed stdlib missing z42.core.zpkg in " + stdlibDir);
+        ConsoleError.WriteLine("error: seed stdlib missing z42.core.zbin in " + stdlibDir);
         return 1;
     }
     _procEnd("seed cold-start (stage z42c + stdlib from SDK)", sw);
@@ -285,7 +288,7 @@ int _relocateSeedRunLibs(string root, string profile, string[] members, string d
     foreach (var m in members) {
         string dist = _compilerMemberDist(root, m, profile);
         if (!Directory.Exists(dist)) { continue; }
-        foreach (var hit in Path.Glob(dist, "*.zpkg")) {
+        foreach (var hit in Path.Glob(dist, "*.zbin")) {
             string name = Path.GetFileNameWithoutExtension(hit);
             if (_strIn(members, name)) { continue; }   // 成员产物归成员 dist，不碰
             _moveZpkgPair(dist, dst, name);
@@ -298,9 +301,9 @@ int _relocateSeedRunLibs(string root, string profile, string[] members, string d
     string anchor = _driverGenLibs(root, profile);
     int driverMinor = _zpkgFileMinor(_driverZpkg(root, profile));
     if (Directory.Exists(anchor)) {
-        foreach (var g in Path.Glob(anchor, "*.zpkg")) {
+        foreach (var g in Path.Glob(anchor, "*.zbin")) {
             string name = Path.GetFileNameWithoutExtension(g);
-            if (File.Exists(Path.Join(dst, name + ".zpkg"))) { continue; }
+            if (File.Exists(Path.Join(dst, name + ".zbin"))) { continue; }
             if (driverMinor > 0 && _zpkgFileMinor(g) != driverMinor) { continue; }
             _copyZpkgPair(anchor, dst, name);
             moved = moved + 1;
@@ -319,9 +322,9 @@ void _snapshotDriverGenLibs(string root, string profile, string stdlibFlat) {
     foreach (var lib in libs) { _copyZpkgPair(stdlibFlat, anchor, lib); }
 }
 
-// <name>.zpkg + 同名 .zsym 从 srcDir 搬到 dstDir（先拷后删；dst 已存在则覆盖）。
+// <name>.zbin + 同名 .zsym 从 srcDir 搬到 dstDir（先拷后删；dst 已存在则覆盖）。
 void _moveZpkgPair(string srcDir, string dstDir, string name) {
-    foreach (var ext in new string[]{ ".zpkg", ".zsym" }) {
+    foreach (var ext in new string[]{ ".zbin", ".zsym" }) {
         string src = Path.Join(srcDir, name + ext);
         string dst = Path.Join(dstDir, name + ext);
         if (!File.Exists(src)) { continue; }
@@ -344,10 +347,10 @@ int _topUpSeedRunLibs(string root, string dst, string[] members, int driverMinor
     // 来源目录打进日志：一眼可判是走了 `Z42_LIBS` 还是回落了 SDK。
     _vNormal("  run-libs 缺口来源: " + sdkLibs);
     int filled = 0;
-    foreach (var hit in Path.Glob(sdkLibs, "*.zpkg")) {
+    foreach (var hit in Path.Glob(sdkLibs, "*.zbin")) {
         string name = Path.GetFileNameWithoutExtension(hit);
         if (_strIn(members, name)) { continue; }
-        if (File.Exists(Path.Join(dst, name + ".zpkg"))) { continue; }   // bundle 已提供 = 更可信
+        if (File.Exists(Path.Join(dst, name + ".zbin"))) { continue; }   // bundle 已提供 = 更可信
         if (driverMinor > 0 && _zpkgFileMinor(hit) != driverMinor) { continue; }   // 别代格式：driver 加载不了
         _copyZpkgPair(sdkLibs, dst, name);
         filled = filled + 1;
@@ -357,7 +360,35 @@ int _topUpSeedRunLibs(string root, string dst, string[] members, int driverMinor
 
 // 既无 bundle 也无同代 SDK libs 的末路回落：flat（两代自举之后正是这条：flat = driver 编译时对着的 gen1 stdlib）。改命名空间 / 删符号类变更在这种树上救不了，明说而不是静默走错代。
 void _seedRunLibsFallbackFlat(string root, string profile, string dst, string stdlibFlat) {
-    _copyAll(stdlibFlat, dst, "*.zpkg");
+    _copyAll(stdlibFlat, dst, "*.zbin");
     _copyAll(stdlibFlat, dst, "*.zsym");
     _vNormal("  ⚠ seed run-libs ← flat（既无 bundle 也无同代 SDK libs）——改命名空间/删符号类变更在这种树上救不了");
+}
+
+// Only the previous SDK uses .zpkg for compiled files. Keep its VM and
+// dependencies together until the current writer has rebuilt both workspaces.
+string _seedExt(string driver) {
+    return driver.EndsWith(".zpkg") ? ".zpkg" : ".zbin";
+}
+
+int _bridgeSeed(string root, string home, string libs) {
+    string vm = _toolchainVm(_seedSdkDir(root));
+    string work = _compilerWsWork(root, "suffix-bridge");
+    string[] members = _compilerMembers(root);
+    _resetDir(work);
+    if (_bcRunWorkspace(root, "bridge", vm, Path.Join(home, "z42c.driver.zpkg"), libs, members, work) != 0) { return 1; }
+    string run = Path.Join(work, "bridge-runlibs");
+    string driver = Path.Join(run, "z42c.driver.zpkg");
+    string flat = _libsFlatDist(root, "release");
+    _resetDir(flat);
+    // Compile-time inputs only. The old VM resolves its own dependencies in run.
+    foreach (var lib in _stdlibList(root)) {
+        string input = Path.Join(run, lib + ".zpkg");
+        if (File.Exists(input)) { File.Copy(input, Path.Join(flat, lib + ".zbin")); }
+    }
+    if (_z42cWorkspaceBuild(vm, driver, Path.Join(root, "src/libraries"), flat, true, run, "interp") != 0) { return 1; }
+    _assembleStdlibFlatView(root, "release");
+    if (_z42cWorkspaceBuild(vm, driver, Path.Join(root, "src/compiler"), flat, true, run, "interp") != 0) { return 1; }
+    _ensureDriverSelfContained(root, "release", members);
+    return 0;
 }

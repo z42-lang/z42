@@ -42,7 +42,7 @@ int _pkgLayoutCheck(string root, string pkgDir, string kind, string rid) {
 void _plSdk(string root, _PkgLayout L, string rid) {
     L.HasDir("libs");
     L.AnyOf(new string[]{ "bin/z42c", "bin/z42c.exe" }, "z42c 入口");
-    L.HasFile("libs/z42.compression.zpkg");
+    L.HasFile("libs/z42.compression.zbin");
     L.Absent("native/" + _componentLibrary("z42_debug_core", rid), "普通运行与调试共用 Core");
     foreach (var component in _pkgcfgResolveInclude(_pkgcfgLoad(root), "sdk")) {
         if (component.kind == "cargo-bin" && component.runtimePack.Length > 0) {

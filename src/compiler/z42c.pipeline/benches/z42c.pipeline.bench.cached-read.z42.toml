@@ -6,7 +6,7 @@ kind = "exe"
 include = ["cached_read/cached_read_fixture.z42", "cached_read/cached_read_bench.z42"]
 [dependencies]
 "z42c.pipeline" = "0.1.0"
-"z42.package" = "0.1.0"
+"z42.binary" = "0.1.0"
 "z42c.emission" = "0.1.0"
 "z42c.core" = "0.1.0"
 [build]

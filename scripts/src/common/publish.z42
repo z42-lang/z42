@@ -18,7 +18,7 @@ int _buildToolchainProjects(string root, string vm, string driver, string libs, 
 }
 
 // Publish `toml`'s desktop apphost into `outputDir` via an already-built
-// `z42bZpkg` (z42.builder.zpkg) — `vm z42bZpkg -- publish <toml> --rid <rid>
+// `z42bZpkg` (z42.builder.zbin) — `vm z42bZpkg -- publish <toml> --rid <rid>
 // --output <outputDir>`. `libs` resolves z42b's own stdlib deps; `apphostStub`
 // is forwarded as Z42_APPHOST_TEMPLATE (the raw, unpatched apphost binary that
 // z42b's publish command patches — mirrors the launcher's Z42_APPHOST_TEMPLATE
@@ -72,9 +72,9 @@ int _z42cWorkspaceBuild(string vm, string driver, string cwd, string libs, bool 
         .Run().ExitCode;
 }
 
-// 单包 `build <toml> --release --output-dir <out>`：把一个成员 zpkg 直接写到 <out>/<name>.zpkg
-// （非 workspace 布局）。冷启动破 z42c⇄z42.package 环用（_ensureBootstrapSelfDepLibs）：种子 driver
-// 先把当前源码的 z42.package 编进 build-libs，让 fresh z42c 对着真 z42.package 编译+运行。
+// 单包 `build <toml> --release --output-dir <out>`：把一个成员 zpkg 直接写到 <out>/<name>.zbin
+// （非 workspace 布局）。冷启动破 z42c⇄z42.binary 环用（_ensureBootstrapSelfDepLibs）：种子 driver
+// 先把当前源码的 z42.binary 编进 build-libs，让 fresh z42c 对着真 z42.binary 编译+运行。
 // `runLibs` 同 `_z42cWorkspaceBuild`。
 int _z42cBuildPackage(string vm, string driver, string tomlPath, string libs, string outputDir,
                       string runLibs) {
@@ -91,11 +91,11 @@ int _z42cBuildPackage(string vm, string driver, string tomlPath, string libs, st
 int _verifyMemberZpkgs(string wsToml, string[] members, string profile) {
     int fail = 0;
     foreach (var m in members) {
-        string zpkg = Path.Join(_memberDist(wsToml, m, profile), m + ".zpkg");
+        string zpkg = Path.Join(_memberDist(wsToml, m, profile), m + ".zbin");
         if (File.Exists(zpkg) && File.GetSize(zpkg) > 0L) {
-            _vDetailed("    ✓ " + m + ".zpkg (" + File.GetSize(zpkg).ToString() + " bytes)");
+            _vDetailed("    ✓ " + m + ".zbin (" + File.GetSize(zpkg).ToString() + " bytes)");
         } else {
-            Console.WriteLine("    ✗ " + m + ".zpkg — workspace product missing at " + zpkg);
+            Console.WriteLine("    ✗ " + m + ".zbin — workspace product missing at " + zpkg);
             fail = fail + 1;
         }
     }

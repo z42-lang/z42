@@ -83,7 +83,7 @@ void test_name_resolution_guards() {
     var context = AssemblyLoadContext.CreateCollectible("named");
     try {
         var token = context.SubscribeResolving((requester, file) => {
-            Assert.Equal("demo.api.zpkg", file.Path);
+            Assert.Equal("demo.api.zbin", file.Path);
             return requester.Load(file.Path);
         });
         bool invalid = false;
@@ -189,11 +189,11 @@ void test_resolution_retry_and_stale_subscription() {
     var context = AssemblyLoadContext.CreateCollectible("retry");
     try {
         var stale = context.SubscribeResolving((requester, file) => {
-            if (file.Path == "retry.zpkg") { throw new ArgumentException("resolver failed"); }
+            if (file.Path == "retry.zbin") { throw new ArgumentException("resolver failed"); }
             return null;
         });
         bool failed = false;
-        try { context.Load("retry.zpkg"); }
+        try { context.Load("retry.zbin"); }
         catch (ArgumentException ex) { failed = ex.Message.Contains("resolver failed"); }
         Assert.True(failed);
         stale.Dispose();
@@ -201,7 +201,7 @@ void test_resolution_retry_and_stale_subscription() {
         Assembly expected = typeof(string).Assembly;
         var current = context.SubscribeResolving((requester, file) => expected);
         stale.Dispose();
-        Assert.True(Object.ReferenceEquals(expected, context.Load("retry.zpkg")));
+        Assert.True(Object.ReferenceEquals(expected, context.Load("retry.zbin")));
         current.Dispose();
     } finally { context.Unload(); }
 }

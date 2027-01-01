@@ -12,7 +12,7 @@ Runtime 统一实现宿主生命周期、装载、调用和错误语义。iOS、
 
 ## 宿主路径
 
-z42c 在构建宿主上生成 `.zbc` 或 `.zpkg`，各平台宿主加载这些产物；各 workload 负责按目标导出工程并部署 Runtime。
+z42c 在构建宿主上生成 `.zbc` 或 `.zbin`，各平台宿主加载这些产物；各 workload 负责按目标导出工程并部署 Runtime。
 
 | 平台 | facade | 宿主怎么接入 |
 |---|---|---|
@@ -53,7 +53,7 @@ z42c 在构建宿主上生成 `.zbc` 或 `.zpkg`，各平台宿主加载这些�
 
 ## FileResolver 协议
 
-resolver 按逻辑文件名读取三类启动文件：`.zpkg`、`.zbc` 和 runtimeconfig 侧车（`kind` 依次为 1、2、3）。
+resolver 按逻辑文件名读取三类启动文件：`.zbin`、`.zbc` 和 runtimeconfig 侧车（`kind` 依次为 1、2、3）。
 iOS 与 Android 经 C writer 同步提交字节，Wasm 把 JS 返回的 `Uint8Array` 复制给 Rust 侧的文件 resolver；
 回调的 C 侧约定见[文件 resolver 回调](https://z42-lang.github.io/z42/reference/embedding/c-abi.html#文件-resolver-回调)。
 

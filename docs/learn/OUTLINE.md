@@ -74,6 +74,7 @@
 | 34 | 文档注释与 `z42 doc` | `practice/doc-comments` | 文档注释、符号查询、命名空间摘要 | 🟢 |
 | 35 | 写测试 | `practice/testing` | `[Test]`、`Assert`、测试发现与筛选、`[Setup]` / `[Teardown]` | 🟢 |
 | 36 | 依赖与工作区 | `practice/workspaces` | 库工程、路径依赖、`z42.workspace.toml`、多成员构建 | 🟢 |
+| 36a | 发布和使用类库 | `practice/packages` | 源码依赖、发布 .zbin、打包 .zpkg、按摘要离线恢复 | 🟢 |
 | 37 | 发布到别人的机器上 | `practice/publishing` | `z42 publish`、desktop workload、目标 RID 与平台导出 | 🟢 |
 | 38 | 运行时配置 | `practice/runtime-config` | `--mode`、`--set`、配置文件、`AppProperties` | 🟢 |
 | 39 | 给编译器加一条检查：插件 | `practice/plugins` | 编写 analyzer，接入工程并设置诊断等级 | 🟢 |

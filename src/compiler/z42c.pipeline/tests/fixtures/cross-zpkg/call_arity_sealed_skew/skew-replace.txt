@@ -1,1 +1,1 @@
-demo.cstarget.zpkg
+demo.cstarget.zbin

@@ -65,7 +65,7 @@ const vm = await Z42VM.create({
     debug: {transport: 'websocket', port: 4711, token, timeoutMs: 15000}
 });
 try {
-    vm.runApp('demo.zpkg', undefined, []);
+    vm.runApp('demo.zbin', undefined, []);
 } finally {
     vm.dispose();
 }
@@ -75,7 +75,7 @@ try {
 
 ### 原生宿主
 
-桌面调试版运行 `z42vm app.zpkg --debug --debug-transport tcp --debug-port 4711 --debug-timeout-ms 15000`。命令从环境变量 `Z42_DEBUG_TOKEN` 读取令牌，使用解释器。端口默认 4711，读写超时默认 15000 毫秒，可设置为 3000 至 120000 毫秒。
+桌面调试版运行 `z42vm app.zbin --debug --debug-transport tcp --debug-port 4711 --debug-timeout-ms 15000`。命令从环境变量 `Z42_DEBUG_TOKEN` 读取令牌，使用解释器。端口默认 4711，读写超时默认 15000 毫秒，可设置为 3000 至 120000 毫秒。
 
 移动端和嵌入式宿主使用支持 TCP 和线程的 `portable-static` 调试构建。定义 `Z42_STATIC_DEBUG` 后包含 `z42.h`，登记解释器与调试组件，初始化解释模式宿主。加载应用前调用一次：
 

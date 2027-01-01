@@ -11,7 +11,7 @@ void test_static_compiler_contract_invokes_real_compile() {
     string dir = File.CreateTempDir("compiler-contract-boundary");
     try {
         File.WriteAllText(Path.Join(dir, "source.z42"), "public int Answer() { return 7; }\n");
-        string output = Path.Join(dir, "compiled.zpkg");
+        string output = Path.Join(dir, "compiled.zbin");
         var req = new CompileRequest(dir, output, new string[0], "debug", false, true, "lib", new string[0], 0);
         req.Manifest = ManifestLoader.ParseText("[project]\nname=\"contract.boundary\"\nversion=\"0.1.0\"\nkind=\"lib\"\n[sources]\ninclude=[\"source.z42\"]\n");
         CompileResult result = compiler.Compile(req);

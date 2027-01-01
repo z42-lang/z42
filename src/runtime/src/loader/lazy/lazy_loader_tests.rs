@@ -47,13 +47,13 @@ fn candidates_routes_by_exact_namespace() {
         Vec::new(),
         0,
         vec![
-            ("a.zpkg".to_string(), fake_candidate(&["Std.IO"])),
-            ("b.zpkg".to_string(), fake_candidate(&["Std.Collections"])),
+            ("a.zbin".to_string(), fake_candidate(&["Std.IO"])),
+            ("b.zbin".to_string(), fake_candidate(&["Std.Collections"])),
         ],
         Vec::new(),
     );
     let matches = loader.candidates_for_namespace("Std.Collections");
-    assert_eq!(matches, vec!["b.zpkg".to_string()]);
+    assert_eq!(matches, vec!["b.zbin".to_string()]);
 }
 
 #[test]
@@ -64,13 +64,13 @@ fn candidates_routes_by_descendant_namespace() {
         Vec::new(),
         0,
         vec![
-            ("a.zpkg".to_string(), fake_candidate(&["Std.Collections.Generic"])),
-            ("b.zpkg".to_string(), fake_candidate(&["Std.IO"])),
+            ("a.zbin".to_string(), fake_candidate(&["Std.Collections.Generic"])),
+            ("b.zbin".to_string(), fake_candidate(&["Std.IO"])),
         ],
         Vec::new(),
     );
     let matches = loader.candidates_for_namespace("Std.Collections");
-    assert_eq!(matches, vec!["a.zpkg".to_string()]);
+    assert_eq!(matches, vec!["a.zbin".to_string()]);
 }
 
 /// W1 regression guard: two zpkgs legitimately share `Std.Collections`
@@ -84,11 +84,11 @@ fn candidates_routes_multi_zpkg_sharing_namespace() {
         0,
         vec![
             (
-                "z42.core.zpkg".to_string(),
+                "z42.core.zbin".to_string(),
                 fake_candidate(&["Std", "Std.Collections"]),
             ),
             (
-                "z42.collections.zpkg".to_string(),
+                "z42.collections.zbin".to_string(),
                 fake_candidate(&["Std.Collections"]),
             ),
         ],
@@ -99,8 +99,8 @@ fn candidates_routes_multi_zpkg_sharing_namespace() {
     assert_eq!(
         matches,
         vec![
-            "z42.collections.zpkg".to_string(),
-            "z42.core.zpkg".to_string(),
+            "z42.collections.zbin".to_string(),
+            "z42.core.zbin".to_string(),
         ]
     );
 }
@@ -116,16 +116,16 @@ fn candidates_returns_sorted_order() {
         Vec::new(),
         0,
         vec![
-            ("z.zpkg".to_string(), fake_candidate(&["Std.Collections"])),
-            ("m.zpkg".to_string(), fake_candidate(&["Std.Collections"])),
-            ("a.zpkg".to_string(), fake_candidate(&["Std.Collections"])),
+            ("z.zbin".to_string(), fake_candidate(&["Std.Collections"])),
+            ("m.zbin".to_string(), fake_candidate(&["Std.Collections"])),
+            ("a.zbin".to_string(), fake_candidate(&["Std.Collections"])),
         ],
         Vec::new(),
     );
     let matches = loader.candidates_for_namespace("Std.Collections");
     assert_eq!(
         matches,
-        vec!["a.zpkg".to_string(), "m.zpkg".to_string(), "z.zpkg".to_string()],
+        vec!["a.zbin".to_string(), "m.zbin".to_string(), "z.zbin".to_string()],
         "candidates must be returned in stable sorted order (no caller-side sort)",
     );
 }
@@ -138,15 +138,15 @@ fn remaining_declared_returns_sorted_order() {
         Vec::new(),
         0,
         vec![
-            ("z.zpkg".to_string(), fake_candidate(&["Z"])),
-            ("m.zpkg".to_string(), fake_candidate(&["M"])),
-            ("a.zpkg".to_string(), fake_candidate(&["A"])),
+            ("z.zbin".to_string(), fake_candidate(&["Z"])),
+            ("m.zbin".to_string(), fake_candidate(&["M"])),
+            ("a.zbin".to_string(), fake_candidate(&["A"])),
         ],
         Vec::new(),
     );
     assert_eq!(
         loader.remaining_declared(),
-        vec!["a.zpkg".to_string(), "m.zpkg".to_string(), "z.zpkg".to_string()],
+        vec!["a.zbin".to_string(), "m.zbin".to_string(), "z.zbin".to_string()],
         "remaining_declared must be returned in stable sorted order (no caller-side sort)",
     );
 }
@@ -157,10 +157,10 @@ fn install_filters_already_loaded_from_declared() {
         Vec::new(),
         0,
         vec![(
-            "z42.collections.zpkg".to_string(),
+            "z42.collections.zbin".to_string(),
             fake_candidate(&["Std.Collections"]),
         )],
-        vec!["z42.collections.zpkg".to_string()], // already loaded
+        vec!["z42.collections.zbin".to_string()], // already loaded
     );
     assert!(loader.declared_zpkgs.is_empty());
     assert!(loader.candidates_for_namespace("Std.Collections").is_empty());
@@ -172,15 +172,15 @@ fn remaining_declared_excludes_loaded() {
         Vec::new(),
         0,
         vec![
-            ("a.zpkg".to_string(), fake_candidate(&["X"])),
-            ("b.zpkg".to_string(), fake_candidate(&["Y"])),
+            ("a.zbin".to_string(), fake_candidate(&["X"])),
+            ("b.zbin".to_string(), fake_candidate(&["Y"])),
         ],
         Vec::new(),
     );
-    loader.loaded_zpkgs.insert("a.zpkg".to_string());
+    loader.loaded_zpkgs.insert("a.zbin".to_string());
     let mut r = loader.remaining_declared();
     r.sort();
-    assert_eq!(r, vec!["b.zpkg".to_string()]);
+    assert_eq!(r, vec!["b.zbin".to_string()]);
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn candidates_excludes_subsequently_loaded() {
         Vec::new(),
         0,
         vec![(
-            "a.zpkg".to_string(),
+            "a.zbin".to_string(),
             fake_candidate(&["Std.Collections"]),
         )],
         Vec::new(),
@@ -197,10 +197,10 @@ fn candidates_excludes_subsequently_loaded() {
     // Initially routed as candidate.
     assert_eq!(
         loader.candidates_for_namespace("Std.Collections"),
-        vec!["a.zpkg".to_string()]
+        vec!["a.zbin".to_string()]
     );
     // After marking loaded, no longer a candidate (Decision 4 idempotency).
-    loader.loaded_zpkgs.insert("a.zpkg".to_string());
+    loader.loaded_zpkgs.insert("a.zbin".to_string());
     assert!(loader.candidates_for_namespace("Std.Collections").is_empty());
 }
 
@@ -229,7 +229,7 @@ fn vm_context_install_with_deps_no_libs_no_declared_returns_none() {
 /// Path to a committed, valid zpkg fixture usable as a real on-disk zpkg.
 fn fixture_zpkg() -> PathBuf {
     PathBuf::from(env!("Z42_RUNTIME_DIR"))
-        .join("../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg")
+        .join("../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zbin")
 }
 
 #[test]
@@ -241,14 +241,14 @@ fn dependency_candidates_require_the_declared_file_name() {
 
     let dir = std::env::temp_dir().join(format!("z42-declared-dependency-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let other = dir.join("other.zpkg");
-    let chosen = dir.join("chosen.zpkg");
+    let other = dir.join("other.zbin");
+    let chosen = dir.join("chosen.zbin");
     std::fs::copy(fixture_zpkg(), &other).unwrap();
     let dirs = std::slice::from_ref(&dir);
 
     let mut entry = crate::loader::decode_program_bytes(&empty_zbc()).unwrap();
     entry.dependencies.push(ZpkgDep {
-        file: "chosen.zpkg".into(),
+        file: "chosen.zbin".into(),
         symbols: vec![],
     });
     let same_namespace = crate::loader::resolve_namespace(&LocalFs, "Demo.Minimal", dirs).unwrap();
@@ -261,7 +261,7 @@ fn dependency_candidates_require_the_declared_file_name() {
     assert_eq!(same_namespace, vec![other]);
     assert!(with_missing_file.is_empty());
     assert_eq!(candidates.len(), 1);
-    assert_eq!(candidates[0].0, "chosen.zpkg");
+    assert_eq!(candidates[0].0, "chosen.zbin");
 }
 
 #[test]
@@ -278,28 +278,28 @@ fn missing_exact_symbol_owner_does_not_load_other_candidates() {
         .name.clone();
     let type_name = "Demo.Minimal.Greeter";
     let dir = PathBuf::from("/libs");
-    fs.mount(dir.join("other.zpkg").to_str().unwrap(), bytes);
+    fs.mount(dir.join("other.zbin").to_str().unwrap(), bytes);
     let dirs = vec![dir];
-    let other = ZpkgCandidate::build_in_dirs(&*fs, &dirs, "other.zpkg").unwrap();
-    let mut loader = LazyLoader::new(dirs, 0, vec![("other.zpkg".into(), other)], vec![]);
+    let other = ZpkgCandidate::build_in_dirs(&*fs, &dirs, "other.zbin").unwrap();
+    let mut loader = LazyLoader::new(dirs, 0, vec![("other.zbin".into(), other)], vec![]);
     loader.vfs = fs;
     loader.note_symbol_owners(&[ZpkgDep {
-        file: "chosen.zpkg".into(),
+        file: "chosen.zbin".into(),
         symbols: vec![super::symbols::symbol_key(&function).to_owned(), type_name.into()],
     }]);
 
     assert!(loader.resolve_function(&function).is_none());
-    assert!(!loader.loaded_zpkgs.contains("other.zpkg"));
+    assert!(!loader.loaded_zpkgs.contains("other.zbin"));
     assert!(loader.resolve_type(type_name).is_none());
-    assert!(!loader.loaded_zpkgs.contains("other.zpkg"));
+    assert!(!loader.loaded_zpkgs.contains("other.zbin"));
 }
 
 #[test]
 fn build_in_dirs_not_found_errors() {
     let a = std::env::temp_dir().join("z42-coloc-a-empty");
     let _ = std::fs::create_dir_all(&a);
-    assert!(ZpkgCandidate::build_in_dirs(&crate::pal::fs::LocalFs, &[a], "nope.zpkg").is_err());
-    assert!(ZpkgCandidate::build_in_dirs(&crate::pal::fs::LocalFs, &[], "nope.zpkg").is_err());
+    assert!(ZpkgCandidate::build_in_dirs(&crate::pal::fs::LocalFs, &[a], "nope.zbin").is_err());
+    assert!(ZpkgCandidate::build_in_dirs(&crate::pal::fs::LocalFs, &[], "nope.zbin").is_err());
 }
 
 #[test]
@@ -311,10 +311,10 @@ fn build_in_dirs_finds_in_later_dir() {
     let dir2 = base.join("has");
     let _ = std::fs::create_dir_all(&dir1);
     let _ = std::fs::create_dir_all(&dir2);
-    let target = dir2.join("colo.zpkg");
+    let target = dir2.join("colo.zbin");
     std::fs::copy(fixture_zpkg(), &target).expect("copy fixture zpkg");
 
-    let cand = ZpkgCandidate::build_in_dirs(&crate::pal::fs::LocalFs, &[dir1.clone(), dir2.clone()], "colo.zpkg")
+    let cand = ZpkgCandidate::build_in_dirs(&crate::pal::fs::LocalFs, &[dir1.clone(), dir2.clone()], "colo.zbin")
         .expect("resolves from the second dir");
     assert_eq!(cand.file_path, target, "resolved from the dir that actually has the file");
 }
@@ -327,20 +327,20 @@ fn build_in_dirs_first_dir_wins() {
     let dir2 = base.join("second");
     let _ = std::fs::create_dir_all(&dir1);
     let _ = std::fs::create_dir_all(&dir2);
-    std::fs::copy(fixture_zpkg(), dir1.join("dup.zpkg")).unwrap();
-    std::fs::copy(fixture_zpkg(), dir2.join("dup.zpkg")).unwrap();
+    std::fs::copy(fixture_zpkg(), dir1.join("dup.zbin")).unwrap();
+    std::fs::copy(fixture_zpkg(), dir2.join("dup.zbin")).unwrap();
 
-    let cand = ZpkgCandidate::build_in_dirs(&crate::pal::fs::LocalFs, &[dir1.clone(), dir2.clone()], "dup.zpkg").unwrap();
-    assert_eq!(cand.file_path, dir1.join("dup.zpkg"), "first search dir wins on conflict");
+    let cand = ZpkgCandidate::build_in_dirs(&crate::pal::fs::LocalFs, &[dir1.clone(), dir2.clone()], "dup.zbin").unwrap();
+    assert_eq!(cand.file_path, dir1.join("dup.zbin"), "first search dir wins on conflict");
 }
 
 // ── fix-repl-inmemory-dep-warn ───────────────────────────────────────────────
 // REPL rounds are compiled to zpkg bytes and loaded in memory, never written to
 // disk. A later round referencing an earlier round's type (R2 uses `Repl.R1.A`)
-// records a dep on `repl_r1.zpkg`. The dep-resolution loop must recognise that
+// records a dep on `repl_r1.zbin`. The dep-resolution loop must recognise that
 // package as already resident instead of probing disk (which fails → spurious
-// "cannot read dep zpkg meta `repl_r1.zpkg`" WARN, even though the ref resolves
-// in-process). The fix: on load, mark `<package_name>.zpkg` in `loaded_zpkgs`.
+// "cannot read dep zpkg meta `repl_r1.zbin`" WARN, even though the ref resolves
+// in-process). The fix: on load, mark `<package_name>.zbin` in `loaded_zpkgs`.
 
 fn ll_empty_module(name: &str) -> crate::metadata::Module {
     crate::metadata::Module::new(crate::zpkg::image::ModuleData {
@@ -383,29 +383,29 @@ fn inmemory_package_registers_zpkg_file_as_resident() {
         .register_loaded_program(ll_inmem_program("Repl.R1", Some("repl_r1"), &[]))
         .expect("register R1");
     assert!(
-        loader.loaded_zpkgs.contains("repl_r1.zpkg"),
+        loader.loaded_zpkgs.contains("repl_r1.zbin"),
         "an in-memory package must mark its canonical zpkg file name resident \
          so later dependents recognise it (regression: fix-repl-inmemory-dep-warn)",
     );
 
-    // R2: `A a = new A()` → dep on `repl_r1.zpkg`. Registers without probing disk;
+    // R2: `A a = new A()` → dep on `repl_r1.zbin`. Registers without probing disk;
     // the dependency stays resolved via `loaded_zpkgs`, not `declared_zpkgs`.
     loader
-        .register_loaded_program(ll_inmem_program("Repl.R2", Some("repl_r2"), &["repl_r1.zpkg"]))
+        .register_loaded_program(ll_inmem_program("Repl.R2", Some("repl_r2"), &["repl_r1.zbin"]))
         .expect("register R2");
     assert!(
-        loader.loaded_zpkgs.contains("repl_r1.zpkg"),
+        loader.loaded_zpkgs.contains("repl_r1.zbin"),
         "R1 stays resident after R2 loads",
     );
     assert!(
-        !loader.declared_zpkgs.contains_key("repl_r1.zpkg"),
+        !loader.declared_zpkgs.contains_key("repl_r1.zbin"),
         "the dependent short-circuits on the resident set, never building a disk candidate",
     );
 }
 
 // ── fix-repl-sdk-compiler-closure ────────────────────────────────────────────
 // Loading a module by a foreign absolute path (e.g. z42.scripting's REPL injector
-// loading <sdk>/programs/z42c/z42c.pipeline.zpkg) must let that zpkg's colocated
+// loading <sdk>/programs/z42c/z42c.pipeline.zbin) must let that zpkg's colocated
 // transitive deps (z42c.semantics + siblings, sitting in the SAME dir) resolve —
 // even though that dir isn't in the VM's startup search_dirs. The loader adds the
 // loaded decoded's own directory to search_dirs (appended, lowest priority).
@@ -417,7 +417,7 @@ fn load_module_from_path_adds_loaded_module_dir_to_search_dirs() {
     let progdir = base.join("programs-z42c"); // where the module + its siblings live
     let _ = std::fs::create_dir_all(&start);
     let _ = std::fs::create_dir_all(&progdir);
-    let modpath = progdir.join("colo_mod.zpkg");
+    let modpath = progdir.join("colo_mod.zbin");
     std::fs::copy(fixture_zpkg(), &modpath).expect("copy fixture zpkg");
 
     // Loader's startup search_dirs deliberately EXCLUDE progdir.
@@ -449,7 +449,7 @@ fn load_module_from_path_dedupes_module_dir() {
     // If the module's dir is ALREADY a search dir, it isn't added twice.
     let dir = std::env::temp_dir().join("z42-coloc-dedupe");
     let _ = std::fs::create_dir_all(&dir);
-    let modpath = dir.join("colo_dedupe.zpkg");
+    let modpath = dir.join("colo_dedupe.zbin");
     std::fs::copy(fixture_zpkg(), &modpath).expect("copy fixture zpkg");
 
     let mut loader = LazyLoader::new(vec![dir.clone()], 0, Vec::new(), Vec::new());
@@ -517,10 +517,10 @@ fn ll_stub_function(name: &str) -> crate::metadata::Function {
 fn failed_function_resolve_is_remembered() {
     let mut loader = LazyLoader::new(
         Vec::new(), 0,
-        vec![("a.zpkg".to_string(), fake_candidate(&["X"]))],
+        vec![("a.zbin".to_string(), fake_candidate(&["X"]))],
         Vec::new(),
     );
-    // `a.zpkg` doesn't exist on disk, so the walk finds nothing and gives up.
+    // `a.zbin` doesn't exist on disk, so the walk finds nothing and gives up.
     assert!(loader.resolve_function("Foo.Bar.Baz$0").is_none());
     assert!(
         loader.negative.as_ref().unwrap().functions.contains("Foo.Bar.Baz$0"),
@@ -906,4 +906,15 @@ fn namespace_swap_retires_warm_function_names_in_every_view_but_keeps_ids() {
     assert!(std::ptr::eq(ctx.core().runtime().funcs.get(id).unwrap(), Arc::as_ptr(&old)));
     sibling.loader().uninstall_lazy_loader();
     assert!(ctx.loader().try_lookup_function("Lazy.F$0").is_none());
+}
+
+#[test]
+fn zbin_registration_uses_declared_package_name_and_only_one_file_suffix() {
+    let mut loader = LazyLoader::new(Vec::new(), 0, Vec::new(), Vec::new());
+    let mut image = ll_inmem_program("Demo", Some("demo"), &[]);
+    image.content_id = Some("hash".to_owned());
+    loader.register_loaded_program(image).unwrap();
+    assert!(loader.loaded_zpkgs.contains("demo.zbin"));
+    assert!(!loader.loaded_zpkgs.contains("demo.zpkg"));
+    assert_eq!(loader.package_identities["demo.zbin"].file, "demo.zbin");
 }

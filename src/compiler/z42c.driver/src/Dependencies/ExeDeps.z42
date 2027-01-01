@@ -9,10 +9,22 @@ using Std.IO;
 using Std.Collections;
 using Z42.Core;
 using Z42.Build;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 using Z42.IR;
 using Z42.Pipeline;    // CompilerDomain（编译器域解析域，与 BuildSession 共用）
+
+void _keepOwnOutputs(ProjectManifest pm, StrMap ownZbc, DeploymentCopies copies) {
+    foreach (var rel in ownZbc.Keys()) { copies.Keep(rel); }
+    copies.Keep(pm.Project.Name + ".zbin");
+    copies.Keep(pm.Project.Name + ".zsym");
+    int entry = 0;
+    while (entry < pm.ExeCount) {
+        copies.Keep(pm.Exes[entry].Name + ".zbin");
+        copies.Keep(pm.Exes[entry].Name + ".zsym");
+        entry = entry + 1;
+    }
+}
 
 // Keep the compile domain unchanged. Resolve deployment edges of source members
 // with vendored inputs in the same domain that compiled the member.
@@ -22,15 +34,7 @@ int _bundleExeDeps(BundleSeed seed, PathClosureOut closure, ProjectManifest pm, 
     StrMap ownZbc = _ownLooseZbc(pm, distDir);
     StrMap copiedZbc = new StrMap();
     DeploymentCopies copies = new DeploymentCopies(distDir, pm.Project.Name, ".z42-deps-", hashes);
-    foreach (var rel in ownZbc.Keys()) { copies.Keep(rel); }
-    copies.Keep(pm.Project.Name + ".zpkg");
-    copies.Keep(pm.Project.Name + ".zsym");
-    int entry = 0;
-    while (entry < pm.ExeCount) {
-        copies.Keep(pm.Exes[entry].Name + ".zpkg");
-        copies.Keep(pm.Exes[entry].Name + ".zsym");
-        entry = entry + 1;
-    }
+    _keepOwnOutputs(pm, ownZbc, copies);
     StrMap memberDomains = closure == null ? null : closure.BundleDomains;
     List<string> selected = new List<string>();
     int i = 0;
@@ -38,7 +42,11 @@ int _bundleExeDeps(BundleSeed seed, PathClosureOut closure, ProjectManifest pm, 
         BundleItem item = seed.Items[i];
         i = i + 1;
         if (item.Deploy == "shared") { continue; }
-        string file = item.Name + ".zpkg";
+        string file = item.FileName;
+        if (!_bundlePayloadRel(file) || file.Contains("/") || file.Contains("\\")) {
+            ConsoleError.WriteLine("z42c build: invalid runtime dependency filename: " + file);
+            return ExitCode.BuildError;
+        }
         string dir = _bundleFindDir(item.Domain, libsDirs, libsDirsN, file);
         if (item.Deploy == "sdk") {
             if (dir.Length == 0 || !_isCompilerDomainDir(dir)) {
@@ -59,7 +67,7 @@ int _bundleExeDeps(BundleSeed seed, PathClosureOut closure, ProjectManifest pm, 
         string candidate = Path.Join(dir, file);
         byte[] bytes = File.ReadAllBytes(candidate);
         ZpkgInfo info = ZpkgReader.Open(bytes, candidate);
-        int rc = _planExeDependency(item.Name, dir, distDir, info, bytes, ownZbc, copiedZbc, copies);
+        int rc = _planExeDependency(file, dir, distDir, info, bytes, ownZbc, copiedZbc, copies);
         if (rc != ExitCode.Ok) { return rc; }
         // A selected local package must not be requeued as a skipped SDK root.
         item.SdkSkip = false;
@@ -81,10 +89,10 @@ int _bundleExeDeps(BundleSeed seed, PathClosureOut closure, ProjectManifest pm, 
 }
 
 void _writeRuntimeSelections(ProjectManifest pm, string distDir, string[] selected, Blake3Memo hashes) {
-    if (pm.ExeCount == 0) { RuntimeDeployment.Write(distDir, pm.Project.Name + ".zpkg", selected, hashes); return; }
+    if (pm.ExeCount == 0) { RuntimeDeployment.Write(distDir, pm.Project.Name + ".zbin", selected, hashes); return; }
     int ex = 0;
     while (ex < pm.ExeCount) {
-        RuntimeDeployment.Write(distDir, pm.Exes[ex].Name + ".zpkg", selected, hashes);
+        RuntimeDeployment.Write(distDir, pm.Exes[ex].Name + ".zbin", selected, hashes);
         ex = ex + 1;
     }
 }
@@ -104,9 +112,9 @@ string _bundleFindDir(BundleDomain domain, string[] dirs, int count, string file
     return _firstDirHaving(dirs, count, file);
 }
 
-int _planExeDependency(string name, string dir, string distDir, ZpkgInfo info, byte[] bytes,
+int _planExeDependency(string file, string dir, string distDir, ZpkgInfo info, byte[] bytes,
                        StrMap ownZbc, StrMap copiedZbc, DeploymentCopies copies) {
-    string file = name + ".zpkg";
+    string name = Path.GetFileNameWithoutExtension(file);
     string source = Path.Join(dir, file);
     string symbols = name + ".zsym";
     if (_samePath(dir, distDir)) {
@@ -137,10 +145,14 @@ bool _queueExeDependencies(BundleSeed seed, string[] deps, BundleDomain domain, 
         int previous = seed.IndexOf(name);
         if (previous < 0) {
             string deploy = domain == null ? "" : domain.Deploy(name);
-            seed.Append(new BundleItem(name, deploy, false, domain));
+            seed.Append(new BundleItem(name, deploy, false, domain, file));
             continue;
         }
         BundleItem existing = seed.Items[previous];
+        if (existing.FileName != file) {
+            ConsoleError.WriteLine("z42c build: conflicting runtime dependency files: " + existing.FileName + " and " + file);
+            return false;
+        }
         // A shared edge cuts only its own branch. A later private edge may
         // still require the same package; promote once so cycles stay bounded.
         if ((existing.Deploy == "shared" || existing.Deploy == "sdk")
@@ -211,7 +223,7 @@ bool _isCompilerDomainDir(string dir) {
 //
 // `path` 有两种形态，对标 C# 的两种引用：
 //   · 指向**工程目录**（其中恰一份 `*.z42.toml`）= `<ProjectReference>` —— z42c 代建整个闭包；
-//   · 指向 **`.zpkg` 文件** = `<Reference HintPath="...dll">` —— 已经是产物，不建、直接用。
+//   · 指向 **`.zbin` 文件** = `<Reference HintPath="...dll">` —— 已经是产物，不建、直接用。
 //
 // 产物引用的三条语义：
 //   ① 不代建（`PathDepPlan` 按扩展名跳过它，不进闭包）；
@@ -225,7 +237,7 @@ bool _isZpkgRef(string path) {
     int n = path.Length;
     if (n < 5) { return false; }
     string tail = path.Substring(n - 5, 5);
-    return tail == ".zpkg" || tail == ".ZPKG";
+    return tail == ".zbin" || tail == ".ZBIN";
 }
 
 // 收集 `[dependencies]` 里的 zpkg 产物引用，校验后返回它们**所在目录**（去重，声明序）。
@@ -240,8 +252,8 @@ bool _isZpkgRef(string path) {
 // add-sdk-libs 用「SDK 库按名声明」取代它：`"z42c.syntax" = "*"`（exe 在 SDK 上运行、不复制时加
 // `deploy = "sdk"`）—— 位置由工具链按 `CompilerDomain.Dirs()` 找，清单里不再写路径。宏随之删除（W0609 退役）。
 //
-// 🔴 **仍然显式拦截 `${`**，而不是让它落到「文件不存在」：旧清单里的 `${compiler_libs}/x.zpkg` 会被当成
-// 字面相对路径，报一句离原因很远的「该文件不存在: …/${compiler_libs}/x.zpkg」。这里当场说清该怎么改。
+// 🔴 **仍然显式拦截 `${`**，而不是让它落到「文件不存在」：旧清单里的 `${compiler_libs}/x.zbin` 会被当成
+// 字面相对路径，报一句离原因很远的「该文件不存在: …/${compiler_libs}/x.zbin」。这里当场说清该怎么改。
 bool _rejectDepPathMacro(string depName, string p) {
     if (p.IndexOf("${") < 0) { return true; }
     if (p.IndexOf("${compiler_libs}") >= 0) {
@@ -263,12 +275,12 @@ string[] _zpkgRefDirs(ProjectManifest pm, string projectDir) {
         string p = pm.Deps[i].Path;
         i = i + 1;
         if (p.Length == 0) { continue; }
-        if (!_rejectDepPathMacro(dep, p)) { return null; }   // 诊断已打印（任何 path 依赖都查，不只 .zpkg）
+        if (!_rejectDepPathMacro(dep, p)) { return null; }   // 诊断已打印（任何 path 依赖都查，不只 .zbin）
         if (!_isZpkgRef(p)) { continue; }
         string full = Path.IsRooted(p) ? p : Path.Join(projectDir, p);
         if (!File.Exists(full)) {
             ConsoleError.WriteLine("z42c build: [dependencies] `" + dep + "` 的 path 指向 " + full
-                + "，但该文件不存在。（`path` 以 .zpkg 结尾 = 直接引用一个已构建的产物；"
+                + "，但该文件不存在。（`path` 以 .zbin 结尾 = 直接引用一个已构建的产物；"
                 + "要让 z42c 代建，请指向包含 *.z42.toml 的**工程目录**。）");
             return null;
         }
@@ -281,6 +293,10 @@ string[] _zpkgRefDirs(ProjectManifest pm, string projectDir) {
         if (info.Name != dep) {
             ConsoleError.WriteLine("z42c build: [dependencies] `" + dep + "` 指向的 zpkg 里写的包名是 `"
                 + info.Name + "`——两者须一致。改清单里的 key，或指向正确的文件。");
+            return null;
+        }
+        if (Path.GetFileName(p) != dep + ".zbin" || info.IsExe) {
+            ConsoleError.WriteLine("z42c build: [dependencies] expected a library named " + dep + ".zbin");
             return null;
         }
         // deps-plugin-routing：插件包不进运行期解析域——它的目录**不**并入 libsDirs（NSPC / glob /
@@ -308,7 +324,7 @@ StrMap _ownLooseZbc(ProjectManifest pm, string distDir) {
     while (e < pm.ExeCount) { mains[e + 1] = pm.Exes[e].Name; e = e + 1; }
     int k = 0;
     while (k < mains.Length) {
-        string p = Path.Join(distDir, mains[k] + ".zpkg");
+        string p = Path.Join(distDir, mains[k] + ".zbin");
         k = k + 1;
         if (!File.Exists(p)) { continue; }
         ZpkgInfo zi = ZpkgReader.Open(File.ReadAllBytes(p), p);

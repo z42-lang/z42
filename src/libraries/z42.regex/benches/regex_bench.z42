@@ -1,5 +1,5 @@
 // Micro-benchmarks for z42.regex hot paths — compile, IsMatch, FindAll.
-// Baseline data for the 0.4.x perf stream. Run via `z42 xtask.zpkg bench stdlib z42.regex`.
+// Baseline data for the 0.4.x perf stream. Run via `z42 xtask.zbin bench stdlib z42.regex`.
 
 namespace Z42RegexBench;
 

@@ -479,3 +479,88 @@ fn empty_generic_instance_preserves_nested_private_identities_until_last_root_dr
     ctx.heap().collect_full();
     assert!(first_module.upgrade().is_none() && second_module.upgrade().is_none());
 }
+
+#[test]
+fn reflection_cache_compares_all_object_identities_in_order() {
+    let ctx = reflection_cache_context();
+    let cache = &ctx.core().runtime().reflection_types;
+    let key = crate::object::ReflectedTypeKey::Symbol("Demo.Projected".into());
+    let a = make_type_from_name(&ctx, "Demo.A");
+    let b = make_type_from_name(&ctx, "Demo.B");
+    let held = make_type_from_name(&ctx, "Demo.Held");
+    let (Value::Object(first), Value::Object(second)) = (a, b) else { panic!("missing argument types") };
+    for mismatch in [&[a][..], &[a, b, a], &[b, a], &[a, a]] {
+        cache.publish(ctx.heap(), key.clone(), vec![first, second], held);
+        let hit = cache.get(ctx.heap(), &key, &[Value::Null, a, Value::I64(1), b]).unwrap();
+        assert!(same_object(&held, &hit));
+        assert!(cache.get(ctx.heap(), &key, mismatch).is_none());
+    }
+}
+
+#[test]
+fn reflected_names_match_on_creation_and_cache_hit() {
+    let ctx = reflection_cache_context();
+    for (tag, simple, full) in [
+        ("Demo.记录", "记录", "Demo.记录"),
+        ("[]", "Array", "Std.Array"),
+        ("Demo.记录[][]", "记录[][]", "Demo.记录[][]"),
+        ("Demo.Box<Demo.记录>", "Box", "Demo.Box<Demo.记录>"),
+        ("Demo.Pair<Demo.Box<Demo.记录>, Demo.Item[]>[]", "Pair[]", "Demo.Pair<Demo.Box<Demo.记录>,Demo.Item[]>[]"),
+    ] {
+        let first = make_type_from_name(&ctx, tag);
+        let again = make_type_from_name(&ctx, tag);
+        assert!(same_object(&first, &again), "{tag}");
+        assert!(matches!(read_obj_slot(&first, "Name"), Value::Str(s) if &*s == simple), "{tag}");
+        assert!(matches!(type_full_name(&again), Value::Str(s) if &*s == full), "{tag}");
+    }
+}
+
+#[test]
+fn typeof_arguments_match_nested_member_tags_after_input_is_dropped() {
+    let ctx = reflection_cache_context();
+    let env = crate::exec::type_param_env::TypeParamEnv::new(&[], None);
+    let args: [Arc<str>; 2] = ["Demo.记录", "Demo.Pair<int,string[]>"].map(Arc::from);
+    let ty = env.reflect_type(&ctx, "Demo.Box", &args);
+    drop(args);
+    let tag = make_type_from_name(&ctx, "Demo.Box< Demo.记录 , Demo.Pair<int, string[]> >");
+    assert!(same_object(&ty, &tag));
+    let reversed = make_type_from_name(&ctx, "Demo.Box<Demo.Pair<int,string[]>,Demo.记录>");
+    assert!(!same_object(&ty, &reversed));
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_reflection_args_cached() {
+    use crate::exec::type_param_env::TypeParamEnv;
+    use std::hint::black_box;
+    let ctx = reflection_cache_context();
+    let args: [Arc<str>; 3] = ["int", "Demo.Box<string>", "Demo.记录[]"].map(Arc::from);
+    let env = TypeParamEnv::new(&[], None);
+    const N: usize = 10_000;
+    for count in [0, 1, 3] {
+        let resolve = || env.reflect_type(&ctx, black_box("Demo.Generic"), black_box(&args[..count]));
+        let first = resolve();
+        assert!(same_object(&first, &resolve()));
+        let start = std::time::Instant::now();
+        for _ in 0..N {
+            black_box(resolve());
+        }
+        println!("cached{count} {:.2} ns/op", start.elapsed().as_secs_f64() * 1e9 / N as f64);
+    }
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_reflection_names_cold() {
+    use std::hint::black_box;
+    const N: usize = 512;
+    for (label, suffix) in [("plain", ""), ("array", "[]"), ("generic", "<Demo.Item,Demo.记录[]>")] {
+        let ctx = reflection_cache_context();
+        let tags: Vec<_> = (0..N).map(|i| format!("Demo.Type{i}{suffix}")).collect();
+        let start = std::time::Instant::now();
+        for tag in &tags {
+            black_box(make_type_from_name(&ctx, black_box(tag)));
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 1e9 / N as f64);
+    }
+}

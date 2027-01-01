@@ -1,7 +1,7 @@
 // launcher_export.z42 — `z42 export` entry points + shared helpers (add-export-command).
 //
 // Config is read from the project's z42.toml [platform.ios/android/wasm] section.
-// CLI flags override toml values. The built .zpkg is resolved via the same dist_dir
+// CLI flags override toml values. The built .zbin is resolved via the same dist_dir
 // logic as `z42 publish`. Platform SDKs live at ~/.z42/runtimes/<rid>/<ver>/.
 namespace Z42Launcher;
 
@@ -10,7 +10,7 @@ using Std.Crypto;
 using Std.Collections;
 using Z42.Project;      // ManifestLocator / ManifestLoader / BuildLayout / PlatformSet
 using Z42.Workload.Wasm;      // WasmExport.Generate — WASM export lives in the workload package
-using Z42.Distribution;
+using Z42.Package;
 
 // ── entry points ──────────────────────────────────────────────────────────────
 
@@ -204,6 +204,9 @@ void _cmdPublish(DeploymentRequest r) {
     ProjectManifest pm = _expLoadManifest("desktop", tomlPath, true);
     if (pm == null) { return; }
     string output = _deploymentOutput(pm, tomlPath, rid, true, r.Output);
+    if (pm.Project.Kind == "lib" && pm.ExeCount == 0) {
+        Environment.Exit(_publishLibrary(r, pm, tomlPath, output)); return;
+    }
     if (r.NoBuild && !_checkPublishApps(pm, tomlPath, r.Bin)) {
         Environment.Exit(1); return;
     }
@@ -298,7 +301,7 @@ bool _desktopInPlacePublish(ProjectManifest pm, string manifest, string rid, str
     for (int i = 0; i < count; i++) {
         string name = pm.ExeCount == 0 ? pm.Project.Name : pm.Exes[i].Name;
         if (bin.Length == 0 && !_desktopPathsSeparate(exportDir, Path.Join(publishDir, name))) { return false; }
-        if (payload.Length == 0 && !_desktopPathsSeparate(exportDir, Path.Join(publishDir, name + ".zpkg"))) { return false; }
+        if (payload.Length == 0 && !_desktopPathsSeparate(exportDir, Path.Join(publishDir, name + ".zbin"))) { return false; }
     }
     return true;
 }
@@ -391,7 +394,7 @@ string _platformPackage(string manifest, ProjectManifest pm, string rid, string 
         int rc = _forwardZ42b(build.ToArray());
         if (rc != 0) { Environment.Exit(rc); return ""; }
     }
-    string app = Path.Join(dist, name + ".zpkg");
+    string app = Path.Join(dist, name + ".zbin");
     if (!File.Exists(app)) {
         ConsoleError.WriteLine("z42: missing " + layout.Profile + " application package: " + app);
         Environment.Exit(1);

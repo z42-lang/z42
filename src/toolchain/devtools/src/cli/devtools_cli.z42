@@ -20,7 +20,7 @@ sealed class DevtoolsCommand : Command {
         this.AddCommand(new DocCommand());
         this.AddCommand(new DbgCommand());
         this.AddCommand(new PlannedDevtoolCommand("prof", "profile runtime / compile performance", "target",
-            "<app.zpkg> | <project.z42.toml>"));
+            "<app.zbin> | <project.z42.toml>"));
         this.AddCommand(new PlannedDevtoolCommand("lint", "static analysis", "project",
             "<project.z42.toml>"));
         this.AddCommand(new SymbolicateCommand());

@@ -20,13 +20,13 @@ to = "tree/libraries/marker"
 
 [[step]]
 tool = "copy"
-from = "pnapp/payload/pnapp.zpkg"
-to = "tree/compiler/app/dist/pnapp.zpkg"
+from = "pnapp/payload/pnapp.zbin"
+to = "tree/compiler/app/dist/pnapp.zbin"
 
 [[step]]
 tool = "copy"
-from = "pnapp/payload/pnlib.zpkg"
-to = "tree/compiler/app/dist/pnlib.zpkg"
+from = "pnapp/payload/pnlib.zbin"
+to = "tree/compiler/app/dist/pnlib.zbin"
 
 [[step]]
 tool = "copy"
@@ -37,4 +37,4 @@ to = "tree/toolchain/nested/component/prebuilt/{rid}/{native_prefix}pnfoo{native
 args = ["publish", "{case}/tree/compiler/app/z42.toml", "--no-build"]
 env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
 exit = 0
-exists = ["tree/compiler/app/payload/pnlib.zpkg", "tree/compiler/app/payload/{native_prefix}pnfoo{native_suffix}"]
+exists = ["tree/compiler/app/payload/pnlib.zbin", "tree/compiler/app/payload/{native_prefix}pnfoo{native_suffix}"]

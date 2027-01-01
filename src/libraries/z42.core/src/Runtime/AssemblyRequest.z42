@@ -3,7 +3,7 @@ using Std.Reflection;
 
 /// 一次入口解析请求。路径请求允许重定向，按名请求只在没有本地绑定时发出。
 public sealed class AssemblyRequest {
-    /// 原始加载路径，按名请求时为包名加 .zpkg。
+    /// 原始加载路径，按名请求时为包名加 .zbin。
     public readonly string Path;
     /// 是否由 LoadFromAssemblyName 发起。
     public bool IsByName { get { return this.MinimumVersion != null; } }

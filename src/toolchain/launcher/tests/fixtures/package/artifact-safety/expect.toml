@@ -10,13 +10,13 @@ exists = ["app/Main.z42", "app/z42.toml"]
 [[step]]
 args = ["build", "ws/a"]
 exit = 0
-exists = ["ws/artifacts/a/debug/dist/a.zpkg"]
+exists = ["ws/artifacts/a/debug/dist/a.zbin"]
 
 [[step]]
 args = ["clean", "ws", "--workspace"]
 exit = 2
 stderr_contains = ["refusing to delete"]
-exists = ["ws/a/Main.z42", "ws/artifacts/a/debug/dist/a.zpkg"]
+exists = ["ws/a/Main.z42", "ws/artifacts/a/debug/dist/a.zbin"]
 
 [[step]]
 args = ["export", "ws/a", "--rid", "android-arm64", "--skeleton", "--app-id", "org.example.demo", "-o", "ws/artifacts/a/debug/dist/ide"]
@@ -61,7 +61,7 @@ stderr_contains = ["--rid requires a value"]
 [[step]]
 args = ["build", "demo", "--rid", "browser-wasm", "--packed", "--jobs", "1"]
 exit = 0
-exists = ["demo/artifacts/debug/dist/packed/demo.zpkg", "demo/artifacts/debug/dist/src/Main.zbc"]
+exists = ["demo/artifacts/debug/dist/packed/demo.zbin", "demo/artifacts/debug/dist/src/Main.zbc"]
 
 [[step]]
 args = ["export", "demo", "--rid", "android-arm64", "--skeleton", "--app-id", "org.example.demo", "-o", "demo/artifacts/debug/run/android-arm64"]

@@ -1,7 +1,7 @@
 //! Anti-rot gate for the committed wire-format byte baselines.
 //!
-//! `src/compiler/z42.package/tests/fixtures/zbc-format/` and `src/compiler/z42.package/tests/fixtures/zpkg-format/` hold check-in'd `.zbc` /
-//! `.zpkg` bytes whose purpose is to make wire-format drift visible. Under the
+//! `src/compiler/z42.binary/tests/fixtures/zbc-format/` and `src/compiler/z42.binary/tests/fixtures/zpkg-format/` hold check-in'd `.zbc` /
+//! `.zbin` bytes whose purpose is to make wire-format drift visible. Under the
 //! pre-1.0 **strict-pin** policy (reader matches writer's major+minor exactly,
 //! no compat fallback) a baseline emitted by an older writer is simply dead
 //! weight — it can no longer be loaded by the current VM.
@@ -24,14 +24,14 @@
 //! header version equals the current constant, so "someone bumped the format and
 //! forgot step 4/9 of the bump checklist in `docs/internals/src/devinfra/format-bump.md`" is a red test rather
 //! than a silent diff. Regenerate with the per-fixture recipes documented in
-//! `src/compiler/z42.package/tests/fixtures/zpkg-format/README.md`.
+//! `src/compiler/z42.binary/tests/fixtures/zpkg-format/README.md`.
 
 use std::path::{Path, PathBuf};
 
 use z42_zpkg::format::{ZBC_VERSION_MAJOR, ZBC_VERSION_MINOR, ZPKG_VERSION_MAJOR, ZPKG_VERSION_MINOR};
 
 fn tests_root() -> PathBuf {
-    PathBuf::from(env!("Z42_RUNTIME_DIR")).join("../compiler/z42.package/tests/fixtures")
+    PathBuf::from(env!("Z42_RUNTIME_DIR")).join("../compiler/z42.binary/tests/fixtures")
 }
 
 /// Header prelude shared by both containers: 4-byte magic, then `major`,
@@ -90,7 +90,7 @@ fn assert_all(paths: &[PathBuf], want_magic: &str, want_major: u16, want_minor: 
 #[test]
 fn committed_zbc_baselines_match_the_current_writer() {
     let mut paths = fixtures("zbc-format", "source.zbc");
-    // indexed-minimal ships a loose self-contained .zbc alongside its .zpkg.
+    // indexed-minimal ships a loose self-contained .zbc alongside its .zbin.
     paths.extend(fixtures("zpkg-format", "source.zbc"));
     paths.sort();
     assert_all(
@@ -106,16 +106,16 @@ fn committed_zbc_baselines_match_the_current_writer() {
 
 #[test]
 fn committed_zpkg_baselines_match_the_current_writer() {
-    // `sym-only-sidecar/source.zpkg` holds .zsym sidecar bytes, which share the
+    // `sym-only-sidecar/source.zbin` holds .zsym sidecar bytes, which share the
     // ZPK container header — same version pin applies.
-    let paths = fixtures("zpkg-format", "source.zpkg");
+    let paths = fixtures("zpkg-format", "source.zbin");
     assert_all(
         &paths,
         "ZPK",
         ZPKG_VERSION_MAJOR,
         ZPKG_VERSION_MINOR,
         "Fix: rebuild each fixture from its committed `<name>.z42.toml` \
-         (see src/compiler/z42.package/tests/fixtures/zpkg-format/README.md) and commit the result \
+         (see src/compiler/z42.binary/tests/fixtures/zpkg-format/README.md) and commit the result \
          (docs/internals/src/devinfra/format-bump.md step 9).",
     );
 }
@@ -127,11 +127,11 @@ const ZPKG_FLAG_SYM_ONLY: u16 = 0x04;
 /// 🔴 **Why this test exists** (found while bumping to zpkg 0.50, 2026-09-27):
 /// the version gate above checks only the header's `major.minor`, so a fixture
 /// can hold *entirely the wrong kind of file* and stay green forever. That is
-/// exactly what had happened: `sym-only-sidecar/source.zpkg` — documented by its
+/// exactly what had happened: `sym-only-sidecar/source.zbin` — documented by its
 /// own `sym-only-sidecar.z42.toml` as "the `.zsym` sidecar bytes (META + STRS +
 /// MDBG + BLID), **not** the main zpkg" — was in fact the **main packed zpkg**
 /// (flags = `Packed` only, 8 sections, 535 bytes). A past regen had copied
-/// `dist/demo.sidecar.zpkg` instead of `dist/demo.sidecar.zsym`. The sym-only
+/// `dist/demo.sidecar.zbin` instead of `dist/demo.sidecar.zsym`. The sym-only
 /// sidecar shape therefore had **zero** byte-level coverage while its gate was
 /// green — a gate watching identity (the version number) instead of liveness
 /// (is this still the shape it claims to be).
@@ -139,7 +139,7 @@ const ZPKG_FLAG_SYM_ONLY: u16 = 0x04;
 /// So: pin the *shape*, not just the version. Cheap, and it cannot rot silently.
 #[test]
 fn sym_only_fixture_really_holds_sidecar_bytes() {
-    let p = tests_root().join("zpkg-format/sym-only-sidecar/source.zpkg");
+    let p = tests_root().join("zpkg-format/sym-only-sidecar/source.zbin");
     let (magic, _major, _minor, flags) = read_header(&p);
     assert_eq!(magic, "ZPK", "{}: unexpected magic {magic:?}", p.display());
     assert_ne!(
@@ -148,8 +148,8 @@ fn sym_only_fixture_really_holds_sidecar_bytes() {
         "{} does not have FlagSymOnly set (flags = {flags:#06x}) — it is a main \
          package, not the .zsym sidecar this fixture is supposed to freeze.\n\
          Fix: rebuild it from sym-only-sidecar.z42.toml with --release and commit \
-         `dist/demo.sidecar.zsym` (NOT dist/demo.sidecar.zpkg) as source.zpkg \
-         (see src/compiler/z42.package/tests/fixtures/zpkg-format/README.md).",
+         `dist/demo.sidecar.zsym` (NOT dist/demo.sidecar.zbin) as source.zbin \
+         (see src/compiler/z42.binary/tests/fixtures/zpkg-format/README.md).",
         p.display()
     );
 }
@@ -337,11 +337,11 @@ fn version_bumping_coordinate_table_matches_the_real_constants() {
 fn writer_and_reader_pin_the_same_format_versions() {
     let root = repo_root();
     let zbc_w = std::fs::read_to_string(
-        root.join("src/compiler/z42.package/src/Zbc/ZbcFormat.z42"),
+        root.join("src/compiler/z42.binary/src/Zbc/ZbcFormat.z42"),
     )
     .expect("read ZbcFormat.z42");
     let zpkg_w =
-        std::fs::read_to_string(root.join("src/compiler/z42.package/src/ZpkgWriter.z42"))
+        std::fs::read_to_string(root.join("src/compiler/z42.binary/src/ZpkgWriter.z42"))
             .expect("read ZpkgWriter.z42");
 
     assert_eq!(
@@ -360,6 +360,6 @@ fn writer_and_reader_pin_the_same_format_versions() {
         ),
         (ZPKG_VERSION_MAJOR, ZPKG_VERSION_MINOR),
         "zpkg writer (ZpkgWriter.z42) and reader (versions.rs) disagree — under \
-         strict-pin every .zpkg the writer emits would be rejected."
+         strict-pin every .zbin the writer emits would be rejected."
     );
 }

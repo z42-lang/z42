@@ -6,7 +6,7 @@ kind="lib"
 include=["*.z42"]
 [dependencies]
 "z42c.symbols"="*"
-"z42.package"="*"
+"z42.binary"="*"
 "z42c.core"="*"
 "z42c.syntax"="*"
 [build]

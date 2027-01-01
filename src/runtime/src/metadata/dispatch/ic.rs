@@ -86,7 +86,7 @@ impl Drop for VCallIc {
 /// Bindings remembered per template site: `(receiver type, bound arguments, callee FnId)`.
 #[derive(Debug, Default)]
 struct TemplateDispatch {
-    entries: Vec<(u32, Box<str>, usize)>,
+    entries: Vec<(u32, Box<[u8]>, usize)>,
     next: usize,
 }
 
@@ -152,7 +152,7 @@ impl VCallIc {
         // SAFETY: published via Release CAS and kept alive until `VCallIc::drop`.
         let lock = unsafe { &*ptr };
         lock.lock().entries.iter()
-            .find(|(r, b, _)| *r == receiver && b.as_ref() == bound)
+            .find(|(r, b, _)| *r == receiver && b.as_ref() == bound.as_bytes())
             .map(|(_, _, id)| *id)
     }
 
@@ -160,17 +160,25 @@ impl VCallIc {
     /// `TEMPLATE_SLOTS` the oldest-chosen one is reused, round-robin like the receiver entries.
     pub(crate) fn template_install(&self, receiver: u32, bound: &str, fn_id: usize) {
         let mut cache = self.template_lock_or_init().lock();
-        if let Some((_, _, id)) = cache.entries.iter_mut().find(|(r, b, _)| *r == receiver && b.as_ref() == bound) {
+        if let Some((_, _, id)) = cache.entries.iter_mut().find(|(r, b, _)| *r == receiver && b.as_ref() == bound.as_bytes()) {
             *id = fn_id;
             return;
         }
-        let entry = (receiver, bound.into(), fn_id);
         if cache.entries.len() < TEMPLATE_SLOTS {
-            cache.entries.push(entry);
+            cache.entries.push((receiver, bound.as_bytes().into(), fn_id));
         } else {
-            let slot = cache.next % TEMPLATE_SLOTS;
-            cache.next += 1;
-            cache.entries[slot] = entry;
+            let slot = cache.next;
+            cache.next = (slot + 1) % TEMPLATE_SLOTS;
+            let (r, key, id) = &mut cache.entries[slot];
+            // Keys are only compared for equality. Reuse equal-sized storage without
+            // retaining spare capacity or changing the size of a cache entry.
+            if key.len() == bound.len() {
+                key.copy_from_slice(bound.as_bytes());
+            } else {
+                *key = bound.as_bytes().into();
+            }
+            *r = receiver;
+            *id = fn_id;
         }
     }
 }

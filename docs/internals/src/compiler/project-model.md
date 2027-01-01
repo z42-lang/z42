@@ -1,6 +1,6 @@
 # 工程模型、依赖解析与工作区编译
 
-> **页型**: 机制页 ｜ **代码**: `src/compiler/z42.project/` · `src/compiler/z42c.pipeline/` · `src/compiler/z42.package/src/Exports/DependencyIndex.z42`
+> **页型**: 机制页 ｜ **代码**: `src/compiler/z42.project/` · `src/compiler/z42c.pipeline/` · `src/compiler/z42.binary/src/Exports/DependencyIndex.z42`
 > **相关**: [源代码编译流程](source-compile.md) · [架构总览](architecture.md) · [zbc 字节码格式](../formats/zbc.md) · [zpkg 包格式](../formats/zpkg.md)
 
 ## 概述
@@ -15,6 +15,28 @@ graph LR
 ```
 
 ## 机制
+
+### 分发包清单的读取边界
+
+`Z42.Project.DistributionManifest.ParseText` 读取包内的 `z42.toml` 文本。调用方显式选择此入口。
+工程和工作区仍由 `ManifestLoader` 按 `[project]`、`[workspace]` 识别。现有编译器与 VM 的
+`.zbin` 读写协议保持不变。`z42 package restore` 读取分发清单并准备库文件。构建阶段按工程依赖中的摘要定位已恢复的库，保持离线。
+
+清单的 `[package]` 必填 `name` 和 `version`。`role` 缺省为 `library`，至少声明一种托管文件、资源或原生文件。
+系统组件使用 `runtime`、`workload` 或 `editor`，由对应安装器处理角色专用字段。解析器保留 `sdk` 角色，官方 SDK 仍使用可直接解压的归档。
+自包含分发包可以省略 `[dependencies]`。随包提供的类库列在 `[managed].files` 中，
+无需逐项重复声明。编译文件的 DEPS 段保留运行期引用，不提供下载位置。
+
+| 区段 | 解析结果 |
+|---|---|
+| `[managed]` | `files` 显式列出已编译的 `.zbin`、发布用 `.zbc` 和调试符号 `.zsym`。分发组件按扩展名选用读取器并校验内容 |
+| `[resources]` | 以组名保留文件和目录的相对路径，指定目标的 `package restore` 将资源部署到对应的 Workload 布局 |
+| `[native.<os-arch>]` | 每个目标有一个表或一组候选表，保留 `files`、`abi`、`libc`、`min_os` 和 `min_libc` |
+| `[source]` | 当前包的独立源码位置，使用 `git` 与 `rev` 或 `url` 与 `sha256` |
+| `[dependencies]` | 每个依赖只选 `zpkg`、`source` 或 `zbin` 之一。发布清单的源码依赖要求 `rev`，直接类库引用使用包内相对路径 |
+
+解析器只检查清单结构、字段类型、产物后缀与相对路径。它不访问文件系统或网络，不能证明归档内容、
+源码摘要、提交或 ABI 兼容性。解包和部署端还需核对实际条目、链接、目标平台和输出路径冲突。
 
 ### 工程模型（manifest）
 
@@ -76,7 +98,7 @@ vtable fixup 触发假警报）。这条策略经 workspace 两条构建路径�
 
 ```toml
 [dependencies]
-"my-utils" = "0.1.0"                 # 名字依赖：按名在解析面（vendored / 外部档）里找 <name>.zpkg
+"my-utils" = "0.1.0"                 # 名字依赖：按名在解析面（vendored / 外部档）里找 <name>.zbin
 "z42.repl" = { path = "../repl" }    # 本地 path 依赖：源在相对本 manifest 目录的 ../repl
 "foo"      = { version = "0.1.0", path = "../foo" }  # path 依赖可并带 version（path 优先，version 供将来校验）
 ```
@@ -89,9 +111,9 @@ path 依赖与名字依赖的关键差异：名字依赖假定其 zpkg **已在*
 
 1. **闭包发现（`PathDepPlan.Resolve`，`z42.project`）**：从消费方 manifest 沿 `DepEntry.Path` 非空的边做 **post-order DFS**——`visiting` 集（in-progress）检测回边报环，`visited` 集（按**规范化** toml 绝对路径）去重使钻石依赖只建一次，post-order 发射得到**叶子在前**的传递闭包（消费方自身不发射）。每条源码边通过 `ManifestLocator` 解析工程文件或目录，目录中有多份清单时须指定文件。规划结果保留每个拓扑节点的已解析清单，供校验、布局、编译和依赖装配复用。
 2. **逐成员构建 + libsDirs 累积（driver `_build`）**：按闭包序（叶子在前）逐个 `_build`，把已建成员的 dist 目录累积起来，作为**后续成员**与**最终消费方**的 `libsDirs`（并入继承的 `Z42_LIBS`）。因是 post-order，任一成员被建时其 path 依赖的 dist 都已在累积集里——单遍即可，无需二次扫描。
-3. **私有组件 colocate（`_bundleExeDeps`）**：消费方为 exe 时，把 **闭包全体**的 `<name>.zpkg`（+ `.zsym`）从 libsDirs **复制进消费方 dist**，使 `z42 run dist/<exe>.zpkg` 能从 entry-zpkg 同目录解析到它们（运行期惰性加载器把 entry-zpkg 所在目录并入搜索路径）。待拷名单 = **消费方直接依赖 ∪ 第 1 步算出的 path 闭包全体**（去重）；闭包名单由 `_build` 透下来，**不在这里重算**——非 top-level 子建（`libsDirsCount>0`）本就跳过闭包解析，那个语境下重算会抛 `No such file or directory`。复制判据是**真-stdlib**（`<srcRoot>/libraries/<name>` 存在）走 `Z42_LIBS` 不复制、其余（path 依赖 / 非 stdlib 命名依赖）复制——与 publish 侧 `_pubBundleProjectDeps` 一致；path 依赖名即便形如 `z42.*`（如 `z42.repl`）也因不在 `src/libraries/` 而被正确复制。
+3. **私有组件 colocate（`_bundleExeDeps`）**：消费方为 exe 时，把 **闭包全体**的 `<name>.zbin`（+ `.zsym`）从 libsDirs **复制进消费方 dist**，使 `z42 run dist/<exe>.zbin` 能从 entry-zpkg 同目录解析到它们（运行期惰性加载器把 entry-zpkg 所在目录并入搜索路径）。待拷名单 = **消费方直接依赖 ∪ 第 1 步算出的 path 闭包全体**（去重）；闭包名单由 `_build` 透下来，**不在这里重算**——非 top-level 子建（`libsDirsCount>0`）本就跳过闭包解析，那个语境下重算会抛 `No such file or directory`。复制判据是**真-stdlib**（`<srcRoot>/libraries/<name>` 存在）走 `Z42_LIBS` 不复制、其余（path 依赖 / 非 stdlib 命名依赖）复制——与 publish 侧 `_pubBundleProjectDeps` 一致；path 依赖名即便形如 `z42.*`（如 `z42.repl`）也因不在 `src/libraries/` 而被正确复制。
 
-   > 📜 **为什么搬闭包全体而不是只搬「直接依赖」**：`bar → foo → baz` 时若只搬直接依赖，`bar/dist/` 里只有 `foo.zpkg`，编译期正常（闭包 dist 早已并进 libsDirs）、运行期 `MissingSymbolException`。**`bar` 根本没引用过 `baz` 的任何符号**（是 `foo` 内部在用），要求消费方声明一个自己不用的包，正是包管理器该替你做的事。
+   > 📜 **为什么搬闭包全体而不是只搬「直接依赖」**：`bar → foo → baz` 时若只搬直接依赖，`bar/dist/` 里只有 `foo.zbin`，编译期正常（闭包 dist 早已并进 libsDirs）、运行期 `MissingSymbolException`。**`bar` 根本没引用过 `baz` 的任何符号**（是 `foo` 内部在用），要求消费方声明一个自己不用的包，正是包管理器该替你做的事。
    >
    > ⭐ **深度为 1 时「直接依赖」恰好等于「闭包」**，会完整遮住这类缺陷，所以 path 依赖的 e2e 要造到 2 层。
 
@@ -116,7 +138,11 @@ path 依赖与名字依赖的关键差异：名字依赖假定其 zpkg **已在*
 #### 按名/产物引用的依赖也建闭包
 
 上面第 3 步的「闭包全体」来自 `PathDepPlan.Resolve`，而它只沿 **`path` 指向工程目录** 的边走。
-另两类依赖（按名引用、`path` 指向 `.zpkg` 产物）没有工程目录可递归，闭包来源换成 **zpkg 自己的
+工程里的 `source` 和 `zbin` 经清单加载器检查互斥后归入 `DepEntry.Path`。
+源码路径参与工程闭包，二进制路径只参与库搜索。命名空间提供方的文件名决定 DEPS 中记录的后缀，
+部署队列同时保留包名和实际文件名，可沿 `.zbin` 引用继续部署其传递依赖。
+
+另两类依赖（按名引用、路径指向 `.zbin` 产物）没有工程目录可递归，闭包来源换成 **zpkg 自己的
 `DEPS` 段**（`ZpkgReader.ReadDependencies`）：`_bundleExeDeps` 的复制循环每拷成功一个包，就打开它、
 读出它的依赖名、把未见过的追加到待拷队列尾部 —— 同一个 `while` 里做 BFS，队列即工作表。
 
@@ -135,9 +161,9 @@ DEPS 边开始沿用这些目录。搜索目录只交给部署队列，消费方
 递归只对**已复制**的包做 —— 「拷了它」和「该看它的依赖」是同一个条件，不是两个。
 
 > 📜 **为什么来源必须是 DEPS 而不是源码树 toml**：产物引用的场景下对方的 `.z42.toml` 通常
-> 不在本机（`{ path = "../vendor/mid.zpkg" }` 只有 zpkg）。按名引用同理。
+> 不在本机（`{ path = "../vendor/mid.zbin" }` 只有 zpkg）。按名引用同理。
 >
-> ⭐ **这个缺口的症状离原因很远**：`app → mid → leaf`、`dist/` 里只有 `mid.zpkg` 时，拷出去运行
+> ⭐ **这个缺口的症状离原因很远**：`app → mid → leaf`、`dist/` 里只有 `mid.zbin` 时，拷出去运行
 > **死在 `mid` 的方法里**（`MissingSymbolException: NcLeaf.Deep`）—— 报的像是「mid 的代码有问题」，
 > 实际是打包漏了 `leaf`。编译期全绿（vendored 目录早已并进 libsDirs）。
 
@@ -155,7 +181,7 @@ DEPS 边开始沿用这些目录。搜索目录只交给部署队列，消费方
 
 ### 插件的解析域与 `[plugins]` 的 path 条目
 
-`[plugins]` 声明的插件 zpkg（analyzer / generator / hook 本体）**加载进工具链进程、构建期运行、永不链入目标产物**。这条与 `[dependencies]` 正交的通道有三件事要保证：契约够得着、插件工程能被路径引用、携带与 deps 分流的按名解析只在插件目录（`Z42_PLUGINS` / `Z42_HOME/plugins`——查找域分离；`[plugins]` 自身的按名 / `.zpkg` path 条目已删除，制品引用统一走 `[dependencies]`）。
+`[plugins]` 声明的插件 zpkg（analyzer / generator / hook 本体）**加载进工具链进程、构建期运行、永不链入目标产物**。这条与 `[dependencies]` 正交的通道有三件事要保证：契约够得着、插件工程能被路径引用、携带与 deps 分流的按名解析只在插件目录（`Z42_PLUGINS` / `Z42_HOME/plugins`——查找域分离；`[plugins]` 自身的按名 / `.zbin` path 条目已删除，制品引用统一走 `[dependencies]`）。
 
 #### 解析域：SDK 库（编译器域包）的可见性
 
@@ -171,7 +197,7 @@ DEPS 边开始沿用这些目录。搜索目录只交给部署队列，消费方
 apphost 启动，`Z42_PORTABLE_VM` 传给它起的每个子进程。SDK 档在前时，开发树里的 driver / z42b 解析按名声明的编译器包
 （`deploy = "sdk"` / `"shared"`、编译器单元测试）会落到**种子 SDK 里的上一版**，直到某次挪包 / 改命名空间才编不过。
 SDK 安装态 `Z42_LIBS = <sdk>/libs`，上溯找不到开发树，① 落空。没有上述目录，或目录仅有 driver 主程序而没有
-pipeline 组件时，追加 `ModuleSearch.Dirs()` 中实际包含 `z42c.pipeline.zpkg` 的目录。这样 program-only 入口可以
+pipeline 组件时，追加 `ModuleSearch.Dirs()` 中实际包含 `z42c.pipeline.zbin` 的目录。这样 program-only 入口可以
 通过声明的 runtime probing 定位编译器组件；已有完整开发树或 SDK 编译器目录仍保持优先，不把任意运行时目录当作 SDK 库。
 
 **可见性规则**（实现在 `z42c.pipeline/src/Dependency/SdkLibs.z42`，driver 与 BuildSession 共用）：
@@ -183,7 +209,7 @@ pipeline 组件时，追加 `ModuleSearch.Dirs()` 中实际包含 `z42c.pipeline
 
 几个不显然的点：
 
-- **用 `Hidden`、不拼视图目录**：解析器以目录为单位扫 `*.zpkg`；按名过滤恰好是 `WsTier.Admits` 已有的能力。扫描用的 tier 是
+- **用 `Hidden`、不拼视图目录**：解析器以目录为单位扫 `*.zbin`；按名过滤恰好是 `WsTier.Admits` 已有的能力。扫描用的 tier 是
   **另一个变量**（`SdkLibs.MergeTier` 复制一份），调用方手里的 `tier` 不动——它的 `!= null` 判断驱动 workspace 语义
   （成员判定 / 闭包代建 / packed / generated 落点），扫描过滤不该牵动那些。`DepIdentity` 吃的也是扫描 tier ⇒ 放行集变化
   自然失效缓存。
@@ -230,7 +256,7 @@ pipeline 组件时，追加 `ModuleSearch.Dirs()` 中实际包含 `z42c.pipeline
 | 构建入口 | 依赖规划与执行 |
 |---|---|
 | 普通工程的本地 `path` 源码依赖 | `PathDepPlan.Resolve` 按规范化清单路径去重，检测环并产生前置包在前的顺序。依赖包按顺序构建，消费者从已完成的 dist 读取产物。 |
-| 按名引用或 `path` 指向 `.zpkg` | 直接解析预构建产物。需要部署传递依赖时，从产物的 `DEPS` 段读取依赖。 |
+| 按名引用或 `path` 指向 `.zbin` | 直接解析预构建产物。需要部署传递依赖时，从产物的 `DEPS` 段读取依赖。 |
 | 无显式图的工作区 | 按规划顺序逐包构建。只有显式图能把“无直接依赖”作为包级并行的依据。 |
 | `[workspace.build.graph]` | 规划目标及前置闭包，每个包只领取一次。前置包全部成功后该包才就绪，前置失败阻断下游。给定包级并行预算后，多个就绪包可同时构建。 |
 
@@ -481,14 +507,14 @@ zbc、meta、`package.meta` 的**写盘是普通写**（`File.Write*`）：缓�
 
 | 关注点 | 关键文件 |
 |--------|---------|
-| 工程模型 | `z42.project/src/ManifestLoader.z42`、`ProjectManifest.z42`、`SourceDiscovery.z42`；`z42.package/src/Zpkg/Model/PackageTypes.z42` |
+| 工程模型 | `z42.project/src/ManifestLoader.z42`、`ProjectManifest.z42`、`SourceDiscovery.z42`；`z42.binary/src/Zpkg/Model/PackageTypes.z42` |
 | 清单键审计 | `z42.project/src/Manifest/ManifestKeys.z42`；呈现：`z42c.pipeline/src/Session/ManifestKnobs.z42`、`z42.project/src/Workspace/WorkspacePlan.z42`、`z42c.driver/src/Workspace/WorkspaceBuild.z42` |
 | 包级缓存身份 | `z42c.pipeline/src/Incremental/BuildCacheIdentity.z42`、`DepIdentity.z42`、`IncrementalCompilation.z42`、`CacheStore.z42` |
 | 依赖扫描 | `z42c.pipeline/src/Dependency/DepScan.z42`；跨成员 memo：`DepScanCache.z42`（F2） |
-| 依赖索引 | `z42.package/src/Exports/DependencyIndex.z42` |
+| 依赖索引 | `z42.binary/src/Exports/DependencyIndex.z42` |
 | 跨包符号导入 | [扫描、重建与符号表装载](imported-symbols.md) |
 | 工作区规划 | `z42.project/src/Workspace/WorkspacePlan.z42`（z42c driver 与 z42b 共用）；z42b 逐成员编排：`src/toolchain/builder/src/builder_workspace.z42`；增量：`IncrementalBuild.z42` |
-| 产物组装 | `z42.package/src/Zpkg/Writing/ZpkgBuilder.z42`、`ZpkgWriter.z42` |
+| 产物组装 | `z42.binary/src/Zpkg/Writing/ZpkgBuilder.z42`、`ZpkgWriter.z42` |
 | 插件解析域 / `[plugins]` 解析 | 编译器目录 `z42c.pipeline/src/Session/BuildSession.z42`（`CompilerDomain.Dirs`）；SDK 库可见性 `z42c.pipeline/src/Dependency/SdkLibs.z42`；`[plugins]` 条目规划 / 验头与 `[dependencies]` 分流的判据 `z42c.pipeline/src/Plugins/PluginResolution.z42`、携带的消费侧解析 `z42c.pipeline/src/Plugins/PluginCarry.z42`（z42c 与 z42b 共用）；`z42c.driver/src/Plugins/PluginRefs.z42`（`_resolvePluginZpkgs` 代建 / `_pluginFingerprint`）；`${compiler_libs}` 宏 `ExeDeps.z42`；接线在 `Main.z42` |
 | handler 加载与执行 | `z42c.plugin/src/Analysis/AnalyzerLoader.z42`、`z42c.plugin/src/Generation/GeneratorLoader.z42`、`z42c.pipeline/src/Session/PackageCompile.z42` |
 

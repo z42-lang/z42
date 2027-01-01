@@ -16,8 +16,8 @@
 | **用户 stdlib** | `src/libraries/`（发布到 `<sdk>/libs/`）| `Std.*` | 应用开发者 | ✅ 隐式可见（框架面）|
 | **编译器域** | `src/compiler/`（发布到 `<sdk>/programs/z42c/`）| `Z42.*` | 编译器 / 工具链自身 | ❌ 结构上看不见；要用得在 `[dependencies]` 里**显式引用** |
 
-编译器域的成员：`z42c.core`（`Z42.Core`）/ `z42c.syntax`（`Z42.Syntax`）/ `z42.package`（`Z42.IR` +
-`Z42.Package`）/ `z42.project`（`Z42.Project`）/ `z42.build`（`Z42.Build`）/ `z42.scripting`
+编译器域的成员：`z42c.core`（`Z42.Core`）/ `z42c.syntax`（`Z42.Syntax`）/ `z42.binary`（`Z42.IR` +
+`Z42.Binary`）/ `z42.project`（`Z42.Project`）/ `z42.build`（`Z42.Build`）/ `z42.scripting`
 （`Z42.Scripting`）+ 编译器后端 `z42c.symbols`（`Z42.Symbols`）/ `z42c.optimization` / `z42c.semantics` /
 `z42c.emission` / `z42c.pipeline` / `z42c.driver`。
 
@@ -274,6 +274,6 @@ C# BCL 与 Rust std 是两个极端：C# 的分发单位是 assembly、CoreLib �
 
 两个 z42 独有的约束把这个选择钉死：
 
-1. **包名 = zpkg 文件名**，`z42.core.zpkg` / `z42.io.zpkg` 是物理产物。
+1. **包名 = zpkg 文件名**，`z42.core.zbin` / `z42.io.zbin` 是物理产物。
 2. **执行基座 native 语义层集中在 core**（见 §3）——这是 C# 没有、Rust 也没有的一刀，来自 z42
    「脚本 vs native」这条 C#/Rust 都不存在的分界。

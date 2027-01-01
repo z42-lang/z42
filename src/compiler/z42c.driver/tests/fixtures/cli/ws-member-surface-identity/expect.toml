@@ -6,7 +6,7 @@ exit = 0
 
 [[step]]
 tool = "run"
-target = "out/wms.tool/release/dist/wms.tool.zpkg"
+target = "out/wms.tool/release/dist/wms.tool.zbin"
 exit = 0
 stdout_equals = "42"
 
@@ -26,7 +26,7 @@ stdout_count = [["no changes; preserved", "1"]]
 # exe 沿用的判据是上游的完整身份：dist 里部署的 wms.up 副本必须跟上（漏刷新时仍打 42）
 [[step]]
 tool = "run"
-target = "out/wms.tool/release/dist/wms.tool.zpkg"
+target = "out/wms.tool/release/dist/wms.tool.zbin"
 exit = 0
 stdout_equals = "43"
 

@@ -1,4 +1,4 @@
-// Z42cCompiler 端到端单测（wire-z42b D2）：经 ICompiler 契约把 SourceDir 编成 app.zpkg
+// Z42cCompiler 端到端单测（wire-z42b D2）：经 ICompiler 契约把 SourceDir 编成 app.zbin
 // （BuildSession：源发现 + 读盘 + PackageCompile 核心 + 写盘），验证 Ok/Zpkg/诊断 与 entry 决议。
 namespace Z42cPipelineZ42cCompilerTests;
 
@@ -34,7 +34,7 @@ CompileRequest _req(string dir, string outZpkg, string profile, string kind) {
 [Test]
 void test_compiles_hello_exe() {
     string dir = _mkProj("hello", "main.z42", "int Main() { return 0; }\n");
-    string outZpkg = Path.Join(dir, "app.zpkg");
+    string outZpkg = Path.Join(dir, "app.zbin");
     CompileRequest req = _req(dir, outZpkg, "debug", "exe");
     CompileResult res = new Z42cCompiler().Compile(req);
     Assert.Equal("", res.Diagnostics);
@@ -47,7 +47,7 @@ void test_compiles_hello_exe() {
 void test_no_main_reports_missing_entry() {
     // kind=exe 无 Main() → missing entry → Ok=false（exe 专属校验）。
     string dir = _mkProj("nomain", "lib.z42", "int Helper() { return 1; }\n");
-    string outZpkg = Path.Join(dir, "app.zpkg");
+    string outZpkg = Path.Join(dir, "app.zbin");
     CompileRequest req = _req(dir, outZpkg, "debug", "exe");
     CompileResult res = new Z42cCompiler().Compile(req);
     Assert.Equal(false, res.Ok);
@@ -59,7 +59,7 @@ void test_compiles_lib_no_main() {
     // kind=lib 无 Main() 应编译成功（add-z42b-compile-then-test：直接编测试工程的基础，
     // 测试模块是 lib 式、无 Main、只有 [Test]）。
     string dir = _mkProj("libnomain", "lib.z42", "int Helper() { return 1; }\n");
-    string outZpkg = Path.Join(dir, "app.zpkg");
+    string outZpkg = Path.Join(dir, "app.zbin");
     CompileRequest req = _req(dir, outZpkg, "debug", "lib");
     CompileResult res = new Z42cCompiler().Compile(req);
     Assert.Equal("", res.Diagnostics);
@@ -71,7 +71,7 @@ void test_compiles_lib_no_main() {
 void test_empty_sourcedir_reports_no_sources() {
     string dir = Path.Join(_tmpRoot(), "empty");
     Directory.Create(dir);
-    CompileRequest req = _req(dir, Path.Join(dir, "app.zpkg"), "debug", "exe");
+    CompileRequest req = _req(dir, Path.Join(dir, "app.zbin"), "debug", "exe");
     CompileResult res = new Z42cCompiler().Compile(req);
     Assert.Equal(false, res.Ok);
 }
@@ -83,7 +83,7 @@ void test_empty_sourcedir_reports_no_sources() {
 byte[] _buildRelease(string dir, string src) {
     Directory.Create(dir);
     File.WriteAllText(Path.Join(dir, "lib.z42"), src);
-    string outZpkg = Path.Join(dir, "app.zpkg");
+    string outZpkg = Path.Join(dir, "app.zbin");
     CompileRequest req = _req(dir, outZpkg, "release", "lib");
     CompileResult res = new Z42cCompiler().Compile(req);
     Assert.Equal("", res.Diagnostics);
@@ -122,7 +122,7 @@ void test_release_zpkg_reproducible_across_dirs_and_comments() {
 [Test]
 void test_manifest_request_honors_syntax_section() {
     string dir = _mkProj("mf-syntax", "lib.z42", "int Pick(bool b) { return b ? 1 : 2; }\n");
-    CompileRequest req = _req(dir, Path.Join(dir, "app.zpkg"), "debug", "lib");
+    CompileRequest req = _req(dir, Path.Join(dir, "app.zbin"), "debug", "lib");
     req.Manifest = ManifestLoader.ParseText("[project]\nname = \"mf.syntax\"\nversion = \"0.1.0\"\nkind = \"lib\"\n\n[sources]\ninclude = [\"*.z42\"]\n\n[syntax]\nternary = false\n");
     CompileResult res = new Z42cCompiler().Compile(req);
     Assert.Equal(false, res.Ok);
@@ -134,17 +134,17 @@ void test_manifest_request_honors_syntax_section() {
 [Test]
 void test_request_without_manifest_rejected() {
     string dir = _mkProj("no-manifest", "lib.z42", "int Helper() { return 1; }\n");
-    CompileRequest req = new CompileRequest(dir, Path.Join(dir, "app.zpkg"), new string[0], "debug", false, false, "lib", new string[0], 0);
+    CompileRequest req = new CompileRequest(dir, Path.Join(dir, "app.zbin"), new string[0], "debug", false, false, "lib", new string[0], 0);
     CompileResult res = new Z42cCompiler().Compile(req);
     Assert.Equal(false, res.Ok);
     Assert.Equal(true, res.Diagnostics.Contains("Manifest is required"));
-    Assert.Equal(false, File.Exists(Path.Join(dir, "app.zpkg")));
+    Assert.Equal(false, File.Exists(Path.Join(dir, "app.zbin")));
 }
 
 [Test]
 void test_manifest_request_release_writes_sidecar() {
     string dir = _mkProj("mf-release", "lib.z42", "int Helper() { return 1; }\n");
-    string outZpkg = Path.Join(dir, "app.zpkg");
+    string outZpkg = Path.Join(dir, "app.zbin");
     CompileRequest req = _req(dir, outZpkg, "release", "lib");
     req.Manifest = ManifestLoader.ParseText("[project]\nname = \"mf.release\"\nversion = \"0.1.0\"\nkind = \"lib\"\n\n[sources]\ninclude = [\"*.z42\"]\n");
     CompileResult res = new Z42cCompiler().Compile(req);
@@ -163,14 +163,14 @@ void test_manifest_request_release_writes_sidecar() {
 [Test]
 void test_unresolvable_plugin_export_reports_failure() {
     string dir = _mkProj("carry-missing", "lib.z42", "int Helper() { return 1; }\n");
-    CompileRequest req = _req(dir, Path.Join(dir, "app.zpkg"), "debug", "lib");
+    CompileRequest req = _req(dir, Path.Join(dir, "app.zbin"), "debug", "lib");
     req.Manifest = ManifestLoader.ParseText("[project]\nname = \"carry.missing\"\nversion = \"0.1.0\"\nkind = \"lib\"\n\n[sources]\ninclude = [\"*.z42\"]\n\n[plugins.export]\n\"some.plugin\" = { path = \"plugins/missing\" }\n");
     CompileResult res = new Z42cCompiler().Compile(req);
     Assert.Equal(false, res.Ok);
     Assert.Equal("", res.Zpkg);
     Assert.Equal(true, res.Diagnostics.Contains("[plugins.export]"));
     Assert.Equal(true, res.Diagnostics.Contains("plugins/missing"));
-    Assert.Equal(false, File.Exists(Path.Join(dir, "app.zpkg")));
+    Assert.Equal(false, File.Exists(Path.Join(dir, "app.zbin")));
 }
 
 // 增量缓存写不进去是告警、不是失败：构建照常成功，原因经 Warnings 回传。
@@ -181,7 +181,7 @@ void test_cache_write_failure_surfaces_as_warning() {
     string cacheDir = Path.Join(dir, "artifacts/debug/.cache/host-target");
     Directory.Create(Path.GetDirectoryName(cacheDir));
     File.WriteAllText(cacheDir, "not a directory");
-    CompileRequest req = new CompileRequest(dir, Path.Join(dir, "app.zpkg"), new string[0], "debug", false, true, "lib", new string[0], 0);
+    CompileRequest req = new CompileRequest(dir, Path.Join(dir, "app.zbin"), new string[0], "debug", false, true, "lib", new string[0], 0);
     req.Manifest = ManifestLoader.ParseText("[project]\nname = \"cache.unwritable\"\nversion = \"0.1.0\"\nkind = \"lib\"\n\n[sources]\ninclude = [\"*.z42\"]\n");
     CompileResult res = new Z42cCompiler().Compile(req);
     Assert.Equal(true, res.Ok);

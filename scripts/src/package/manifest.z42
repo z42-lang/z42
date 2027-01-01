@@ -32,6 +32,7 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
     l.Add("schema = 1");
     l.Add("");
     l.Add("[package]");
+    l.Add("role = \"runtime\"");
     l.Add("name = \"" + Path.GetFileName(pkgDir) + "\"");
     l.Add("version = \"" + version + "\"");
     l.Add("rid = \"" + rid + "\"");

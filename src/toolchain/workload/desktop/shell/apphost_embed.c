@@ -5,13 +5,13 @@
  * dependency on an installed z42vm.
  *
  * Generic + prebuilt: it resolves its OWN executable directory and runs the
- * co-located `app.zpkg` against `./libs` — so the desktop workload ships ONE
+ * co-located `app.zbin` against `./libs` — so the desktop workload ships ONE
  * prebuilt apphost (static: libz42 baked in; dynamic: + libz42.{dylib,so,dll}
  * beside the exe), and `z42 publish --rid <desktop> --self-contained` just
  * copies it next to the app's zpkg + staged libs. No compile at publish time.
  *
  * Layout the published app expects (all co-located with the exe):
- *   <app>/            <exe>  +  app.zpkg  +  libs/*.zpkg  [+ libz42.<dyn> if dynamic]
+ *   <app>/            <exe>  +  app.zbin  +  libs/*.zbin  [+ libz42.<dyn> if dynamic]
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,10 +74,10 @@ int main(int argc, char **argv) {
     }
     char app[PATH_MAX], libs[PATH_MAX];
 #if defined(_WIN32)
-    snprintf(app,  sizeof app,  "%s\\app.zpkg", dir);
+    snprintf(app,  sizeof app,  "%s\\app.zbin", dir);
     snprintf(libs, sizeof libs, "%s\\libs", dir);
 #else
-    snprintf(app,  sizeof app,  "%s/app.zpkg", dir);
+    snprintf(app,  sizeof app,  "%s/app.zbin", dir);
     snprintf(libs, sizeof libs, "%s/libs", dir);
 #endif
     /* Forward argv[1..] to the app's GetCommandLineArgs(). */

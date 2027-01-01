@@ -159,7 +159,7 @@ internal sealed class LocalSession {
         if (!Directory.Exists(cwd)) { throw new Exception("cwd must be a directory: " + cwd); }
         if (!a.ContainsKey("program")) { throw new Exception("launch requires program"); }
         string program = LocalWire.ResolvePath(cwd, a.Get("program").AsString());
-        if (!program.EndsWith(".zpkg")) { throw new Exception("program must be a built .zpkg"); }
+        if (!program.EndsWith(".zbin")) { throw new Exception("program must be a built .zbin"); }
         string root = LocalWire.ResolvePath(cwd, a.ContainsKey("sourceRoot") ? a.Get("sourceRoot").AsString() : ".");
         if (!Directory.Exists(root)) { throw new Exception("sourceRoot must be a directory: " + root); }
         string normRoot = root.EndsWith("/") ? root : root + "/";

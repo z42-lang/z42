@@ -3,9 +3,9 @@
 // `xtask test app android` (z42b → `./gradlew :z42vm:connectedAndroidTest`).
 //
 // Resources (produced by `../build.sh`, exposed via `Context.assets`):
-//   test-fixtures/hello.zpkg        — single line "hello, world"
-//   test-fixtures/multi_line.zpkg   — three lines "a" / "b" / "c"
-//   stdlib/*.zpkg                  — corelib + Std.IO + ... (NSPC self-describing)
+//   test-fixtures/hello.zbin        — single line "hello, world"
+//   test-fixtures/multi_line.zbin   — three lines "a" / "b" / "c"
+//   stdlib/*.zbin                  — corelib + Std.IO + ... (NSPC self-describing)
 //
 // Spec: 变更 add-android-tests/specs/android-tests/spec.md
 //       变更 define-platform-test-contract/specs/platform-test-contract/spec.md
@@ -31,9 +31,9 @@ class Z42VMInstrumentedTest {
         InstrumentationRegistry.getInstrumentation().context
     }
 
-    /** Read `test-fixtures/<name>.zpkg` from the test bundle assets. */
+    /** Read `test-fixtures/<name>.zbin` from the test bundle assets. */
     private fun fixture(name: String): ByteArray =
-        ctx.assets.open("test-fixtures/$name.zpkg").use { it.readBytes() }
+        ctx.assets.open("test-fixtures/$name.zbin").use { it.readBytes() }
 
     /** Build a VM with the default AssetZpkgResolver + a collecting sink. */
     private fun makeVMWithSink(): Pair<Z42VM, Collector> {
@@ -45,11 +45,11 @@ class Z42VMInstrumentedTest {
         return vm to coll
     }
 
-    /** Run hello.zpkg to completion; return collected stdout as UTF-8. */
+    /** Run hello.zbin to completion; return collected stdout as UTF-8. */
     private fun runHelloAndCollect(): String {
         val (vm, coll) = makeVMWithSink()
         vm.use {
-            val mod = vm.loadBytes(fixture("hello"), "hello.zpkg")
+            val mod = vm.loadBytes(fixture("hello"), "hello.zbin")
             val entry = vm.resolveEntry(mod, "Hello.Main")
             vm.invoke(entry)
         }
@@ -63,10 +63,10 @@ class Z42VMInstrumentedTest {
         val collector = Collector()
         val libraries = AssetZpkgResolver(ctx.assets)
         val resolver = FileResolver { name, kind ->
-            if (name == "hello.zpkg") fixture("hello") else libraries.resolve(name, kind)
+            if (name == "hello.zbin") fixture("hello") else libraries.resolve(name, kind)
         }
         Z42VM(fileResolver = resolver, stdoutHandler = collector::append).use {
-            it.runApp("hello.zpkg")
+            it.runApp("hello.zbin")
         }
         assertEquals("hello, world\n", collector.text)
     }
@@ -76,7 +76,7 @@ class Z42VMInstrumentedTest {
         val dir = java.io.File(ctx.cacheDir, "resolver-" + java.util.UUID.randomUUID())
         dir.mkdirs()
         try {
-            val name = "z42.core.zpkg"
+            val name = "z42.core.zbin"
             val bytes = byteArrayOf(42)
             java.io.File(dir, name).writeBytes(bytes)
             val resolver = AssetZpkgResolver(ctx.assets, directories = listOf(dir))
@@ -94,7 +94,7 @@ class Z42VMInstrumentedTest {
             stdoutHandler = { bytes -> coll.append(bytes) },
             execMode = Z42VM.ExecMode.JIT,
         ).use { vm ->
-            val module = vm.loadBytes(fixture("hello"), "hello.zpkg")
+            val module = vm.loadBytes(fixture("hello"), "hello.zbin")
             vm.invoke(vm.resolveEntry(module, "Hello.Main"))
         }
         assertEquals("hello, world\n", coll.text)
@@ -123,7 +123,7 @@ class Z42VMInstrumentedTest {
     @Test
     fun testResolveUnknownEntryThrowsEntryNotFound() {
         makeVMWithSink().first.use { vm ->
-            val mod = vm.loadBytes(fixture("hello"), "hello.zpkg")
+            val mod = vm.loadBytes(fixture("hello"), "hello.zbin")
             try {
                 vm.resolveEntry(mod, "App.Ghost")
                 fail("expected Z42VMException for unknown FQN")
@@ -142,7 +142,7 @@ class Z42VMInstrumentedTest {
     @Test
     fun testInvokeWrongArgCountThrowsArgMismatch() {
         makeVMWithSink().first.use { vm ->
-            val mod = vm.loadBytes(fixture("hello"), "hello.zpkg")
+            val mod = vm.loadBytes(fixture("hello"), "hello.zbin")
             val entry = vm.resolveEntry(mod, "Hello.Main")
             // Hello.Main is `void Main()`; one extra arg trips the arg-count check.
             try {
@@ -158,14 +158,14 @@ class Z42VMInstrumentedTest {
 
     @Test
     fun testMapResolverWithoutCorelibSurfacesAtInvoke() {
-        val resolver = MapZpkgResolver(mapOf("phantom.zpkg" to ByteArray(0)))
+        val resolver = MapZpkgResolver(mapOf("phantom.zbin" to ByteArray(0)))
         val vm = Z42VM(fileResolver = resolver, stdoutHandler = { /* discard */ })
         vm.use {
             try {
-                val mod = vm.loadBytes(fixture("hello"), "hello.zpkg")
+                val mod = vm.loadBytes(fixture("hello"), "hello.zbin")
                 val entry = vm.resolveEntry(mod, "Hello.Main")
                 vm.invoke(entry)
-                fail("expected hello.zpkg to fail under empty resolver")
+                fail("expected hello.zbin to fail under empty resolver")
             } catch (e: Z42VMException) {
                 assertTrue(
                     "expected badZbc (10) or vmException (30); got ${e.status} — ${e.message}",
@@ -190,7 +190,7 @@ class Z42VMInstrumentedTest {
     fun testMultiLineStdoutPreservesOrder() {
         val (vm, coll) = makeVMWithSink()
         vm.use {
-            val mod = vm.loadBytes(fixture("multi_line"), "multi_line.zpkg")
+            val mod = vm.loadBytes(fixture("multi_line"), "multi_line.zbin")
             val entry = vm.resolveEntry(mod, "MultiLine.Main")
             vm.invoke(entry)
         }

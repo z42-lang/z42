@@ -14,5 +14,5 @@ absent = ["artifacts", "dist", "out"]
 args = ["test", "{case}/z42.toml", "--out-root", "{case}/out"]
 exit = 0
 stdout_contains = ["PASS CompileThenTest.it_compiles_and_runs", "PASS CompileThenTest.string_concat_works"]
-exists = ["out/compile-then-test/debug/dist/compile-then-test.zpkg"]
+exists = ["out/compile-then-test/debug/dist/compile-then-test.zbin"]
 absent = ["artifacts", "dist"]

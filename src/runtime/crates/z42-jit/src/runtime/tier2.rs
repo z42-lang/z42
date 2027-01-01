@@ -91,6 +91,7 @@ impl Tier2Worker {
         let worker_queue = Arc::clone(&queue);
         let join_handle = std::thread::Builder::new()
             .name("z42-jit-tier2".into())
+            .stack_size(512 * 1024)
             .spawn(move || {
                 let symbols = symbols;
                 let Ok(mut compiler) =
@@ -172,6 +173,7 @@ impl Drop for Tier2Worker {
 }
 
 fn worker_loop(compiler: &mut LazyCompiler, queue: &SharedQueue) {
+    let mut dirty_scratch = false;
     loop {
         let job = {
             let mut guard = match queue.state.lock() {
@@ -185,6 +187,16 @@ fn worker_loop(compiler: &mut LazyCompiler, queue: &SharedQueue) {
                 if let Some(next) = guard.jobs.pop_front() {
                     break next;
                 }
+                if dirty_scratch {
+                    drop(guard);
+                    compiler.trim_scratch();
+                    dirty_scratch = false;
+                    guard = match queue.state.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    continue;
+                }
                 guard = match queue.cv.wait(guard) {
                     Ok(g) => g,
                     Err(p) => p.into_inner(),
@@ -192,6 +204,7 @@ fn worker_loop(compiler: &mut LazyCompiler, queue: &SharedQueue) {
             }
         };
         let res = compiler.compile_fn_with_mask(&job.lowered.ir, None);
+        dirty_scratch = true;
         queue.free_lowered(job.lowered.handle);
         match res {
             Ok((rx_ptr, _mask)) if !rx_ptr.is_null() => {
@@ -297,7 +310,7 @@ impl super::state::JitRuntime {
         }
     }
 
-    /// Sample top active activation frames on a safepoint slow path and credit Tier-2 hotness
+    /// Sample the top active activation frame on a safepoint slow path and credit Tier-2 hotness
     /// without adding profiling instructions to generated machine code.
     pub(crate) unsafe fn sample_tier2_at_safepoint(&self, ctx: z42_abi::types::ThreadHandle) {
         if self.tier2_threshold.load(Ordering::Relaxed) == 0 {
@@ -315,15 +328,7 @@ impl super::state::JitRuntime {
         let top_func = unsafe { (*h.ptr.add(len - 1)).func };
         if !top_func.is_null() {
             if let Some(id) = self.id_of_func(ctx, top_func) {
-                self.note_tier2_hotness(ctx, id, 16);
-            }
-        }
-        if len >= 2 {
-            let caller_func = unsafe { (*h.ptr.add(len - 2)).func };
-            if !caller_func.is_null() && caller_func != top_func {
-                if let Some(caller_id) = self.id_of_func(ctx, caller_func) {
-                    self.note_tier2_hotness(ctx, caller_id, 8);
-                }
+                self.note_tier2_hotness(ctx, id, 8);
             }
         }
     }

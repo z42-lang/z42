@@ -1,0 +1,123 @@
+// 编译器侧 `.zbin` 元数据读取器。packed 从 MODS 读取模块元数据，indexed 从散装 .zbc 读取 NSPC/TYPE。
+// 只导入声明和签名，不解码 FUNC 体。
+namespace Z42.Binary;
+
+public static partial class ZpkgReader {
+    // 供测试与诊断：已就多少个**不同的**旧格式版本报过告警（去重后的条数）。
+    public static int SkewWarningCount() { return ZpkgVersionWarnings.Count(); }
+
+    // 解析 header/目录/META/STRS（其余段惰性按需）。符号旁文件 / 坏 magic → null（调用方静默跳过）；
+    // **版本不匹配 → null 并在 stderr 上点名**（见 `ZpkgVersionWarnings.Report`）。
+    public static ZpkgInfo Open(byte[] data) {
+        return ZpkgReader.Open(data, "");
+    }
+
+    // `origin` = 这份字节的出处（文件路径，或 REPL 那种内存包的包名），仅用于告警措辞；空串 = 不知道。
+    public static ZpkgInfo Open(byte[] data, string origin) {
+        var header = ZpkgHeader.Parse(data);
+        if (header == null) { return null; }
+        if (!header.IsCurrent()) {
+            ZpkgVersionWarnings.Report(origin, header.Major, header.Minor);
+            return null;
+        }
+        int flags = header.Flags;
+        int secCount = header.SectionCount;
+        // indexed 主文件放行（add-indexed-zpkg-min-patch）：段面同 packed（MODS→FILE），
+        // 跨包消费面（NSPC/SIGS/TSIG/IMPL）同构可读。SymOnly sidecar 仍拒。
+        if ((flags & 4) != 0) { return null; }
+        bool packed = (flags & 1) != 0;
+        bool isExe = (flags & 2) != 0;
+        ZpkgSection[] secs = SectionDir.Read(data, secCount);
+        // META：name/version/entry（u16 长 + UTF-8）
+        string name = "";
+        string version = "";
+        string entry = "";
+        ZpkgSection meta = SectionDir.Find(secs, "META");
+        if (meta != null) {
+            var m = new ZpkgCursor(data, meta.Offset);
+            name = ZpkgReader._str(m);
+            version = ZpkgReader._str(m);
+            entry = ZpkgReader._str(m);
+        }
+        // STRS segment-dict（zpkg 0.25）→ 池；段索引越界 → 拒绝（strict）。
+        string[] pool = new string[0];
+        ZpkgSection strs = SectionDir.Find(secs, "STRS");
+        if (strs != null) {
+            pool = StrsCodec.Decode(data, strs.Offset);
+            if (pool == null) { return null; }
+        }
+        int poolCount = pool.Length;
+        ZpkgInfo info = new ZpkgInfo(name, version, entry, isExe, packed, pool, poolCount, secs, secCount, data);
+        info.PluginCaps = PluginCaps.Mask(flags);
+        info.PkgKind = PkgKind.Code(flags);
+        info.Carried = ZpkgReader.ReadCarried(info);   // 无 PLGS 段 → 空数组
+        info.CarriedCount = info.Carried.Length;
+        return info;
+    }
+
+    // NSPC → ns 名列表。
+    public static string[] ReadNamespaces(ZpkgInfo z) {
+        ZpkgSection s = z.Section("NSPC");
+        if (s == null) { return new string[0]; }
+        var c = new ZpkgCursor(z.Data, s.Offset);
+        int n = c.U32();
+        string[] r = new string[n];
+        int i = 0;
+        while (i < n) { r[i] = z.Pool[c.U32()]; i = i + 1; }
+        return r;
+    }
+
+    // PLGS 段（unify-plugin-packages 1c）：`u32 count` + 每条 { u32 name_idx; u32 ver_idx }。
+    // 消费方（z42c / z42b 的携带解析）按名在插件目录定位、比对版本。无段 → 空数组。
+    public static CarriedPlugin[] ReadCarried(ZpkgInfo z) {
+        ZpkgSection s = z.Section("PLGS");
+        if (s == null) { return new CarriedPlugin[0]; }
+        var c = new ZpkgCursor(z.Data, s.Offset);
+        int n = c.U32();
+        CarriedPlugin[] r = new CarriedPlugin[n];
+        int i = 0;
+        while (i < n) {
+            string name = z.Pool[c.U32()];
+            string ver  = z.Pool[c.U32()];
+            r[i] = new CarriedPlugin(name, ver);
+            i = i + 1;
+        }
+        return r;
+    }
+
+    // DEPS 段 → 本包声明的依赖 **zpkg 文件名**（如 `z42.core.zbin`）。
+    //
+    // 段布局（`ZpkgSections._buildDeps`）：`u32 depCount` + 每项 `u32 fileIdx` / `u16 nsCount`
+    // / `u32[] nsIdx` / `u32 symCount` / `u32[] symIdx`（zpkg 0.52）。这里只要文件名，其余按 count 跳过。
+    //
+    // **为什么需要它**（add-deployment-model 批 2 support）：给 exe 装配**传递闭包**要知道
+    // 「某个依赖自己依赖了谁」。这份信息一直在 zpkg 里，但**只有 Rust 侧解码**
+    // （`metadata/reader/zpkg.rs`）—— z42 侧读不出来，于是 `_bundleExeDeps` 只能搬直接依赖。
+    // 另一条路（顺着源码树的 toml 找）在 repo 外整个失效（publisher 今天就是那样），不能用。
+    public static string[] ReadDependencies(ZpkgInfo z) {
+        ZpkgSection s = z.Section("DEPS");
+        if (s == null) { return new string[0]; }
+        var c = new ZpkgCursor(z.Data, s.Offset);
+        int n = c.U32();
+        string[] r = new string[n];
+        int i = 0;
+        while (i < n) {
+            r[i] = z.Pool[c.U32()];
+            int sc = c.U32();
+            int j = 0;
+            while (j < sc) { c.U32(); j = j + 1; }
+            i = i + 1;
+        }
+        return r;
+    }
+
+    public static ReconWorldPkg ReadModuleMetadata(ZpkgInfo z, string pkgDir) {
+        if (!z.Packed) { return ZpkgReader._readIndexedMetadata(z, pkgDir); }
+        return new ReconWorldPkg(ZpkgReader.ReadModuleTypes(z, pkgDir), ZpkgReader.ReadModuleSigs(z));
+    }
+
+    private static string _str(ZpkgCursor c) {
+        int len = c.U16();
+        return c.Str(len);
+    }
+}

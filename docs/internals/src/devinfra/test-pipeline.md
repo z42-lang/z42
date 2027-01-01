@@ -64,7 +64,7 @@ xtask 的 `_testEmbedded` desktop 分支因此收缩为「组 bundle → 委托 
 > stderr，否则消费方解析不了——实测症状是 xtask 转发 bench 时基线**静默捕获到 0 条**（且不报错）。
 > 由 `BuildLog.SetToStderr(format == "json")` 保证。
 
-`z42b test` / `z42b bench` 的其余目标形态（非 `.json`）：`.zbc` / `.zpkg` 直接当已编译产物跑；否则当项目清单处理
+`z42b test` / `z42b bench` 的其余目标形态（非 `.json`）：`.zbc` / `.zbin` 直接当已编译产物跑；否则当项目清单处理
 ——清单里声明了 `[[test]]` / `[[bench]]` 等 dev target 就**按目标编译 + 运行**（目标在内存里派生
 manifest、不落文件，父包身份直达编译器 ⇒ 测试可见父包 internal；`--jobs N` / `-j N` 由 `z42b` 原生
 先建一次父包再分波拉起独立 worker 进程，按确定序汇总输出、JSON 与逐目标 JUnit），没声明则回落到「编译项目自身」。
@@ -110,13 +110,13 @@ deploy/run 交给 z42b；原生 runtime 的**构建**也留在 xtask。设备由
 
 ## 4. test-agent 的解析：dogfood `dev` workload
 
-设备 RID 上运行的 on-device test-agent（`z42.testagent.zpkg`）不是 xtask 树内现编、经参数交给 z42b
+设备 RID 上运行的 on-device test-agent（`z42.testagent.zbin`）不是 xtask 树内现编、经参数交给 z42b
 的临时产物，而是**已发布 `dev` workload 的 payload**（见[打包引擎](packaging.md) §4）。
 z42b 从**自己所在的 SDK** 解析它（`_ensureAgent`，`builder_device.z42`）：
 
 ```
 1. home = Z42_HOME | reverse(Z42_PORTABLE_VM)            # <sdk>/bin/z42vm → <sdk>
-2. 扫 <home>/runtimes/<ver>/workloads/dev/z42.testagent.zpkg（按版本号从高到低，取装有它的最高版本）
+2. 扫 <home>/runtimes/<ver>/workloads/dev/z42.testagent.zbin（按版本号从高到低，取装有它的最高版本）
 3. 缺 → spawn `<home>/z42 workload install dev [--from $Z42_WORKLOAD_SRC]` 后重扫
 ```
 

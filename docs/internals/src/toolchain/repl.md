@@ -20,7 +20,7 @@
 
 ```
 z42 repl                                  launcher（特判命令，不走生成式 help 路由）
-  └─ z42vm programs/z42i/z42.interactive.zpkg
+  └─ z42vm programs/z42i/z42.interactive.zbin
        ├─ z42.interactive (Z42Interactive)   宿主：主循环 / 元指令 / 结果打印
        ├─ z42.repl        (Std.Repl)         tty 交互层：native 绑定 + 键位策略        ← toolchain
        │    └─ libz42_repl.{dylib,so,dll}    rustyline 行编辑器（host-only cdylib）    ← runtime
@@ -32,9 +32,9 @@ z42 repl                                  launcher（特判命令，不走生成
 
 | 包 | 命名空间 | 住处 | 分发落点 | 为什么在这一层 |
 |---|---|---|---|---|
-| `z42.scripting` | `Z42.Scripting` | `src/libraries/` | `libs/z42.scripting.zpkg` | 纯计算，无 tty 依赖；playground / wasm 复用同一份 eval-core（`Playground.z42` 的 `evalFromVfs` 就是它的 VFS 入口） |
-| `z42.repl` | `Std.Repl` | `src/toolchain/interactive/repl/` | `programs/z42i/z42.repl.zpkg` | 绑 tty / rustyline，host-only |
-| `z42.interactive` | `Z42Interactive` | `src/toolchain/interactive/src/` | `programs/z42i/z42.interactive.zpkg`（apphost `z42i`） | 交互入口本体 |
+| `z42.scripting` | `Z42.Scripting` | `src/libraries/` | `libs/z42.scripting.zbin` | 纯计算，无 tty 依赖；playground / wasm 复用同一份 eval-core（`Playground.z42` 的 `evalFromVfs` 就是它的 VFS 入口） |
+| `z42.repl` | `Std.Repl` | `src/toolchain/interactive/repl/` | `programs/z42i/z42.repl.zbin` | 绑 tty / rustyline，host-only |
+| `z42.interactive` | `Z42Interactive` | `src/toolchain/interactive/src/` | `programs/z42i/z42.interactive.zbin`（apphost `z42i`） | 交互入口本体 |
 | `libz42_repl` | — | `src/runtime/crates/z42-repl/` | `programs/z42i/`（挨着 z42i） | 行编辑后端，见 §5 |
 
 依赖是**单向**的：`z42.repl` → `z42.scripting`（用 `Completeness`），反向没有边。会话变量活值的成员名
@@ -128,9 +128,9 @@ E0401，见 §8）。成功后三件事：`IReplCompiler.ExtendWorld` 把刚编�
 否则跨轮解析会 first-wins 串味。
 
 一个跨组件的小协议：声明轮的包 `repl_r{N}` **只在内存加载、从不落盘**，但后续轮引用它的类型时编出的
-依赖项仍按规范文件名 `repl_r{N}.zpkg` 记录。VM 的 lazy loader 在加载任一包时把 `<包名>.zpkg` 记进
+依赖项仍按规范文件名 `repl_r{N}.zbin` 记录。VM 的 lazy loader 在加载任一包时把 `<包名>.zbin` 记进
 **驻留集**（`lazy_loader.rs` 的 `loaded_zpkgs`），依赖解析循环在驻留集命中即短路——否则它会对一个从不存在的
-`repl_r{N}.zpkg` 发起磁盘查找并刷 `WARN: cannot read dep zpkg meta`，而引用其实经进程内已加载的模块解析得好好的。
+`repl_r{N}.zbin` 发起磁盘查找并刷 `WARN: cannot read dep zpkg meta`，而引用其实经进程内已加载的模块解析得好好的。
 
 ### 2.5 错误恢复：两类失败，两种处理
 

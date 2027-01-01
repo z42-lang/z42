@@ -81,7 +81,7 @@ sequenceDiagram
     participant L as LazyLoader
     participant R as CctorRegistry
     Call->>L: 解析 Dep.C.M（未加载）
-    L->>L: 加载 dep.zpkg
+    L->>L: 加载 dep.zbin
     L->>R: insert_type(C) → register_type（pending=1）
     Call->>R: 屏障：any_pending? 是 → claim(C) → 跑 cctor
     Call->>Call: 执行 M

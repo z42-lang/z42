@@ -34,7 +34,7 @@
 | | shared | self-contained |
 |---|---|---|
 | exe 来自 | apphost **stub** + patch 内嵌路径 | 预编好的 **embed apphost**，直接拷 |
-| exe 怎么找 app | 内嵌的「相对自身目录的 zpkg 路径」 | 固定名 `app.zpkg`（与 exe 同目录） |
+| exe 怎么找 app | 内嵌的「相对自身目录的 zpkg 路径」 | 固定名 `app.zbin`（与 exe 同目录） |
 | stdlib | 目标机 SDK 的 `libs/` | 随包的 `libs/` |
 | 怎么跑 app | 子进程跑 `z42vm <zpkg>` 并等待，转发退出码（子进程被信号杀死时为 1） | 进程内调 `z42_host_run_app` |
 
@@ -52,7 +52,7 @@ shared 供给下 vm 是外部进程，这条轴不存在。非法取值直接报
 
 ### C — 宿主形态
 
-- **`zpkg`**：产物就是 `dist/<name>.zpkg`，经 `z42 run` 执行，没有原生可执行文件。
+- **`zpkg`**：产物就是 `dist/<name>.zbin`，经 `z42 run` 执行，没有原生可执行文件。
 - **`apphost`**：`[platform.desktop] apphost = true` 是 publish 产 apphost 的**门**（gate）——
   缺省或 false 时 publish 直接报「not configured to publish a desktop apphost」退出。
   `publish_dir` / `--output` 只是输出位置，不充当开关。
@@ -61,7 +61,7 @@ shared 供给下 vm 是外部进程，这条轴不存在。非法取值直接报
 
 - **`loose`（当前唯一）**：产物是一个目录。shared 布局由 `[platform.desktop]` 的 `bin` / `payload`
   两个相对路径决定（都不设则平铺：exe 落 `<root>/<name>`、zpkg 留在原地被内嵌）；
-  self-contained 固定 `<appDir>/{<name>[.exe], app.zpkg, libs/*.zpkg[, libz42.<dyn>]}`。
+  self-contained 固定 `<appDir>/{<name>[.exe], app.zbin, libs/*.zbin[, libz42.<dyn>]}`。
 - **`single-file`（规划）**：把分离的 zpkg（self-contained 时连 libz42 / stdlib）内嵌进 apphost 二进制。
   对齐 .NET `PublishSingleFile`——**内嵌的是分离 zpkg，不是合并成一个 zpkg**。需要 apphost/vm 支持
   「从内嵌 bundle 解析 zpkg」，所以它是运行时侧特性，不是纯 publish 步骤。
@@ -103,7 +103,7 @@ shared 供给下 vm 是外部进程，这条轴不存在。非法取值直接报
 | A | self-contained | ✅ | `z42 publish --self-contained`（embed libz42，in-process） |
 | B | static / dynamic | ✅ | `[platform.desktop] link` |
 | C | apphost | ✅ | `[platform.desktop] apphost = true` |
-| C | zpkg | ✅ | `z42 run <app.zpkg>` |
+| C | zpkg | ✅ | `z42 run <app.zbin>` |
 | D | loose | ✅ | publish 目录布局 + 私有依赖 colocate |
 | D | single-file | 🔴 规划 | 需运行时支持内嵌 bundle 解析 |
 | E | interp / jit | ✅ | z42vm |
@@ -114,7 +114,7 @@ shared 供给下 vm 是外部进程，这条轴不存在。非法取值直接报
 shared 路径的 exe 不是编出来的，是**改字节**改出来的：native stub 内嵌一段 1024 字节的占位区
 （32 字节 MAGIC sentinel + 992 字节 payload），patcher 按 MAGIC 在文件里定位，
 把 payload 覆写成「app zpkg **相对 exe 自身目录**的路径 + NUL + 零填充」，写出、置可执行位。
-于是 `<exe + app.zpkg>` 可以整体搬迁。
+于是 `<exe + app.zbin>` 可以整体搬迁。
 
 **macOS 必须重签名**：patch 字节会让 stub 的 ad-hoc 签名失效，内核直接拒绝运行（表现为 hang）。
 patcher 在 macOS 目标上 patch 完就 `codesign -s - -f <out>`；先 patch 再签（codesign 只动签名 blob，
@@ -140,7 +140,7 @@ z42b 内联而不复用 workload 的那份，是因为 z42b 兼作 stdlib 的测
 把目标 RID 那份产物平铺到 payload 目录，不盲跑通用的 `BeforeAssets`。
 
 运行配置侧车（`<stem>.runtimeconfig.toml`）跟着 zpkg 走，且**按目标 stem 改名**：
-自包含布局把 zpkg 改名成 `app.zpkg`，侧车必须同时变成 `app.runtimeconfig.toml`——
+自包含布局把 zpkg 改名成 `app.zbin`，侧车必须同时变成 `app.runtimeconfig.toml`——
 发现约定是「同目录、同 stem」，拷过去还叫原名等于没拷，工程 `[profile.*]` 里写的旋钮
 在发布出来的二进制上会完全不生效且无提示。
 

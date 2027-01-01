@@ -39,7 +39,7 @@ int _selfcheckExamplesStage() {
         string sdk = Path.Join(dir, "external-sdk");
         Directory.Create(Path.Join(sdk, "programs/launcher"));
         File.WriteAllText(Path.Join(sdk, Platform.IsWindows() ? "z42.exe" : "z42"), "external SDK marker");
-        File.WriteAllText(Path.Join(sdk, "programs/launcher/launcher.zpkg"), "external SDK marker");
+        File.WriteAllText(Path.Join(sdk, "programs/launcher/launcher.zbin"), "external SDK marker");
         Environment.SetEnvironmentVariable("Z42_HOME", sdk);
         _gateAssert(_gateExamples() == 0, "examples must consume explicit SDK");
         _gateAssert(!Directory.Exists(Path.Join(dir, "artifacts")), "explicit SDK must not prepare local SDK");

@@ -187,7 +187,7 @@ public class TestCase {
 /// 先从 attribute 元数据筛出测试、基准和夹具，再读取候选方法的 attribute 实例。
 /// 结果按全限定名排序：同输入同输出，便于比对报告。
 public static class TestDiscovery {
-    /// 并入 `path`（.zpkg / .zbc）并发现其中的测试。加载失败抛异常。
+    /// 并入 `path`（.zbin / .zbc）并发现其中的测试。加载失败抛异常。
     public static TestCase[] Discover(string path) {
         if (path.EndsWith(".zbc")) { ModuleLoader.Load(path); }
         Assembly asm = AssemblyLoadContext.Default().LoadFromPath(path);

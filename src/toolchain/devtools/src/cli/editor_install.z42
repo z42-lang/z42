@@ -1,7 +1,7 @@
 namespace Z42Devtools;
 
 using Std.Json;
-using Z42.Distribution;
+using Z42.Package;
 
 public static class EditorInstall {
     public static int Run(string target, string baseUrl) {

@@ -63,7 +63,7 @@ pub use zpkg_index::{
 
 // ── Section directory ─────────────────────────────────────────────────────────
 
-/// Inline-backed section directory (every `.zbc`/`.zpkg` carries ≤12 sections, so
+/// Inline-backed section directory (every `.zbc`/`.zbin` carries ≤12 sections, so
 /// lookup stays stack-resident with zero heap allocation or SipHash overhead).
 pub struct SectionDirectory {
     inline: [([u8; 4], (usize, usize)); 16],

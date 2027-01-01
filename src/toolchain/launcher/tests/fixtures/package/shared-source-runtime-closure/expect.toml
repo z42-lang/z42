@@ -8,8 +8,8 @@ exit = 0
 
 [[step]]
 tool = "check"
-exists = ["cli/dist/sharedsource.cli.zpkg"]
-absent = ["cli/dist/sharedsource.mid.zpkg", "cli/dist/sharedsource.leaf.zpkg"]
+exists = ["cli/dist/sharedsource.cli.zbin"]
+absent = ["cli/dist/sharedsource.mid.zbin", "cli/dist/sharedsource.leaf.zbin"]
 
 [[step]]
 tool = "z42b"
@@ -18,8 +18,8 @@ exit = 0
 
 [[step]]
 tool = "check"
-exists = ["host/dist/sharedsource.host.zpkg"]
-absent = ["host/dist/sharedsource.mid.zpkg", "host/dist/sharedsource.leaf.zpkg"]
+exists = ["host/dist/sharedsource.host.zbin"]
+absent = ["host/dist/sharedsource.mid.zbin", "host/dist/sharedsource.leaf.zbin"]
 
 [[step]]
 tool = "copy"
@@ -33,11 +33,11 @@ exit = 0
 
 [[step]]
 tool = "check"
-exists = ["cli/dist/sharedsource.mid.zpkg", "cli/dist/sharedsource.leaf.zpkg", "cli/dist/sharedsource.bridge.zpkg"]
+exists = ["cli/dist/sharedsource.mid.zbin", "cli/dist/sharedsource.leaf.zbin", "cli/dist/sharedsource.bridge.zbin"]
 
 [[step]]
 tool = "run"
-target = "cli/dist/sharedsource.cli.zpkg"
+target = "cli/dist/sharedsource.cli.zbin"
 exit = 0
 stdout_equals = "7"
 
@@ -58,7 +58,7 @@ exit = 0
 
 [[step]]
 tool = "check"
-absent = ["cli/dist/sharedsource.mid.zpkg", "cli/dist/sharedsource.leaf.zpkg", "cli/dist/sharedsource.bridge.zpkg"]
+absent = ["cli/dist/sharedsource.mid.zbin", "cli/dist/sharedsource.leaf.zbin", "cli/dist/sharedsource.bridge.zbin"]
 same_bytes = [["manual.txt", "cli/dist/manual.txt"]]
 
 [[step]]
@@ -73,11 +73,11 @@ exit = 0
 
 [[step]]
 tool = "check"
-exists = ["host/dist/sharedsource.mid.zpkg", "host/dist/sharedsource.leaf.zpkg", "host/dist/sharedsource.bridge.zpkg"]
+exists = ["host/dist/sharedsource.mid.zbin", "host/dist/sharedsource.leaf.zbin", "host/dist/sharedsource.bridge.zbin"]
 
 [[step]]
 tool = "run"
-target = "host/dist/sharedsource.host.zpkg"
+target = "host/dist/sharedsource.host.zbin"
 exit = 0
 stdout_equals = "7"
 
@@ -98,7 +98,7 @@ exit = 0
 
 [[step]]
 tool = "check"
-absent = ["host/dist/sharedsource.mid.zpkg", "host/dist/sharedsource.leaf.zpkg", "host/dist/sharedsource.bridge.zpkg"]
+absent = ["host/dist/sharedsource.mid.zbin", "host/dist/sharedsource.leaf.zbin", "host/dist/sharedsource.bridge.zbin"]
 same_bytes = [["manual.txt", "host/dist/manual.txt"]]
 
 [[step]]

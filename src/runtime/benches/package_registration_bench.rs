@@ -90,7 +90,7 @@ fn bench_packed(c: &mut Criterion) {
     // Load the input once, outside all measurements.
     let external = std::env::var_os("Z42_BENCH_PACKAGE").map(|path| std::fs::read(path).unwrap());
     let bytes = external.as_deref().unwrap_or(include_bytes!(
-        "../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg"
+        "../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-multi-module/source.zbin"
     ));
     let decode = || decode_program_bytes(black_box(bytes)).unwrap();
     let register = |vm: &VmContext, input| vm.loader().register_eager_program(input).unwrap();
