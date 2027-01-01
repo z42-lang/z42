@@ -183,8 +183,9 @@ public sealed class ExhaustChecker {
     private void _reportClosedHierarchy(string tn, StrMap covered, TypeEnv env, Span sp) {
         Z42ClassType baseCt = env.Symbols.GetClass(tn);
         if (baseCt == null) { return; }                        // 非 class（接口/枚举/基元）→ 不查
-        if (baseCt.IsImported) { return; }                     // imported（跨包可见）→ 非本包封闭
-        if (baseCt.Visibility == "public") { return; }         // public → 开放世界，下游可扩展，不健全
+        bool explicitClosed = baseCt.IsClosedHierarchy;
+        if (!explicitClosed && baseCt.IsImported) { return; }             // imported（跨包可见）→ 需 [Closed]
+        if (!explicitClosed && baseCt.Visibility == "public") { return; } // public → 开放世界，需 [Closed]
         if (baseCt.IsStruct) { return; }                       // struct 值类型无继承层次
         if (baseCt.GenericParamCount > 0 || baseCt.HasArityMangle) { return; }  // 泛型封闭层次 defer
 
@@ -197,7 +198,7 @@ public sealed class ExhaustChecker {
         int i = 0;
         while (i < all.Length) {
             Z42ClassType ct = all[i];
-            if (ct != null && !ct.IsImported) {
+            if (ct != null && ct.IsImported == baseCt.IsImported) {
                 bool isStrictSub = ct != baseCt && env.Symbols.IsSubclassOfType(ct, baseCt);
                 if (isStrictSub) { subCount = subCount + 1; }
                 bool inSubtree = ct == baseCt || isStrictSub;

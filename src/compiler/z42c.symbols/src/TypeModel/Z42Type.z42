@@ -268,6 +268,8 @@ public sealed class Z42ClassType : Z42Type {
         return "";
     }
 
+    public bool IsClosedHierarchy;
+
     public Z42ClassType(string name, bool hasBase, string baseName) {
         this._canon = ""; this._code = -2;
         this._name = name; this.HasBase = hasBase; this.BaseName = baseName;

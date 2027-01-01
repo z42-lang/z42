@@ -1,8 +1,8 @@
 namespace Std;
 using Std.Buffers;
 
-/// 内置 `uint` 类型（32 位无符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
-public struct UInt32 : IComparable, IEquatable, INumber {
+/// 内置 `uint` 类型（32 位无符号整数）的包装结构体，实现 IComparable / IEquatable / IBinaryInteger。
+public struct UInt32 : IComparable, IEquatable, IBinaryInteger {
     /// 最大值：4294967295。
     public static uint MaxValue = 4294967295;
     /// 最小值：0。
@@ -32,15 +32,31 @@ public struct UInt32 : IComparable, IEquatable, INumber {
     }
 
     /// 加法。
-    public static uint op_Add(uint a, uint b)      { return (uint)(a + b); }
+    public static uint op_Add(uint a, uint b)           { return (uint)(a + b); }
     /// 减法。
-    public static uint op_Subtract(uint a, uint b) { return (uint)(a - b); }
+    public static uint op_Subtract(uint a, uint b)      { return (uint)(a - b); }
     /// 乘法。
-    public static uint op_Multiply(uint a, uint b) { return (uint)(a * b); }
+    public static uint op_Multiply(uint a, uint b)      { return (uint)(a * b); }
     /// 除法。
-    public static uint op_Divide(uint a, uint b)   { return (uint)(a / b); }
+    public static uint op_Divide(uint a, uint b)        { return (uint)(a / b); }
     /// 取模。
-    public static uint op_Modulo(uint a, uint b)   { return (uint)(a % b); }
+    public static uint op_Modulo(uint a, uint b)        { return (uint)(a % b); }
+    /// 加法单位元（0u）。
+    public static uint Zero()                           { return 0u; }
+    /// 乘法单位元（1u）。
+    public static uint One()                            { return 1u; }
+    /// 按位与。
+    public static uint op_BitwiseAnd(uint a, uint b)    { return (uint)(a & b); }
+    /// 按位或。
+    public static uint op_BitwiseOr(uint a, uint b)     { return (uint)(a | b); }
+    /// 按位异或。
+    public static uint op_ExclusiveOr(uint a, uint b)   { return (uint)(a ^ b); }
+    /// 按位取反。
+    public static uint op_OnesComplement(uint a)        { return (uint)(~a); }
+    /// 左移。
+    public static uint op_LeftShift(uint a, int shift)  { return (uint)(a << shift); }
+    /// 右移。
+    public static uint op_RightShift(uint a, int shift) { return (uint)(a >> shift); }
 
     /// 将只读字符视图解析为 UInt32，解析失败时抛出异常。
     public static uint ParseSpan(ReadOnlySpan<char> s) {

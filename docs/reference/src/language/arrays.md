@@ -33,6 +33,13 @@ int len = arr.Length;                // 长度（int）
 闭区间的终点要先加 1 再按右开区间检查。起点和换算后的右开终点相等时得到空切片。
 负数、越界或换算后的右开终点小于起点时抛出 `IndexOutOfRangeException`。
 
+除了字面量切片 `a[1..3]`，也支持一等 `Std.Range` 变量切片 `a[r]`（适用于 `T[]`、`string`、`Span<T>` 与 `ReadOnlySpan<T>`）：
+
+```z42
+Range r = Range.StartAt(1);
+int[] tail = arr[r];
+```
+
 ### 共享数组视图
 
 字符串和数组遵循相同的区间规则。直接切片得到独立的序列值。在视图上切片得到共享原始存储的子视图，复制视图也共享元素。小视图会保留整个源对象。

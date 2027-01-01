@@ -69,6 +69,13 @@ public sealed class IrGenAuxEmitter {
                     mi = mi + 1;
                 }
                 edesc.EnumMemberNames = mn; edesc.EnumMemberValues = mv; edesc.EnumMemberCount = ed.MemberCount;
+                Z42ClassType ect = this._model.Symbols.EnumType(this._g._q(ed.Name));
+                if (ect != null && ect.InterfaceCount > 0) {
+                    string[] ifs = new string[ect.InterfaceCount];
+                    for (int k = 0; k < ect.InterfaceCount; k = k + 1) { ifs[k] = ect.InterfaceNames[k]; }
+                    edesc.Interfaces = ifs;
+                    edesc.InterfaceCount = ect.InterfaceCount;
+                }
                 this._out.AddClass(edesc);
             }
             i = i + 1;

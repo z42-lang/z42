@@ -37,6 +37,7 @@ public static partial class TsigReconcile {
         ecz.NativePlaneSpec = IrNativePlane.Spec(cd.Attrs, cd.AttrCount);
         ecz.IsReadonlyStruct = isStruct && IrReadonlyStruct.Has(cd.Attrs, cd.AttrCount);
         ecz.InlineArrayLength = isStruct ? IrInlineArray.Length(cd.Attrs, cd.AttrCount) : 0;
+        ecz.IsClosedHierarchy = !isStruct && IrClosedHierarchy.Has(cd.Attrs, cd.AttrCount);
         ecz.Visibility = TsigReconcile._visStr(cd.Visibility);   // enforce-class-access：类可见性字节 → 字符串（跨包 internal 类引用强制）
         // 类侧关联类型绑定（zbc 1.42，assoc-type-crosspkg）：类记录的 TYPE assoc 块 = `type Item = int;` 的
         // (name, type) 对 → ExportedClass.AssocBinding*，供 ImportedSymbolLoader.AddAssocBinding 恢复。
@@ -100,6 +101,7 @@ public static partial class TsigReconcile {
         em.IsSpeculatableIr = !em.IsVirtual && !em.IsAbstract && IrPureSummary.IsSpeculatable(f);
         em.IsReadonlyMember = IrReadonlyMember.Has(f);
         em.IsRefReturn = IrRefReturn.Has(f);
+        em.IsInitOnly = IrInitOnly.Has(f);
         em.ReadOnlyParamsIr = (!em.IsVirtual && !em.IsAbstract) ? IrReadonlyParam.Spec(f) : "";
         em.TypeParamConstraints = f.TypeParamConstraints;
         em.TypeParamCount = f.TypeParamCount;   // add-array-paired-sort：跨包方法级泛型形参个数 → 供泛型 arity 重载过滤

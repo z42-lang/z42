@@ -1,0 +1,29 @@
+namespace Std;
+
+/// 二进制整数协议：在 `INumber` 算术基础上补充单位元与按位运算。
+public interface IBinaryInteger : INumber {
+    /// 加法单位元（0）。
+    [NoSuspend]
+    static Self Zero();
+    /// 乘法单位元（1）。
+    [NoSuspend]
+    static Self One();
+    /// 按位与。
+    [NoSuspend]
+    static Self op_BitwiseAnd(Self a, Self b);
+    /// 按位或。
+    [NoSuspend]
+    static Self op_BitwiseOr(Self a, Self b);
+    /// 按位异或。
+    [NoSuspend]
+    static Self op_ExclusiveOr(Self a, Self b);
+    /// 按位取反。
+    [NoSuspend]
+    static Self op_OnesComplement(Self a);
+    /// 左移。
+    [NoSuspend]
+    static Self op_LeftShift(Self a, int shift);
+    /// 右移。
+    [NoSuspend]
+    static Self op_RightShift(Self a, int shift);
+}

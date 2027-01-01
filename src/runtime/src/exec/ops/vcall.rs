@@ -370,9 +370,15 @@ fn resolve_vcall_unchecked<'a>(
             // (`z42.core/src/Type.z42`), and `Std.Int64.Equals(long)` is exactly the
             // value comparison wanted, the same method a boxed `long` would reach.
             // (`ToString` never gets here: the enum arm above returns the member name.)
-            let mut class_name = gc.type_desc().name.clone();
+            let class_name = gc.type_desc().name.clone();
             if gc.type_desc().class_flags & crate::zpkg::ir::CLASS_FLAG_ENUM != 0 {
-                class_name = "Std.Int64".to_string();
+                if let Some(target) = resolve_own_slot(ctx, module, &class_name, method, arity) {
+                    return Ok(ResolvedVCall { target, this: scalar });
+                }
+                match resolve_by_candidates(ctx, module, "Std.Int64", method, arity, true, None, ic) {
+                    Some(target) => return Ok(ResolvedVCall { target, this: scalar }),
+                    None => bail!("VCall on boxed `{}`: method `{}` (arity {}) not found", class_name, method, arity),
+                }
             }
             match resolve_by_candidates(ctx, module, &class_name, method, arity, true, None, ic) {
                 Some(target) => return Ok(ResolvedVCall { target, this: scalar }),

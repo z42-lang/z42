@@ -51,6 +51,7 @@ public sealed class TypeEnv {
     public bool        HasRefLocals;
     public bool        InReadonlyMember;
     public bool        IsRefReturnContext;
+    public string      ObjInitTarget;
 
     public TypeEnv(SymbolTable symbols, bool hasParent, TypeEnv parent, bool classFlag, string className,
                    string[] typeParamNames, int typeParamCount, bool inCtorThis) {
@@ -74,6 +75,7 @@ public sealed class TypeEnv {
         this.UsingVars = new StrMap();
         this.InReadonlyMember = false;
         this.IsRefReturnContext = false;
+        this.ObjInitTarget = "";
     }
 
     public static TypeEnv Root(SymbolTable symbols) {

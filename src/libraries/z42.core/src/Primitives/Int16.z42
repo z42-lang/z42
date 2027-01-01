@@ -1,8 +1,8 @@
 namespace Std;
 using Std.Buffers;
 
-/// 内置 `short` 类型（16 位有符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
-public struct Int16 : IComparable, IEquatable, INumber {
+/// 内置 `short` 类型（16 位有符号整数）的包装结构体，实现 IComparable / IEquatable / IBinaryInteger。
+public struct Int16 : IComparable, IEquatable, IBinaryInteger {
     /// 最大值：32767。
     public static short MaxValue = 32767;
     /// 最小值：-32768。
@@ -32,15 +32,31 @@ public struct Int16 : IComparable, IEquatable, INumber {
     }
 
     /// 加法。
-    public static short op_Add(short a, short b)      { return (short)(a + b); }
+    public static short op_Add(short a, short b)           { return (short)(a + b); }
     /// 减法。
-    public static short op_Subtract(short a, short b) { return (short)(a - b); }
+    public static short op_Subtract(short a, short b)      { return (short)(a - b); }
     /// 乘法。
-    public static short op_Multiply(short a, short b) { return (short)(a * b); }
+    public static short op_Multiply(short a, short b)      { return (short)(a * b); }
     /// 除法。
-    public static short op_Divide(short a, short b)   { return (short)(a / b); }
+    public static short op_Divide(short a, short b)        { return (short)(a / b); }
     /// 取模。
-    public static short op_Modulo(short a, short b)   { return (short)(a % b); }
+    public static short op_Modulo(short a, short b)        { return (short)(a % b); }
+    /// 加法单位元（0）。
+    public static short Zero()                             { return (short)0; }
+    /// 乘法单位元（1）。
+    public static short One()                              { return (short)1; }
+    /// 按位与。
+    public static short op_BitwiseAnd(short a, short b)    { return (short)(a & b); }
+    /// 按位或。
+    public static short op_BitwiseOr(short a, short b)     { return (short)(a | b); }
+    /// 按位异或。
+    public static short op_ExclusiveOr(short a, short b)   { return (short)(a ^ b); }
+    /// 按位取反。
+    public static short op_OnesComplement(short a)         { return (short)(~a); }
+    /// 左移。
+    public static short op_LeftShift(short a, int shift)   { return (short)(a << shift); }
+    /// 右移。
+    public static short op_RightShift(short a, int shift)  { return (short)(a >> shift); }
 
     /// 将只读字符视图解析为 Int16，解析失败时抛出异常。
     public static short ParseSpan(ReadOnlySpan<char> s) {

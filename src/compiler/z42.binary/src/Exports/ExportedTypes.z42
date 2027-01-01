@@ -62,6 +62,7 @@ public sealed class ExportedMethod {
         this.RetIsNoSuspendDelegate = false; this.IsStaticNoSuspend = false;
         this.IsPureIr = false; this.IsSpeculatableIr = false;
         this.IsReadonlyMember = false; this.IsRefReturn = false; this.ReadOnlyParamsIr = "";
+        this.IsInitOnly = false;
     }
     public bool RefInfoKnown;   // record-ref-in-signature：本方法的 ref 信息是否写全了
                                 // （`$RefSig` 完备性标记）。假 = 旧包，**不知道**，非「全非 ref」。
@@ -81,6 +82,7 @@ public sealed class ExportedMethod {
     public bool IsReadonlyMember;
     public bool IsRefReturn;
     public string ReadOnlyParamsIr;
+    public bool IsInitOnly;
 }
 
 public sealed class ExportedField {
@@ -179,6 +181,7 @@ public sealed class ExportedClass {
     public string           NativePlaneSpec;
     public bool             IsReadonlyStruct;
     public int              InlineArrayLength;
+    public bool             IsClosedHierarchy;
     public ExportedClass(string name, bool hasBase, string baseName,
                           ExportedField[] fields, int fieldCount,
                           ExportedMethod[] methods, int methodCount,
@@ -202,6 +205,7 @@ public sealed class ExportedClass {
         this.NativePlaneSpec = "";
         this.IsReadonlyStruct = false;
         this.InlineArrayLength = 0;
+        this.IsClosedHierarchy = false;
     }
 }
 

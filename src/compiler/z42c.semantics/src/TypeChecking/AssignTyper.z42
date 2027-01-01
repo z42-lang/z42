@@ -134,12 +134,20 @@ public sealed class AssignTyper {
         }
         if (setter.Signature == null) { return null; }
         this._tc._access.CheckAccess(setter.Visibility, setter.ContainingTypeName, env, env.Symbols, "property", name, a.Span);
+        if (setter.IsInitOnly && !AssignTyper._isObjInitReceiver(receiver, env)) {
+            this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "cannot assign to init-only property `" + name + "` outside constructor or object initializer", a.Span);
+        }
         if (AssignTyper._unionSetter(setter)) { return this._bindUnionSetter(a, receiver, owner.Name(), setter, env); }
         BoundExpr value = this._et._bindExpr(a.Value, env);
         this._rejectMustDisposeValue(value, a.Value.Span, env);
         AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, owner, setter, setter.Signature, false, "set_" + name, a.Span);
         return BoundCall.InstanceWithoutSignature(receiver, owner.Name(), "set_" + name,
             new BoundExpr[] { value }, 1, new Z42VoidType(), a.Span);
+    }
+
+    private static bool _isObjInitReceiver(BoundExpr receiver, TypeEnv env) {
+        return receiver is BoundIdent id && env != null && env.ObjInitTarget != "" && env.ObjInitTarget == id.Name;
     }
 
     private BoundExpr _bindInterfaceSetter(AssignExpr a, string name, BoundExpr receiver, Z42InterfaceType it, TypeEnv env) {
@@ -278,7 +286,7 @@ public sealed class AssignTyper {
             if (!this._checkLocal(id.Name, span, env)) { return false; }
             // 只检查词法绑定选中的成员。局部和参数可以遮蔽同名字段。
             var field = env.LookupVarBinding(id.Name) as FieldSymbol;
-            return this._checkInstanceWrite(field, true, span, env);
+            return this._checkInstanceWrite(field, true, false, span, env);
         }
         if (target is BoundMember member) {
             if (AssignTyper.IsReadOnlySizeMember(member)) {
@@ -293,14 +301,15 @@ public sealed class AssignTyper {
                 if (elemOwner != null) { field = this._tc._member._findField(env.Symbols, elemOwner, member.MemberName); }
             }
             bool self = member.Target is BoundIdent receiver && receiver.Name == "this";
-            return this._checkInstanceWrite(field, self, span, env);
+            bool inObjInit = AssignTyper._isObjInitReceiver(member.Target, env);
+            return this._checkInstanceWrite(field, self, inObjInit, span, env);
         }
         if (target is BoundStaticGet access) { return this._checkStaticWrite(access, span, env); }
         string msg = "the left-hand side of `" + op + "` must be a variable, field, or indexer element; this target has no storage to assign to";
         if (op == "++" || op == "--") {
             msg = "the operand of `" + op + "` must be a writable variable, field, or indexer element";
         } else if (target is BoundNew && TypeFactsTc.IsTupleTypeName(target.Type().Name())) {
-            msg += ". `(" + "...) = ...` here builds a new tuple and assigns to it — z42 has no destructuring assignment, only destructuring declaration (a statement, so it cannot appear in an expression-bodied member). Assign the members one by one (`this.X = x;`) in a braced body";
+            msg += ". `(" + "...) = ...` here builds a new tuple and assigns to it — destructuring assignment is a statement and cannot appear in an expression-bodied member";
         }
         this._tc._diags.Error(DiagnosticCodes.AssignTargetNotLvalue, msg, span);
         return false;
@@ -318,7 +327,7 @@ public sealed class AssignTyper {
         return true;
     }
 
-    private bool _checkInstanceWrite(FieldSymbol field, bool self, Span span, TypeEnv env) {
+    private bool _checkInstanceWrite(FieldSymbol field, bool self, bool inObjInit, Span span, TypeEnv env) {
         if (field == null) { return true; }
         bool ownCtor = !field.IsImported && (field.ContainingTypeName == "" || field.ContainingTypeName == env.ClassName);
         bool initializing = self && env.InCtor() && ownCtor;
@@ -328,6 +337,11 @@ public sealed class AssignTyper {
             return false;
         }
         if (!field.IsProp) { return true; }
+        if (field.IsInitOnly && !initializing && !inObjInit) {
+            this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "cannot assign to init-only property `" + field.Name + "` outside constructor or object initializer", span);
+            return false;
+        }
         if (field.IsPropNoSetter) {
             if (field.PropBackingName == "") {
                 this._tc._diags.Error(DiagnosticCodes.PropertyNoSetter,

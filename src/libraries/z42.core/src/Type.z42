@@ -164,6 +164,10 @@ public sealed class Type : MemberInfo, IEquatable {
         get { return this._hasNativeMeta ? (this._kindAndFlags & 16384u) != 0u : this.__typeIsDelegate; }
     }
 
+    /// 是否为 `union` 代数数据类型。
+    [Native("__type_is_union")]
+    public extern bool IsUnion { get; }
+
     [Native("__type_is_class")]
     private extern bool __typeIsClass { get; }
     /// 是否为引用类类型（含 `record`）。既非值类型也非接口。数组为 false。

@@ -299,11 +299,6 @@ public sealed partial class PatternBinder : IPatternVisitor<BoundPattern, PatBin
             this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "positional (deconstruction) pattern is only allowed on record types: " + tn, pp.Span);
             return new BoundWildcardPattern(pp.Span);
         }
-        // 泛型 struct record 解构 defer（需单态化 blob 布局）——首版限泛型 class record。
-        if (inst != null && ct.IsStruct) {
-            this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "generic struct record destructuring is not yet supported: " + tn, pp.Span);
-            return new BoundWildcardPattern(pp.Span);
-        }
         // struct record 位置解构（emit 侧按 blob 偏移读字段）。complete-struct：subject 静态即该 struct →
         // 值 blob 直读；subject 是 object/接口（持装箱 struct）→ boxed，emit 发 IsInstance + AsCast 拆箱；
         // subject 是别的 value struct / 基元 → 报错（值 struct 无多态、无装箱，不可跨 struct 匹配）。
@@ -332,15 +327,17 @@ public sealed partial class PatternBinder : IPatternVisitor<BoundPattern, PatBin
 
     // complete-struct：判定 struct record 模式的 subject 是「值 subject（直读）」还是「boxed subject（拆箱）」，
     // 返回 boxed 标志。非 struct（class record）→ false（不涉装箱）。struct：
-    //   - subject 静态即该 struct（Name 相等）→ 值 blob 在寄存器，直读 → false
+    //   - subject 静态即该 struct（解开 Z42InstantiatedType 比对定义）→ 值 blob 在寄存器，直读 → false
     //   - subject 是别的 value struct / 基元标量（GetClass.IsStruct，含 int/float phantom）→ 报错
     //     （值 struct 无多态、无装箱，不可跨 struct 匹配；基元也不可能持装箱 struct）
     //   - 否则（object / 接口 / 引用类）→ 可持装箱 struct → boxed（emit 发 IsInstance + AsCast 拆箱）→ true
-    // 用 Name() 比对（跨 binder/dump 稳定，不依赖可能未填充的薄类型 IsStruct 位）。
     private bool _structSubjectBoxed(Z42ClassType ct, Z42Type subjType, string tn, TypeEnv env, Span sp) {
         if (!ct.IsStruct) { return false; }
-        if (subjType.Name() == ct.Name()) { return false; }
-        Z42ClassType sc = env.Symbols.GetClass(subjType.Name());
+        Z42ClassType sc = null;
+        if (subjType is Z42InstantiatedType) { sc = (subjType as Z42InstantiatedType).Def; }
+        else if (subjType is Z42ClassType) { sc = subjType as Z42ClassType; }
+        else { sc = env.Symbols.GetClass(subjType.Name()); }
+        if (sc != null && (sc == ct || sc.Name() == ct.Name())) { return false; }
         if (sc != null && sc.IsStruct) {
             this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "cannot match a struct record pattern against an unrelated struct-typed subject: " + subjType.Name() + " vs " + tn, sp);
             return false;
@@ -368,10 +365,6 @@ public sealed partial class PatternBinder : IPatternVisitor<BoundPattern, PatBin
         else if (resolved is Z42ClassType) { ct = resolved as Z42ClassType; }
         bool boxed = false;
         if (ct != null) {
-            if (inst != null && ct.IsStruct) {
-                this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "generic struct record destructuring is not yet supported: " + tn, pp.Span);
-                return new BoundWildcardPattern(pp.Span);
-            }
             boxed = this._structSubjectBoxed(ct, subjType, tn, env, pp.Span);   // complete-struct：boxed struct 拆箱
         }
         string[]       names      = new string[pp.FieldCount];
