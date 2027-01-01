@@ -6,7 +6,7 @@
 # 成员之间的直接包依赖声明在 [workspace.build.graph]。
 #
 # 🔴 **本 workspace 只放用户 stdlib（`Std.*`）**。工具链/编译器域的包（`z42c.core` / `z42c.syntax` /
-# `z42.package` / `z42.project` / `z42.build` / `z42.scripting`）已挪去 `src/compiler/`
+# `z42.binary` / `z42.project` / `z42.build` / `z42.scripting`）已挪去 `src/compiler/`
 # （relocate-compiler-domain-libs，2026-09-27）——**物理位置就是「这是编译器域」的声明**，
 # 普通工程的解析域只有 shipped `libs/`，结构上就看不到它们；要用得在 `[dependencies]` 里显式引用。
 # 挪动不改包名/命名空间 ⇒ zpkg 文件名不变 ⇒ 不涉及种子纪律。

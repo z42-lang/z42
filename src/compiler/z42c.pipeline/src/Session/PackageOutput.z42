@@ -2,7 +2,7 @@ namespace Z42.Pipeline;
 
 using Z42.Core;
 using Std.Threading;
-using Z42.Package;
+using Z42.Binary;
 
 // 编译调用方选择调度策略。独立的包格式读写无需知道编译器的线程配置。
 public static class PackageOutput {

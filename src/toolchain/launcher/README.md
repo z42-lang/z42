@@ -21,7 +21,7 @@ payload=`programs/launcher/launcher.zpkg`；本目录只有 launcher 核心的 z
 | `package pack / inspect / unpack` | `src/launcher_package.z42` |
 | `toolchain install / list / doctor / path / uninstall` | `src/launcher_toolchain.z42` |
 | `workload install / list / uninstall` | `src/launcher_workload.z42` |
-| workload 和 Runtime 的发行资产查询、下载与安装 | [distribution](../distribution/) |
+| 类库包管理、Workload 和 Runtime 的发行资产查询、下载与安装 | [z42.package](../package/) |
 
 ## 基础用法
 

@@ -7,10 +7,10 @@
 // ① **成员 dist 答了外部包**：成员 dist 同时是**运行期载荷**目录 —— `z42c build` 对 exe 会把
 //    依赖闭包 colocate 进去。那些副本是**载荷**、不是解析源。上一代 colocate 的外部包副本因此
 //    盖住外部档里刚建好的当前源新版：
-//      z42c.driver/release/dist/z42.package.zpkg（种子代，声明 `Z42.Project`）
-//      遮蔽 flat 的 z42.package.zpkg（当前源，声明 `Z42.Package`）
-//      ⇒ z42c.semantics 报 `E0494: 命名空间 Z42.Package 不存在`，而 flat 里明明有。
-//    ⚠️ 两份还**同尺寸**（`Z42.Project`/`Z42.Package` 都 12 字符），只核对文件大小会被骗过去。
+//      z42c.driver/release/dist/z42.binary.zpkg（种子代，声明 `Z42.Project`）
+//      遮蔽 flat 的 z42.binary.zpkg（当前源，声明 `Z42.Binary`）
+//      ⇒ z42c.semantics 报 `E0494: 命名空间 Z42.Binary 不存在`，而 flat 里明明有。
+//    ⚠️ 两份还**同尺寸**（`Z42.Project`/`Z42.Binary` 都 12 字符），只核对文件大小会被骗过去。
 //
 // ② **外部档答了成员包**：`build stdlib` 的外部档正是 flat（全成员 dist 的聚合）—— 里面有**每个
 //    成员**上一轮的副本。它盖住本轮 fresh 的成员 dist ⇒ 构建不封闭、依赖身份抖动。

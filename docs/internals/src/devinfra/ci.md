@@ -399,7 +399,7 @@ Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围�
 夹具与生产源码混合修改时仍按生产代码的消费者范围验证。宿主打包和归档验证的矩阵不变。
 
 常规四个桌面宿主（含 Windows）统一执行上述 `test` 阶段与 **zbc-format 字节基线门**
-（`git diff --quiet -- src/compiler/z42.package/tests/fixtures/zbc-format`；regen 就地重写了基线，
+（`git diff --quiet -- src/compiler/z42.binary/tests/fixtures/zbc-format`；regen 就地重写了基线，
 有 diff = 提交的基线过期），失败经 `ci-ok` 挡合并。
 
 测量重复 Rust 阶段时，先以同一源码与 Cargo cache 预热，再交替计时三轮：原编排为
@@ -533,7 +533,7 @@ bootstrap job。实测（run 35287940676）照样全红。
 
 发布前务必逐个核对 SDK 包**真的带种子**：解包后 `programs/z42c/*.zpkg` 非空、
 `bin/z42vm` 在、`z42c.driver.zpkg` 的 zpkg minor 与当前源码一致
-（`od -An -tu2 -j6 -N2` 读，源码侧看 `z42.package/src/ZpkgWriter.z42` 的 `Minor`）。
+（`od -An -tu2 -j6 -N2` 读，源码侧看 `z42.binary/src/ZpkgWriter.z42` 的 `Minor`）。
 minor 不一致就会把所有 job 推进两代自举那条已知会挂的路。
 
 ### 发布方式：原地更新，从不删除重建

@@ -7,7 +7,7 @@ namespace Z42cPipelineZpkgDepsTests;
 
 using Std.IO;
 using Z42.Pipeline;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Symbols;
 using Z42.Emission;
 using Std.Harness;

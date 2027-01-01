@@ -13,7 +13,7 @@ using Std.Collections;
 using Std.Harness;   // Runner / BundleRunner / TestReport（测试执行器）
 using Std.Json;
 using Z42.Build;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;   // ProjectManifest / ManifestLoader（z42b-owns-test-targets：按目标建/跑）
 
 int _cmdTest(DevTargetRequest r)  { return _runModule(r, "test"); }

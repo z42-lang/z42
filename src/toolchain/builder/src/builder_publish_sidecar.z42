@@ -1,7 +1,7 @@
 namespace Z42Builder;
 
 using Z42.Build;
-using Z42.Package;
+using Z42.Binary;
 
 // The renamed main, its FILE payload and same-stem runtime configuration form
 // one deployment. Keeping a receipt also retires a removed runtime sidecar.

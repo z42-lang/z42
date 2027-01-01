@@ -161,7 +161,7 @@ z42c 写产物同样是就地写 ⇒ 穿透到 `libraries/z42.core/release/dist/
 ### 开发树里编译器包从哪来：没有 alllibs
 
 开发树的 `Z42_LIBS` 只是 **stdlib flat**（`intermediate/libraries/flat/release`）。编译器域的包（`z42c.*` / `z42.project` /
-`z42.build` / `z42.package` / `z42.scripting`）分两种场合：
+`z42.build` / `z42.binary` / `z42.scripting`）分两种场合：
 
 | 场合 | 从哪解析 |
 |---|---|

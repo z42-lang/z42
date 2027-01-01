@@ -226,7 +226,7 @@ fn threads_of_one_vm_share_the_same_file_system() {
 #[test]
 fn lazy_loader_reads_packages_through_its_vms_file_system() {
     let fixture = std::path::PathBuf::from(env!("Z42_RUNTIME_DIR"))
-        .join("../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+        .join("../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
     let (fs_a, a) = memory_vm();
     let (_fs_b, b) = memory_vm();
     fs_a.mount("/pkgs/m.zpkg", std::fs::read(&fixture).expect("fixture zpkg"));

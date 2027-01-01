@@ -229,7 +229,7 @@ fn vm_context_install_with_deps_no_libs_no_declared_returns_none() {
 /// Path to a committed, valid zpkg fixture usable as a real on-disk zpkg.
 fn fixture_zpkg() -> PathBuf {
     PathBuf::from(env!("Z42_RUNTIME_DIR"))
-        .join("../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg")
+        .join("../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg")
 }
 
 #[test]

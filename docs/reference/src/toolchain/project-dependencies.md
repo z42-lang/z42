@@ -56,7 +56,7 @@ graphics = { zbin = "../vendor/graphics.zbin", deploy = "copy" }
 ## SDK 库：按名声明即可引用编译器域的库
 
 **SDK 库** = 随 SDK 分发、但不在 shipped `libs/` 里的包：编译器域的 `z42.project` / `z42.build` /
-`z42.package` / `z42.scripting` / `z42c.*`，住在 SDK 的 `programs/z42c/`。它们**默认不可见**，在
+`z42.binary` / `z42.scripting` / `z42c.*`，住在 SDK 的 `programs/z42c/`。它们**默认不可见**，在
 `[dependencies]` 里**按名声明**即开启——不写路径，位置由工具链自己找：
 
 ```toml

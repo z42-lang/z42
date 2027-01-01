@@ -18,14 +18,14 @@ int _srcIntConst(string file, string decl) {
     return int.Parse(t.Substring(s, e - s));
 }
 
-// 本源码树的 zpkg 格式 minor（z42.package 的写端常量 = SoT，与 Rust 读端 strict-pin 同步）。
+// 本源码树的 zpkg 格式 minor（z42.binary 的写端常量 = SoT，与 Rust 读端 strict-pin 同步）。
 int _treeZpkgMinor(string root) {
-    return _srcIntConst(Path.Join(root, "src/compiler/z42.package/src/ZpkgWriter.z42"),
+    return _srcIntConst(Path.Join(root, "src/compiler/z42.binary/src/ZpkgWriter.z42"),
         "public static int Minor = ");
 }
 
 // 一个 .zpkg 文件头里的格式 minor；文件不在 / 太短 / 坏 magic → -1。
-// 头布局见 `z42.package` 的 `ZpkgSections.Assemble`：'Z''P''K' 0 | major:u16le | minor:u16le | …
+// 头布局见 `z42.binary` 的 `ZpkgSections.Assemble`：'Z''P''K' 0 | major:u16le | minor:u16le | …
 int _zpkgFileMinor(string file) {
     if (!File.Exists(file)) { return -1; }
     byte[] b = File.ReadAllBytes(file);

@@ -3,7 +3,7 @@ namespace Z42.Driver;
 using Std.IO;
 using Std.Collections;
 using Std.Hashing;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 
 // One private snapshot supplies the exact node order and visibility used by the scheduler.

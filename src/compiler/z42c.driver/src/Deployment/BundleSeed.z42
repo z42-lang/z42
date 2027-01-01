@@ -4,7 +4,7 @@
 namespace Z42.Driver;
 
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 
 // Each source member retains its declaring policy and resolved input domain.

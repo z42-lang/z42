@@ -13,7 +13,7 @@ to = "shipped/"
 
 [[step]]
 tool = "remove"
-paths = ["shipped/z42c.*", "shipped/z42.package.*", "shipped/z42.project.*", "shipped/z42.build.*", "shipped/z42.scripting.*"]
+paths = ["shipped/z42c.*", "shipped/z42.binary.*", "shipped/z42.project.*", "shipped/z42.build.*", "shipped/z42.scripting.*"]
 
 # sdk/programs/z42c/ = 编译器域包（假 SDK），经 Z42_HOME 交给 z42c；继承来的 Z42_PORTABLE_VM 删掉，免得混进种子 SDK
 [[step]]
@@ -23,7 +23,7 @@ to = "sdk/programs/z42c/"
 
 [[step]]
 tool = "copy"
-from = "{compiler}/z42.package.zpkg"
+from = "{compiler}/z42.binary.zpkg"
 to = "sdk/programs/z42c/"
 
 [[step]]

@@ -4,7 +4,7 @@
 namespace Z42.Pipeline;
 
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 
 public static class DepIdentity {
     // 32 hex；没有任何依赖 zpkg 时也返回确定值（空集的哈希）。

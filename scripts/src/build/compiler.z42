@@ -98,7 +98,7 @@ int _buildCompilerViaZ42c(string root, string profile, string[] members, string 
     } else {
         _seedRunLibsFallbackFlat(root, profile, seedRun, stdlibFlat);
     }
-    // 冷启动破 z42c⇄z42.package 环（须在 workspace build 前）。失败即判红，见 `_prebuildOne`。
+    // 冷启动破 z42c⇄z42.binary 环（须在 workspace build 前）。失败即判红，见 `_prebuildOne`。
     if (_ensureBootstrapSelfDepLibs(root, vm, driver, stdlibFlat, seedRun) != 0) { return 1; }
     // 预建刚把当前源的库写进 flat ⇒ 此刻把成员 + **fresh** 前端补回 driver bundle
     // （与 flat 同代 ⇒ 不遮蔽；外部包已搬进 run-libs，不再回到成员 dist）。
@@ -144,14 +144,14 @@ void _purgeBootstrapPrebuildsFromFlat(string root, string stdlibFlat) {
 // 成员 = z42c 自依赖链上须先于 workspace 自建 fresh 进 flat 的当前源库：
 //   z42.core      一切的地基（隐式 prelude）；z42c 的消费面含其新增门面（如 Std.BitConverter）
 //   z42.project   轴②：driver 编译期消费 ProjectManifest 的 [plugins] 段字段
-//   z42.package   轴④主环：z42c **运行期**依赖（IR 模型 + zbc/zpkg 后端，ZpkgBuilder）
+//   z42.binary   轴④主环：z42c **运行期**依赖（IR 模型 + zbc/zpkg 后端，ZpkgBuilder）
 //   z42c.core     可移植前端，semantics/pipeline/driver 的共享库依赖
 //   z42c.syntax   同上（依赖 z42c.core，排其后）
 // 轴② / 轴④ 与「不 warm-skip」的理由见 self-hosting.md「轴 ④ 的破环预建」。
 // z42c.syntax 依赖 z42c.core；编译契约随 pipeline 构建，build 框架在 pipeline 之后。
 // 各包真实 import 关系见 src/compiler/z42.workspace.toml 头注。
 string[] _bootstrapPrebuilds() {
-    return new string[]{ "z42.core", "z42.threading", "z42.project", "z42.package", "z42c.core", "z42c.syntax" };
+    return new string[]{ "z42.core", "z42.threading", "z42.project", "z42.binary", "z42c.core", "z42c.syntax" };
 }
 
 // 破环预建成员的 toml，按目录约定探测：stdlib 域在 src/libraries/，编译器域在 src/compiler/
@@ -162,7 +162,7 @@ string _bootstrapToml(string root, string name) {
     return Path.Join(root, "src/compiler/" + name + "/" + name + ".z42.toml");
 }
 
-// 冷启动破环（self-hosting.md「轴 ④ 的破环预建」）：z42c 运行期依赖 z42.package 等自依赖库，而它们由 z42c 构建。
+// 冷启动破环（self-hosting.md「轴 ④ 的破环预建」）：z42c 运行期依赖 z42.binary 等自依赖库，而它们由 z42c 构建。
 // workspace 自建前先用当前 driver（冷启动 = 上一 nightly 种子）把**当前源**的这些库按 `_bootstrapPrebuilds` 序编进
 // flat，fresh z42c 才对着真库编译 + 运行（否则 z42c 消费新 API 时编译期 `unknown type`；emit 的调用钉在种子自带的
 // 旧库上时运行期 `undefined function`）。

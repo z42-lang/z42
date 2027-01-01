@@ -21,7 +21,7 @@
 //   ✅ axis ② zbc/zpkg format — ditto; a format the seed can't emit/read fails here.
 //   ✅ axis ③ OTHER stdlib    — z42.collections / z42.threading / … are NOT pre-built, so
 //                               z42c source using their new APIs still fails here.
-//   ❌ axis ③ SELF-DEP libs   — z42.core / z42.project / z42.build / z42.package / z42c.core /
+//   ❌ axis ③ SELF-DEP libs   — z42.core / z42.project / z42.build / z42.binary / z42c.core /
 //                               z42c.syntax are rebuilt from CURRENT source by the pre-build.
 //                               Guarding them would be guarding a constraint that does not
 //                               exist: the real build pre-builds them too (self-hosting.md
@@ -143,7 +143,7 @@ int _bcBuildIsolated(string vm, string driver, string compileLibs, string seedRu
 
 // Mirror ci-bootstrap [2/5]: compile scripts/xtask.z42.toml (plus z42.doc and synthesized xtask.hooks)
 // directly against the track's stdlib + programs/z42c SDK packages BEFORE _ensureBootstrapSelfDepLibs
-// rebuilds current-source z42.project / z42.build / z42.package / z42c.syntax.
+// rebuilds current-source z42.project / z42.build / z42.binary / z42c.syntax.
 int _bcRunXtask(string root, string label, string vm, string driver, string stdlibDir, string work) {
     Console.WriteLine("── [" + label + "] compiling current scripts/xtask.z42.toml ──");
     string xtaskLibs = Path.Join(work, label + "-xtask-libs");

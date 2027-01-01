@@ -68,7 +68,7 @@ description: 设计和实现语言特性，修改编译器、标准库或 xtask 
 编译器语义变化须按[编译器缓存身份](../../../internals/src/compiler/compiler-fingerprint.md)核对指纹与回归范围。涉及 wire 格式时遵守 strict-pin，拒绝旧格式，不留兼容路径。
 
 1. **确认是否真的改了 wire 布局**：只修 reader / writer 的非格式 bug 不 bump。
-2. 同一个提交完成：writer 与 reader 版本号 bump minor → 重生入库字节基线 → 更新两端格式语义与 `docs/internals/src/formats/` 规格页、`format-bump.md`（若版本清单变）、`src/compiler/z42.package/README.md`。
+2. 同一个提交完成：writer 与 reader 版本号 bump minor → 重生入库字节基线 → 更新两端格式语义与 `docs/internals/src/formats/` 规格页、`format-bump.md`（若版本清单变）、`src/compiler/z42.binary/README.md`。
 3. 逐项执行 [格式 bump 清单](../../../internals/src/devinfra/format-bump.md) 专门自检（不把完整 `xtask test` 当作全部格式验证）。
 4. 若旧种子相关 CI 因版本失配失败，按 [CI 拓扑](../../../internals/src/devinfra/ci.md) 定位、重建或重跑，不以「下一次会自愈」作为验证结论。
 

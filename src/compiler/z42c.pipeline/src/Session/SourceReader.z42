@@ -1,7 +1,7 @@
 namespace Z42.Pipeline;
 using Std.Threading;
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 
 // 依原路径顺序对齐的源码快照；哈希供 probe、模块来源与 cache meta 共用。
 public sealed class SourceInputs {

@@ -50,7 +50,7 @@ compiler 域的包都在 [`src/compiler/`](https://github.com/z42-lang/z42/blob/
 | 包 | 层级 | 命名空间 | 主要类型 |
 |---|:---:|------|------|
 | `z42c.core` | L1 | `Z42.Core` | `Diagnostic` / `Span` / `DiagnosticBag` / `LanguageFeatures` |
-| `z42.package` | L1 | `Z42.IR` / `Z42.Package` | IR 模型 / `ZbcReader` / `ZbcWriter` / `ZpkgBuilder` / `BinaryFormat` |
+| `z42.binary` | L1 | `Z42.IR` / `Z42.Binary` | IR 模型 / `ZbcReader` / `ZbcWriter` / `ZpkgBuilder` / `BinaryFormat` |
 | `z42c.syntax` | L1 | `Z42.Syntax` | `Lexer` / `Parser` / AST 节点 |
 | `z42c.optimization` | L2 | `Z42.Optimization` | `IrOptPipeline` / `Opt` / 各优化 pass |
 | `z42c.symbols` | L2 | `Z42.Symbols` | `SymbolCollector` / `SymbolTable` / `Z42Type` / `StructLayout` |
@@ -62,7 +62,7 @@ compiler 域的包都在 [`src/compiler/`](https://github.com/z42-lang/z42/blob/
 | `z42c.driver` | L3 | `Z42.Driver` | CLI 命令路由（build / check / disasm / explain / test）|
 
 层级分配理由：
-- **L1**（`z42c.core` / `z42.package` / `z42c.syntax`）：纯数据结构 + 字节流；任何独立工具可单独消费（fmt / lsp / disasm 等）
+- **L1**（`z42c.core` / `z42.binary` / `z42c.syntax`）：纯数据结构 + 字节流；任何独立工具可单独消费（fmt / lsp / disasm 等）
 - **L2**（`z42c.optimization` / `z42c.semantics` / `z42c.emission` / `z42.project` / `z42c.pipeline`）：需要 `z42.io` 文件能力（加载 zpkg / 写 zbc）
 - **L3**（`z42.scripting` / `z42c.driver`）：消费 pipeline 的 API 层 + CLI
 
@@ -75,7 +75,7 @@ z42.core (prelude)
   ↓
 z42c.core ──────────────┐
                          ↓
-z42.package ────────┐    │
+z42.binary ────────┐    │
                      ↓   ↓
                 z42c.syntax
                      ↓

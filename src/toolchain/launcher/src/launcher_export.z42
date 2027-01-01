@@ -10,7 +10,7 @@ using Std.Crypto;
 using Std.Collections;
 using Z42.Project;      // ManifestLocator / ManifestLoader / BuildLayout / PlatformSet
 using Z42.Workload.Wasm;      // WasmExport.Generate — WASM export lives in the workload package
-using Z42.Distribution;
+using Z42.Package;
 
 // ── entry points ──────────────────────────────────────────────────────────────
 

@@ -3,7 +3,7 @@ using Std.Harness;
 using Std.IO;
 using Std.Reflection;
 using Z42.Pipeline;
-using Z42.Package;
+using Z42.Binary;
 
 long _bindSharedPlugins(string entry, string lib, AssemblyLoadContext a, AssemblyLoadContext b) {
     var owner = AssemblyLoadContext.CreateCollectible("shared");
