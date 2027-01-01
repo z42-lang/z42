@@ -26,6 +26,16 @@ public sealed partial class MemberResolver {
         return this._bindMemberCall(callee, bound, count + 1, raw, env, sp, call);
     }
 
+    internal BoundExpr BindRangeSlice(IndexExpr ix, BoundExpr target, BoundExpr range, TypeEnv env) {
+        Span sp = ix.Span;
+        Expr cls = new MemberExpr(new IdentExpr("Std", sp), "SequenceSlice", sp);
+        MemberExpr callee = new MemberExpr(cls, "Copy", sp);
+        Expr[] raw = new Expr[] { ix.Target, ix.Indices[0] };
+        BoundExpr[] bound = new BoundExpr[] { target, range };
+        CallExpr call = new CallExpr(callee, raw, 2, sp);
+        return this._bindMemberCall(callee, bound, 2, raw, env, sp, call);
+    }
+
     internal BoundExpr _bindCallArg(Expr arg, TypeEnv env) {
         // These arguments need the selected signature before binding.
         if (ExprTyper.NeedsConstructionTarget(arg) || ExprTyper.IsLambdaArg(arg)

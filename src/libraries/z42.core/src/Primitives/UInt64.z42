@@ -1,9 +1,9 @@
 namespace Std;
 using Std.Buffers;
 
-/// 内置 `ulong` 类型（64 位无符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
+/// 内置 `ulong` 类型（64 位无符号整数）的包装结构体，实现 IComparable / IEquatable / IBinaryInteger。
 // 超过 i64::MAX 的值以保留位模式的 i64 转换存储；`==` 与算术保持无符号语义。
-public struct UInt64 : IComparable, IEquatable, INumber {
+public struct UInt64 : IComparable, IEquatable, IBinaryInteger {
     /// 最大值：18446744073709551615（全 1 位）。
     public static ulong MaxValue = 0xFFFFFFFFFFFFFFFF;
     /// 最小值：0。
@@ -37,15 +37,31 @@ public struct UInt64 : IComparable, IEquatable, INumber {
     // `ulong op ulong` 仍推成 int，转型是必需的；新编译器（ArithmeticResult 补 ulong 档）
     // 之下它是恒等转换，两者皆合法。
     /// 加法。
-    public static ulong op_Add(ulong a, ulong b)      { return (ulong)(a + b); }
+    public static ulong op_Add(ulong a, ulong b)           { return (ulong)(a + b); }
     /// 减法。
-    public static ulong op_Subtract(ulong a, ulong b) { return (ulong)(a - b); }
+    public static ulong op_Subtract(ulong a, ulong b)      { return (ulong)(a - b); }
     /// 乘法。
-    public static ulong op_Multiply(ulong a, ulong b) { return (ulong)(a * b); }
+    public static ulong op_Multiply(ulong a, ulong b)      { return (ulong)(a * b); }
     /// 除法。
-    public static ulong op_Divide(ulong a, ulong b)   { return (ulong)(a / b); }
+    public static ulong op_Divide(ulong a, ulong b)        { return (ulong)(a / b); }
     /// 取模。
-    public static ulong op_Modulo(ulong a, ulong b)   { return (ulong)(a % b); }
+    public static ulong op_Modulo(ulong a, ulong b)        { return (ulong)(a % b); }
+    /// 加法单位元（0UL）。
+    public static ulong Zero()                             { return (ulong)0; }
+    /// 乘法单位元（1UL）。
+    public static ulong One()                              { return (ulong)1; }
+    /// 按位与。
+    public static ulong op_BitwiseAnd(ulong a, ulong b)    { return (ulong)(a & b); }
+    /// 按位或。
+    public static ulong op_BitwiseOr(ulong a, ulong b)     { return (ulong)(a | b); }
+    /// 按位异或。
+    public static ulong op_ExclusiveOr(ulong a, ulong b)   { return (ulong)(a ^ b); }
+    /// 按位取反。
+    public static ulong op_OnesComplement(ulong a)         { return (ulong)(~a); }
+    /// 左移。
+    public static ulong op_LeftShift(ulong a, int shift)   { return (ulong)(a << shift); }
+    /// 右移。
+    public static ulong op_RightShift(ulong a, int shift)  { return (ulong)(a >> shift); }
 
     private static bool _parseDigits(ReadOnlySpan<char> input, bool throwing, ref ulong value) {
         value = 0;

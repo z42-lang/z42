@@ -16,10 +16,19 @@ public sealed partial class ExprTyper {
         Z42Type type = target.Type();
         if (type is Z42ArrayType array) {
             BoundExpr index = this._bindExpr(ix.Indices[0], env);
+            if (ix.IndexCount == 1 && ExprTyper._isRangeType(index.Type())) {
+                return this._bindRangeSlice(ix, target, index, env);
+            }
             if (ix.IndexCount == 1) { return new BoundIndex(target, index, array.Elem, ix.Span); }
             this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
                 "array does not support multi-dimensional index `a[i, j]` (use jagged `a[i][j]`)", ix.Span);
             return new BoundIndex(target, index, new Z42ErrorType(), ix.Span);
+        }
+        if (ix.IndexCount == 1 && ExprTyper._isRangeSliceTarget(type)) {
+            BoundExpr firstIdx = this._bindExpr(ix.Indices[0], env);
+            if (ExprTyper._isRangeType(firstIdx.Type())) {
+                return this._bindRangeSlice(ix, target, firstIdx, env);
+            }
         }
         Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
         if (Z42ClassType.TryGetInlineArray(type, ref iaDef, ref iaElem, ref iaLen)) {
@@ -38,6 +47,23 @@ public sealed partial class ExprTyper {
             this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "index on non-array `" + type.Name() + "`", ix.Span);
         }
         return new BoundIndex(target, index, new Z42ErrorType(), ix.Span);
+    }
+
+    private static bool _isRangeType(Z42Type type) {
+        return type is Z42ClassType ct && ct.Fqn() == "Std.Range";
+    }
+
+    private static bool _isRangeSliceTarget(Z42Type type) {
+        if (type.CanonName() == "string") { return true; }
+        if (type is Z42InstantiatedType inst && inst.Def != null) {
+            string fqn = inst.Def.Fqn();
+            return fqn == "Std.Buffers.Span" || fqn == "Std.Buffers.ReadOnlySpan";
+        }
+        return false;
+    }
+
+    private BoundExpr _bindRangeSlice(IndexExpr ix, BoundExpr target, BoundExpr range, TypeEnv env) {
+        return this._tc._member.BindRangeSlice(ix, target, range, env);
     }
 
     // 先解析访问器，再绑定所有下标。写入只在最后追加 value，找不到 setter 时保留普通赋值路径。

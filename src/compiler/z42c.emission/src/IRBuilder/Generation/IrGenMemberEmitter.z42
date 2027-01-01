@@ -299,6 +299,12 @@ public sealed class IrGenMemberEmitter {
             irf.Attrs = ro;
             irf.AttrCount = ro.Length;
         }
+        if (isSetter && pd.IsInitOnly) {
+            IrAttrRef[] io = irf.Attrs != null ? irf.Attrs : new IrAttrRef[0];
+            io = ClassDescBuilder._appendAttrRef(io, IrInitOnly.Sentinel, "");
+            irf.Attrs = io;
+            irf.AttrCount = io.Length;
+        }
         bool isNoSuspDel = this._g._classDescB._isNoSuspendDelegateTypeExpr(pd.Type);
         bool maySusp = !pd.IsNoSuspend && (isSetter ? pd.SetMaySuspend : pd.GetMaySuspend);
         if (!pd.IsNoSuspend && !maySusp && !isNoSuspDel) { return; }

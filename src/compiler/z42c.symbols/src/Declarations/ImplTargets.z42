@@ -15,7 +15,13 @@ public static class ImplTargets {
     public static Z42ClassType Resolve(SymbolTable table, ImplDecl declaration) {
         NamedType named = declaration.TargetType as NamedType;
         if (named == null) { return null; }
-        if (declaration.TypeParams.Count == 0) { return table.GetClass(named.Name); }
+        if (declaration.TypeParams.Count == 0) {
+            Z42ClassType cls = table.GetClass(named.Name);
+            if (cls != null) { return cls; }
+            string ek = table.EnumKey(named.Name);
+            if (ek != null && ek != "") { return table.EnumType(ek); }
+            return null;
+        }
         Z42InstantiatedType target = table.ResolveTypeP(named, declaration.TypeParams.Names,
                                                          declaration.TypeParams.Count) as Z42InstantiatedType;
         return target == null ? null : target.Def;

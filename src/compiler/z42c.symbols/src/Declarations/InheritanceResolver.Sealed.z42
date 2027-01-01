@@ -31,14 +31,8 @@ public sealed partial class InheritanceResolver {
                         //    签名匹配）。与 ⑤ 同一时机、同一理由（要求接口成员已收集完）。
                         this._checkIfaceMembersComplete(sv, ct, c);
                         this._recordIfaceInsts(sv, ct, c);
-                        // ① 继承 sealed 类
-                        if (table.BaseOf(ct) != null) {
-                            Z42ClassType baseCt = table.BaseOf(ct);
-                            if (baseCt != null && baseCt.IsSealed) {
-                                this._sc.Diags.Error(DiagnosticCodes.SealedInheritance,
-                                    "cannot inherit from sealed class `" + ct.BaseName + "`", c.Span);
-                            }
-                        }
+                        // ① 继承 sealed / 跨包 [Closed] 类
+                        this._checkBaseSealedOrClosed(table, ct, c);
                         // ④ static-class 强制（fix-static-class-instance-members）：static 类只容纳静态成员，
                         //   不得声明基类 / 实现接口 / 含实例成员（对标 C# CS0708/0710/0713/0714）。
                         //   `static` 仅对 `class` 有意义（struct 无 static 变体）。
@@ -170,5 +164,17 @@ public sealed partial class InheritanceResolver {
             }
         }
         return null;
+    }
+
+    private void _checkBaseSealedOrClosed(SymbolTable table, Z42ClassType ct, ClassDecl c) {
+        Z42ClassType baseCt = table.BaseOf(ct);
+        if (baseCt == null) { return; }
+        if (baseCt.IsSealed) {
+            this._sc.Diags.Error(DiagnosticCodes.SealedInheritance,
+                "cannot inherit from sealed class `" + ct.BaseName + "`", c.Span);
+        } else if (baseCt.IsClosedHierarchy && baseCt.IsImported) {
+            this._sc.Diags.Error(DiagnosticCodes.SealedInheritance,
+                "cannot inherit from `[Closed]` class `" + ct.BaseName + "` outside its defining package", c.Span);
+        }
     }
 }

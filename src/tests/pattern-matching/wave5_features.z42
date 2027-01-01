@@ -1,0 +1,211 @@
+using Std;
+using Std.Buffers;
+
+[Record]
+struct Point2D {
+    public int X;
+    public int Y;
+    public Point2D(int x, int y) { this.X = x; this.Y = y; }
+}
+
+[Record]
+struct PairBox<T> {
+    public T First;
+    public T Second;
+    public PairBox(T first, T second) { this.First = first; this.Second = second; }
+}
+
+class Holder {
+    public int X;
+    public int Y;
+    public void SetBoth(int a, int b) {
+        (this.X, this.Y) = (a, b);
+    }
+}
+
+class Config {
+    public string Host { get; init; }
+    public int Port { get; init; }
+    public Config() {
+        this.Host = "127.0.0.1";
+        this.Port = 80;
+    }
+}
+
+public union ResultTag {
+    Ok(int value),
+    Err(string msg),
+}
+
+[Closed]
+public abstract class ExprNode {}
+public sealed class NumNode : ExprNode {
+    public int Val;
+    public NumNode(int v) { this.Val = v; }
+}
+public sealed class NegNode : ExprNode {
+    public ExprNode Inner;
+    public NegNode(ExprNode inner) { this.Inner = inner; }
+}
+
+interface ILabel {
+    string Label();
+}
+
+enum Color {
+    Red = 1,
+    Blue = 2,
+}
+
+impl ILabel for Color {
+    public string Label() {
+        return this == Color.Red ? "red" : "blue";
+    }
+}
+
+class Animal {
+    public string Kind;
+    public Animal(string k) { this.Kind = k; }
+}
+class Dog : Animal {
+    public Dog() : base("dog") {}
+}
+class Cat : Animal {
+    public Cat() : base("cat") {}
+}
+
+T PickFirst<T>(T a, T b) { return a; }
+
+interface INamed {
+    string GetName();
+}
+class NamedItem : INamed {
+    public string Name;
+    public NamedItem(string n) { this.Name = n; }
+    public string GetName() { return this.Name; }
+}
+string ReadThroughHop<T, U>(U u) where T : INamed where U : T {
+    return u.GetName();
+}
+
+T BitwiseCombine<T>(T a, T b) where T : struct + IBinaryInteger {
+    T zero = T.Zero();
+    T one = T.One();
+    T masked = T.op_BitwiseAnd(a, b);
+    return T.op_BitwiseOr(masked, one) + zero;
+}
+
+bool FloatIsUnitFinite<T>(T x) where T : struct + IFloatingPoint {
+    T sum = x + T.One();
+    return T.IsFinite(sum) && !T.IsNaN(T.Zero());
+}
+
+int EvalNode(ExprNode node) {
+    return node switch {
+        NumNode n => n.Val,
+        NegNode g => -EvalNode(g.Inner),
+    };
+}
+
+string GetLabel<T>(T item) where T : ILabel {
+    return item.Label();
+}
+
+void main() {
+    // 1. Destructuring assignment & swap
+    int a = 10;
+    int b = 20;
+    (a, b) = (b, a);
+    Assert.Equal(20, a);
+    Assert.Equal(10, b);
+    (a, _) = (99, 123);
+    Assert.Equal(99, a);
+    int c = 0;
+    ((a, b), c) = ((1, 2), 3);
+    Assert.Equal(1, a);
+    Assert.Equal(2, b);
+    Assert.Equal(3, c);
+    var h = new Holder();
+    h.SetBoth(7, 8);
+    Assert.Equal(7, h.X);
+    Assert.Equal(8, h.Y);
+
+    // 2. [Record] struct with & generic struct record with + destructuring
+    var p = new Point2D(3, 4);
+    var p2 = p with { X = 30 };
+    Assert.Equal(30, p2.X);
+    Assert.Equal(4, p2.Y);
+    Point2D(a, b) = p2;
+    Assert.Equal(30, a);
+    Assert.Equal(4, b);
+
+    var gb = new PairBox<int>(5, 6);
+    var gb2 = gb with { Second = 60 };
+    Assert.Equal(5, gb2.First);
+    Assert.Equal(60, gb2.Second);
+    PairBox<int>(gx, gy) = gb2;
+    Assert.Equal(5, gx);
+    Assert.Equal(60, gy);
+    if (gb2 is PairBox<int> { First: 5, Second: s2 }) {
+        Assert.Equal(60, s2);
+    } else {
+        Assert.True(false);
+    }
+
+    // 3. init property accessor
+    var cfg = new Config { Host = "z42.dev", Port = 8080 };
+    Assert.Equal("z42.dev", cfg.Host);
+    Assert.Equal(8080, cfg.Port);
+
+    // 4. First-class Std.Range slicing
+    int[] arr = new int[] { 10, 20, 30, 40, 50 };
+    Range r1 = Range.Between(1, 4);
+    int[] subArr = arr[r1];
+    Assert.Equal(3, subArr.Length);
+    Assert.Equal(20, subArr[0]);
+    Assert.Equal(40, subArr[2]);
+
+    string text = "abcdef";
+    Range r2 = Range.Inclusive(1, 3);
+    Assert.Equal("bcd", text[r2]);
+    Range r3 = new Range(1, 1, false, true, false);
+    Assert.Equal("bcde", text[r3]);
+
+    ReadOnlySpan<int> ro = arr.AsReadOnlySpan();
+    ReadOnlySpan<int> roSub = ro[Range.StartAt(2)];
+    Assert.Equal(3, roSub.Length);
+    Assert.Equal(30, roSub[0]);
+
+    Span<int> sp = arr.AsSpan();
+    Span<int> spSub = sp[Range.EndAt(2)];
+    Assert.Equal(2, spSub.Length);
+    Assert.Equal(10, spSub[0]);
+
+    // 5. Type.IsUnion
+    Assert.True(typeof(ResultTag).IsUnion);
+    Assert.True(!typeof(Point2D).IsUnion);
+    Assert.True(!typeof(int).IsUnion);
+
+    // 6. [Closed] hierarchy exhaustive switch
+    Assert.Equal(-42, EvalNode(new NegNode(new NumNode(42))));
+
+    // 7. IBinaryInteger & IFloatingPoint
+    Assert.Equal(9, BitwiseCombine<int>(12, 10));
+    Assert.True(FloatIsUnitFinite<double>(3.5));
+    Assert.True(FloatIsUnitFinite<float>(1.5f));
+
+    // 8. TypeArgInference common base class & null ignoring
+    Animal picked = PickFirst(new Dog(), new Cat());
+    Assert.Equal("dog", picked.Kind);
+    Dog dOrNull = PickFirst(new Dog(), null);
+    Assert.Equal("dog", dOrNull.Kind);
+
+    // 9. Multi-hop where U : T
+    Assert.Equal("z42", ReadThroughHop<INamed, NamedItem>(new NamedItem("z42")));
+
+    // 10. enum implementing interface
+    Color col = Color.Red;
+    Assert.Equal("red", col.Label());
+    ILabel lbl = Color.Blue;
+    Assert.Equal("blue", lbl.Label());
+}

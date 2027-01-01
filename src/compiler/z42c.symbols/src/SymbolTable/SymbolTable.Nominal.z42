@@ -82,11 +82,16 @@ public sealed partial class SymbolTable {
         // A4：base 链走查**脱离名字** —— 入口按名字查一次，之后每跳走 `ct.Base` 句柄
         // （数组索引，零哈希）。理由见 `IsSubclassOf` 里的同款注释。
         Z42ClassType ct = this.GetClass(clsName);
+        if (ct == null && clsName != null && clsName != "") {
+            string ek = this.EnumKey(clsName);
+            if (ek != null && ek != "") { ct = this.EnumType(ek); }
+        }
         while (ct != null) {
             hops = SymbolTable.NextBaseHop(hops);
             int i = 0;
             while (i < ct.InterfaceCount) {
                 if (SymbolTable._sameIface(ct.Interfaces, i, targetRef)) { return true; }
+                if (ct.IsEnum && targetRef != 0 && this._refOfIface(ct.InterfaceNames[i]) == targetRef) { return true; }
                 if (qt == queue.Length) {
                     string[] bigger = new string[queue.Length * 2];
                     int z = 0; while (z < qt) { bigger[z] = queue[z]; z = z + 1; }

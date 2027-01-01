@@ -268,6 +268,7 @@ public sealed class PropertyDecl : Decl {
     public bool     IsNoSuspend;
     public bool     GetMaySuspend;
     public bool     SetMaySuspend;
+    public bool     IsInitOnly;
     public PropertyDecl(string mods, TypeExpr type, string name,
                         bool hasGet, string getMods, bool hasSet, string setMods,
                         bool hasInit, Expr init,
@@ -278,14 +279,16 @@ public sealed class PropertyDecl : Decl {
         this.HasGetBody = false; this.GetBody = null;   // post-construction 由 parser 置（镜像 ClassDecl.IsPartial）
         this.HasSetBody = false; this.SetBody = null;
         this.IsNoSuspend = false; this.GetMaySuspend = false; this.SetMaySuspend = false;
+        this.IsInitOnly = false;
     }
     public override string Dump() {
         string m = (this.Mods == "") ? "" : (this.Mods + " ");
         string s = "(prop " + m + this.Type.Dump() + " " + this.Name;
         if (this.HasGetBody) { s = s + " get " + this.GetBody.Dump(); }   // add-property-getter：计算 getter 显示块体
         else if (this.HasGet) { s = s + " " + this._acc(this.GetMods, "get"); }
-        if (this.HasSetBody) { s = s + " set " + this.SetBody.Dump(); }   // add-property-custom-setter：自定义 setter 显示块体
-        else if (this.HasSet) { s = s + " " + this._acc(this.SetMods, "set"); }
+        string setKw = this.IsInitOnly ? "init" : "set";
+        if (this.HasSetBody) { s = s + " " + setKw + " " + this.SetBody.Dump(); }   // add-property-custom-setter：自定义 setter 显示块体
+        else if (this.HasSet) { s = s + " " + this._acc(this.SetMods, setKw); }
         if (this.HasInit) { s = s + " " + this.Init.Dump(); }
         return s + ")";
     }

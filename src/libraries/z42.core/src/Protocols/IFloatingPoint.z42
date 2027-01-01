@@ -1,0 +1,20 @@
+namespace Std;
+
+/// 浮点数协议：在 `INumber` 算术基础上补充单位元与 IEEE-754 特殊值判断。
+public interface IFloatingPoint : INumber {
+    /// 加法单位元（0.0）。
+    [NoSuspend]
+    static Self Zero();
+    /// 乘法单位元（1.0）。
+    [NoSuspend]
+    static Self One();
+    /// 判断是否为 NaN。
+    [NoSuspend]
+    static bool IsNaN(Self value);
+    /// 判断是否为有限值（非 NaN 且非无穷）。
+    [NoSuspend]
+    static bool IsFinite(Self value);
+    /// 判断是否为正无穷或负无穷。
+    [NoSuspend]
+    static bool IsInfinity(Self value);
+}

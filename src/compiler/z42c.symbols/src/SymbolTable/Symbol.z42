@@ -100,8 +100,10 @@ public sealed class MethodSymbol {
         c.IfaceBridgeRet = this.IfaceBridgeRet;
         c.MethodErasedSig = this.MethodErasedSig;
         c.IsReadonlyMember = this.IsReadonlyMember;
+        c.IsInitOnly = this.IsInitOnly;
         return c;
     }
+    public bool IsInitOnly;
     // add-iface-return-bridge：**绑定 BoundCall 目标名的唯一出口。**
     //
     // 一般情况 = `RegKey`。被桥接的方法例外：桥接占了裸名 vtable 槽（接口派发按方法名索引），
@@ -186,6 +188,7 @@ public sealed class FieldSymbol {
     public Span       DeclSpan;
     public bool       IsExtern;
     public int        NativeOffset;
+    public bool       IsInitOnly;
     public FieldSymbol(string name, string visibility, Z42Type fieldType, bool isStatic, string containingTypeName) {
         this.Name = name; this.Visibility = visibility; this.FieldType = fieldType;
         this.IsStatic = isStatic; this.ContainingTypeName = containingTypeName;
@@ -199,6 +202,7 @@ public sealed class FieldSymbol {
         this.HasExplicitOffset = false; this.ExplicitOffset = 0; this.DeclSpan = null;
         this.IsExtern = false; this.NativeOffset = -1;
         this.IsImported = false; this.ConstDecl = null; this.ConstScope = null;
+        this.IsInitOnly = false;
     }
     public string Dump() { return "(field " + this.Name + " " + this.FieldType.Dump() + ")"; }
     public FieldSymbol WithType(Z42Type ft) {
@@ -222,6 +226,7 @@ public sealed class FieldSymbol {
         ns.IsImported = this.IsImported;
         ns.ConstDecl = this.ConstDecl;
         ns.ConstScope = this.ConstScope;
+        ns.IsInitOnly = this.IsInitOnly;
         return ns;
     }
     public bool        IsImported;

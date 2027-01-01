@@ -266,6 +266,7 @@ public sealed class MemberParser {
         this._p._advance();   // {
         bool hasGet = false; string getMods = "";
         bool hasSet = false; string setMods = "";
+        bool isInitOnly = false;
         bool hasGetBody = false; Stmt getBody = null;   // add-property-getter：计算 getter 块体
         bool hasSetBody = false; Stmt setBody = null;   // add-property-custom-setter：自定义 setter 块体
         while (this._p._peek().Kind != TokenKind.RBrace && this._p._peek().Kind != TokenKind.Eof) {
@@ -277,18 +278,19 @@ public sealed class MemberParser {
                 this._p._advance();
             }
             string acc = this._p._peek().Text;
-            if (this._p._peek().Kind == TokenKind.Identifier && (acc == "get" || acc == "set")) {
+            if (this._p._peek().Kind == TokenKind.Identifier && (acc == "get" || acc == "set" || acc == "init")) {
                 this._p._advance();
+                if (acc == "init") { isInitOnly = true; }
                 if (this._p._peek().Kind == TokenKind.LBrace || this._p._peek().Kind == TokenKind.FatArrow) {
                     if (acc == "get") { getBody = this._parseAccessorBody(false); hasGetBody = true; hasGet = true; getMods = accMods; }
                     else { setBody = this._parseAccessorBody(true); hasSetBody = true; hasSet = true; setMods = accMods; }
                 } else {
-                    this._p._expectSemi();   // auto property（`get;` / `set;`）
+                    this._p._expectSemi();   // auto property（`get;` / `set;` / `init;`）
                     if (acc == "get") { hasGet = true; getMods = accMods; }
                     else { hasSet = true; setMods = accMods; }
                 }
             } else {
-                this._p._diags.Error(DiagnosticCodes.ExpectedToken, "expected 'get' or 'set' accessor", this._p._peek().Span);
+                this._p._diags.Error(DiagnosticCodes.ExpectedToken, "expected 'get', 'set', or 'init' accessor", this._p._peek().Span);
                 this._p._advance();
             }
         }
@@ -305,6 +307,7 @@ public sealed class MemberParser {
         PropertyDecl pd = new PropertyDecl(mods, type, name, hasGet, getMods, hasSet, setMods, hasInit, init, sp);
         if (hasGetBody) { pd.HasGetBody = true; pd.GetBody = getBody; }
         if (hasSetBody) { pd.HasSetBody = true; pd.SetBody = setBody; }
+        if (isInitOnly) { pd.IsInitOnly = true; }
         return pd;
     }
 

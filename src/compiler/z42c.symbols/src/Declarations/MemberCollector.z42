@@ -346,6 +346,7 @@ public sealed partial class MemberCollector {
                     ct.AddOwnField(pfsym.PropBackingName, pfsp, "private");
                 }
                 if (!pd.HasSet) { pfsym.IsPropNoSetter = true; }
+                if (pd.IsInitOnly) { pfsym.IsInitOnly = true; }
                 string pvis = this._sc._vis(pd.ModFlags, "private");
                 string pgetVis = this._sc._vis(pd.GetModFlags, pvis);
                 string psetVis = this._sc._vis(pd.SetModFlags, pvis);
@@ -438,9 +439,12 @@ public sealed partial class MemberCollector {
                     bool tracks = !(md.IsPartial && !md.HasBody);
                     if (tracks) {
                         int protocol = MemberCollector._structObjectMethod(ct, msym);
+                        bool hasPrimary = emittedInst.ContainsKey(md.Name)
+                            || (ct.IsPartial && ct.Methods.ContainsKey(md.Name)
+                                && !this._sameSignature(ct.Methods.Get(md.Name) as MethodSymbol, msym));
                         if (protocol == 1) {
                             regName = DispatchKeys.MethodKey(md.Name, msym.Signature);
-                        } else if (protocol == 0 && emittedInst.ContainsKey(md.Name)) {
+                        } else if (protocol == 0 && hasPrimary) {
                             regName = MemberCollector._instSecondaryKey(ct, msym);
                         } else {
                             emittedInst.Put(md.Name, "1");
