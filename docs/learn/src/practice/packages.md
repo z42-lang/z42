@@ -38,7 +38,7 @@
 
 ## 直接交付编译库
 
-第二份清单 `app/direct.z42.toml` 用 `zbin` 指向准备发布的文件。文件主名、依赖名和库名都叫 `greeting`。
+第二份清单 `app/direct.z42.toml` 用 `zbin` 指向准备发布的文件。文件主名、依赖名和库名都叫 `greeting`。三个应用共用源码，各自使用独立的构建目录，避免覆盖同名的 `greeting.zbin`。
 
 ```toml
 {{#include ../../../../examples/practice/packages/app/direct.z42.toml}}
@@ -80,6 +80,9 @@ cat > app/cached.z42.toml <<EOF
 name = "fromcache"
 version = "1.0.0"
 kind = "exe"
+
+[build]
+output_dir = "artifacts/fromcache/\${profile}"
 
 [sources]
 include = ["Main.z42"]
