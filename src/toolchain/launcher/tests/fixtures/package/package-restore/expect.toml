@@ -57,6 +57,16 @@ absent = ["unpacked/lib.z42", "unpacked/ncleaf.zpkg"]
 same_bytes = [["unpacked/ncleaf.zbin", "leafsrc/artifacts/release/dist/ncleaf.zbin"]]
 
 [[step]]
+args = ["package", "inspect", "library.zpkg", "--verbose"]
+exit = 0
+stdout_contains = ["library ncleaf 0.1.0", " bytes", "ncleaf.zbin", "ncleaf.zsym"]
+
+[[step]]
+args = ["publish", "middle/z42.toml", "-o", "middle-out"]
+exit = 0
+exists = ["middle-out/ncmid.zbin"]
+
+[[step]]
 args = ["run", "restore.z42", "--", "{sdk}/z42{exe}"]
 env = { Z42_CACHE_DIR = "{case}/cache" }
 exit = 0

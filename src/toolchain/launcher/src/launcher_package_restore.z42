@@ -39,8 +39,7 @@ sealed class PackageRestoreCommand : Command {
         target.OsVersion = this.OsVersion;
         string stage = Directory.CreateTempDir("z42-restore-");
         try {
-            var closure = new PackageRestore(stage, libraries ? null : target);
-            closure.Resolve(this.Id);
+            var closure = _resolvePackage(stage, this.Id, libraries ? null : target);
             string output = libraries ? PackageCache.LibraryDirectory(this.Id) : this.Output;
             _restorePayload(closure, target.Rid, output);
             if (libraries) { Console.WriteLine(output); }
@@ -50,6 +49,28 @@ sealed class PackageRestoreCommand : Command {
             return 1;
         } finally { Directory.Delete(stage, true); }
     }
+}
+
+PackageRestore _resolvePackage(string stage, string id, PackageTarget target) {
+    var closure = new PackageRestore(stage, target);
+    try { closure.Resolve(id, _sdkLibs()); }
+    finally {
+        foreach (var warning in closure.Warnings) { ConsoleError.WriteLine("warning: " + warning); }
+    }
+    return closure;
+}
+
+void _verifyPackage(string id) {
+    string stage = Directory.CreateTempDir("z42-verify-");
+    try { _resolvePackage(stage, id, null); }
+    finally { Directory.Delete(stage, true); }
+}
+
+void _cleanRestoredLibraries(string id) {
+    string dir = PackageCache.LibraryDirectory(id);
+    if (!Directory.Exists(dir)) { return; }
+    DeploymentCopies.RetireAll(dir, ".z42-restore-");
+    if (Directory.Enumerate(dir).Length == 0) { Directory.Delete(dir, false); }
 }
 
 // Match the SDK host generators: Android assets and jniLibs, iOS's folder reference,
