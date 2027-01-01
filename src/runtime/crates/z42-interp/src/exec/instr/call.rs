@@ -364,6 +364,16 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
             }
         }
     }
+    if let Some(site) = target_plan.hash_lookup.as_deref() {
+        if !DEBUG && effective_mta.len == 0 {
+            if let Some(value) =
+                unsafe { site.try_lookup(&engine.services.layout, frame.regs(), args_slice) }
+            {
+                frame.set(dst, value);
+                return StepResult::Continue;
+            }
+        }
+    }
     let outcome = unsafe {
         exec_function_from_regs(
             engine,

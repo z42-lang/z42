@@ -7,7 +7,7 @@ use z42_abi::types::{
     value_tag, AbiOpaqueSpan, AbiOutcomeKind, AbiStr, AbiU32Span, AbiValue, FuncHandle,
     ModuleHandle, ThreadHandle,
 };
-use z42_rs::engine::ir::{IrFunction, IrInsn};
+use z42_rs::engine::ir::IrFunction;
 
 use crate::exec::{
     exec_ctor_from_regs, exec_function_from_receiver_regs, frame_call_failed, locate_error,
@@ -172,6 +172,7 @@ pub(crate) unsafe fn exec_obj_new_for_bc(
 pub(crate) unsafe fn try_receiver_stores(
     engine: &BaselineEngine,
     plan: &PreparedPlan,
+    stores: &[(u32, *const c_void)],
     obj: AbiValue,
     regs: &[AbiValue],
     args: &[u32],
@@ -180,31 +181,33 @@ pub(crate) unsafe fn try_receiver_stores(
         regs.get(r as usize).is_some_and(|v| {
             matches!(
                 v.tag,
-                value_tag::I64 | value_tag::F64 | value_tag::BOOL | value_tag::NULL
+                value_tag::I64
+                    | value_tag::F64
+                    | value_tag::BOOL
+                    | value_tag::CHAR
+                    | value_tag::NULL
             )
         })
     }) {
         return false;
     }
     let ir = unsafe { plan.ir() };
-    for insn in unsafe { ir.insns() } {
-        if let IrInsn::FieldSet { val, ic_ptr, .. } = *insn {
-            let value = if val < plan.param_count {
-                regs[args[val as usize - 1] as usize]
-            } else {
-                AbiValue::NULL
-            };
-            if !unsafe {
-                crate::exec::fast_mem::try_inline_field_set(
-                    &engine.services.layout,
-                    ir,
-                    obj,
-                    value,
-                    ic_ptr,
-                )
-            } {
-                return false;
-            }
+    for &(src, ic_ptr) in stores {
+        let value = if src == 0 {
+            AbiValue::NULL
+        } else {
+            regs[args[src as usize - 1] as usize]
+        };
+        if !unsafe {
+            crate::exec::fast_mem::try_inline_field_set(
+                &engine.services.layout,
+                ir,
+                obj,
+                value,
+                ic_ptr,
+            )
+        } {
+            return false;
         }
     }
     true
@@ -263,15 +266,15 @@ pub(crate) unsafe fn run_interp_ctor_plan<const DEBUG: bool>(
     obj: AbiValue,
 ) -> StepResult {
     let args_slice = unsafe { args.as_slice() };
-    if !DEBUG
-        && plan.stores_only
-        && args_slice.len() + 1 == plan.param_count as usize
-        && unsafe { try_receiver_stores(engine, plan, obj, frame.regs(), args_slice) }
-    {
-        // Publish the only root before polling. The destination can alias an argument.
-        frame.set(dst, obj);
-        unsafe { engine.services.check_safepoint(thread) };
-        return StepResult::Continue;
+    if !DEBUG && args_slice.len() + 1 == plan.param_count as usize {
+        if let Some(stores) = plan.ctor_stores.as_deref() {
+            if unsafe { try_receiver_stores(engine, plan, stores, obj, frame.regs(), args_slice) } {
+                // Publish the only root before polling. The destination can alias an argument.
+                frame.set(dst, obj);
+                unsafe { engine.services.check_safepoint(thread) };
+                return StepResult::Continue;
+            }
+        }
     }
     let outcome = unsafe {
         exec_ctor_from_regs(engine, thread, module, plan, obj, frame.regs(), args_slice)

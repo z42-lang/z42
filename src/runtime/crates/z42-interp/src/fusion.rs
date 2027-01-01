@@ -189,6 +189,7 @@ pub(crate) fn as_cmp(ins: &IrInsn) -> Option<(CmpOp, u32, u32, u32)> {
 }
 
 pub(crate) use z42_rs::engine::append::GuardedAppend;
+pub(crate) use z42_rs::engine::guarded_hash::GuardedHashLookup;
 pub(crate) use z42_rs::engine::index_get::GuardedIndexGet;
 
 pub(crate) fn guarded_append(ir: &IrFunction, cfg: FusionKnobs) -> Option<Box<GuardedAppend>> {
@@ -205,35 +206,71 @@ pub(crate) fn guarded_index_get(ir: &IrFunction, cfg: FusionKnobs) -> Option<Box
     GuardedIndexGet::from_ir(ir, ir.max_reg).map(Box::new)
 }
 
-/// Only stores to the fresh receiver, sourced from parameters or a null
-/// temporary. No reads, calls, or other observable effects may precede a miss.
-pub(crate) fn receiver_stores(ir: &IrFunction, cfg: FusionKnobs) -> bool {
-    if cfg.no_fusion || !cfg.typing_enabled || ir.blocks_len != 1 || ir.param_count < 2
-        || ir.exceptions_len != 0 || (ir.method_flags & 0xFF) != 0
+pub(crate) fn guarded_hash_lookup(
+    ir: &IrFunction,
+    cfg: FusionKnobs,
+) -> Option<Box<GuardedHashLookup>> {
+    if cfg.no_fusion || !cfg.typing_enabled {
+        return None;
+    }
+    GuardedHashLookup::from_ir(ir, ir.max_reg).map(Box::new)
+}
+
+/// Pre-decode a constructor body that consists solely of stores to the fresh receiver (`r0`),
+/// sourced from parameters (`1..param_count`) or a null temporary (`0` sentinel).
+/// No reads, calls, or other observable effects may precede a miss.
+pub(crate) fn receiver_store_plan(
+    ir: &IrFunction,
+    cfg: FusionKnobs,
+) -> Option<Box<[(u32, *const core::ffi::c_void)]>> {
+    if cfg.no_fusion
+        || !cfg.typing_enabled
+        || ir.blocks_len != 1
+        || ir.param_count < 2
+        || ir.exceptions_len != 0
+        || (ir.method_flags & 0xFF) != 0
     {
-        return false;
+        return None;
     }
     // SAFETY: same immutable Core spans as tail fusion.
     let block = &unsafe { ir.blocks() }[0];
-    if !matches!(block.terminator, IrTerm::RetVoid) || block.insns_start != 0
-        || block.insns_len as usize != ir.insns_len || ir.insns_len == 0
+    if !matches!(block.terminator, IrTerm::RetVoid)
+        || block.insns_start != 0
+        || block.insns_len as usize != ir.insns_len
+        || ir.insns_len == 0
     {
-        return false;
+        return None;
     }
     let mut null = None;
-    let mut stores = false;
+    let mut out = Vec::with_capacity(ir.insns_len);
     for insn in unsafe { ir.insns() } {
         match *insn {
-            IrInsn::ConstNull { dst } if dst >= ir.param_count && dst < ir.max_reg => null = Some(dst),
-            IrInsn::FieldSet { obj: 0, val, ic_ptr, .. }
-                if !ic_ptr.is_null() && ((1..ir.param_count).contains(&val) || Some(val) == null) =>
-            {
-                stores = true;
+            IrInsn::ConstNull { dst } if dst >= ir.param_count && dst < ir.max_reg => {
+                null = Some(dst);
             }
-            _ => return false,
+            IrInsn::FieldSet {
+                obj: 0,
+                val,
+                ic_ptr,
+                ..
+            } if !ic_ptr.is_null() => {
+                if (1..ir.param_count).contains(&val) {
+                    out.push((val, ic_ptr));
+                } else if Some(val) == null {
+                    out.push((0, ic_ptr));
+                } else {
+                    return None;
+                }
+            }
+            _ => return None,
         }
     }
-    stores
+    (!out.is_empty()).then(|| out.into_boxed_slice())
+}
+
+#[cfg(test)]
+pub(crate) fn receiver_stores(ir: &IrFunction, cfg: FusionKnobs) -> bool {
+    receiver_store_plan(ir, cfg).is_some()
 }
 
 #[cfg(test)]

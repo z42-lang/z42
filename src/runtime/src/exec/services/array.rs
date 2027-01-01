@@ -539,6 +539,34 @@ unsafe extern "C" fn str_from_utf8_fast(
     0
 }
 
+unsafe extern "C" fn array_set_ref_fast(
+    thread: ThreadHandle,
+    arr_payload: u64,
+    idx: usize,
+    val: AbiValue,
+) -> u8 {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 1;
+    };
+    let arr_val = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: arr_payload,
+    };
+    let Value::Array(arr_ref) = abi_to_val(arr_val) else {
+        return 1;
+    };
+    {
+        let a = arr_ref.borrow();
+        if a.mode() != crate::object::ArrayMode::Ref || idx >= a.len() {
+            return 1;
+        }
+    }
+    let v = abi_to_val(val);
+    crate::object::store_array_element(ctx.heap(), &arr_ref, idx, &v);
+    0
+}
+
 pub(super) static SERVICE: ArrayService = ArrayService {
     header: ApiHeader::of::<ArrayService>(ArrayService::VERSION),
     array_new,
@@ -551,6 +579,7 @@ pub(super) static SERVICE: ArrayService = ArrayService {
     array_new_zeroed_fast,
     str_from_utf8_fast,
     array_len,
+    array_set_ref_fast,
     packed_data_frame,
     ref_data_frame,
 };

@@ -412,6 +412,65 @@ impl Program {
                             return (pc_idx + 1, next_sp);
                         }
                     }
+                    if let Some(hash_lookup) = target_plan.hash_lookup.as_deref() {
+                        if let Some(val) =
+                            unsafe { hash_lookup.try_lookup(layout, regs_slice, args_slice) }
+                        {
+                            if let Some(cf) = self.call_fasts.get(usize::from(site)) {
+                                if cf.recv != CALL_FAST_INELIGIBLE
+                                    && cf.mono.load(Ordering::Relaxed) == MONO_EMPTY
+                                {
+                                    let mono = hash_lookup.fast_mono_word();
+                                    let target_ir = unsafe { &*target_plan.ir };
+                                    if mono != 0
+                                        && mono != MONO_EMPTY
+                                        && !target_ir.call_init_ready_ptr.is_null()
+                                        && !target_ir.barrier_epoch_ptr.is_null()
+                                        && !target_ir.symbol_ambiguity_ptr.is_null()
+                                    {
+                                        cf.ready_ptr.store(
+                                            target_ir
+                                                .call_init_ready_ptr
+                                                .cast::<AtomicU32>()
+                                                .cast_mut(),
+                                            Ordering::Relaxed,
+                                        );
+                                        cf.epoch_ptr.store(
+                                            target_ir
+                                                .barrier_epoch_ptr
+                                                .cast::<AtomicU32>()
+                                                .cast_mut(),
+                                            Ordering::Relaxed,
+                                        );
+                                        cf.amb_ptr.store(
+                                            target_ir
+                                                .symbol_ambiguity_ptr
+                                                .cast::<AtomicBool>()
+                                                .cast_mut(),
+                                            Ordering::Relaxed,
+                                        );
+                                        cf.kind.store(CALL_FAST_HASH, Ordering::Relaxed);
+                                        cf.mono.store(mono, Ordering::Release);
+                                    }
+                                }
+                            }
+                            unsafe {
+                                fast_mem::write_reg_raw(
+                                    frame.native.regs.ptr,
+                                    dst,
+                                    val.tag,
+                                    val.payload,
+                                );
+                            }
+                            sp_rem -= 1;
+                            let next_sp = if sp_rem == 0 {
+                                unsafe { refill_or_poll_safepoint(env, sp_init) }
+                            } else {
+                                pack_sp(sp_rem, sp_init)
+                            };
+                            return (pc_idx + 1, next_sp);
+                        }
+                    }
                     if !env.has_opt_engine {
                         break 'resolve Some(target_plan);
                     }
