@@ -1267,6 +1267,17 @@ fn private_type_owner_tracks_descriptor_until_reclaim() {
 #[cfg(feature = "interp")]
 #[test]
 fn suspended_static_frame_alone_keeps_private_plans_until_return() {
+    check_suspended_private_frame(false);
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn suspended_private_frame_resumes_after_cache_clear() {
+    check_suspended_private_frame(true);
+}
+
+#[cfg(feature = "interp")]
+fn check_suspended_private_frame(clear: bool) {
     use crate::object::Value;
     use crate::exec::outcome::ExecOutcome;
     use crate::tasks::async_cont::{ContinuationStep, resume_continuation_step};
@@ -1296,13 +1307,20 @@ fn suspended_static_frame_alone_keeps_private_plans_until_return() {
     drop(module);
     let (head, _) = ctx.exec().take_async_cont().unwrap();
     let root = ctx.heap().pin_root(Value::Object(head));
+    if clear {
+        let handle = ctx.heap().alloc_object(dummy_type_desc("Context"), vec![], NativeData::LoadContextHandle(context));
+        crate::corelib::core::assemblyloadcontext::typed::drop_plans(&ctx, &handle).unwrap();
+        assert_eq!(ctx.core().exec().engines.private_plan_count(), 0);
+    }
     ctx.loader().unload_context(context);
     ctx.heap().collect_full();
     assert!(weak.upgrade().is_some());
     assert!(ctx.loader().context_diagnostics(context).contains("Continuation=1"));
     let result = resume_continuation_step(&ctx, ctx.module().unwrap(), head).unwrap();
     assert!(matches!(result, ContinuationStep::Completed(ExecOutcome::Returned(Some(Value::I64(42))))));
+    assert_eq!(ctx.core().exec().engines.private_plan_count(), 1);
     ctx.heap().unpin_root(root);
     ctx.heap().collect_full();
+    assert_eq!(ctx.core().exec().engines.private_plan_count(), 0);
     assert!(weak.upgrade().is_none());
 }

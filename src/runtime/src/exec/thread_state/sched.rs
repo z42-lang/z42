@@ -2,10 +2,13 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use parking_lot::Mutex;
 
 use crate::object::Value;
+use crate::exec::engine::AssemblyPlans;
+use crate::object::identity::AssemblyId;
 use super::{NoSuspendGuard, OwnerCell, ThreadExecState};
 
 thread_local! {
@@ -58,6 +61,8 @@ pub(super) struct TaskSchedState {
     /// Nesting depth of synchronous callback boundaries that forbid task suspension.
     pub(super) no_suspend_depth: AtomicU32,
     pub(super) private_assembly: AtomicU32,
+    // Keep the baseline paired with the installed JIT even after ClearCaches.
+    active_plans: OwnerCell<Option<Arc<AssemblyPlans>>>,
     /// True while parked inside the scheduler's own idle wait (not user blocking native code).
     scheduler_idle_park: AtomicBool,
     /// Lock-free single-element LIFO handoff slot (`0` = empty) for zero-contention local scheduling.
@@ -93,6 +98,7 @@ impl TaskSchedState {
             scheduler_driver_depth: AtomicUsize::new(0),
             no_suspend_depth: AtomicU32::new(0),
             private_assembly: AtomicU32::new(0),
+            active_plans: OwnerCell::new(None),
             scheduler_idle_park: AtomicBool::new(false),
             local_runnext: AtomicU64::new(0),
             ready_turn: AtomicUsize::new(0),
@@ -222,20 +228,26 @@ impl ThreadExecState {
     }
 
     #[inline]
-    pub(crate) fn private_assembly(&self) -> crate::object::identity::AssemblyId {
-        crate::object::identity::AssemblyId(self.sched.private_assembly.load(Ordering::Relaxed))
+    pub(crate) fn private_assembly(&self) -> AssemblyId {
+        AssemblyId(self.sched.private_assembly.load(Ordering::Relaxed))
     }
 
     #[inline]
-    pub(crate) fn with_execution_context<R>(
+    pub(in crate::exec) fn active_private_plans(&self) -> Option<Arc<AssemblyPlans>> {
+        self.sched.active_plans.with(Clone::clone)
+    }
+
+    #[inline]
+    pub(in crate::exec) fn with_execution_context<R>(
         &self,
-        assembly: crate::object::identity::AssemblyId,
+        private: Option<(AssemblyId, &Arc<AssemblyPlans>)>,
         tier: Option<&crate::exec::engine::ActiveTier>,
         call: impl FnOnce() -> R,
     ) -> R {
         struct Restore<'a> {
             state: &'a ThreadExecState,
             prev_assembly: u32,
+            prev_plans: Option<Arc<AssemblyPlans>>,
             prev_engine: *mut core::ffi::c_void,
             #[cfg(feature = "jit")]
             prev_jit: *mut crate::exec::engine::ActiveTier,
@@ -246,15 +258,19 @@ impl ThreadExecState {
                 self.state.jit_head.optimizing_engine.store(self.prev_engine, Ordering::Release);
                 #[cfg(feature = "jit")]
                 self.state.jit_head.jit.store(self.prev_jit, Ordering::Release);
+                // Drop the displaced plans only after the owner-cell borrow ends.
+                self.state.sched.active_plans.with_mut(|slot| std::mem::swap(slot, &mut self.prev_plans));
             }
         }
         let prev_assembly = self.sched.private_assembly.load(Ordering::Relaxed);
         let prev_engine = self.jit_head.optimizing_engine.load(Ordering::Relaxed);
         #[cfg(feature = "jit")]
         let prev_jit = self.jit_head.jit.load(Ordering::Relaxed);
+        let (assembly, plans) = private.map_or((AssemblyId::ROOT, None), |(id, plans)| (id, Some(plans.clone())));
         let _restore = Restore {
             state: self,
             prev_assembly,
+            prev_plans: self.sched.active_plans.with_mut(|slot| std::mem::replace(slot, plans)),
             prev_engine,
             #[cfg(feature = "jit")]
             prev_jit,
