@@ -20,6 +20,7 @@ use reg_access::{
 mod reg_access;
 mod ctx;
 mod hoist;
+mod hoist_loops;
 mod bce;
 use ctx::TxCtx;
 mod value;
@@ -27,7 +28,9 @@ mod arith;
 mod compare;
 mod convert;
 mod call;
+mod call_ic;
 mod array;
+mod array_get;
 mod array_new;
 #[cfg(target_pointer_width = "64")]
 mod array_layout;
@@ -57,6 +60,8 @@ mod reg_var;
 mod predicates;
 mod emit_int;
 mod emit_fc;
+mod helper_refs;
+mod insn_dispatch;
 
 use control::*;
 use analysis::*;
@@ -189,240 +194,16 @@ pub(crate) fn translate_function(
         None
     };
 
-    // Pre-scan opcodes so we only declare helper FuncRefs actually reachable in this function,
-    // avoiding ~70 unused Cranelift Signature heap allocations per compiled function.
-    let mut need: u128 = 0;
-    const F_CONST_I32: u128 = 1 << 0;
-    const F_CONST_I64: u128 = 1 << 1;
-    const F_CONST_F64: u128 = 1 << 2;
-    const F_CONST_BOOL: u128 = 1 << 3;
-    const F_CONST_CHAR: u128 = 1 << 4;
-    const F_CONST_NULL: u128 = 1 << 5;
-    const F_CONST_STR: u128 = 1 << 6;
-    const F_COPY: u128 = 1 << 7;
-    const F_ADD: u128 = 1 << 8;
-    const F_SUB: u128 = 1 << 9;
-    const F_MUL: u128 = 1 << 10;
-    const F_DIV: u128 = 1 << 11;
-    const F_REM: u128 = 1 << 12;
-    const F_EQ: u128 = 1 << 13;
-    const F_NE: u128 = 1 << 14;
-    const F_LT: u128 = 1 << 15;
-    const F_LE: u128 = 1 << 16;
-    const F_GT: u128 = 1 << 17;
-    const F_GE: u128 = 1 << 18;
-    const F_AND: u128 = 1 << 19;
-    const F_OR: u128 = 1 << 20;
-    const F_NOT: u128 = 1 << 21;
-    const F_NEG: u128 = 1 << 22;
-    const F_BIT_AND: u128 = 1 << 23;
-    const F_BIT_OR: u128 = 1 << 24;
-    const F_BIT_XOR: u128 = 1 << 25;
-    const F_BIT_NOT: u128 = 1 << 26;
-    const F_SHL: u128 = 1 << 27;
-    const F_SHR: u128 = 1 << 28;
-    const F_STR_CONCAT: u128 = 1 << 29;
-    const F_TO_STR: u128 = 1 << 30;
-    const F_CALL: u128 = 1 << 31;
-    const F_BUILTIN: u128 = 1 << 32;
-    const F_NATIVE_MODULE: u128 = 1 << 33;
-    const F_ARRAY_NEW: u128 = 1 << 34;
-    const F_ARRAY_NEW_LIT: u128 = 1 << 35;
-    const F_ARRAY_GET: u128 = 1 << 36;
-    const F_ARRAY_SET: u128 = 1 << 37;
-    const F_ARRAY_LEN: u128 = 1 << 38;
-    const F_OBJ_NEW: u128 = 1 << 39;
-    const F_TYPEOF: u128 = 1 << 40;
-    const F_FIELD_GET: u128 = 1 << 41;
-    const F_FIELD_SET: u128 = 1 << 42;
-    const F_VCALL: u128 = 1 << 43;
-    const F_IS_INSTANCE: u128 = 1 << 44;
-    const F_AS_CAST: u128 = 1 << 45;
-    const F_STATIC_GET: u128 = 1 << 46;
-    const F_STATIC_SET: u128 = 1 << 47;
-    const F_STRUCT_ALLOC: u128 = 1 << 48;
-    const F_STRUCT_COPY: u128 = 1 << 49;
-    const F_STRUCT_COPY_DYN: u128 = 1 << 50;
-    const F_STRUCT_GET_PRIM: u128 = 1 << 51;
-    const F_STRUCT_SET_PRIM: u128 = 1 << 52;
-    const F_LOAD_FN: u128 = 1 << 53;
-    const F_MK_CLOS: u128 = 1 << 54;
-    const F_CALL_INDIRECT: u128 = 1 << 55;
-    const F_DEFAULT_OF: u128 = 1 << 56;
-    const F_METHOD_TYPE_ARG: u128 = 1 << 57;
-    const F_LOAD_WITNESS: u128 = 1 << 58;
-    const F_METHOD_STRUCT: u128 = 1 << 59;
-    const F_METHOD_DEFAULT: u128 = 1 << 60;
-    const F_CONVERT: u128 = 1 << 61;
-    const F_GET_BOOL: u128 = 1 << 62;
-    const F_THROW: u128 = 1 << 63;
-    const F_EXCEPTIONS: u128 = 1 << 64;
-    const F_LOAD_LOCAL_ADDR: u128 = 1 << 65;
-    const F_LOAD_ELEM_ADDR: u128 = 1 << 66;
-    const F_LOAD_FIELD_ADDR: u128 = 1 << 67;
-    const F_PIN_PTR: u128 = 1 << 68;
-    const F_UNPIN_PTR: u128 = 1 << 69;
+    let (need, has_async_builtin) =
+        helper_refs::scan_needed_helpers(blocks, insns, reg_types, aux_sites, exceptions);
 
-    if !exceptions.is_empty() {
-        need |= F_EXCEPTIONS;
-    }
-    for b in blocks {
-        match b.terminator {
-            z42_rs::engine::ir::IrTerm::BrCond { cond, .. } => {
-                if reg_types.get(cond as usize).copied() != Some(IrType::Bool) {
-                    need |= F_GET_BOOL;
-                }
-            }
-            z42_rs::engine::ir::IrTerm::Throw { .. } => need |= F_THROW | F_EXCEPTIONS,
-            _ => {}
-        }
-    }
-    let mut has_async_builtin = false;
-    for ins in insns {
-        if let IrInsn::Builtin { site, .. } = *ins {
-            if let Some(IrAuxSite::Builtin { name, .. }) = aux_sites.get(site as usize) {
-                let s = unsafe { name.as_str() };
-                if matches!(s, "__async_suspend" | "__await_task" | "__sync_await") {
-                    has_async_builtin = true;
-                }
-            }
-        }
-        need |= match *ins {
-            IrInsn::ConstI32 { .. } => F_CONST_I32,
-            IrInsn::ConstI64 { .. } => F_CONST_I64,
-            IrInsn::ConstF64 { .. } => F_CONST_F64,
-            IrInsn::ConstBool { .. } => F_CONST_BOOL,
-            IrInsn::ConstChar { .. } => F_CONST_CHAR,
-            IrInsn::ConstNull { .. } => F_CONST_NULL,
-            IrInsn::ConstStr { .. } => F_CONST_STR,
-            IrInsn::Copy { .. } => F_COPY,
-            IrInsn::Add { .. } => F_ADD,
-            IrInsn::Sub { .. } => F_SUB,
-            IrInsn::Mul { .. } => F_MUL,
-            IrInsn::Div { .. } => F_DIV,
-            IrInsn::Rem { .. } => F_REM,
-            IrInsn::Eq { .. } => F_EQ,
-            IrInsn::Ne { .. } => F_NE,
-            IrInsn::Lt { .. } => F_LT,
-            IrInsn::Le { .. } => F_LE,
-            IrInsn::Gt { .. } => F_GT,
-            IrInsn::Ge { .. } => F_GE,
-            IrInsn::And { .. } => F_AND,
-            IrInsn::Or { .. } => F_OR,
-            IrInsn::Not { .. } => F_NOT,
-            IrInsn::Neg { .. } => F_NEG,
-            IrInsn::BitAnd { .. } => F_BIT_AND,
-            IrInsn::BitOr { .. } => F_BIT_OR,
-            IrInsn::BitXor { .. } => F_BIT_XOR,
-            IrInsn::BitNot { .. } => F_BIT_NOT,
-            IrInsn::Shl { .. } => F_SHL,
-            IrInsn::Shr { .. } => F_SHR,
-            IrInsn::StrConcat { .. } => F_STR_CONCAT,
-            IrInsn::ToStr { .. } => F_TO_STR,
-            IrInsn::Call { .. } => F_CALL,
-            IrInsn::Builtin { .. } => F_BUILTIN | F_COPY,
-            IrInsn::CallNative { .. } => F_NATIVE_MODULE,
-            IrInsn::ArrayNew { .. } => F_ARRAY_NEW,
-            IrInsn::ArrayNewLit { .. } => F_ARRAY_NEW_LIT,
-            IrInsn::ArrayGet { .. } => F_ARRAY_GET,
-            IrInsn::ArraySet { .. } => F_ARRAY_SET,
-            IrInsn::ArrayLen { .. } => F_ARRAY_LEN,
-            IrInsn::ObjNew { .. } => F_OBJ_NEW,
-            IrInsn::Typeof { .. } => F_TYPEOF,
-            IrInsn::FieldGet { .. } => F_FIELD_GET,
-            IrInsn::FieldSet { .. } => F_FIELD_SET,
-            IrInsn::VCall { .. } => F_VCALL,
-            IrInsn::IsInstance { .. } => F_IS_INSTANCE,
-            IrInsn::AsCast { .. } => F_AS_CAST,
-            IrInsn::StaticGet { .. } => F_STATIC_GET,
-            IrInsn::StaticSet { .. } => F_STATIC_SET,
-            IrInsn::StructAlloc { .. } => F_STRUCT_ALLOC,
-            IrInsn::StructCopy { .. } => F_STRUCT_COPY,
-            IrInsn::StructCopyDynamic { .. } => F_STRUCT_COPY_DYN,
-            IrInsn::StructFieldGetPrim { .. } => F_STRUCT_GET_PRIM,
-            IrInsn::StructFieldSetPrim { .. } => F_STRUCT_SET_PRIM,
-            IrInsn::LoadFn { .. } => F_LOAD_FN,
-            IrInsn::MkClos { .. } => F_MK_CLOS,
-            IrInsn::CallIndirect { .. } => F_CALL_INDIRECT,
-            IrInsn::DefaultOf { .. } => F_DEFAULT_OF,
-            IrInsn::MethodTypeArg { .. } => F_METHOD_TYPE_ARG,
-            IrInsn::LoadMethodWitness { .. } => F_LOAD_WITNESS,
-            IrInsn::MethodStructAlloc { .. } => F_METHOD_STRUCT,
-            IrInsn::MethodDefault { .. } => F_METHOD_DEFAULT,
-            IrInsn::Convert { .. } => F_CONVERT,
-            IrInsn::LoadLocalAddr { .. } => F_LOAD_LOCAL_ADDR,
-            IrInsn::LoadElemAddr { .. } => F_LOAD_ELEM_ADDR,
-            IrInsn::LoadFieldAddr { .. } => F_LOAD_FIELD_ADDR,
-            IrInsn::PinPtr { .. } => F_PIN_PTR,
-            IrInsn::UnpinPtr { .. } => F_UNPIN_PTR,
-            _ => 0,
-        };
-    }
-
-    // Sentinel placeholder for helpers unreachable in this function (must stay < u32::MAX,
-    // which Cranelift reserves as the PackedOption None tag).
-    let unused_ref = cranelift_codegen::ir::FuncRef::from_u32(u32::MAX - 1);
-    macro_rules! imp {
-        ($id:expr) => {
-            jit.declare_func_in_func($id, builder.func)
-        };
-    }
-    macro_rules! imp_if {
-        ($mask:expr, $id:expr) => {
-            if (need & ($mask)) != 0 {
-                jit.declare_func_in_func($id, builder.func)
-            } else {
-                unused_ref
-            }
-        };
-    }
-
-    let hr_check_safepoint_slow = imp!(helper_ids.check_safepoint_slow);
-    let hr_stack_overflow = imp!(helper_ids.stack_overflow);
-
-    let hr_const_i32 = imp_if!(F_CONST_I32, helper_ids.const_i32);
-    let hr_const_i64 = imp_if!(F_CONST_I64, helper_ids.const_i64);
-    let hr_const_f64 = imp_if!(F_CONST_F64, helper_ids.const_f64);
-    let hr_const_bool = imp_if!(F_CONST_BOOL, helper_ids.const_bool);
-    let hr_const_char = imp_if!(F_CONST_CHAR, helper_ids.const_char);
-    let hr_const_null = imp_if!(F_CONST_NULL, helper_ids.const_null);
-    let hr_const_str = imp_if!(F_CONST_STR, helper_ids.const_str);
-    let hr_copy = imp_if!(F_COPY, helper_ids.copy);
-    let hr_add = imp_if!(F_ADD, helper_ids.arith.add);
-    let hr_sub = imp_if!(F_SUB, helper_ids.arith.sub);
-    let hr_mul = imp_if!(F_MUL, helper_ids.arith.mul);
-    let hr_div = imp_if!(F_DIV, helper_ids.arith.div);
-    let hr_rem = imp_if!(F_REM, helper_ids.arith.rem);
-    let hr_eq = imp_if!(F_EQ, helper_ids.arith.eq);
-    let hr_ne = imp_if!(F_NE, helper_ids.arith.ne);
-    let hr_lt = imp_if!(F_LT, helper_ids.arith.lt);
-    let hr_le = imp_if!(F_LE, helper_ids.arith.le);
-    let hr_gt = imp_if!(F_GT, helper_ids.arith.gt);
-    let hr_ge = imp_if!(F_GE, helper_ids.arith.ge);
-    let hr_and = imp_if!(F_AND, helper_ids.arith.and);
-    let hr_or = imp_if!(F_OR, helper_ids.arith.or);
-    let hr_not = imp_if!(F_NOT, helper_ids.arith.not);
-    let hr_neg = imp_if!(F_NEG, helper_ids.arith.neg);
-    let hr_bit_and = imp_if!(F_BIT_AND, helper_ids.arith.bit_and);
-    let hr_bit_or = imp_if!(F_BIT_OR, helper_ids.arith.bit_or);
-    let hr_bit_xor = imp_if!(F_BIT_XOR, helper_ids.arith.bit_xor);
-    let hr_bit_not = imp_if!(F_BIT_NOT, helper_ids.arith.bit_not);
-    let hr_shl = imp_if!(F_SHL, helper_ids.arith.shl);
-    let hr_shr = imp_if!(F_SHR, helper_ids.arith.shr);
-    let hr_eq_str = imp_if!(F_EQ | F_NE, helper_ids.arith.eq_str);
-    let hr_str_index_of = imp_if!(F_CALL | F_VCALL, helper_ids.arith.str_index_of);
-    let hr_add_str = imp_if!(F_ADD, helper_ids.arith.add_str);
-    let hr_to_str_u64 = imp_if!(F_TO_STR, helper_ids.arith.to_str_u64);
-    let hr_add_str_u64 = imp_if!(F_ADD, helper_ids.arith.add_str_u64);
-    let hr_str_concat = imp_if!(F_STR_CONCAT, helper_ids.str_concat);
-    let hr_to_str = imp_if!(F_TO_STR, helper_ids.to_str);
     let in_loop = hoist::loop_blocks(blocks);
     let is_throw_block: Vec<bool> = blocks
         .iter()
         .map(|b| matches!(b.terminator, z42_rs::engine::ir::IrTerm::Throw { .. }))
         .collect();
     let (enable_direct_call_ic, allow_non_loop_direct_calls) = should_enable_direct_call_ic(
-        (need & (F_CALL | F_VCALL | F_OBJ_NEW)) != 0,
+        (need & (helper_refs::F_CALL | helper_refs::F_VCALL | helper_refs::F_OBJ_NEW)) != 0,
         func_name,
         func.max_reg,
         blocks,
@@ -434,19 +215,6 @@ pub(crate) fn translate_function(
         aux_sites,
     );
 
-    let hr_call = imp_if!(F_CALL, helper_ids.call);
-    let hr_call_append = imp_if!(F_CALL, helper_ids.call_append);
-    let hr_call_direct = if enable_direct_call_ic {
-        jit.declare_func_in_func(helper_ids.call_direct, builder.func)
-    } else {
-        hr_stack_overflow
-    };
-    let hr_call_mta = imp_if!(F_CALL, helper_ids.call_mta);
-    let hr_direct_call_post_cold = if enable_direct_call_ic {
-        jit.declare_func_in_func(helper_ids.direct_call_post_cold, builder.func)
-    } else {
-        hr_stack_overflow
-    };
     let (sig_jit_fn, direct_call_frame_slot) = if enable_direct_call_ic {
         let mut s = jit.make_signature();
         s.params.push(AbiParam::new(ptr));
@@ -549,85 +317,24 @@ pub(crate) fn translate_function(
     } else {
         local_count_normal > 8
     };
-    let hr_null_locals = if need_null_helper {
-        Some(jit.declare_func_in_func(helper_ids.null_locals, builder.func))
-    } else {
-        None
-    };
-    let hr_builtin = imp_if!(F_BUILTIN, helper_ids.builtin);
-    let hr_capture_direct_suspend = imp_if!(F_CALL | F_VCALL | F_CALL_INDIRECT | F_BUILTIN, helper_ids.capture_direct_suspend);
-    let hr_native_module = imp_if!(F_NATIVE_MODULE, helper_ids.native_module);
-    let hr_array_new = imp_if!(F_ARRAY_NEW, helper_ids.array_new);
-    let hr_array_new_zeroed_fast = imp_if!(F_ARRAY_NEW, helper_ids.array_new_zeroed_fast);
-    let hr_str_from_utf8_fast = imp_if!(F_CALL, helper_ids.str_from_utf8_fast);
-    let hr_array_new_lit = imp_if!(F_ARRAY_NEW_LIT, helper_ids.array_new_lit);
-    let hr_array_get = imp_if!(F_ARRAY_GET, helper_ids.array_get);
-    let hr_array_data_opt = imp_if!(F_ARRAY_GET | F_ARRAY_SET, helper_ids.array_data_opt);
-    let hr_array_data = hr_array_data_opt;
-    let hr_array_ref_data = imp_if!(F_ARRAY_GET, helper_ids.array_ref_data_opt);
-    let hr_array_set = imp_if!(F_ARRAY_SET, helper_ids.array_set);
-    let hr_array_len = imp_if!(F_ARRAY_LEN, helper_ids.array_len);
-    let hr_obj_new = imp_if!(F_OBJ_NEW, helper_ids.obj_new);
-    let hr_obj_new_ctorless_fast = imp_if!(F_OBJ_NEW, helper_ids.obj_new_ctorless_fast);
-    let hr_obj_new_plain_alloc_fast = if enable_direct_call_ic && (need & F_OBJ_NEW) != 0 {
-        jit.declare_func_in_func(helper_ids.obj_new_plain_alloc_fast, builder.func)
-    } else {
-        hr_stack_overflow
-    };
-    let hr_obj_new_direct = if enable_direct_call_ic && (need & F_OBJ_NEW) != 0 {
-        jit.declare_func_in_func(helper_ids.obj_new_direct, builder.func)
-    } else {
-        hr_stack_overflow
-    };
-    let hr_typeof = imp_if!(F_TYPEOF, helper_ids.typeof_op);
-    let hr_field_get = imp_if!(F_FIELD_GET, helper_ids.field_get);
-    let hr_field_set = imp_if!(F_FIELD_SET, helper_ids.field_set);
-    let hr_vcall = imp_if!(F_VCALL, helper_ids.vcall);
-    let hr_vcall_leaf = imp_if!(F_VCALL, helper_ids.vcall_leaf);
-    let hr_vcall_direct = if enable_direct_call_ic && (need & F_VCALL) != 0 {
-        jit.declare_func_in_func(helper_ids.vcall_direct, builder.func)
-    } else {
-        hr_stack_overflow
-    };
-    let hr_vcall_mta = imp_if!(F_VCALL, helper_ids.vcall_mta);
-    let hr_is_instance = imp_if!(F_IS_INSTANCE, helper_ids.is_instance);
-    let hr_is_instance_ic = imp_if!(F_IS_INSTANCE, helper_ids.is_instance_ic);
-    let hr_as_cast = imp_if!(F_AS_CAST, helper_ids.as_cast);
-    let hr_as_cast_ic = imp_if!(F_AS_CAST, helper_ids.as_cast_ic);
-    let hr_static_get = imp_if!(F_STATIC_GET, helper_ids.static_get);
-    let hr_static_set = imp_if!(F_STATIC_SET, helper_ids.static_set);
-    let hr_struct_alloc = imp_if!(F_STRUCT_ALLOC, helper_ids.struct_alloc);
-    let hr_struct_alloc_fast = imp_if!(F_STRUCT_ALLOC, helper_ids.struct_alloc_fast);
-    let hr_struct_copy = imp_if!(F_STRUCT_COPY, helper_ids.struct_copy);
-    let hr_struct_copy_dynamic = imp_if!(F_STRUCT_COPY_DYN, helper_ids.struct_copy_dynamic);
-    let hr_struct_field_get_prim = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_prim);
-    let hr_struct_field_get_fast = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_fast);
-    let hr_struct_field_get_scalar = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_scalar);
-    let hr_struct_field_set_prim = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_prim);
-    let hr_struct_field_set_fast = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_fast);
-    let hr_struct_field_set_scalar = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_scalar);
-    let hr_load_local_addr = imp_if!(F_LOAD_LOCAL_ADDR, helper_ids.load_local_addr);
-    let hr_load_elem_addr = imp_if!(F_LOAD_ELEM_ADDR, helper_ids.load_elem_addr);
-    let hr_load_field_addr = imp_if!(F_LOAD_FIELD_ADDR, helper_ids.load_field_addr);
-    let hr_pin_ptr = imp_if!(F_PIN_PTR, helper_ids.pin_ptr);
-    let hr_unpin_ptr = imp_if!(F_UNPIN_PTR, helper_ids.unpin_ptr);
-    let hr_get_bool = imp_if!(F_GET_BOOL, helper_ids.get_bool);
-    let hr_throw = imp_if!(F_THROW, helper_ids.throw);
-    let hr_install_catch = imp_if!(F_EXCEPTIONS, helper_ids.install_catch);
-    let hr_install_local_catch = imp_if!(F_EXCEPTIONS, helper_ids.install_local_catch);
-    let hr_match_catch_type = imp_if!(F_EXCEPTIONS, helper_ids.match_catch_type);
-    let hr_fatal_pending = imp_if!(F_EXCEPTIONS, helper_ids.fatal_pending);
-    let hr_load_fn = imp_if!(F_LOAD_FN, helper_ids.load_fn);
-    let hr_mk_clos = imp_if!(F_MK_CLOS, helper_ids.mk_clos);
-    let hr_call_indirect = imp_if!(F_CALL_INDIRECT, helper_ids.call_indirect);
-    let hr_default_of = imp_if!(F_DEFAULT_OF, helper_ids.default_of);
-    let hr_method_type_arg = imp_if!(F_METHOD_TYPE_ARG, helper_ids.method_type_arg);
-    let hr_load_method_witness = imp_if!(F_LOAD_WITNESS, helper_ids.load_method_witness);
-    let hr_method_struct_alloc = imp_if!(F_METHOD_STRUCT, helper_ids.method_struct_alloc);
-    let hr_method_default = imp_if!(F_METHOD_DEFAULT, helper_ids.method_default);
-    let hr_convert = imp_if!(F_CONVERT, helper_ids.convert);
 
-    emit_stack_check(&mut builder, ptr, layout, ctx_val, frame_val, hr_stack_overflow);
+    let helpers = helper_refs::DeclaredHelpers::declare(
+        jit,
+        builder.func,
+        helper_ids,
+        need,
+        enable_direct_call_ic,
+        need_null_helper,
+    );
+
+    emit_stack_check(
+        &mut builder,
+        ptr,
+        layout,
+        ctx_val,
+        frame_val,
+        helpers.hr_stack_overflow,
+    );
 
     let regs_base = builder.ins().load(
         ptr,
@@ -644,7 +351,7 @@ pub(crate) fn translate_function(
     // from both prologue nulling and `Function::jit_gc_root_mask`.
     if entry_mode == EntryMode::Normal {
         let flags = MemFlagsData::trusted();
-        if let Some(hr_nl) = hr_null_locals {
+        if let Some(hr_nl) = helpers.hr_null_locals {
             let start = builder.ins().iconst(ptr, first_local as i64);
             let end = builder.ins().iconst(ptr, frame_len_normal as i64);
             builder.ins().call(hr_nl, &[regs_base, start, end]);
@@ -666,7 +373,14 @@ pub(crate) fn translate_function(
         }
     }
 
-    emit_safepoint_check(&mut builder, layout, ctx_val, frame_val, hr_check_safepoint_slow, 0);
+    emit_safepoint_check(
+        &mut builder,
+        layout,
+        ctx_val,
+        frame_val,
+        helpers.hr_check_safepoint_slow,
+        0,
+    );
 
     let direct_call_ctx = if let (Some(sig), Some(nf_slot)) = (sig_jit_fn, direct_call_frame_slot) {
         let flags = MemFlagsData::trusted();
@@ -736,8 +450,10 @@ pub(crate) fn translate_function(
     }
 
     let can_hoist_b0 = hoist::can_hoist_after_entry(blocks, &in_loop, exceptions);
-    let hoist_arr_hr = ((need & (F_ARRAY_GET | F_ARRAY_SET)) != 0).then_some(hr_array_data_opt);
-    let hoist_ref_hr = ((need & F_ARRAY_GET) != 0).then_some(hr_array_ref_data);
+    let hoist_arr_hr = ((need & (helper_refs::F_ARRAY_GET | helper_refs::F_ARRAY_SET)) != 0)
+        .then_some(helpers.hr_array_data_opt);
+    let hoist_ref_hr =
+        ((need & helper_refs::F_ARRAY_GET) != 0).then_some(helpers.hr_array_ref_data);
 
     let mut hoisted_arrays = std::collections::HashMap::new();
     let mut hoisted_fields = field_ic::HoistedFields::new();
@@ -943,112 +659,112 @@ pub(crate) fn translate_function(
                 hoisted_ref_arrays: &mut hoisted_ref_arrays,
                 scoped_hoists: &mut scoped_hoists,
                 hoist_preheaders: &hoist_plan.is_preheader,
-                hr_array_ref_data,
-                hr_const_i32,
-                hr_const_i64,
-                hr_const_f64,
-                hr_const_bool,
-                hr_const_char,
-                hr_const_null,
-                hr_const_str,
-                hr_copy,
-                hr_add,
-                hr_sub,
-                hr_mul,
-                hr_div,
-                hr_rem,
-                hr_eq,
-                hr_ne,
-                hr_lt,
-                hr_le,
-                hr_gt,
-                hr_ge,
-                hr_and,
-                hr_or,
-                hr_not,
-                hr_neg,
-                hr_bit_and,
-                hr_bit_or,
-                hr_bit_xor,
-                hr_bit_not,
-                hr_shl,
-                hr_shr,
-                hr_eq_str,
-                hr_str_index_of,
-                hr_add_str,
-                hr_to_str_u64,
-                hr_add_str_u64,
-                hr_str_concat,
-                hr_to_str,
-                hr_call,
-                hr_call_append,
-                hr_call_direct,
-                hr_call_mta,
-                hr_direct_call_post_cold,
+                hr_array_ref_data: helpers.hr_array_ref_data,
+                hr_const_i32: helpers.hr_const_i32,
+                hr_const_i64: helpers.hr_const_i64,
+                hr_const_f64: helpers.hr_const_f64,
+                hr_const_bool: helpers.hr_const_bool,
+                hr_const_char: helpers.hr_const_char,
+                hr_const_null: helpers.hr_const_null,
+                hr_const_str: helpers.hr_const_str,
+                hr_copy: helpers.hr_copy,
+                hr_add: helpers.hr_add,
+                hr_sub: helpers.hr_sub,
+                hr_mul: helpers.hr_mul,
+                hr_div: helpers.hr_div,
+                hr_rem: helpers.hr_rem,
+                hr_eq: helpers.hr_eq,
+                hr_ne: helpers.hr_ne,
+                hr_lt: helpers.hr_lt,
+                hr_le: helpers.hr_le,
+                hr_gt: helpers.hr_gt,
+                hr_ge: helpers.hr_ge,
+                hr_and: helpers.hr_and,
+                hr_or: helpers.hr_or,
+                hr_not: helpers.hr_not,
+                hr_neg: helpers.hr_neg,
+                hr_bit_and: helpers.hr_bit_and,
+                hr_bit_or: helpers.hr_bit_or,
+                hr_bit_xor: helpers.hr_bit_xor,
+                hr_bit_not: helpers.hr_bit_not,
+                hr_shl: helpers.hr_shl,
+                hr_shr: helpers.hr_shr,
+                hr_eq_str: helpers.hr_eq_str,
+                hr_str_index_of: helpers.hr_str_index_of,
+                hr_add_str: helpers.hr_add_str,
+                hr_to_str_u64: helpers.hr_to_str_u64,
+                hr_add_str_u64: helpers.hr_add_str_u64,
+                hr_str_concat: helpers.hr_str_concat,
+                hr_to_str: helpers.hr_to_str,
+                hr_call: helpers.hr_call,
+                hr_call_append: helpers.hr_call_append,
+                hr_call_direct: helpers.hr_call_direct,
+                hr_call_mta: helpers.hr_call_mta,
+                hr_direct_call_post_cold: helpers.hr_direct_call_post_cold,
                 direct_call_ctx,
                 in_cold_path: false,
                 in_loop: &in_loop,
                 is_throw_block: &is_throw_block,
                 allow_non_loop_direct_calls,
-                hr_builtin,
-                hr_capture_direct_suspend,
-                hr_native_module,
-                hr_array_new,
-                hr_array_new_zeroed_fast,
-                hr_str_from_utf8_fast,
-                hr_array_new_lit,
-                hr_array_get,
-                hr_array_data,
-                hr_array_set,
-                hr_array_len,
-                hr_obj_new,
-                hr_obj_new_ctorless_fast,
-                hr_obj_new_plain_alloc_fast,
-                hr_obj_new_direct,
-                hr_typeof,
-                hr_field_get,
-                hr_field_set,
-                hr_vcall,
-                hr_vcall_leaf,
-                hr_vcall_direct,
-                hr_vcall_mta,
-                hr_is_instance,
-                hr_is_instance_ic,
-                hr_as_cast,
-                hr_as_cast_ic,
-                hr_static_get,
-                hr_static_set,
-                hr_struct_alloc,
-                hr_struct_alloc_fast,
-                hr_struct_copy,
-                hr_struct_copy_dynamic,
-                hr_struct_field_get_prim,
-                hr_struct_field_get_fast,
-                hr_struct_field_get_scalar,
-                hr_struct_field_set_prim,
-                hr_struct_field_set_fast,
-                hr_struct_field_set_scalar,
-                hr_load_local_addr,
-                hr_load_elem_addr,
-                hr_load_field_addr,
-                hr_pin_ptr,
-                hr_unpin_ptr,
-                hr_get_bool,
-                hr_throw,
-                hr_install_catch,
-                hr_install_local_catch,
-                hr_match_catch_type,
-                hr_load_fn,
-                hr_mk_clos,
-                hr_call_indirect,
-                hr_default_of,
-                hr_method_type_arg,
-                hr_load_method_witness,
-                hr_method_struct_alloc,
-                hr_method_default,
-                hr_convert,
-                hr_check_safepoint_slow,
-                hr_fatal_pending,
+                hr_builtin: helpers.hr_builtin,
+                hr_capture_direct_suspend: helpers.hr_capture_direct_suspend,
+                hr_native_module: helpers.hr_native_module,
+                hr_array_new: helpers.hr_array_new,
+                hr_array_new_zeroed_fast: helpers.hr_array_new_zeroed_fast,
+                hr_str_from_utf8_fast: helpers.hr_str_from_utf8_fast,
+                hr_array_new_lit: helpers.hr_array_new_lit,
+                hr_array_get: helpers.hr_array_get,
+                hr_array_data: helpers.hr_array_data_opt,
+                hr_array_set: helpers.hr_array_set,
+                hr_array_len: helpers.hr_array_len,
+                hr_obj_new: helpers.hr_obj_new,
+                hr_obj_new_ctorless_fast: helpers.hr_obj_new_ctorless_fast,
+                hr_obj_new_plain_alloc_fast: helpers.hr_obj_new_plain_alloc_fast,
+                hr_obj_new_direct: helpers.hr_obj_new_direct,
+                hr_typeof: helpers.hr_typeof,
+                hr_field_get: helpers.hr_field_get,
+                hr_field_set: helpers.hr_field_set,
+                hr_vcall: helpers.hr_vcall,
+                hr_vcall_leaf: helpers.hr_vcall_leaf,
+                hr_vcall_direct: helpers.hr_vcall_direct,
+                hr_vcall_mta: helpers.hr_vcall_mta,
+                hr_is_instance: helpers.hr_is_instance,
+                hr_is_instance_ic: helpers.hr_is_instance_ic,
+                hr_as_cast: helpers.hr_as_cast,
+                hr_as_cast_ic: helpers.hr_as_cast_ic,
+                hr_static_get: helpers.hr_static_get,
+                hr_static_set: helpers.hr_static_set,
+                hr_struct_alloc: helpers.hr_struct_alloc,
+                hr_struct_alloc_fast: helpers.hr_struct_alloc_fast,
+                hr_struct_copy: helpers.hr_struct_copy,
+                hr_struct_copy_dynamic: helpers.hr_struct_copy_dynamic,
+                hr_struct_field_get_prim: helpers.hr_struct_field_get_prim,
+                hr_struct_field_get_fast: helpers.hr_struct_field_get_fast,
+                hr_struct_field_get_scalar: helpers.hr_struct_field_get_scalar,
+                hr_struct_field_set_prim: helpers.hr_struct_field_set_prim,
+                hr_struct_field_set_fast: helpers.hr_struct_field_set_fast,
+                hr_struct_field_set_scalar: helpers.hr_struct_field_set_scalar,
+                hr_load_local_addr: helpers.hr_load_local_addr,
+                hr_load_elem_addr: helpers.hr_load_elem_addr,
+                hr_load_field_addr: helpers.hr_load_field_addr,
+                hr_pin_ptr: helpers.hr_pin_ptr,
+                hr_unpin_ptr: helpers.hr_unpin_ptr,
+                hr_get_bool: helpers.hr_get_bool,
+                hr_throw: helpers.hr_throw,
+                hr_install_catch: helpers.hr_install_catch,
+                hr_install_local_catch: helpers.hr_install_local_catch,
+                hr_match_catch_type: helpers.hr_match_catch_type,
+                hr_load_fn: helpers.hr_load_fn,
+                hr_mk_clos: helpers.hr_mk_clos,
+                hr_call_indirect: helpers.hr_call_indirect,
+                hr_default_of: helpers.hr_default_of,
+                hr_method_type_arg: helpers.hr_method_type_arg,
+                hr_load_method_witness: helpers.hr_load_method_witness,
+                hr_method_struct_alloc: helpers.hr_method_struct_alloc,
+                hr_method_default: helpers.hr_method_default,
+                hr_convert: helpers.hr_convert,
+                hr_check_safepoint_slow: helpers.hr_check_safepoint_slow,
+                hr_fatal_pending: helpers.hr_fatal_pending,
                 bool_mem_needed: &bool_mem_needed,
                 may_hold_ref: &may_hold_ref,
                 dom_int_consts: &dom_int_consts,
@@ -1112,168 +828,20 @@ pub(crate) fn translate_function(
                 if !instr_uses_int_cache(reg_types, instr) {
                     cx.cache.flush(cx.builder, cx.regs_base);
                 }
-                // Fuse adjacent `call_dst = Call(2-arg guarded index get)` + `cv_dst = Convert(call_dst, to_tag)`
-                // when `call_dst` is single-def, single-use `Unknown` and `to_tag` maps directly to a
-                // packed backing array mode (I32 / I64 / F32 / F64 / Char).
-                if entry_mode != EntryMode::AsyncResume {
-                    if let (
-                        IrInsn::Call { dst: call_dst, site },
-                        Some(IrInsn::Convert {
-                            dst: cv_dst,
-                            src,
-                            to_tag,
-                        }),
-                    ) = (*instr, next_instr.copied())
-                    {
-                        use z42_abi::types::type_tag;
-                        let cs = call_sites[site as usize];
-                        let args_slice = unsafe { cs.args.as_slice() };
-                        let fusable = src == call_dst
-                            && matches!(
-                                to_tag,
-                                type_tag::I32
-                                    | type_tag::I64
-                                    | type_tag::F32
-                                    | type_tag::F64
-                                    | type_tag::CHAR
-                            )
-                            && reg_types.get(call_dst as usize).copied() == Some(IrType::Unknown)
-                            && reg_defs.get(call_dst as usize).copied() == Some(1)
-                            && reg_uses.get(call_dst as usize).copied() == Some(1)
-                            && args_slice.len() == 2
-                            && cs.mta.len == 0
-                            && cs.direct_reader.entry.is_null()
-                            && (cs.guarded_exclude
-                                & z42_rs::engine::ir::GUARDED_EXCLUDE_INDEX_GET)
-                                == 0
-                            && reg_types
-                                .get(args_slice[1] as usize)
-                                .copied()
-                                .is_none_or(|t| {
-                                    matches!(
-                                        t,
-                                        IrType::Unknown
-                                            | IrType::I8
-                                            | IrType::I16
-                                            | IrType::I32
-                                            | IrType::I64
-                                    )
-                                })
-                            && cx
-                                .str_intrinsic_of_call(cs.str_intrinsic, cs.mta, args_slice)
-                                .is_none();
-                        if fusable {
-                            cx.emit_guarded_index_get_ic(
-                                call_dst,
-                                cs.func,
-                                cs.args,
-                                cs.method_id,
-                                cs.token_ptr,
-                                cs.linear_offset,
-                                Some((cv_dst, to_tag)),
-                            );
-                            if let Some(slot) = cx.block_int_consts.get_mut(call_dst as usize) {
-                                *slot = None;
-                            }
-                            if let Some(slot) = cx.block_int_consts.get_mut(cv_dst as usize) {
-                                *slot = None;
-                            }
-                            local_i += 2;
-                            continue;
-                        }
-                    }
+                if insn_dispatch::try_fuse_guarded_index_get_convert(
+                    &mut cx,
+                    entry_mode,
+                    instr,
+                    next_instr,
+                    reg_types,
+                    &reg_defs,
+                    &reg_uses,
+                    call_sites,
+                ) {
+                    local_i += 2;
+                    continue;
                 }
-                match instr {
-                    // Type hints do not reserve frame slots. Copy has a void helper
-                    // and unsigned ToStr forms a slot address directly.
-                    IrInsn::Copy { src, .. } | IrInsn::ToStr { src, .. }
-                        if *src > func.max_reg =>
-                    {
-                        return Err(format!(
-                            "JIT: source register %{src} outside frame of `{func_name}`"
-                        ));
-                    }
-                    IrInsn::ConstI32 { .. }
-                    | IrInsn::ConstI64 { .. }
-                    | IrInsn::ConstF64 { .. }
-                    | IrInsn::ConstBool { .. }
-                    | IrInsn::ConstChar { .. }
-                    | IrInsn::ConstNull { .. }
-                    | IrInsn::ConstStr { .. }
-                    | IrInsn::Copy { .. }
-                    | IrInsn::StrConcat { .. }
-                    | IrInsn::ToStr { .. } => cx.tr_value(instr)?,
-
-                    IrInsn::Add { .. }
-                    | IrInsn::Sub { .. }
-                    | IrInsn::Mul { .. }
-                    | IrInsn::Div { .. }
-                    | IrInsn::Rem { .. }
-                    | IrInsn::And { .. }
-                    | IrInsn::Or { .. }
-                    | IrInsn::Not { .. }
-                    | IrInsn::Neg { .. }
-                    | IrInsn::BitAnd { .. }
-                    | IrInsn::BitOr { .. }
-                    | IrInsn::BitXor { .. }
-                    | IrInsn::BitNot { .. }
-                    | IrInsn::Shl { .. }
-                    | IrInsn::Shr { .. } => cx.tr_arith(instr)?,
-
-                    IrInsn::Eq { .. }
-                    | IrInsn::Ne { .. }
-                    | IrInsn::Lt { .. }
-                    | IrInsn::Le { .. }
-                    | IrInsn::Gt { .. }
-                    | IrInsn::Ge { .. } => cx.tr_compare(instr)?,
-
-                    IrInsn::Convert { .. } => cx.tr_convert(instr)?,
-
-                    IrInsn::Call { .. }
-                    | IrInsn::Builtin { .. }
-                    | IrInsn::CallNative { .. }
-                    | IrInsn::LoadFn { .. }
-                    | IrInsn::MkClos { .. }
-                    | IrInsn::CallIndirect { .. } => cx.tr_call(instr)?,
-
-                    IrInsn::ArrayNew { .. }
-                    | IrInsn::ArrayNewLit { .. }
-                    | IrInsn::ArrayGet { .. }
-                    | IrInsn::ArraySet { .. }
-                    | IrInsn::ArrayLen { .. } => cx.tr_array(instr)?,
-
-                    IrInsn::ObjNew { .. }
-                    | IrInsn::Typeof { .. }
-                    | IrInsn::FieldGet { .. }
-                    | IrInsn::FieldSet { .. }
-                    | IrInsn::VCall { .. }
-                    | IrInsn::IsInstance { .. }
-                    | IrInsn::AsCast { .. }
-                    | IrInsn::StaticGet { .. }
-                    | IrInsn::StaticSet { .. } => cx.tr_object(instr)?,
-
-                    IrInsn::StructAlloc { .. }
-                    | IrInsn::StructCopy { .. }
-                    | IrInsn::StructCopyDynamic { .. }
-                    | IrInsn::StructFieldGetPrim { .. }
-                    | IrInsn::StructFieldSetPrim { .. }
-                    | IrInsn::DefaultOf { .. }
-                    | IrInsn::MethodTypeArg { .. }
-                    | IrInsn::LoadMethodWitness { .. }
-                    | IrInsn::MethodStructAlloc { .. }
-                    | IrInsn::MethodDefault { .. }
-                    | IrInsn::LoadLocalAddr { .. }
-                    | IrInsn::LoadElemAddr { .. }
-                    | IrInsn::LoadFieldAddr { .. }
-                    | IrInsn::PinPtr { .. }
-                    | IrInsn::UnpinPtr { .. } => cx.tr_structs(instr)?,
-
-                    IrInsn::CallNativeVtable { .. } => {
-                        return Err(format!(
-                            "JIT: unsupported baseline-only opcode in `{func_name}`"
-                        ));
-                    }
-                }
+                insn_dispatch::dispatch_insn(&mut cx, instr, func.max_reg, func_name)?;
                 if let Some(dst) = instr.written_reg() {
                     #[cfg(target_pointer_width = "64")]
                     if let Some(mode) = early_b0_modes.get(&dst).copied() {
@@ -1324,129 +892,33 @@ pub(crate) fn translate_function(
                 }
                 local_i += 1;
             }
-            if !is_bce_fast && block_idx == 0 && entry_mode == EntryMode::Normal && can_hoist_b0 {
-                cx.cache.flush(cx.builder, cx.regs_base);
-                let after_b0_written =
-                    hoist::collect_mutated_regs_after_entry(blocks, insns, exceptions);
-                hoist::emit_hoists_into(
-                    cx.builder,
-                    reg_types,
-                    blocks,
-                    &in_loop,
-                    insns,
-                    strs,
-                    layout,
-                    ptr,
-                    frame_val,
-                    ctx_val,
-                    regs_base,
-                    &after_b0_written,
-                    hoist_arr_hr,
-                    hoist_ref_hr,
-                    barrier.is_some(),
-                    true,
-                    cx.hoisted_arrays,
-                    cx.hoisted_fields,
-                    cx.hoisted_ref_arrays,
-                );
-                for (_, loop_mask) in &hoist_plan.b0_loops {
-                    hoist::emit_pure_loop_index_get_hoist(
-                        cx.builder,
-                        cx.cache,
-                        reg_types,
-                        func.max_reg,
-                        blocks,
-                        loop_mask,
-                        insns,
-                        call_sites,
-                        &reg_reads,
-                        &reg_defs,
-                        &reg_uses,
-                        exceptions,
-                        layout,
-                        ptr,
-                        regs_base,
-                        &mut cx.ics.append_ics,
-                        cx.scoped_hoists,
-                    );
-                    hoist::emit_pure_loop_append_hoist(
-                        cx.builder,
-                        cx.cache,
-                        reg_types,
-                        func.max_reg,
-                        blocks,
-                        loop_mask,
-                        insns,
-                        call_sites,
-                        &reg_reads,
-                        exceptions,
-                        layout,
-                        ptr,
-                        regs_base,
-                        &mut cx.ics.append_ics,
-                        cx.scoped_hoists,
-                    );
-                }
-            }
-            if !is_bce_fast && !hoist_plan.by_preheader[block_idx].is_empty() {
-                for (header, loop_mask) in &hoist_plan.by_preheader[block_idx] {
-                    hoist::emit_scoped_hoists_into(
-                        cx.builder,
-                        cx.cache,
-                        reg_types,
-                        blocks,
-                        *header,
-                        loop_mask,
-                        insns,
-                        exceptions,
-                        ptr,
-                        frame_val,
-                        ctx_val,
-                        regs_base,
-                        hoist_arr_hr,
-                        hoist_ref_hr,
-                        cx.hoisted_arrays,
-                        cx.hoisted_ref_arrays,
-                        cx.scoped_hoists,
-                    );
-                    hoist::emit_pure_loop_index_get_hoist(
-                        cx.builder,
-                        cx.cache,
-                        reg_types,
-                        func.max_reg,
-                        blocks,
-                        loop_mask,
-                        insns,
-                        call_sites,
-                        &reg_reads,
-                        &reg_defs,
-                        &reg_uses,
-                        exceptions,
-                        layout,
-                        ptr,
-                        regs_base,
-                        &mut cx.ics.append_ics,
-                        cx.scoped_hoists,
-                    );
-                    hoist::emit_pure_loop_append_hoist(
-                        cx.builder,
-                        cx.cache,
-                        reg_types,
-                        func.max_reg,
-                        blocks,
-                        loop_mask,
-                        insns,
-                        call_sites,
-                        &reg_reads,
-                        exceptions,
-                        layout,
-                        ptr,
-                        regs_base,
-                        &mut cx.ics.append_ics,
-                        cx.scoped_hoists,
-                    );
-                }
-            }
+            insn_dispatch::emit_post_block_hoists(
+                &mut cx,
+                is_bce_fast,
+                block_idx,
+                entry_mode,
+                can_hoist_b0,
+                reg_types,
+                func.max_reg,
+                blocks,
+                &in_loop,
+                insns,
+                strs,
+                call_sites,
+                &reg_reads,
+                &reg_defs,
+                &reg_uses,
+                exceptions,
+                layout,
+                ptr,
+                frame_val,
+                ctx_val,
+                regs_base,
+                hoist_arr_hr,
+                hoist_ref_hr,
+                barrier.is_some(),
+                &hoist_plan,
+            );
             let bce_pre_owned = if !is_bce_fast {
                 bce_by_pre.get(&block_idx).and_then(|bce| {
                     let bound_ok = if bce.bound_is_ref {

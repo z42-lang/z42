@@ -83,7 +83,6 @@ int _bootstrapCheck(string ridArg) {
     // tar/unzip drop the executable bit — restore it (windows .exe needs none).
     if (ext != ".zip") { _exec(new Process("chmod").Arg("+x").Arg(nvm)); }
     string nDriver = Path.Join(Path.Join(nightly, "programs/z42c"), "z42c.driver.zbin");
-    if (!File.Exists(nDriver)) { nDriver = Path.Join(nightly, "programs/z42c/z42c.driver.zpkg"); }
     if (!File.Exists(nDriver)) {
         ConsoleError.WriteLine("error: nightly SDK package has no programs/z42c/ seed — needs a publish-nightly run carrying the z42c seed");
         return 1;
@@ -133,12 +132,12 @@ int _bootstrapCheck(string ridArg) {
 
 int _bcBuildIsolated(string vm, string driver, string compileLibs, string seedRun, string toml, string outDir, string name) {
     _resetDir(outDir);
-    string input = _bootstrapInputManifest(toml, outDir, compileLibs, _seedExt(driver));
+    string input = _bootstrapInputManifest(toml, outDir, compileLibs);
     int rc = _z42cProcSeed(vm, compileLibs, seedRun, driver, "interp")
         .Arg("build").Arg(input)
         .Arg("--release").Arg("--no-incremental").Arg("--output-dir").Arg(outDir)
         .Stdout(Stdio.Null()).Stderr(Stdio.Inherit()).Run().ExitCode;
-    string produced = Path.Join(outDir, name + _seedExt(driver));
+    string produced = Path.Join(outDir, name + ".zbin");
     return rc == 0 && File.Exists(produced) && File.GetSize(produced) > 0L ? 0 : 1;
 }
 
@@ -149,7 +148,7 @@ int _bcRunXtask(string root, string label, string vm, string driver, string stdl
     Console.WriteLine("── [" + label + "] compiling current scripts/xtask.z42.toml ──");
     string xtaskLibs = Path.Join(work, label + "-xtask-libs");
     _resetDir(xtaskLibs);
-    foreach (var lib in _stdlibList(root)) { _copyAll(stdlibDir, xtaskLibs, lib + _seedExt(driver)); }
+    foreach (var lib in _stdlibList(root)) { _copyZpkgPair(stdlibDir, xtaskLibs, lib); }
     string outRoot = Path.Join(work, label + "-xtask-out");
     _resetDir(outRoot);
     string docOut = Path.Join(outRoot, "z42.doc");
@@ -158,12 +157,12 @@ int _bcRunXtask(string root, string label, string vm, string driver, string stdl
         .Arg("build").Arg(Path.Join(root, "src/compiler/z42.doc/z42.doc.z42.toml"))
         .Arg("--release").Arg("--no-incremental").Arg("--output-dir").Arg(docOut)
         .Stdout(Stdio.Null()).Stderr(Stdio.Inherit()).Run().ExitCode;
-    string docPkg = Path.Join(docOut, "z42.doc" + _seedExt(driver));
+    string docPkg = Path.Join(docOut, "z42.doc.zbin");
     if (docRc != 0 || !File.Exists(docPkg) || File.GetSize(docPkg) <= 0L) {
         Console.WriteLine("   ✗ z42.doc (xtask path dep) FAILED");
         return 1;
     }
-    _copyAll(docOut, xtaskLibs, "z42.doc" + _seedExt(driver));
+    _copyAll(docOut, xtaskLibs, "z42.doc.zbin");
     string xtaskOut = Path.Join(outRoot, "xtask");
     if (_bcBuildIsolated(vm, driver, xtaskLibs, "", Path.Join(root, "scripts/xtask.z42.toml"), xtaskOut, "xtask") != 0) {
         Console.WriteLine("   ✗ scripts/xtask.z42.toml FAILED");
@@ -183,17 +182,17 @@ int _bcRunXtask(string root, string label, string vm, string driver, string stdl
 // resolves — a single flat workspace output dir breaks sibling type resolution (E0402).
 // Returns 0 if xtask and all compiler members built, else 1.
 int _bcRunWorkspace(string root, string label, string vm, string driver, string stdlibDir, string[] members, string work) {
-    int fail = label == "bridge" ? 0 : _bcRunXtask(root, label, vm, driver, stdlibDir, work);
+    int fail = _bcRunXtask(root, label, vm, driver, stdlibDir, work);
     string bcSeedRun = Path.Join(work, label + "-seedrun");
     _resetDir(bcSeedRun);
-    _copyAll(stdlibDir, bcSeedRun, "*" + _seedExt(driver));
+    _copyAll(stdlibDir, bcSeedRun, "*.zbin");
     _copyAll(stdlibDir, bcSeedRun, "*.zsym");
-    _copyAll(Path.GetDirectoryName(driver), bcSeedRun, "*" + _seedExt(driver));
+    _copyAll(Path.GetDirectoryName(driver), bcSeedRun, "*.zbin");
     _copyAll(Path.GetDirectoryName(driver), bcSeedRun, "*.zsym");
     Console.WriteLine("── [" + label + "] compiling current z42c workspace ──");
     string runlibs = Path.Join(work, label + "-runlibs");
     _resetDir(runlibs);
-    foreach (var lib in _stdlibList(root)) { _copyAll(stdlibDir, runlibs, lib + _seedExt(driver)); }
+    foreach (var lib in _stdlibList(root)) { _copyZpkgPair(stdlibDir, runlibs, lib); }
     // Mirror the REAL `build compiler` path (`_buildCompilerViaZ42c`): break the axis-④ self-dependency
     // ring by pre-building the CURRENT-source self-dep libs with this seed before compiling the workspace
     // (otherwise the nightly's older self-dep libs make z42c source using their new APIs false-red).
@@ -205,7 +204,7 @@ int _bcRunWorkspace(string root, string label, string vm, string driver, string 
         string source = Path.Join(root, "src/compiler/" + m + "/" + m + ".z42.toml");
         if (_bcBuildIsolated(vm, driver, runlibs, bcSeedRun, source, outDir, m) == 0) {
             Console.WriteLine("   ✓ " + m);
-            _copyAll(outDir, runlibs, m + _seedExt(driver));   // accumulate fresh sibling for later members
+            _copyAll(outDir, runlibs, m + ".zbin");   // accumulate fresh sibling for later members
         } else {
             Console.WriteLine("   ✗ " + m + " FAILED");
             fail = 1;

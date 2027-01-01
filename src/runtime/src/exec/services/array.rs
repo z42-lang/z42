@@ -451,12 +451,17 @@ unsafe extern "C" fn array_new_zeroed_fast(
     }
     // SAFETY: `desc_ptr` points to a `'static` `ArrayDesc` interned by `ElemType::array_desc`.
     let desc = unsafe { &*desc_ptr };
-    let arr = ctx
-        .heap()
-        .alloc_array_with_zero_from(desc, len as usize, None, 0, &mut |_| {});
-    if matches!(arr, Value::Null) {
-        return 1;
-    }
+    let arr = if let Some(arr_ref) = ctx.heap().alloc_array_tlab_fast(desc, len as usize) {
+        Value::Array(arr_ref)
+    } else {
+        let slow = ctx
+            .heap()
+            .alloc_array_with_zero_from(desc, len as usize, None, 0, &mut |_| {});
+        if matches!(slow, Value::Null) {
+            return 1;
+        }
+        slow
+    };
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return 1;
     };
@@ -500,42 +505,74 @@ unsafe extern "C" fn str_from_utf8_fast(
         return 1;
     }
     let s = if len == 0 {
-        ctx.heap().alloc_str_known_ascii("", true)
+        unsafe { ctx.heap().alloc_str_tlab_fast(b"", true) }
+            .unwrap_or_else(|| ctx.heap().alloc_str_known_ascii("", true))
     } else if len <= STACK_LIMIT {
-        let mut stack = [0u8; STACK_LIMIT];
-        let slice = &mut stack[..len];
+        let mut stack = std::mem::MaybeUninit::<[u8; STACK_LIMIT]>::uninit();
+        // SAFETY: `copy_byte_range` initializes all `len` bytes of `slice` before we read it.
+        let slice = unsafe { std::slice::from_raw_parts_mut(stack.as_mut_ptr().cast::<u8>(), len) };
         if !src.copy_byte_range(start, slice) {
             return 1;
         }
-        if slice.is_ascii() {
-            // SAFETY: ASCII is a strict subset of UTF-8.
-            let text = unsafe { std::str::from_utf8_unchecked(slice) };
-            ctx.heap().alloc_str_known_ascii(text, true)
+        let is_ascii = slice.is_ascii();
+        if !is_ascii && std::str::from_utf8(slice).is_err() {
+            return 1;
+        }
+        // SAFETY: validated above (ASCII is valid UTF-8, non-ASCII passed `from_utf8`).
+        if let Some(fast) = unsafe { ctx.heap().alloc_str_tlab_fast(slice, is_ascii) } {
+            fast
         } else {
-            let Ok(text) = std::str::from_utf8(slice) else {
-                return 1;
-            };
-            ctx.heap().alloc_str_known_ascii(text, false)
+            let text = unsafe { std::str::from_utf8_unchecked(slice) };
+            ctx.heap().alloc_str_known_ascii(text, is_ascii)
         }
     } else {
         let Some(bytes) = src.byte_range(start, len) else {
             return 1;
         };
-        if bytes.is_ascii() {
-            // SAFETY: ASCII is a strict subset of UTF-8.
-            let text = unsafe { std::str::from_utf8_unchecked(&bytes) };
-            ctx.heap().alloc_str_known_ascii(text, true)
+        let is_ascii = bytes.is_ascii();
+        if !is_ascii && std::str::from_utf8(&bytes).is_err() {
+            return 1;
+        }
+        // SAFETY: validated above.
+        if let Some(fast) = unsafe { ctx.heap().alloc_str_tlab_fast(&bytes, is_ascii) } {
+            fast
         } else {
-            let Ok(text) = std::str::from_utf8(&bytes) else {
-                return 1;
-            };
-            ctx.heap().alloc_str_known_ascii(text, false)
+            let text = unsafe { std::str::from_utf8_unchecked(&bytes) };
+            ctx.heap().alloc_str_known_ascii(text, is_ascii)
         }
     };
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return 1;
     };
     *out_val = val_to_abi(Value::Str(s));
+    0
+}
+
+unsafe extern "C" fn array_set_ref_fast(
+    thread: ThreadHandle,
+    arr_payload: u64,
+    idx: usize,
+    val: AbiValue,
+) -> u8 {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 1;
+    };
+    let arr_val = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: arr_payload,
+    };
+    let Value::Array(arr_ref) = abi_to_val(arr_val) else {
+        return 1;
+    };
+    {
+        let a = arr_ref.borrow();
+        if a.mode() != crate::object::ArrayMode::Ref || idx >= a.len() {
+            return 1;
+        }
+    }
+    let v = abi_to_val(val);
+    crate::object::store_array_element(ctx.heap(), &arr_ref, idx, &v);
     0
 }
 
@@ -551,6 +588,7 @@ pub(super) static SERVICE: ArrayService = ArrayService {
     array_new_zeroed_fast,
     str_from_utf8_fast,
     array_len,
+    array_set_ref_fast,
     packed_data_frame,
     ref_data_frame,
 };

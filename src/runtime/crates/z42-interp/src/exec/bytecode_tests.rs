@@ -2446,3 +2446,76 @@ fn prepare_with_respects_no_fusion_and_no_typed_fusion_while_preserving_i32_wrap
         .any(|op| matches!(op, BcOp::AddI64 { wrap_i32: true, dst: 1, .. })));
 }
 
+#[test]
+fn self_rec_meta_tracks_call_sites_ref_copies_and_read_before_def() {
+    use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
+    use z42_rs::engine::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+
+    // RecursiveSum-like function: params r0=Ref (int[]), r1=I32, r2=I32.
+    // r3 = r2 - r1 (pure scalar def-before-use -> bit 3 must stay 0!)
+    // r4 = Copy(r0) (copies Ref param -> bit 4 MUST be set in self_rec_null_mask!)
+    // r5 = Call(r4, r1, r3) (Call dst -> bit 5 MUST be set in self_rec_null_mask!)
+    // r6 = r6 + r5 (r6 read before def -> bit 6 MUST be set in self_rec_null_mask!)
+    let call_args = [4u32, 1u32, 3u32];
+    let call_sites = [IrCallSite {
+        func: AbiStr::EMPTY,
+        args: AbiU32Span {
+            ptr: call_args.as_ptr(),
+            len: call_args.len(),
+        },
+        mta: AbiOpaqueSpan::EMPTY,
+        token_ptr: core::ptr::null(),
+        direct_reader: IrDirectFieldReader::NONE,
+        method_id: 0,
+        linear_offset: 0,
+        has_forwarded_mta: 0,
+        str_intrinsic: IrStrIntrinsic::None,
+        guarded_exclude: 0,
+        _pad: [0; 5],
+    }];
+    let insns = [
+        IrInsn::Sub { dst: 3, a: 2, b: 1 },
+        IrInsn::Copy { dst: 4, src: 0 },
+        IrInsn::Call { dst: 5, site: 0 },
+        IrInsn::Add { dst: 6, a: 6, b: 5 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 6 },
+    }];
+    let types = [
+        IrType::Ref,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Ref,
+        IrType::I64,
+        IrType::I64,
+    ];
+    let ir = IrFunction {
+        call_sites_ptr: call_sites.as_ptr(),
+        call_sites_len: call_sites.len(),
+        ..make_ir(&blocks, &insns, &types, 7, 3)
+    };
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid self_rec program");
+
+    assert!(prog.self_rec_ok);
+    assert_eq!(prog.self_rec_sites.len(), 1);
+    assert_eq!(prog.self_rec_sites[0].arg_count, 3);
+    assert_eq!(&prog.self_rec_sites[0].args[..3], &[4, 1, 3]);
+    assert_eq!(prog.self_rec_sites[0].call_dst, 5);
+    assert_eq!(prog.self_rec_sites[0].tail_dst, 5);
+    assert!(!prog.self_rec_sites[0].has_add());
+
+    // Parameters r0..r2 are excluded (overwritten by args), pure scalar r3 is excluded (0),
+    // while Ref-copy r4, Call-dst r5, and read-before-def r6 are all included!
+    assert_eq!(prog.self_rec_null_mask & 0b000_0111, 0);
+    assert_eq!(prog.self_rec_null_mask & (1 << 3), 0);
+    assert_ne!(prog.self_rec_null_mask & (1 << 4), 0);
+    assert_ne!(prog.self_rec_null_mask & (1 << 5), 0);
+    assert_ne!(prog.self_rec_null_mask & (1 << 6), 0);
+}
+
+

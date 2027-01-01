@@ -3,6 +3,7 @@
 mod error;
 mod fast_binprim;
 mod fast_mem;
+mod fast_store;
 mod fast_str;
 mod instr;
 mod ir_loop;

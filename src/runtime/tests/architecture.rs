@@ -1337,12 +1337,6 @@ const MAX_PRODUCTION_FILE_LINES: usize = 1000;
 /// - Once a listed file is split to `<= MAX_PRODUCTION_FILE_LINES`, remove it from this list.
 const LEGACY_LARGE_FILES: &[(&str, usize)] = &[
     ("crates/z42-interp/src/exec/bytecode/dispatch.rs", 1340),
-    ("crates/z42-interp/src/exec/bytecode/prepare.rs", 1620),
-    ("crates/z42-interp/src/exec/fast_mem.rs", 1370),
-    ("crates/z42-jit/src/translate/array.rs", 1390),
-    ("crates/z42-jit/src/translate/call.rs", 1920),
-    ("crates/z42-jit/src/translate/hoist.rs", 1640),
-    ("crates/z42-jit/src/translate/mod.rs", 1530),
 ];
 
 #[test]
