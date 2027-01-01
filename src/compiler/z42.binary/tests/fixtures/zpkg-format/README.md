@@ -30,14 +30,18 @@ cargo test indexed_zpkg                     # 加载 indexed-minimal 的 indexed
 ```bash
 # 前置：./xtask build compiler && ./xtask build stdlib（fixture 须由新 writer emit）
 export Z42_LIBS=$PWD/artifacts/intermediate/libraries/flat/release
-VM=./artifacts/build/runtime/release/z42vm
-DRV=artifacts/build/compiler/z42c.driver/release/dist/z42c.driver.zbin
+VM=$PWD/artifacts/build/runtime/release-dynamic/z42vm
+DRV=$PWD/artifacts/build/compiler/z42c.driver/release/dist/z42c.driver.zbin
 cd src/compiler/z42.binary/tests/fixtures/zpkg-format
 for d in packed-minimal packed-multi-module sym-only-sidecar; do
   (cd $d && $VM $DRV -- build $d.z42.toml --release)
 done
 (cd indexed-minimal && $VM $DRV -- build indexed-minimal.z42.toml)   # indexed 是 dev-mode，不加 --release
-# 各自把 dist/<name>.zbin 覆写为 source.zbin；sym-only-sidecar 取 dist/demo.sidecar.zsym
+cp packed-minimal/artifacts/release/dist/demo.minimal.zbin packed-minimal/source.zbin
+cp packed-multi-module/artifacts/release/dist/demo.multi.zbin packed-multi-module/source.zbin
+cp sym-only-sidecar/artifacts/release/dist/demo.sidecar.zsym sym-only-sidecar/source.zbin
+cp indexed-minimal/artifacts/debug/dist/demo.indexed.zbin indexed-minimal/source.zbin
+cp indexed-minimal/artifacts/debug/dist/source.zbc indexed-minimal/source.zbc
 ```
 
 流程见 [格式 bump 清单](../../../../../../docs/internals/src/devinfra/format-bump.md) 步骤 9。

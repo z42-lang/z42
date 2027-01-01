@@ -117,7 +117,7 @@ pub(crate) fn prepare_startup(
         fs,
         search_dirs,
         image_cache,
-        initially_loaded_zpkgs.iter().any(|name| name == PRELUDE_FILE || name == "z42.core.zbin"),
+        initially_loaded_zpkgs.iter().any(|name| name == PRELUDE_FILE),
     )? {
         let byte_size = std::fs::metadata(&prelude.path).ok().map(|m| m.len());
         loaded_for_replay.push((PRELUDE_FILE.to_owned(), byte_size));
