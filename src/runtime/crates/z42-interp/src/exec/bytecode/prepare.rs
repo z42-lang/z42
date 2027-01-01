@@ -882,97 +882,22 @@ impl Program {
                     _ => unreachable!(),
                 }
             } else {
-                match blk.terminator {
-                    IrTerm::RetVoid => {
-                        push_op!(BcOp::RetVoid, (b_u16, b_len as u16));
-                    }
-                    IrTerm::RetVal { reg } => {
-                        // Only fuse a plain final call. An array-argument or
-                        // conversion fold already owns a span of source instructions.
-                        let tail = if allow_typed_fusion
-                            && ir.exceptions_len == 0
-                            && code.len() > block_code_start
-                        {
-                            match code.last().copied() {
-                                Some(BcOp::Call {
-                                    dst,
-                                    site,
-                                    block,
-                                    ii,
-                                }) if block == b_u16
-                                    && u32::from(dst) == reg
-                                    && !analysis.pinned[usize::from(dst)]
-                                    && usize::from(ii) + 1 == b_len
-                                    && !fused_array_arg_calls
-                                        .last()
-                                        .is_some_and(|a| a.0 == usize::from(site))
-                                    && locs.last() == Some(&(block, ii))
-                                    && matches!(body.last(), Some(IrInsn::Call { dst, .. }) if *dst == reg) =>
-                                {
-                                    Some(BcOp::CallRet {
-                                        dst,
-                                        site,
-                                        block,
-                                        ii,
-                                    })
-                                }
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        };
-                        if let Some(op) = tail {
-                            *code.last_mut()? = op;
-                        } else {
-                            push_op!(BcOp::RetVal { reg: reg as u16 }, (b_u16, b_len as u16));
-                        }
-                    }
-                    IrTerm::Br { target } => {
-                        let tgt = target as usize;
-                        if tgt <= b_idx {
-                            push_op!(BcOp::Backedge { target_pc: target }, (b_u16, b_len as u16));
-                        } else if allow_fusion && tgt == b_idx + 1 && code.len() > block_code_start {
-                            // Non-empty block jumping forward to the immediately following block:
-                            // sequential `pc.add(1)` falls straight through with zero jump op!
-                        } else {
-                            push_op!(BcOp::Jump { target_pc: target }, (b_u16, b_len as u16));
-                        }
-                    }
-                    IrTerm::BrCond {
-                        cond,
-                        true_target,
-                        false_target,
-                    } => {
-                        let flags = (if (true_target as usize) <= b_idx {
-                            BRANCH_YES_BACKEDGE
-                        } else {
-                            0
-                        }) | (if (false_target as usize) <= b_idx {
-                            BRANCH_NO_BACKEDGE
-                        } else {
-                            0
-                        });
-                        push_op!(
-                            BcOp::Branch {
-                                flags,
-                                cond: cond as u16,
-                                yes_pc: true_target,
-                                no_pc: false_target,
-                            },
-                            (b_u16, b_len as u16)
-                        );
-                    }
-                    IrTerm::Throw { reg, linear_offset } => {
-                        push_op!(
-                            BcOp::Throw {
-                                reg: reg as u16,
-                                block: b_u16,
-                                linear_offset,
-                            },
-                            (b_u16, b_len as u16)
-                        );
-                    }
-                }
+                super::prepare_helpers::emit_terminator(
+                    blk.terminator,
+                    allow_fusion,
+                    allow_typed_fusion,
+                    ir,
+                    &mut code,
+                    &mut locs,
+                    &mut dead_code,
+                    body,
+                    block_code_start,
+                    b_idx,
+                    b_u16,
+                    b_len,
+                    &analysis,
+                    &fused_array_arg_calls,
+                )?;
             }
 
             debug_assert!(code.len() > block_code_start);
@@ -980,31 +905,7 @@ impl Program {
 
         // Compact out `ConstI64` slots that were absorbed into immediate operands.
         if any_dead {
-            let mut remap = Vec::with_capacity(code.len() + 1);
-            let mut live_count: u32 = 0;
-            for &is_dead in &dead_code {
-                remap.push(live_count);
-                if !is_dead {
-                    live_count = live_count.checked_add(1)?;
-                }
-            }
-            remap.push(live_count);
-            for s in &mut starts {
-                *s = remap[*s as usize];
-            }
-            let mut write = 0usize;
-            for read in 0..code.len() {
-                if !dead_code[read] {
-                    if write != read {
-                        code[write] = code[read];
-                        locs[write] = locs[read];
-                    }
-                    write += 1;
-                }
-            }
-            code.truncate(write);
-            locs.truncate(write);
-            debug_assert!(starts.windows(2).all(|w| w[0] <= w[1]));
+            super::prepare_helpers::compact_dead_code(&mut code, &mut locs, &dead_code, &mut starts)?;
         }
 
         super::relocation::relocate(&mut code, &starts)?;

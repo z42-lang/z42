@@ -253,3 +253,183 @@ pub(super) fn load_add(
     };
     Some((op, t as usize, usize::from(dst)))
 }
+
+/// Fuse a plain final `Call` immediately followed by `RetVal` of the same register
+/// into `BcOp::CallRet` when no exception handlers or argument-fold spans interfere.
+pub(super) fn try_fuse_call_ret(
+    allow_typed_fusion: bool,
+    ir: &IrFunction,
+    code: &[BcOp],
+    locs: &[(u16, u16)],
+    body: &[IrInsn],
+    block_code_start: usize,
+    b_u16: u16,
+    b_len: usize,
+    reg: u32,
+    analysis: &IrAnalysis,
+    fused_array_arg_calls: &[(usize, u16, u16)],
+) -> Option<BcOp> {
+    if !allow_typed_fusion || ir.exceptions_len != 0 || code.len() <= block_code_start {
+        return None;
+    }
+    match code.last().copied() {
+        Some(BcOp::Call {
+            dst,
+            site,
+            block,
+            ii,
+        }) if block == b_u16
+            && u32::from(dst) == reg
+            && !analysis.pinned[usize::from(dst)]
+            && usize::from(ii) + 1 == b_len
+            && !fused_array_arg_calls
+                .last()
+                .is_some_and(|a| a.0 == usize::from(site))
+            && locs.last() == Some(&(block, ii))
+            && matches!(body.last(), Some(IrInsn::Call { dst, .. }) if *dst == reg) =>
+        {
+            Some(BcOp::CallRet {
+                dst,
+                site,
+                block,
+                ii,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Compact out `ConstI64` slots absorbed into immediate operands and remap block `starts`.
+pub(super) fn compact_dead_code(
+    code: &mut Vec<BcOp>,
+    locs: &mut Vec<(u16, u16)>,
+    dead_code: &[bool],
+    starts: &mut [u32],
+) -> Option<()> {
+    let mut remap = Vec::with_capacity(code.len() + 1);
+    let mut live_count: u32 = 0;
+    for &is_dead in dead_code {
+        remap.push(live_count);
+        if !is_dead {
+            live_count = live_count.checked_add(1)?;
+        }
+    }
+    remap.push(live_count);
+    for s in starts.iter_mut() {
+        *s = remap[*s as usize];
+    }
+    let mut write = 0usize;
+    for read in 0..code.len() {
+        if !dead_code[read] {
+            if write != read {
+                code[write] = code[read];
+                locs[write] = locs[read];
+            }
+            write += 1;
+        }
+    }
+    code.truncate(write);
+    locs.truncate(write);
+    debug_assert!(starts.windows(2).all(|w| w[0] <= w[1]));
+    Some(())
+}
+
+/// Emit the bytecode op(s) for a non-fused block terminator (including `Call + RetVal` fusion).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_terminator(
+    terminator: z42_rs::engine::ir::IrTerm,
+    allow_fusion: bool,
+    allow_typed_fusion: bool,
+    ir: &IrFunction,
+    code: &mut Vec<BcOp>,
+    locs: &mut Vec<(u16, u16)>,
+    dead_code: &mut Vec<bool>,
+    body: &[IrInsn],
+    block_code_start: usize,
+    b_idx: usize,
+    b_u16: u16,
+    b_len: usize,
+    analysis: &IrAnalysis,
+    fused_array_arg_calls: &[(usize, u16, u16)],
+) -> Option<()> {
+    use z42_rs::engine::ir::IrTerm;
+    let loc = (b_u16, b_len as u16);
+    match terminator {
+        IrTerm::RetVoid => {
+            code.push(BcOp::RetVoid);
+            locs.push(loc);
+            dead_code.push(false);
+        }
+        IrTerm::RetVal { reg } => {
+            if let Some(op) = try_fuse_call_ret(
+                allow_typed_fusion,
+                ir,
+                code,
+                locs,
+                body,
+                block_code_start,
+                b_u16,
+                b_len,
+                reg,
+                analysis,
+                fused_array_arg_calls,
+            ) {
+                *code.last_mut()? = op;
+            } else {
+                code.push(BcOp::RetVal { reg: reg as u16 });
+                locs.push(loc);
+                dead_code.push(false);
+            }
+        }
+        IrTerm::Br { target } => {
+            let tgt = target as usize;
+            if tgt <= b_idx {
+                code.push(BcOp::Backedge { target_pc: target });
+                locs.push(loc);
+                dead_code.push(false);
+            } else if allow_fusion && tgt == b_idx + 1 && code.len() > block_code_start {
+                // Non-empty block jumping forward to the immediately following block:
+                // sequential `pc.add(1)` falls straight through with zero jump op!
+            } else {
+                code.push(BcOp::Jump { target_pc: target });
+                locs.push(loc);
+                dead_code.push(false);
+            }
+        }
+        IrTerm::BrCond {
+            cond,
+            true_target,
+            false_target,
+        } => {
+            let flags = (if (true_target as usize) <= b_idx {
+                BRANCH_YES_BACKEDGE
+            } else {
+                0
+            }) | (if (false_target as usize) <= b_idx {
+                BRANCH_NO_BACKEDGE
+            } else {
+                0
+            });
+            code.push(BcOp::Branch {
+                flags,
+                cond: cond as u16,
+                yes_pc: true_target,
+                no_pc: false_target,
+            });
+            locs.push(loc);
+            dead_code.push(false);
+        }
+        IrTerm::Throw { reg, linear_offset } => {
+            code.push(BcOp::Throw {
+                reg: reg as u16,
+                block: b_u16,
+                linear_offset,
+            });
+            locs.push(loc);
+            dead_code.push(false);
+        }
+    }
+    Some(())
+}
+
+
