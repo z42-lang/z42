@@ -688,16 +688,41 @@ name = "graphics"
 version = "1.0.0"
 
 [managed]
-files = ["graphics.zbin", "graphics.zsym"]
+files = ["lib/graphics.zbin", "lib/graphics.zsym"]
+
+[native.linux-x64]
+files = ["native/linux-x64/libgraphics.so"]
+
+[resources]
+images = ["icons/"]
+```
+
+路径相对于暂存目录，按原路径入包。目录名可自选，只有根清单固定为 `z42.toml`。
+托管库和 Native 文件逐项列出，资源可列单个文件或以 `/` 结尾的目录，递归收录目录内的文件。
+不支持通配符或路径重映射。需要改变包内路径时，先将文件复制到对应位置。
+
+```text
+stage/
+  z42.toml
+  lib/graphics.zbin
+  lib/graphics.zsym
+  native/linux-x64/libgraphics.so
+  icons/logo.png
 ```
 
 ```sh
 z42 package pack stage -o graphics.zpkg
-z42 package inspect graphics.zpkg
+z42 package inspect graphics.zpkg --verbose
 z42 package unpack graphics.zpkg -o extracted
+id=$(z42 package add graphics.zpkg)
+z42 package restore "$id" -o host --rid linux-x64
 ```
 
-`pack` 生成 TAR + Zstd 分发包，`inspect` 校验并输出角色、包名、版本，`unpack` 写入新目录。
+`unpack` 得到 `extracted/icons/logo.png`。桌面部署得到 `host/payload/graphics.zbin`、
+`host/payload/graphics.zsym`、`host/payload/native/libgraphics.so` 和
+`host/payload/resources/images/icons/logo.png`。其他平台见下方的部署表。
+
+`pack` 生成 TAR + Zstd 分发包，`inspect` 校验并输出角色、包名、版本，加 `--verbose` 还会显示归档字节数和原始清单。`unpack` 写入新目录。
 输出目录必须尚不存在。只有显式使用 `pack --replace` 才可替换已有归档。解压后的 Tar 上限为 256 MiB。三个命令都不下载依赖或执行构建。
 `.zpkg` 是分发归档，解包后可运行带入口的 `.zbin`。
 
@@ -717,7 +742,7 @@ z42 package pack workload-dir -o workload.zpkg --replace
 z42 package unpack workload.zpkg -o installed-workload --role workload
 ```
 
-## `z42 package add|list|extract|source|remove`
+## `z42 package add|list|verify|extract|source|remove|prune`
 
 `add` 接受本地库分发包或 HTTP(S) 地址，包括 GitHub Release 的附件链接。
 远程下载必须用 `--sha256` 指定来自可信发布者的 64 位十六进制摘要。本地文件也可指定摘要。
@@ -726,13 +751,18 @@ z42 package unpack workload.zpkg -o installed-workload --role workload
 ```sh
 id=$(z42 package add graphics.zpkg)
 z42 package list
+z42 package verify "$id"
 z42 package extract "$id" -o offline-copy
-z42 package source "$id" -o graphics-src
 z42 package remove "$id"
+z42 package prune
 ```
 
 `list` 显示名称、版本和完整摘要。同名同版本、内容不同的包可以共存。
-`extract` 离线解包，`remove` 只删除指定缓存文件。两个提取命令都要求目标目录尚不存在。
+`verify` 离线校验摘要、归档和托管依赖，不写入恢复目录，也不选择平台。按版本或源码查找时跳过损坏的缓存并报告摘要，直接指定损坏的摘要会失败。
+`extract` 离线解包，`extract` 和 `source` 都要求目标目录尚不存在。
+
+`remove` 删除指定归档，并清理其恢复目录中有部署记录且内容未改动的文件。
+`prune` 对已失去归档的恢复目录执行相同清理。两者均保留用户改动、额外文件和外部 Workload 输出。
 
 `source` 接受已缓存包的摘要，按包内 `[source]` 下载。也可直接提供 HTTP(S) 地址，无需先获取分发包。
 
@@ -761,7 +791,8 @@ z42 package restore "$id" -o android-project --rid android-arm64
 
 `[dependencies]` 的 `zpkg` 值是精确版本或 `sha256:<摘要>`。版本相同而内容不同的缓存需用摘要消除歧义。
 `source` 和 `rev` 对应已缓存库的 Git 来源和提交，需事先独立构建并缓存这个库。
-`zbin` 指向归档内的编译文件。缺包、同名冲突或循环依赖会在写入目标前报错。
+`zbin` 指向归档内的编译文件。恢复时检查每个 `.zbin` 的 `DEPS`，所需的库必须由本次恢复的依赖树或 SDK `libs/` 提供。
+缺包、缺库、同名冲突或循环依赖会在写入目标前报错。
 
 `[native.<os-arch>]` 的候选整组选取。指定了 `abi`、`libc` 的候选要求
 `--abi`、`--libc` 匹配，`min_os` 和 `min_libc` 需要 `--os-version` 和 `--libc-version`
