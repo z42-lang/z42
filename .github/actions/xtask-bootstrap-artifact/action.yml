@@ -104,11 +104,18 @@ runs:
         set -euo pipefail
         have="$(cat artifacts/xtask/seed-id.txt 2>/dev/null || echo none)"
         want="$(cat .z42/seed-id.txt)"
-        if [ "$have" = "$want" ]; then echo "xtask.zbin built by seed $want — reuse"; exit 0; fi
-        echo "xtask.zbin seed '$have' ≠ installed SDK '$want' — rebuilding xtask on the installed SDK"
-        z42c=.z42/bin/z42c; [ -f "$z42c.exe" ] && z42c="$z42c.exe"
-        env -u Z42_LIBS -u Z42_HOME -u Z42_PORTABLE_VM \
-          "$z42c" build scripts/xtask.z42.toml --release --no-incremental
+        if [ "$have" = "$want" ]; then echo "xtask built by seed $want — reuse"; exit 0; fi
+        echo "xtask seed '$have' ≠ installed SDK '$want' — rebuilding xtask on the installed SDK"
+        # The SDK builds the z42.doc path dependency too. Keep its products out
+        # of the current compiler snapshot, including the paired debug symbols.
+        z42c="$PWD/.z42/bin/z42c"; [ -f "$z42c.exe" ] && z42c="$z42c.exe"
+        stage="$(mktemp -d)"
+        mkdir -p "$stage/src"
+        cp -R scripts "$stage/"
+        cp -R src/compiler "$stage/src/"
+        ( cd "$stage" && env -u Z42_LIBS -u Z42_HOME -u Z42_PORTABLE_VM \
+          "$z42c" build scripts/xtask.z42.toml --release --no-incremental )
+        cp -R "$stage/artifacts/xtask/." artifacts/xtask/
         cp -f .z42/seed-id.txt artifacts/xtask/seed-id.txt
 
     # 后续步骤用 `xtask <cmd>` 驱动（见 .github/ci/xtask 头注）。
