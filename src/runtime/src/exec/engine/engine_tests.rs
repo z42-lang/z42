@@ -23,9 +23,49 @@ fn module(throws: bool) -> Module {
 fn sample_plans(engines: &EngineRegistry) -> Arc<AssemblyPlans> {
     Arc::new(AssemblyPlans {
         jit: OnceLock::new(),
-        tier: engines.baseline().unwrap().private_tier().unwrap(),
+        tier: OnceLock::from(Ok(engines.baseline().unwrap().private_tier().unwrap())),
         module: Arc::new(module(false)),
     })
+}
+
+#[cfg(feature = "interp")]
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_private_initialization() {
+    let engines = EngineRegistry::with_test_baseline();
+    let module = Arc::new(module(false));
+    let lookup = |id| {
+        let id = AssemblyId(id);
+        let plans = engines.private_plans(id, &module).unwrap();
+        plans.baseline_tier(&engines, id).unwrap();
+        std::hint::black_box(plans)
+    };
+    lookup(1);
+    let start = std::time::Instant::now();
+    for _ in 0..100000 { lookup(1); }
+    println!("hot {}", start.elapsed().as_nanos() / 100000);
+    for (name, workers, shared) in [("cold", 1, false), ("parallel", 4, false), ("shared", 4, true)] {
+        let gate = Barrier::new(workers + 1);
+        let count = 256;
+        let elapsed = std::thread::scope(|scope| {
+            for worker in 0..workers {
+                let gate = &gate;
+                scope.spawn(move || {
+                    gate.wait();
+                    let offset = if shared { 0 } else { worker * count };
+                    for i in 0..count { lookup((offset + i + 2) as u32); }
+                    gate.wait();
+                });
+            }
+            let start = std::time::Instant::now();
+            gate.wait();
+            gate.wait();
+            start.elapsed()
+        });
+        println!("{name} {}", elapsed.as_nanos() / (workers * count) as u128);
+        assert_eq!(engines.private_plan_count(), 1 + count * if shared { 1 } else { workers });
+        engines.reclaim_assembly_plans(&(2..=(count * workers + 1) as u32).map(AssemblyId).collect::<Vec<_>>());
+    }
 }
 
 #[cfg(feature = "interp")]
@@ -72,6 +112,51 @@ fn vm_cost_private_plan_table() {
         }
         println!("clear_{total} {}", start.elapsed().as_nanos() / rounds);
     }
+}
+
+#[test]
+fn failed_private_creation_allows_retry_without_evicting_a_replacement() {
+    let engines = EngineRegistry::new();
+    let id = AssemblyId(7);
+    let code = Arc::new(module(false));
+    let failed = engines.private_plans(id, &code).unwrap();
+    assert!(failed.baseline_tier(&engines, id).is_err());
+    assert_eq!(engines.private_plan_count(), 0);
+    let old = engines.private_plans(id, &code).unwrap();
+    assert!(!Arc::ptr_eq(&failed, &old));
+    engines.reclaim_assembly_plans(&[id]);
+    let replacement = engines.private_plans(id, &code).unwrap();
+    assert!(old.baseline_tier(&engines, id).is_err());
+    assert!(Arc::ptr_eq(&replacement, &engines.private_plans(id, &code).unwrap()));
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn private_creation_shares_one_tier_and_never_republishes_a_detached_slot() {
+    let engines = EngineRegistry::with_test_baseline();
+    let code = Arc::new(module(false));
+    let id = AssemblyId(9);
+    let old = engines.private_plans(id, &code).unwrap();
+    assert!(engines.private_plans(id, &Arc::new(module(false))).is_err());
+    engines.reclaim_assembly_plans(&[id]);
+    old.baseline_tier(&engines, id).unwrap();
+    assert_eq!(engines.private_plan_count(), 0);
+
+    let gate = Barrier::new(4);
+    std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..4).map(|_| scope.spawn(|| {
+            gate.wait();
+            let plans = engines.private_plans(id, &code).unwrap();
+            plans.baseline_tier(&engines, id).unwrap();
+            plans
+        })).collect();
+        let current = engines.private_plans(id, &code).unwrap();
+        for call in calls {
+            assert!(Arc::ptr_eq(&call.join().unwrap(), &current));
+        }
+        assert!(!Arc::ptr_eq(&current, &old));
+        assert!(current.tier.get().is_some_and(Result::is_ok));
+    });
 }
 
 #[cfg(feature = "interp")]
