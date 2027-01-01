@@ -27,6 +27,33 @@ void test_parse_large_decimal() {
 }
 
 [Test]
+void test_parse_decimal_groups_and_limb_carries() {
+    string[] values = new string[] {
+        "999999999", "1000000000", "2147483647", "2147483648",
+        "999999999999999999", "1000000000000000000",
+        "4611686018427387904", "9223372036854775808",
+        "1000000000000000000000000001"
+    };
+    for (int i = 0; i < values.Length; i++) {
+        string digits = values[i];
+        Assert.Equal(digits, BigInt.Parse("+000" + digits).ToString());
+        Assert.Equal("-" + digits, BigInt.Parse("-000" + digits).ToString());
+    }
+    Assert.True(BigInt.Parse("-000000000000000000").IsZero());
+}
+
+[Test]
+void test_parse_decimal_error_index_after_leading_zeros() {
+    bool threw = false;
+    try { BigInt.Parse("-000123456789x"); }
+    catch (FormatException e) {
+        Assert.Contains("non-digit character at index 13", e.Message);
+        threw = true;
+    }
+    Assert.True(threw);
+}
+
+[Test]
 void test_parse_negative_zero_collapses() {
     BigInt nz = BigInt.Parse("-0");
     Assert.True(nz.IsZero());
