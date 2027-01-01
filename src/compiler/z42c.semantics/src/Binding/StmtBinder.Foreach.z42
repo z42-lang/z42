@@ -19,6 +19,7 @@ public sealed partial class StmtBinder {
         outer[1] = new BoundVarDeclStmt(limit.Name, integer, range.Args[1], sp);
         TypeEnv inner = scope.PushScope();
         this._tc.DefineLocal(inner, fe.Name, integer, sp);
+        inner.MarkReadOnlyLocal(fe.Name);
         this._tc._loopDepth++;
         BoundStmt body = this._bindStmt(fe.Body, inner, ret);
         this._tc._loopDepth--;
@@ -64,7 +65,8 @@ public sealed partial class StmtBinder {
         Expr test = new BinaryExpr("<", i, new IdentExpr(count, sp), sp);
         Expr step = new AssignExpr("=", i, new BinaryExpr("+", i, new IntLitExpr("1", sp), sp), sp);
         Expr read = new IndexExpr(items, new Expr[] { i }, 1, sp);
-        Stmt bind = new VarDeclStmt(fe.Type, fe.Name, read, sp);
+        VarDeclStmt bind = new VarDeclStmt(fe.Type, fe.Name, read, sp);
+        bind.IsReadOnly = true;
         Stmt body = new BlockStmt(new Stmt[] { bind, fe.Body }, 2, sp);
         var loop = new ForStmt(true, init, true, test, true, step, body, sp);
         BoundStmt[] result = new BoundStmt[3];
@@ -91,7 +93,8 @@ public sealed partial class StmtBinder {
         Expr test = new BinaryExpr("<", i, new IntLitExpr(length.ToString(), sp), sp);
         Expr step = new AssignExpr("=", i, new BinaryExpr("+", i, new IntLitExpr("1", sp), sp), sp);
         Expr read = new IndexExpr(items, new Expr[] { i }, 1, sp);
-        Stmt bind = new VarDeclStmt(fe.Type, fe.Name, read, sp);
+        VarDeclStmt bind = new VarDeclStmt(fe.Type, fe.Name, read, sp);
+        bind.IsReadOnly = true;
         Stmt body = new BlockStmt(new Stmt[] { bind, fe.Body }, 2, sp);
         var loop = new ForStmt(true, init, true, test, true, step, body, sp);
         BoundStmt[] result = new BoundStmt[2];
@@ -144,6 +147,7 @@ public sealed partial class StmtBinder {
             Z42Type feElem = feIsVar ? fePlan.Elem : feScope.ResolveType(fe.Type);
             TypeEnv elemScope = feScope.PushScope();
             this._tc.DefineLocal(elemScope, fe.Name, feElem, fe.Span);
+            elemScope.MarkReadOnlyLocal(fe.Name);
             this._tc._loopDepth = this._tc._loopDepth + 1;
             BoundStmt febody = this._bindStmt(fe.Body, elemScope, ret);
             this._tc._loopDepth = this._tc._loopDepth - 1;
@@ -196,7 +200,8 @@ public sealed partial class StmtBinder {
             // while (__e.MoveNext()) { <fe.Type> <fe.Name> = __e.Current; <fe.Body> }
             Expr moveNext = new CallExpr(new MemberExpr(new IdentExpr(eName, sp), ProtocolNames.MoveNext, sp), new Expr[0], 0, sp);
             Expr curGet = new MemberExpr(new IdentExpr(eName, sp), ProtocolNames.Current, sp);   // 属性 getter → get_Current 虚调用
-            Stmt declX = new VarDeclStmt(fe.Type, fe.Name, curGet, sp);
+            VarDeclStmt declX = new VarDeclStmt(fe.Type, fe.Name, curGet, sp);
+            declX.IsReadOnly = true;
             Stmt[] whileBodyStmts = new Stmt[2];
             whileBodyStmts[0] = declX;
             whileBodyStmts[1] = fe.Body;

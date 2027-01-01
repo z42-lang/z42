@@ -1,0 +1,58 @@
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.Symbols;
+using Z42.Syntax;
+
+internal static class CheckedMathLower {
+    internal static BoundExpr TryBinary(string op, BoundExpr left, BoundExpr right, Z42Type result, TypeEnv env, Span sp) {
+        if (env == null || !env.InCheckedContext) { return null; }
+        string rc = result.CanonName();
+        string pfx = op == "+" ? "Add" : (op == "-" ? "Sub" : (op == "*" ? "Mul" : ""));
+        if (pfx == "") { return null; }
+        string sfx = rc == "int" ? "I32" : (rc == "long" ? "I64" : (rc == "uint" ? "U32" : (rc == "ulong" ? "U64" : "")));
+        if (sfx == "") { return null; }
+        BoundExpr a = left.Type().CanonName() == rc ? left : new BoundConvert(left, result, left.Span);
+        BoundExpr b = right.Type().CanonName() == rc ? right : new BoundConvert(right, result, right.Span);
+        return CheckedMathLower._call(pfx + sfx, new BoundExpr[] { a, b }, 2, env, sp);
+    }
+
+    internal static BoundExpr TryUnaryNeg(BoundExpr operand, TypeEnv env, Span sp) {
+        if (env == null || !env.InCheckedContext) { return null; }
+        string oc = operand.Type().CanonName();
+        if (oc == "int") { return CheckedMathLower._call("NegI32", new BoundExpr[] { operand }, 1, env, sp); }
+        if (oc == "long") { return CheckedMathLower._call("NegI64", new BoundExpr[] { operand }, 1, env, sp); }
+        return null;
+    }
+
+    internal static BoundExpr TryCast(BoundExpr operand, Z42Type target, TypeEnv env, Span sp) {
+        if (env == null || !env.InCheckedContext) { return null; }
+        if (!TypeFacts.IsIntegral(operand.Type()) || !TypeFacts.IsIntegral(target)) { return null; }
+        string sc = operand.Type().CanonName();
+        string tc = target.CanonName();
+        if (sc == tc) { return null; }
+        if (sc == "ulong" && tc == "long") {
+            return CheckedMathLower._call("ToInt64FromU64", new BoundExpr[] { operand }, 1, env, sp);
+        }
+        string method = "";
+        if (tc == "byte") { method = "ToByte"; }
+        else if (tc == "sbyte") { method = "ToSByte"; }
+        else if (tc == "short") { method = "ToInt16"; }
+        else if (tc == "ushort") { method = "ToUInt16"; }
+        else if (tc == "int") { method = "ToInt32"; }
+        else if (tc == "uint") { method = "ToUInt32"; }
+        else if (tc == "ulong") { method = "ToUInt64"; }
+        if (method == "") { return null; }
+        Z42Type i64 = env.ResolveType(NamedType.Synth("long", new TypeExpr[0], 0, sp));
+        BoundExpr arg = sc == "long" ? operand : new BoundConvert(operand, i64, operand.Span);
+        return CheckedMathLower._call(method, new BoundExpr[] { arg }, 1, env, sp);
+    }
+
+    private static BoundExpr _call(string name, BoundExpr[] args, int argCount, TypeEnv env, Span sp) {
+        Z42Type helper = env.ResolveType(NamedType.Synth("Std.CheckedMath", new TypeExpr[0], 0, sp));
+        if (!(helper is Z42ClassType ct)) { return null; }
+        MethodSymbol ms = ct.Methods.Get(name) as MethodSymbol;
+        if (ms == null || ms.Signature == null) { return null; }
+        return BoundCall.Static(ct, ct.Name(), ms.CallKey(), args, argCount, ms.Signature, sp);
+    }
+}

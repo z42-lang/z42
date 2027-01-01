@@ -9,35 +9,37 @@ using Z42.Core;
 public sealed partial class ExprParser {
     private Expr _parseInterpolated(Token t) {
         string raw = t.Text;
-        // raw 形如 $"body"：skip 2 ($") from front, skip 1 (") from back
-        int bodyEnd = raw.Length - 1;   // 不含末尾 "
-        int i = 2;                       // 跳 $"
-        // fix-parser-silent-misparse：片段数组按需扩容（此前定长 64，片段多了越界崩）。
+        int dCount = 0;
+        while (dCount < raw.Length && raw[dCount] == '$') { dCount++; }
+        int qCount = 0;
+        while (dCount + qCount < raw.Length && raw[dCount + qCount] == '"') { qCount++; }
+        if (qCount >= 3) { return this._parseRawInterpolated(t, dCount, qCount); }
+        int bodyEnd = raw.Length - 1;
+        int i = 2;
         InterpPart[] parts = new InterpPart[8];
         int pc = 0;
-        // 先划分文本和表达式。每对转义或双花括号只占一个输出字符。
         int segStart = i;
-        int pairs = 0;
         while (i < bodyEnd) {
             char c = raw[i];
-            if (i + 1 < bodyEnd && (c == '\\' || ((c == '{' || c == '}') && raw[i + 1] == c))) {
-                pairs++;
+            if (c == '\\') {
+                int elen = LexerEscapes.EscapeLen(raw, i, bodyEnd);
+                i = i + (elen > 0 ? elen : (i + 1 < bodyEnd ? 2 : 1));
+                continue;
+            }
+            if ((c == '{' || c == '}') && i + 1 < bodyEnd && raw[i + 1] == c) {
                 i += 2;
                 continue;
             }
             if (c != '{') { i++; continue; }
             if (i > segStart) {
-                string text = LexerEscapes.DecodeSegment(raw, segStart, i, i - segStart - pairs, true);
+                string text = LexerEscapes.DecodeSegment(raw, segStart, i, 0, true);
                 parts = ExprParser._pushPart(parts, pc, new InterpText(text, t.Span)); pc++;
             }
-            pairs = 0;
-            i = i + 1;   // skip {
+            i = i + 1;
             int holeStart = i;
             int depth = 1;
             while (i < bodyEnd && depth > 0) {
                 char hc = raw.CharAt(i);
-                // 洞内嵌套字符串整段跳过（与 Lexer._skipNestedString 同口径）——否则
-                // `{d["}"]}` 里串中的 `}` 会被当成洞的结尾。
                 if (hc == '"') { i = ExprParser._skipQuoted(raw, i, bodyEnd); }
                 else if (hc == '{') { depth = depth + 1; i = i + 1; }
                 else if (hc == '}') {
@@ -47,18 +49,68 @@ public sealed partial class ExprParser {
                 else { i = i + 1; }
             }
             string holeText = raw.Substring(holeStart, i - holeStart);
-            i = i + 1;   // skip }
+            i = i + 1;
             segStart = i;
-            Parser sub = this._p.HoleParser(holeText);   // 按洞复用，见 Parser.HoleParser
+            Parser sub = this._p.HoleParser(holeText);
             Expr holeExpr = this._formatHole(sub, sub.ParseExpression(), t.Span);
             this._forwardHoleDiags(sub, holeText, t.Span);
             parts = ExprParser._pushPart(parts, pc, new InterpHole(holeExpr, t.Span)); pc = pc + 1;
         }
         if (segStart < bodyEnd) {
-            string tail = LexerEscapes.DecodeSegment(raw, segStart, bodyEnd, bodyEnd - segStart - pairs, true);
+            string tail = LexerEscapes.DecodeSegment(raw, segStart, bodyEnd, 0, true);
             parts = ExprParser._pushPart(parts, pc, new InterpText(tail, t.Span)); pc++;
         }
         return new InterpolatedStringExpr(parts, pc, t.Span);
+    }
+
+    private Expr _parseRawInterpolated(Token t, int dCount, int qCount) {
+        string raw = t.Text;
+        int i = dCount + qCount;
+        int bodyEnd = raw.Length - qCount;
+        if (bodyEnd < i) { bodyEnd = i; }
+        InterpPart[] parts = new InterpPart[8];
+        int pc = 0;
+        int segStart = i;
+        while (i < bodyEnd) {
+            if (raw[i] != '{') { i++; continue; }
+            int bc = 0;
+            while (i + bc < bodyEnd && raw[i + bc] == '{') { bc++; }
+            if (bc < dCount) { i = i + bc; continue; }
+            int litEnd = i + (bc - dCount);
+            if (litEnd > segStart) {
+                parts = ExprParser._pushPart(parts, pc, new InterpText(raw.Substring(segStart, litEnd - segStart), t.Span)); pc++;
+            }
+            i = i + bc;
+            int holeStart = i;
+            int depth = 1;
+            while (i < bodyEnd && depth > 0) {
+                char hc = raw.CharAt(i);
+                if (hc == '"') { i = ExprParser._skipQuoted(raw, i, bodyEnd); }
+                else if (hc == '{') { depth++; i++; }
+                else if (hc == '}') {
+                    if (depth == 1 && ExprParser._matchRun(raw, i, bodyEnd, '}', dCount)) { break; }
+                    if (depth > 1) { depth--; }
+                    i++;
+                } else { i++; }
+            }
+            string holeText = raw.Substring(holeStart, i - holeStart);
+            i = i + dCount;
+            segStart = i;
+            Parser sub = this._p.HoleParser(holeText);
+            Expr holeExpr = this._formatHole(sub, sub.ParseExpression(), t.Span);
+            this._forwardHoleDiags(sub, holeText, t.Span);
+            parts = ExprParser._pushPart(parts, pc, new InterpHole(holeExpr, t.Span)); pc++;
+        }
+        if (segStart < bodyEnd) {
+            parts = ExprParser._pushPart(parts, pc, new InterpText(raw.Substring(segStart, bodyEnd - segStart), t.Span)); pc++;
+        }
+        return new InterpolatedStringExpr(parts, pc, t.Span);
+    }
+
+    private static bool _matchRun(string raw, int pos, int end, char ch, int count) {
+        if (pos + count > end) { return false; }
+        for (int k = 0; k < count; k++) { if (raw[pos + k] != ch) { return false; } }
+        return true;
     }
 
     // 洞内子解析器的诊断并入外层。位置一律取整个插值串的 `sp`（子 parser 的 Span 是合成文件 `<interp>` 的洞内坐标）。

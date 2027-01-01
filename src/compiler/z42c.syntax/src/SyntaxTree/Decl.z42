@@ -89,6 +89,19 @@ public sealed class AttributedDecl : Decl {
     public Decl   Inner;
     public AttributedDecl(Attr[] attrs, int attrCount, Decl inner, Span span) { this.Span = span;
         this.Attrs = attrs; this.AttrCount = attrCount; this.Inner = inner;
+        if (inner is MethodDecl md && attrs != null) {
+            for (int i = 0; i < attrCount; i++) {
+                Attr a = attrs[i];
+                if (a == null) { continue; }
+                string n = a.Name;
+                if ((n == "ExecMode" || n == "ExecModeAttribute"
+                    || n == "Std.ExecMode" || n == "Std.ExecModeAttribute")
+                    && a.ArgCount > 0 && a.Args[0] is StringLitExpr) {
+                    string mode = Lexer.DecodeString((a.Args[0] as StringLitExpr).Raw);
+                    if (mode == "Jit" || mode == "Interp") { md.ExecMode = mode; }
+                }
+            }
+        }
     }
     public override string Dump() {
         string s = "(attr";
@@ -210,6 +223,7 @@ public sealed class MethodDecl : Decl {
     public bool MaySuspend;
     public bool IsNoSuspend;
     public bool IsRefReturn;
+    public string ExecMode;
     public MethodDecl(string mods, bool isFree, bool isCtor, TypeExpr retType, string name,
                       TypeParamList typeParams, WhereClause[] wheres, int whereCount,
                       Param[] ps, int pc, bool hasBody, Stmt body, Expr[] baseArgs, int baseArgCount,
@@ -226,6 +240,7 @@ public sealed class MethodDecl : Decl {
         this.MaySuspend = false;
         this.IsNoSuspend = false;
         this.IsRefReturn = false;
+        this.ExecMode = "";
     }
     public override string Dump() {
         string head = this.IsCtor ? "ctor" : (this.IsFree ? "func" : "method");

@@ -180,10 +180,11 @@ public sealed class BoundTypeof : BoundExpr {
     public string  TargetName;
     public TypeofSource Source;
     private Z42Type _t;
+    public bool IsSizeof;
     public BoundTypeof(Z42Type target, string targetName, Z42Type t, Span span) { this.Span = span; this.Target = target; this.TargetName = targetName; this._t = t; this.Source = TypeofSource.Concrete; }
     public override Z42Type Type() { return this._t; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitTypeof(this, d); }
-    public override string Dump() { return "(typeof " + this.Target.Name() + " :" + this._t.Name() + ")"; }
+    public override string Dump() { return (this.IsSizeof ? "(sizeof " : "(typeof ") + this.Target.Name() + " :" + this._t.Name() + ")"; }
 }
 
 // methodof(Type.Member(签名)) → Std.Reflection.MethodInfo（add-method-reference）。

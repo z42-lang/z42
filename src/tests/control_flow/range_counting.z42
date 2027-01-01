@@ -10,7 +10,6 @@ void Main() {
     int total = 0;
     foreach (int i in Next(ref state)..=Next(ref state)) {
         total += i;
-        i = 99;
         continue;
     }
     Assert.Equal(2, state);

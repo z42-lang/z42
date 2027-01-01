@@ -1,0 +1,205 @@
+namespace Std;
+
+/// 溢出检查算术与窄化转换辅助，供 `checked(...)` 与 `checked { ... }` 降级调用。
+public static class CheckedMath {
+    /// 32 位有符号整数溢出检查加法。
+    [NoSuspend]
+    public static int AddI32(int a, int b) {
+        long r = (long)a + (long)b;
+        if (r < (long)Int32.MinValue || r > (long)Int32.MaxValue) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return (int)r;
+    }
+
+    /// 32 位有符号整数溢出检查减法。
+    [NoSuspend]
+    public static int SubI32(int a, int b) {
+        long r = (long)a - (long)b;
+        if (r < (long)Int32.MinValue || r > (long)Int32.MaxValue) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return (int)r;
+    }
+
+    /// 32 位有符号整数溢出检查乘法。
+    [NoSuspend]
+    public static int MulI32(int a, int b) {
+        long r = (long)a * (long)b;
+        if (r < (long)Int32.MinValue || r > (long)Int32.MaxValue) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return (int)r;
+    }
+
+    /// 32 位有符号整数溢出检查取负。
+    [NoSuspend]
+    public static int NegI32(int a) {
+        if (a == Int32.MinValue) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return -a;
+    }
+
+    /// 64 位有符号整数溢出检查加法。
+    [NoSuspend]
+    public static long AddI64(long a, long b) {
+        long r = a + b;
+        if (((a ^ r) & (b ^ r)) < 0L) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return r;
+    }
+
+    /// 64 位有符号整数溢出检查减法。
+    [NoSuspend]
+    public static long SubI64(long a, long b) {
+        long r = a - b;
+        if (((a ^ b) & (a ^ r)) < 0L) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return r;
+    }
+
+    /// 64 位有符号整数溢出检查乘法。
+    [NoSuspend]
+    public static long MulI64(long a, long b) {
+        if (a == 0L || b == 0L) { return 0L; }
+        if ((a == -1L && b == Int64.MinValue) || (b == -1L && a == Int64.MinValue)) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        long r = a * b;
+        if (r / a != b) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return r;
+    }
+
+    /// 64 位有符号整数溢出检查取负。
+    [NoSuspend]
+    public static long NegI64(long a) {
+        if (a == Int64.MinValue) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return -a;
+    }
+
+    /// 32 位无符号整数溢出检查加法。
+    [NoSuspend]
+    public static uint AddU32(uint a, uint b) {
+        long r = (long)a + (long)b;
+        if (r > (long)UInt32.MaxValue) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return (uint)r;
+    }
+
+    /// 32 位无符号整数溢出检查减法。
+    [NoSuspend]
+    public static uint SubU32(uint a, uint b) {
+        if (a < b) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return (uint)(a - b);
+    }
+
+    /// 32 位无符号整数溢出检查乘法。
+    [NoSuspend]
+    public static uint MulU32(uint a, uint b) {
+        long r = (long)a * (long)b;
+        if (r > (long)UInt32.MaxValue) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return (uint)r;
+    }
+
+    /// 64 位无符号整数溢出检查加法。
+    [NoSuspend]
+    public static ulong AddU64(ulong a, ulong b) {
+        ulong r = a + b;
+        if (r < a) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return r;
+    }
+
+    /// 64 位无符号整数溢出检查减法。
+    [NoSuspend]
+    public static ulong SubU64(ulong a, ulong b) {
+        if (a < b) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return a - b;
+    }
+
+    /// 64 位无符号整数溢出检查乘法。
+    [NoSuspend]
+    public static ulong MulU64(ulong a, ulong b) {
+        if (a == (ulong)0 || b == (ulong)0) { return (ulong)0; }
+        ulong r = a * b;
+        if (r / a != b) {
+            throw new OverflowException("arithmetic operation resulted in an overflow");
+        }
+        return r;
+    }
+
+    /// 带溢出检查的有符号窄化到 byte。
+    [NoSuspend]
+    public static byte ToByte(long v) {
+        if (v < 0L || v > 255L) { throw new OverflowException("value out of range for byte"); }
+        return (byte)v;
+    }
+
+    /// 带溢出检查的有符号窄化到 sbyte。
+    [NoSuspend]
+    public static sbyte ToSByte(long v) {
+        if (v < -128L || v > 127L) { throw new OverflowException("value out of range for sbyte"); }
+        return (sbyte)v;
+    }
+
+    /// 带溢出检查的有符号窄化到 short。
+    [NoSuspend]
+    public static short ToInt16(long v) {
+        if (v < -32768L || v > 32767L) { throw new OverflowException("value out of range for short"); }
+        return (short)v;
+    }
+
+    /// 带溢出检查的有符号窄化到 ushort。
+    [NoSuspend]
+    public static ushort ToUInt16(long v) {
+        if (v < 0L || v > 65535L) { throw new OverflowException("value out of range for ushort"); }
+        return (ushort)v;
+    }
+
+    /// 带溢出检查的有符号窄化到 int。
+    [NoSuspend]
+    public static int ToInt32(long v) {
+        if (v < (long)Int32.MinValue || v > (long)Int32.MaxValue) {
+            throw new OverflowException("value out of range for int");
+        }
+        return (int)v;
+    }
+
+    /// 带溢出检查的有符号窄化到 uint。
+    [NoSuspend]
+    public static uint ToUInt32(long v) {
+        if (v < 0L || v > (long)UInt32.MaxValue) {
+            throw new OverflowException("value out of range for uint");
+        }
+        return (uint)v;
+    }
+
+    /// 带溢出检查的有符号转换到 ulong。
+    [NoSuspend]
+    public static ulong ToUInt64(long v) {
+        if (v < 0L) { throw new OverflowException("value out of range for ulong"); }
+        return (ulong)v;
+    }
+
+    /// 带溢出检查的无符号转换到 long。
+    [NoSuspend]
+    public static long ToInt64FromU64(ulong v) {
+        if (v > (ulong)Int64.MaxValue) { throw new OverflowException("value out of range for long"); }
+        return (long)v;
+    }
+}

@@ -160,9 +160,10 @@ public sealed class FunctionEmitter {
         // release 模式下 DBUG 字节不写入 MODS——由 ZpkgWriter._buildMods(isRelease) 控制。
         IrLineEntry[] lines = DebugSnapshot.Lines(this._ctx.Lines, this._ctx.LineCount);
         IrLocalVarEntry[] localVars = this._ctx.SnapshotLocals();
+        string execMode = FunctionEmitter._readExecMode(md);
         IrFunction irf = new IrFunction(name, totalParams, retName, isStaticMethod,
                               this._ctx.Blocks, this._ctx.BlockCount, this._ctx.MaxReg,
-                              "Interp", paramTypes, totalParams, regTypes, this._ctx.RegTagCount,
+                              execMode, paramTypes, totalParams, regTypes, this._ctx.RegTagCount,
                               lines, lines.Length, localVars, localVars.Length);
         // fix-call-arity-skew：sret 是**物理签名**的一部分（末尾隐藏返回槽），却不计入 ParamCount。把它显式记进
         // 元数据，运行期才能精确判「这条调用的实参数和被调方签名对不对得上」——否则只能猜（见 proposal 方案 A/B）。
@@ -574,4 +575,10 @@ public sealed class FunctionEmitter {
     // BoundSeqExpr（集合字面量脱糖）的 prelude 语句发射入口——由 ExprEmitter 反向调用；委派语句簇。
     public void EmitStmt(BoundStmt s) { this._stmt._emitStmt(s); }
 
+    private static string _readExecMode(MethodDecl md) {
+        if (md != null && (md.ExecMode == "Jit" || md.ExecMode == "Interp")) {
+            return md.ExecMode;
+        }
+        return "Interp";
+    }
 }

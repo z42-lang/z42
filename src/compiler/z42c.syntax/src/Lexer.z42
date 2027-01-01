@@ -207,7 +207,7 @@ public sealed class Lexer {
         char c = this._ch(this._pos);
         if (this._isAlpha(c))      { this._lexIdent(); }
         else if (this._isDigit(c)) { this._lexNumber(); }
-        else if (c == '$' && this._ch(this._pos + 1) == '"') { this._lexInterpolated(); }
+        else if (c == '$' && this._isInterpStart()) { this._lexInterpolated(); }
         else if (c == '"' && this._ch(this._pos + 1) == '"' && this._ch(this._pos + 2) == '"') { this._lexRawString(); }
         else if (c == '"')         { this._lexString(); }
         else if (c == '\'')        { this._lexChar(); }
@@ -309,12 +309,30 @@ public sealed class Lexer {
         else { this._emit(TokenKind.IntLiteral, text); }
     }
 
+    private void _advanceN(int n) {
+        int k = 0;
+        while (k < n && this._pos < this._len) { this._advance(); k = k + 1; }
+    }
+
+    private bool _matchRun(char ch, int count) {
+        for (int k = 0; k < count; k++) { if (this._ch(this._pos + k) != ch) { return false; } }
+        return true;
+    }
+
+    private bool _isInterpStart() {
+        int d = 0;
+        while (this._ch(this._pos + d) == '$') { d = d + 1; }
+        if (d == 1 && this._ch(this._pos + 1) == '"') { return true; }
+        return d >= 1 && this._ch(this._pos + d) == '"'
+            && this._ch(this._pos + d + 1) == '"' && this._ch(this._pos + d + 2) == '"';
+    }
+
     private void _lexString() {
         int start = this._pos;
         this._advance();   // opening "
         while (this._pos < this._len && this._ch(this._pos) != '"') {
-            if (this._ch(this._pos) == '\\') { this._validateEscape(this._pos); this._advance(); }   // 校验 + skip escaped char
-            if (this._pos < this._len) { this._advance(); }
+            if (this._ch(this._pos) == '\\') { this._advanceN(this._validateEscape(this._pos)); continue; }
+            this._advance();
         }
         if (this._pos >= this._len) {
             this._diags.Error(DiagnosticCodes.UnterminatedString, "unterminated string literal", this._curSpan(start));
@@ -328,21 +346,26 @@ public sealed class Lexer {
         int start = this._pos;
         this._advance();   // opening '
         while (this._pos < this._len && this._ch(this._pos) != '\'') {
-            if (this._ch(this._pos) == '\\') { this._validateEscape(this._pos); this._advance(); }
-            if (this._pos < this._len) { this._advance(); }
+            if (this._ch(this._pos) == '\\') { this._advanceN(this._validateEscape(this._pos)); continue; }
+            this._advance();
         }
         if (this._pos < this._len) { this._advance(); }   // closing '
         this._emit(TokenKind.CharLiteral, this._src.Substring(start, this._pos - start));
     }
 
-    // raw 串 """..."""：不处理转义；扫描到下一个 `"""`。整体 raw lexeme 入 token。
+    // raw 串 """...""" / """"...""""：不处理转义；扫描到同长度连续引号。
     private void _lexRawString() {
         int start = this._pos;
-        this._advance(); this._advance(); this._advance();   // opening """
+        int qCount = 0;
+        while (this._ch(this._pos) == '"') { this._advance(); qCount = qCount + 1; }
+        if (qCount >= 6 && (qCount % 2) == 0 && Lexer._isEmptyRawFollow(this._ch(this._pos))) {
+            this._emit(TokenKind.RawStringLiteral, this._src.Substring(start, this._pos - start));
+            return;
+        }
         bool closed = false;
         while (this._pos < this._len) {
-            if (this._ch(this._pos) == '"' && this._ch(this._pos + 1) == '"' && this._ch(this._pos + 2) == '"') {
-                this._advance(); this._advance(); this._advance();
+            if (this._matchRun('"', qCount)) {
+                this._advanceN(qCount);
                 closed = true;
                 break;
             }
@@ -354,31 +377,72 @@ public sealed class Lexer {
         this._emit(TokenKind.RawStringLiteral, this._src.Substring(start, this._pos - start));
     }
 
-    // 插值串 $"...{expr}...": 整体 lex 为单 token（raw lexeme）。
-    // 文本段处理转义跳过 + `{{`/`}}` 字面；`{...}` 洞按 brace 深度跟踪，洞内嵌套串单独跳过。
+    private static bool _isEmptyRawFollow(char c) {
+        return c == ')' || c == ',' || c == ';' || c == '.' || c == ']' || c == '}'
+            || c == '+' || c == '=' || c == '!' || c == '\0';
+    }
+
+    // 插值串 $"...{expr}..." 与原始插值串 $"""...""" / $$"""..."""。
     private void _lexInterpolated() {
         int start = this._pos;
-        this._advance(); this._advance();   // opening $"
+        int dCount = 0;
+        while (this._ch(this._pos) == '$') { this._advance(); dCount = dCount + 1; }
+        if (this._matchRun('"', 3)) { this._lexRawInterpolated(start, dCount); return; }
+        this._advance();   // opening "
         int depth = 0;
         bool closed = false;
         while (this._pos < this._len) {
             char c = this._ch(this._pos);
             if (depth == 0) {
-                if (c == '\\') { this._validateEscape(this._pos); this._advance(); if (this._pos < this._len) { this._advance(); } continue; }
+                if (c == '\\') { this._advanceN(this._validateEscape(this._pos)); continue; }
                 if (c == '"') { this._advance(); closed = true; break; }
                 if (c == '{') {
-                    if (this._ch(this._pos + 1) == '{') { this._advance(); this._advance(); continue; }   // {{ 字面
+                    if (this._ch(this._pos + 1) == '{') { this._advance(); this._advance(); continue; }
                     depth = depth + 1; this._advance(); continue;
                 }
                 if (c == '}') {
-                    if (this._ch(this._pos + 1) == '}') { this._advance(); this._advance(); continue; }   // }} 字面
+                    if (this._ch(this._pos + 1) == '}') { this._advance(); this._advance(); continue; }
                     this._advance(); continue;
                 }
                 this._advance();
             } else {
                 if (c == '{') { depth = depth + 1; this._advance(); continue; }
                 if (c == '}') { depth = depth - 1; this._advance(); continue; }
-                if (c == '"') { this._skipNestedString(); continue; }   // 洞内嵌套字符串
+                if (c == '"') { this._skipNestedString(); continue; }
+                this._advance();
+            }
+        }
+        if (!closed) {
+            this._diags.Error(DiagnosticCodes.UnterminatedString, "unterminated interpolated string literal", this._curSpan(start));
+        }
+        this._emit(TokenKind.InterpolatedStringLiteral, this._src.Substring(start, this._pos - start));
+    }
+
+    private void _lexRawInterpolated(int start, int dCount) {
+        int qCount = 0;
+        while (this._ch(this._pos) == '"') { this._advance(); qCount = qCount + 1; }
+        int depth = 0;
+        bool closed = false;
+        while (this._pos < this._len) {
+            char c = this._ch(this._pos);
+            if (depth == 0) {
+                if (this._matchRun('"', qCount)) { this._advanceN(qCount); closed = true; break; }
+                if (c == '{') {
+                    int bc = 0;
+                    while (this._ch(this._pos + bc) == '{') { bc = bc + 1; }
+                    this._advanceN(bc);
+                    if (bc >= dCount) { depth = 1; }
+                    continue;
+                }
+                this._advance();
+            } else {
+                if (c == '"') { this._skipNestedString(); continue; }
+                if (c == '{') { depth = depth + 1; this._advance(); continue; }
+                if (c == '}') {
+                    if (depth == 1 && this._matchRun('}', dCount)) { this._advanceN(dCount); depth = 0; continue; }
+                    if (depth > 1) { depth = depth - 1; }
+                    this._advance(); continue;
+                }
                 this._advance();
             }
         }
@@ -391,25 +455,24 @@ public sealed class Lexer {
     private void _skipNestedString() {
         this._advance();   // opening "
         while (this._pos < this._len && this._ch(this._pos) != '"') {
-            if (this._ch(this._pos) == '\\') { this._validateEscape(this._pos); this._advance(); }
-            if (this._pos < this._len) { this._advance(); }
+            if (this._ch(this._pos) == '\\') { this._advanceN(this._validateEscape(this._pos)); continue; }
+            this._advance();
         }
         if (this._pos < this._len) { this._advance(); }   // closing "
     }
 
-    // 转义解码/校验搬去 LexerEscapes（本文件超 500 行门禁，按门禁提示拆分；那一块是纯静态、
-    // 不碰词法器实例状态）。`Lexer.DecodeString` 保留为转发，既有调用方与单测不受影响。
     public static string DecodeString(string raw) { return LexerEscapes.Decode(raw); }
 
-    // 校验 bsPos 处的转义（bsPos 指向 '\\'）：非法则报 E0102，span 覆盖 `\X` 两字符。
-    // 串尾孤立 '\\'（next 越界）交给上层的未终止串诊断，不在此重复报。
-    private void _validateEscape(int bsPos) {
-        if (bsPos + 1 >= this._len) { return; }
+    // 校验 bsPos 处的转义（bsPos 指向 '\\'），返回应跳过的字符数；非法则报 E0102。
+    private int _validateEscape(int bsPos) {
+        int elen = LexerEscapes.EscapeLen(this._src, bsPos, this._len);
+        if (elen > 0) { return elen; }
+        if (elen == 0) { return 1; }
         char e = this._ch(bsPos + 1);
-        if (LexerEscapes.IsKnown(e)) { return; }
         this._diags.Error(DiagnosticCodes.InvalidEscape,
             "unrecognized escape sequence '\\" + LexerEscapes.CtrlChar((int)e) + "'",
             new Span(bsPos, bsPos + 2, this._sLine, this._sCol, this._file));
+        return 2;
     }
 
     // ── 符号（最长匹配）─────────────────────────────────────────────────────

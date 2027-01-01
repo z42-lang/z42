@@ -16,6 +16,13 @@ public sealed partial class ExprTyper {
         }
         if (u.Op == "await") { return AsyncSemantics.BindAwait(this._tc, u.Operand, u.Span, env); }
         if (u.Op == "async") { return AsyncSemantics.BindAsyncFork(this._tc, u.Operand, u.Span, env); }
+        if (u.Op == "checked" || u.Op == "unchecked") {
+            bool prevChecked = env.InCheckedContext;
+            env.InCheckedContext = u.Op == "checked";
+            BoundExpr inner = this._bindExpr(u.Operand, env);
+            env.InCheckedContext = prevChecked;
+            return inner;
+        }
         BoundExpr operand = this._bindExpr(u.Operand, env);
         if (writes && u.Operand is IndexExpr) {
             var update = ViewBinding.IndexedUpdate(this._tc, u.Operand, operand, u.Op, null, env);
@@ -54,6 +61,10 @@ public sealed partial class ExprTyper {
         // 结果该 enum（C# 同款）。位于 op_ 派发之后：用户类型的 op_OnesComplement 优先。
         if (u.Op == "~" && TypeFacts.IsEnum(ot)) {
             return new BoundUnary(u.Op, operand, ot, u.Span);
+        }
+        if (u.Op == "-" && env.InCheckedContext) {
+            BoundExpr checkedNeg = CheckedMathLower.TryUnaryNeg(operand, env, u.Span);
+            if (checkedNeg != null) { return checkedNeg; }
         }
         return this._bindBuiltinUnary(u, operand, op);
     }
