@@ -293,9 +293,23 @@ fn access<R>(
                     .ok_or_else(|| anyhow!("missing inline struct layout"))?;
                 let field = resolve(ctx, &descriptor, path, layout.size)?;
                 match owner {
-                    Value::Object(object) => op(Storage::Object(object, offset as usize), field),
+                    Value::Object(object) | Value::BoxedStruct(object) => {
+                        op(Storage::Object(object, offset as usize), field)
+                    }
                     Value::StackObject { idx, frame_id } => {
                         op(Storage::StackObject(idx, frame_id, offset as usize), field)
+                    }
+                    Value::Array(arr) => {
+                        let esz = arr
+                            .borrow()
+                            .struct_layout_ref()
+                            .map(|l| l.size)
+                            .filter(|&s| s > 0)
+                            .ok_or_else(|| anyhow!("union field access requires a struct array"))?;
+                        op(
+                            Storage::Element(arr, offset as usize / esz, offset as usize),
+                            field,
+                        )
                     }
                     _ => bail!("invalid inline struct owner"),
                 }

@@ -9,7 +9,10 @@ pub mod tparam_cell;
 pub(crate) mod struct_blob;
 pub(crate) mod union_blob;
 pub use representation::Value;
-pub use payloads::{closure_data_of, ClosureData, InterfaceRef, PinSourceKind, PinnedViewData, RefKind, StructArrayElem};
+pub use payloads::{
+    closure_data_of, ClosureData, InlineRefOwner, InterfaceRef, PinSourceKind, PinnedViewData,
+    RefKind, StructArrayElem,
+};
 pub(crate) use payloads::value_kind_name;
 pub use codec::{decode_prim, encode_prim, prim_from_bits, prim_to_bits, prim_width};
 pub(crate) use codec::is_ref_tag;

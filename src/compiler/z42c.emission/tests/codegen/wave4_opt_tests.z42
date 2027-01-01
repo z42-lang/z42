@@ -1,0 +1,36 @@
+// Wave 4 优化与代码生成测试：IrStructParamAlias 与 IrLoopAllocReuse 数组复用。
+namespace Wave4OptTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.Optimization;
+
+[Test]
+void readonly_struct_param_alias_elides_copy_but_preserves_mutating_and_aliased_calls() {
+    string src = "struct Vec4 { public long A; public long B; public long C; public long D; }"
+        + " long Sum(Vec4 v) { return v.A + v.B + v.C + v.D; }"
+        + " long Mut(Vec4 v) { v.A++; return v.A; }"
+        + " long Aliased(Vec4 a, Vec4 b) { a.A++; return b.A; }"
+        + " long CallRead(Vec4 p) { return Sum(p); }"
+        + " long CallMut(Vec4 p) { return Mut(p); }"
+        + " long CallAliased(Vec4 p) { return Aliased(p, p); }";
+    Assert.Contains("struct_copy", IrDump.DumpFuncOpt(src, "CallRead", Opt.None));
+    Assert.False(IrDump.DumpFuncOpt(src, "CallRead", Opt.All).Contains("struct_copy"));
+    Assert.Contains("struct_copy", IrDump.DumpFuncOpt(src, "CallMut", Opt.All));
+    Assert.Contains("struct_copy", IrDump.DumpFuncOpt(src, "CallAliased", Opt.All));
+}
+
+[Test]
+void loop_local_primitive_array_is_hoisted_and_zeroed() {
+    string src = "long Work(int n) {"
+        + " long total = 0;"
+        + " for (int i = 0; i < n; i++) {"
+        + "   int[] buf = new int[256];"
+        + "   buf[0] = i;"
+        + "   total += buf[0] + buf[1];"
+        + " }"
+        + " return total;"
+        + "}";
+    string ir = IrDump.DumpFuncOpt(src, "Work", Opt.All);
+    Assert.Contains("__array_zero", ir);
+}

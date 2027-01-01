@@ -34,6 +34,7 @@ public sealed partial class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
                     lfsig.IsAsync = !lmd.IsNoSuspend && lmd.MaySuspend;
                     lfsig.IsInferredAsync = lfsig.IsAsync;
                     lfsig.IsNoSuspend = lmd.IsNoSuspend;
+                    lfsig.IsRefReturn = lmd.IsRefReturn;
                     int lp = 0;
                     while (lp < lmd.ParamCount) {
                         if (lmd.Params[lp].IsNoSuspend && (pts[lp] is Z42FuncType)) {

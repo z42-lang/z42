@@ -105,27 +105,7 @@ public sealed partial class ClassDescBuilder {
                     }
                 }
             } else if (imem is IndexerDecl) {
-                IndexerDecl iid = imem as IndexerDecl;
-                if (iid.HasGet) {
-                    buf.Add("get_Item", this._typeFieldName(iid.RetType, c.TypeParams), iid.ParamCount, 0);
-                    signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, IrIfaceNullable.RetSlot, iid.RetType);
-                    signatureAttrs = this._ifaceIndexerAsyncAttrs(signatureAttrs, buf.count - 1, iid, false);
-                    for (int qj = 0; qj < iid.ParamCount; qj = qj + 1) {
-                        signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, qj.ToString(), iid.Params[qj].Type);
-                        buf.AddPt(this._typeFieldName(iid.Params[qj].Type, c.TypeParams));
-                    }
-                }
-                if (iid.HasSet) {
-                    buf.Add("set_Item", "void", iid.ParamCount + 1, 0);
-                    signatureAttrs = this._ifaceIndexerAsyncAttrs(signatureAttrs, buf.count - 1, iid, true);
-                    for (int qk = 0; qk < iid.ParamCount; qk = qk + 1) {
-                        signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, qk.ToString(), iid.Params[qk].Type);
-                        buf.AddPt(this._typeFieldName(iid.Params[qk].Type, c.TypeParams));
-                    }
-                    buf.AddPt(this._typeFieldName(iid.RetType, c.TypeParams));
-                    // 末位 value 参承载索引器类型（下标 = ParamCount）。
-                    signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, iid.ParamCount.ToString(), iid.RetType);
-                }
+                signatureAttrs = this._appendIfaceIndexer(buf, signatureAttrs, c, imem as IndexerDecl);
             }
             mj = mj + 1;
         }
@@ -136,6 +116,32 @@ public sealed partial class ClassDescBuilder {
         cd.Attrs = ClassDescBuilder._ifaceVarianceAttr(signatureAttrs, itSym);
         cd.AttrCount = cd.Attrs.Length;
         return cd;
+    }
+
+    private IrAttrRef[] _appendIfaceIndexer(InterfaceMethodBuffer buf, IrAttrRef[] signatureAttrs, ClassDecl c, IndexerDecl iid) {
+        if (iid.HasGet) {
+            buf.Add("get_Item", this._typeFieldName(iid.RetType, c.TypeParams), iid.ParamCount, 0);
+            signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, IrIfaceNullable.RetSlot, iid.RetType);
+            if (iid.IsRefReturn) {
+                signatureAttrs = ClassDescBuilder._appendAttrRef(signatureAttrs, IrIfaceRef.RetSentinel, (buf.count - 1).ToString());
+            }
+            signatureAttrs = this._ifaceIndexerAsyncAttrs(signatureAttrs, buf.count - 1, iid, false);
+            for (int qj = 0; qj < iid.ParamCount; qj = qj + 1) {
+                signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, qj.ToString(), iid.Params[qj].Type);
+                buf.AddPt(this._typeFieldName(iid.Params[qj].Type, c.TypeParams));
+            }
+        }
+        if (iid.HasSet) {
+            buf.Add("set_Item", "void", iid.ParamCount + 1, 0);
+            signatureAttrs = this._ifaceIndexerAsyncAttrs(signatureAttrs, buf.count - 1, iid, true);
+            for (int qk = 0; qk < iid.ParamCount; qk = qk + 1) {
+                signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, qk.ToString(), iid.Params[qk].Type);
+                buf.AddPt(this._typeFieldName(iid.Params[qk].Type, c.TypeParams));
+            }
+            buf.AddPt(this._typeFieldName(iid.RetType, c.TypeParams));
+            signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, iid.ParamCount.ToString(), iid.RetType);
+        }
+        return signatureAttrs;
     }
 }
 

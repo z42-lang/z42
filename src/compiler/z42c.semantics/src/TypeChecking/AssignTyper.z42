@@ -57,6 +57,9 @@ public sealed class AssignTyper {
     }
 
     private BoundExpr _bindStorage(AssignExpr a, BoundExpr target, TypeEnv env) {
+        if (RefReturnOps.IsRefLoad(target)) {
+            return this._bindRefLoadAssign(a, target, env);
+        }
         this.CheckWrite(target, a.Op, a.Span, env);
         BoundExpr value = this._et.BindWithTarget(a.Value, target.Type(), env);
         UpdateTarget update = null;
@@ -72,8 +75,50 @@ public sealed class AssignTyper {
         return result;
     }
 
+    private BoundExpr _bindRefLoadAssign(AssignExpr a, BoundExpr loadTarget, TypeEnv env) {
+        Z42Type elemType = loadTarget.Type();
+        BoundExpr rawRef = RefReturnOps.UnwrapRefLoad(loadTarget);
+        if (a.Op == "=") {
+            BoundExpr val = this._et.BindWithTarget(a.Value, elemType, env);
+            this._rejectMustDisposeValue(val, a.Value.Span, env);
+            val = this._finishValue(val, elemType, a.Value.Span, env);
+            return RefReturnOps.MakeRefStore(rawRef, val, elemType, a.Span);
+        }
+        BoundExpr refIdent = rawRef;
+        BoundStmt[] prep = null;
+        int prepCount = 0;
+        if (!(rawRef is BoundIdent rid && rid.Name.StartsWith(RefReturnOps.SlotPrefix))) {
+            string tmp = this._et._freshColl();
+            prep = new BoundStmt[] { new BoundVarDeclStmt(tmp, new Z42UnknownType(), rawRef, a.Span) };
+            prepCount = 1;
+            refIdent = new BoundIdent(tmp, elemType, a.Span);
+        }
+        BoundExpr cur = RefReturnOps.MakeRefLoad(refIdent, elemType, a.Span);
+        BoundExpr rhs = this._et.BindWithTarget(a.Value, elemType, env);
+        string op = a.Op.Substring(0, a.Op.Length - 1);
+        BoundExpr next = this._et.BindBinaryBound(op, cur, rhs, a.Span, env, true);
+        next = this._finishValue(next, elemType, a.Value.Span, env);
+        BoundExpr store = RefReturnOps.MakeRefStore(refIdent, next, elemType, a.Span);
+        if (prepCount == 0) { return store; }
+        return new BoundSeqExpr(prep, prepCount, store, elemType, a.Span);
+    }
+
+    internal BoundExpr FinishAssignedValue(BoundExpr value, Z42Type targetType, Span valueSpan, TypeEnv env) {
+        return this._finishValue(value, targetType, valueSpan, env);
+    }
+
     // 本地属性有字段符号，交给普通写入。导入属性可能只导出访问器。
     private BoundExpr _bindPropertySetter(AssignExpr a, string name, BoundExpr receiver, TypeEnv env) {
+        if (env != null && env.InReadonlyMember && RefReturnOps.IsRootedInValueThis(receiver, env)) {
+            this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "cannot assign to property `" + name + "` of `this` inside a `readonly` member", a.Span);
+        }
+        FieldSymbol roChain = RefReturnOps.FindReadonlyStructChainField(this._tc,
+            new BoundMember(receiver, name, new Z42UnknownType(), a.Span), env);
+        if (roChain != null) {
+            this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "cannot modify property `" + name + "` through readonly field `" + roChain.Name + "`", a.Span);
+        }
         Z42Type type = receiver.Type();
         if (type is Z42GenericParamType) { return this._bindConstrainedUnionSetter(a, name, receiver, env); }
         if (type is Z42InterfaceType it) { return this._bindInterfaceSetter(a, name, receiver, it, env); }
@@ -206,7 +251,24 @@ public sealed class AssignTyper {
     // 但不能取址，ref 实参仍由 ExprTyper._chkRefArgLvalue 单独检查。
     internal bool CheckWrite(BoundExpr target, string op, Span span, TypeEnv env) {
         if (target is BoundError) { return false; }
-        if (target is BoundIndex) { return true; }
+        if (env != null && env.InReadonlyMember && RefReturnOps.IsRootedInValueThis(target, env)) {
+            this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "cannot modify `this` or its fields inside a `readonly` member", span);
+            return false;
+        }
+        FieldSymbol roChain = RefReturnOps.FindReadonlyStructChainField(this._tc, target, env);
+        if (roChain != null) {
+            this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "cannot modify value through readonly field `" + roChain.Name + "`", span);
+            return false;
+        }
+        if (target is BoundIndex bi) {
+            Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
+            if (Z42ClassType.TryGetInlineArray(bi.Target.Type(), ref iaDef, ref iaElem, ref iaLen)) {
+                return this.CheckWrite(bi.Target, op, span, env);
+            }
+            return true;
+        }
         if (target is BoundCapturedIdent capture) {
             if (!this._checkLocal(capture.Name, span, env)) { return false; }
             this._tc._lambdaCaps[capture.CaptureIdx].IsWritten = true;

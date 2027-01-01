@@ -81,6 +81,8 @@ internal static class FuncImplExtractor {
         im.IsAsync = method.MaySuspend && !method.IsNoSuspend;
         im.IsInferredAsync = im.IsAsync;
         im.IsNoSuspend = method.IsNoSuspend;
+        im.IsReadonlyMember = Mod.Has(method.ModFlags, Mod.Readonly);
+        im.IsRefReturn = method.IsRefReturn;
         if (!method.IsCtor) {
             Z42Type rret = view.ResolveTypeP(method.RetType, typeParams, typeParams.Length);
             im.RetIsNoSuspendDelegate = (rret is Z42FuncType) && (rret as Z42FuncType).IsNoSuspend;
@@ -152,6 +154,7 @@ internal static class FuncImplExtractor {
         }
         ExportedFunc ef = new ExportedFunc(md.RegKey, ret, ExportedTypeExtractor._requiredCount(md.Params, pc), ps, pc);
         ef.ParamsFrom = paramsFrom;
+        ef.IsRefReturn = md.IsRefReturn || (ms != null && ms.Signature != null && ms.Signature.IsRefReturn);
         if (ms != null && ms.Signature != null) {
             ef.IsAsync = ms.Signature.IsAsync;
             ef.IsInferredAsync = ms.Signature.IsInferredAsync;

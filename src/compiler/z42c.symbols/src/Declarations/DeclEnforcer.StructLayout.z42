@@ -31,8 +31,8 @@ public sealed partial class DeclEnforcer {
             ClassDecl c = d as ClassDecl;
             bool isNonStaticType = (c.Kind == "class" || c.Kind == "struct") && !Mod.Has(c.ModFlags, Mod.Static);
             Z42ClassType ct = isNonStaticType ? sv.LocalClassOf(sv.ScopeNs, c) : null;
-            bool hasExplicit = ct != null && ct.HasExplicitStructLayout;
-            bool bad = this._slCheckTypeAttrs(raw, isNonStaticType);
+            bool hasExplicit = ct != null && (ct.HasExplicitStructLayout || ct.InlineArrayLength > 0);
+            bool bad = this._slCheckTypeAttrs(raw, isNonStaticType, c.Kind == "struct");
             if (bad && ct != null) { malformedFqns.Put(ct.Fqn(), "1"); }
             for (int j = 0; j < c.MemberCount; j++) {
                 Decl mem = this._sc._unwrap(c.Members[j]);
@@ -47,10 +47,12 @@ public sealed partial class DeclEnforcer {
         return false;
     }
 
-    private bool _slCheckTypeAttrs(Decl raw, bool isNonStaticType) {
+    private bool _slCheckTypeAttrs(Decl raw, bool isNonStaticType, bool isStructDecl) {
         if (!(raw is AttributedDecl)) { return false; }
         AttributedDecl ad = raw as AttributedDecl;
         bool seenSl = false;
+        bool seenIa = false;
+        int slKind = StructLayoutMode.Sequential;
         bool bad = false;
         for (int a = 0; a < ad.AttrCount; a++) {
             Attr at = ad.Attrs[a];
@@ -74,11 +76,41 @@ public sealed partial class DeclEnforcer {
                     if (err != "") {
                         this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed, err, at.Span);
                         bad = true;
+                    } else {
+                        slKind = k;
                     }
                 }
+            } else if (HandlerRegistry.IsInlineArrayDirective(at.Name)) {
+                bad = this._slValidateInlineArrayAttr(at, isNonStaticType && isStructDecl, ref seenIa) || bad;
             }
         }
+        if (!bad && seenIa && seenSl && slKind != StructLayoutMode.Sequential) {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                "`[InlineArray]` cannot be combined with `LayoutKind.Explicit`, `LayoutKind.CUnion`, or `LayoutKind.Auto`", ad.Span);
+            bad = true;
+        }
         return bad;
+    }
+
+    private bool _slValidateInlineArrayAttr(Attr at, bool isStructDecl, ref bool seenIa) {
+        if (!isStructDecl) {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                "`[InlineArray]` can only be applied to a `struct` declaration", at.Span);
+            return true;
+        }
+        if (seenIa) {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                "duplicate `[InlineArray]` attribute on the same declaration", at.Span);
+            return true;
+        }
+        seenIa = true;
+        int len = 0;
+        string err = HandlerRegistry._parseInlineArrayAttr(at, ref len);
+        if (err != "") {
+            this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed, err, at.Span);
+            return true;
+        }
+        return false;
     }
 
     private bool _slCheckMemberAttrs(Decl raw, Decl mem, Z42ClassType ct, bool ownerMalformed) {
@@ -92,6 +124,10 @@ public sealed partial class DeclEnforcer {
                 if (HandlerRegistry.IsStructLayoutDirective(at.Name)) {
                     this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
                         "`[StructLayout]` can only be applied to a non-static `struct` or `class` declaration", at.Span);
+                    bad = true;
+                } else if (HandlerRegistry.IsInlineArrayDirective(at.Name)) {
+                    this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                        "`[InlineArray]` can only be applied to a `struct` declaration", at.Span);
                     bad = true;
                 } else if (HandlerRegistry.IsFieldOffsetDirective(at.Name)) {
                     bad = this._slValidateFieldOffsetAttr(at, mem, ct, isInstField, ownerMalformed, ref seenFoCount) || bad;
@@ -157,6 +193,9 @@ public sealed partial class DeclEnforcer {
                 if (HandlerRegistry.IsStructLayoutDirective(at.Name)) {
                     this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
                         "`[StructLayout]` can only be applied to a non-static `struct` or `class` declaration", at.Span);
+                } else if (HandlerRegistry.IsInlineArrayDirective(at.Name)) {
+                    this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                        "`[InlineArray]` can only be applied to a `struct` declaration", at.Span);
                 } else if (HandlerRegistry.IsFieldOffsetDirective(at.Name)) {
                     this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
                         "`[FieldOffset]` can only be applied to a non-static, non-const instance field", at.Span);
@@ -176,7 +215,8 @@ public sealed partial class DeclEnforcer {
         Z42ClassType[] all = table.SortedClasses();
         for (int i = 0; i < all.Length; i++) {
             Z42ClassType ct = all[i];
-            if (ct == null || ct.IsImported || ct.UnionCases != null || !ct.HasExplicitStructLayout) { continue; }
+            if (ct == null || ct.IsImported || ct.UnionCases != null) { continue; }
+            if (!ct.HasExplicitStructLayout && ct.InlineArrayLength <= 0) { continue; }
             if (malformedFqns.ContainsKey(ct.Fqn())) { continue; }
             this._slValidateOneType(ct, sl);
         }
@@ -184,6 +224,19 @@ public sealed partial class DeclEnforcer {
 
     private void _slValidateOneType(Z42ClassType ct, StructLayout sl) {
         Span tsp = ct.LayoutSpan != null ? ct.LayoutSpan : new Span(0, 0, 1, 1, ct.DeclFile);
+        if (ct.InlineArrayLength > 0) {
+            if (ct.OwnFieldCount != 1) {
+                this._sc.Diags.Error(DiagnosticCodes.StructLayoutInvalid,
+                    "`[InlineArray]` struct `" + ct.Name() + "` must declare exactly one non-static instance field (found "
+                    + ct.OwnFieldCount.ToString() + ")", tsp);
+                return;
+            }
+            if (ct.HasExplicitStructLayout && ct.LayoutKind != StructLayoutMode.Sequential) {
+                this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                    "`[InlineArray]` cannot be combined with non-sequential `[StructLayout]` on `" + ct.Name() + "`", tsp);
+                return;
+            }
+        }
         if (ct.GenericParamCount > 0) {
             if (ct.LayoutKind == StructLayoutMode.CUnion || ct.LayoutKind == StructLayoutMode.Explicit) {
                 string mode = ct.LayoutKind == StructLayoutMode.CUnion ? "CUnion" : "Explicit";

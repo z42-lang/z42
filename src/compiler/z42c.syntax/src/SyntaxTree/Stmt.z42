@@ -60,9 +60,14 @@ public sealed class ReturnStmt : Stmt {
     public override R Accept<R, D>(IStmtVisitor<R, D> v, D d) { return v.VisitReturnStmt(this, d); }
     public bool HasValue;
     public Expr Value;   // 仅 HasValue 时有效
-    public ReturnStmt(bool hasValue, Expr value, Span span) { this.Span = span; this.HasValue = hasValue; this.Value = value; }
+    public bool IsRef;
+    public ReturnStmt(bool hasValue, Expr value, Span span) {
+        this.Span = span; this.HasValue = hasValue; this.Value = value; this.IsRef = false;
+    }
     public override string Dump() {
-        if (this.HasValue) { return "(return " + this.Value.Dump() + ")"; }
+        if (this.HasValue) {
+            return (this.IsRef ? "(return-ref " : "(return ") + this.Value.Dump() + ")";
+        }
         return "(return)";
     }
 }

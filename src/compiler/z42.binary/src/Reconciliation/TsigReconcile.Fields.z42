@@ -8,8 +8,13 @@ public static partial class TsigReconcile {
         int ci = chainLen - 1;
         while (ci >= 0) {
             IrClassDesc anc = chain[ci];
+            bool ancInlineArr = isStruct && IrInlineArray.Has(anc.Attrs, anc.AttrCount);
             int fi = 0;
             while (fi < anc.FieldCount) {
+                if (ancInlineArr && fi > 0 && IrInlineArray.IsSyntheticFieldName(anc.Fields[fi].Name)) {
+                    fi = fi + 1;
+                    continue;
+                }
                 if (fldc == fields.Length) { ExportedField[] b = new ExportedField[fields.Length * 2]; int k = 0; while (k < fldc) { b[k] = fields[k]; k = k + 1; } fields = b; }
                 string declaredType = anc.Fields[fi].Type;
                 string fieldType = TsigReconcile._renameSpellRange(declaredType, args.Names, args.Args, args.Start[ci], args.Count[ci]);

@@ -209,6 +209,7 @@ public sealed class MethodDecl : Decl {
     public bool IsPassthroughAsync;
     public bool MaySuspend;
     public bool IsNoSuspend;
+    public bool IsRefReturn;
     public MethodDecl(string mods, bool isFree, bool isCtor, TypeExpr retType, string name,
                       TypeParamList typeParams, WhereClause[] wheres, int whereCount,
                       Param[] ps, int pc, bool hasBody, Stmt body, Expr[] baseArgs, int baseArgCount,
@@ -224,6 +225,7 @@ public sealed class MethodDecl : Decl {
         this.IsPassthroughAsync = false;
         this.MaySuspend = false;
         this.IsNoSuspend = false;
+        this.IsRefReturn = false;
     }
     public override string Dump() {
         string head = this.IsCtor ? "ctor" : (this.IsFree ? "func" : "method");
@@ -369,11 +371,14 @@ public sealed class IndexerDecl : Decl {
     public bool    IsNoSuspend;
     public bool    GetMaySuspend;
     public bool    SetMaySuspend;
+    public bool    IsRefReturn;
+    public bool    GetIsReadonly;
     public IndexerDecl(string mods, TypeExpr retType, Param[] params_, int paramCount,
                        bool hasGet, Stmt getBody, bool hasSet, Stmt setBody, Span span) { this.Span = span;
         this.Mods = mods; this.ModFlags = Mod.Parse(mods); this.RetType = retType; this.Params = params_; this.ParamCount = paramCount;
         this.HasGet = hasGet; this.GetBody = getBody; this.HasSet = hasSet; this.SetBody = setBody;
         this.IsNoSuspend = false; this.GetMaySuspend = false; this.SetMaySuspend = false;
+        this.IsRefReturn = false; this.GetIsReadonly = false;
     }
     public override string Dump() { return "(indexer " + this.RetType.Dump() + ")"; }
 }

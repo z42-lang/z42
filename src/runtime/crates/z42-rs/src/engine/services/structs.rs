@@ -15,6 +15,10 @@ pub enum RefOpKind {
     LoadFieldAddr = 2,
     CopyIn = 3,
     WriteBack = 4,
+    /// Resolve & stage a returned `Value::Ref` before `pop_frame` truncates the callee's arena.
+    StageReturn = 5,
+    /// Re-allocate the staged return `RefKind` in the caller's arena after `pop_frame`.
+    FinishReturn = 6,
 }
 
 /// Core-side value-type struct arena, primitive field access, boxing, and `ref` primitives.
@@ -95,6 +99,16 @@ pub struct StructService {
         kind: u8,
         cache_ptr: *const c_void,
     ) -> u8,
+    /// Fast 6-register scalar `StructFieldGetPrim` returning raw `u64` bits directly to a
+    /// JIT-promoted register without touching `frame.regs[dst]` (`0` = hit, `1` = cold fallback).
+    pub struct_field_get_scalar_frame: unsafe extern "C" fn(
+        frame: *mut NativeFrame,
+        thread: ThreadHandle,
+        base: u32,
+        kind: u8,
+        cache_ptr: *const c_void,
+        out_bits: *mut u64,
+    ) -> u8,
     pub struct_field_set_prim: unsafe extern "C" fn(
         thread: ThreadHandle,
         base: AbiValue,
@@ -111,6 +125,16 @@ pub struct StructService {
         thread: ThreadHandle,
         base: u32,
         val: u32,
+        kind: u8,
+        cache_ptr: *const c_void,
+    ) -> u8,
+    /// Fast 6-register scalar `StructFieldSetPrim` taking raw `u64` bits directly from a
+    /// JIT-promoted register without spilling to `frame.regs[val]` (`0` = hit, `1` = cold fallback).
+    pub struct_field_set_scalar_frame: unsafe extern "C" fn(
+        frame: *mut NativeFrame,
+        thread: ThreadHandle,
+        base: u32,
+        raw_bits: u64,
         kind: u8,
         cache_ptr: *const c_void,
     ) -> u8,
@@ -158,6 +182,6 @@ impl AbiRefOpReq {
 
 unsafe impl ComponentInterface for StructService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.struc.v1");
-    const VERSION: u32 = 6;
+    const VERSION: u32 = 7;
 }
 

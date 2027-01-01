@@ -47,6 +47,7 @@ public sealed class MethodSymbol {
                                               // null = 签名未经方法级代换（即 Signature 本身）。泛型方法体对型参位
                                               // 走装箱模型（形参 / 返回都是句柄），物理约定按这一份定：实参装箱看它，
                                               // 调用点返回是否拆箱也看它；Signature 只用于静态类型检查。见 GenericCallRet。
+    public bool        IsReadonlyMember;
     public MethodSymbol(string name, string visibility, Z42FuncType sig, bool isStatic,
                         string containingTypeName, bool hasDecl, MethodDecl decl) {
         this.Name = name; this.Visibility = visibility; this.Signature = sig; this.IsStatic = isStatic;
@@ -58,6 +59,7 @@ public sealed class MethodSymbol {
         this.TypeParamNames = new string[0];
         this.IfaceBridgeRet = "";
         this.MethodErasedSig = null;
+        this.IsReadonlyMember = false;
     }
 
     public bool CanSpecializeUnionFunction() {
@@ -97,6 +99,7 @@ public sealed class MethodSymbol {
         c.TypeParamConstraints = this.TypeParamConstraints;
         c.IfaceBridgeRet = this.IfaceBridgeRet;
         c.MethodErasedSig = this.MethodErasedSig;
+        c.IsReadonlyMember = this.IsReadonlyMember;
         return c;
     }
     // add-iface-return-bridge：**绑定 BoundCall 目标名的唯一出口。**

@@ -21,6 +21,16 @@ public sealed partial class ExprTyper {
                 "array does not support multi-dimensional index `a[i, j]` (use jagged `a[i][j]`)", ix.Span);
             return new BoundIndex(target, index, new Z42ErrorType(), ix.Span);
         }
+        Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
+        if (Z42ClassType.TryGetInlineArray(type, ref iaDef, ref iaElem, ref iaLen)) {
+            BoundExpr iaIdx = this._bindExpr(ix.Indices[0], env);
+            if (ix.IndexCount != 1 || !(iaIdx.Type() is Z42ErrorType) && iaIdx.Type().CanonName() != "int") {
+                this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
+                    "inline array `" + type.Name() + "` requires a single `int` index", ix.Span);
+                return new BoundIndex(target, iaIdx, new Z42ErrorType(), ix.Span);
+            }
+            return new BoundIndex(target, iaIdx, iaElem, ix.Span);
+        }
         BoundExpr getter = this.BindIndexer(ix, target, env);
         if (getter != null) { return getter; }
         BoundExpr index = this._bindExpr(ix.Indices[0], env);
@@ -54,6 +64,10 @@ public sealed partial class ExprTyper {
         var args = new BoundExpr[count];
         for (int i = 0; i < ix.IndexCount; i++) { args[i] = this._bindExpr(ix.Indices[i], env); }
         if (assignment != null) {
+            if (env != null && env.InReadonlyMember && RefReturnOps.IsRootedInValueThis(target, env)) {
+                this._tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                    "cannot assign through indexer on `this` inside a `readonly` member", assignment.Span);
+            }
             var value = this._bindExpr(assignment.Value, env);
             this._assign._rejectMustDisposeValue(value, assignment.Value.Span, env);
             args[ix.IndexCount] = value;
@@ -62,14 +76,22 @@ public sealed partial class ExprTyper {
         AsyncSemantics.NoteMemberDispatch(this._tc, env.Symbols, type, method, method.Signature, slot != null, key, assignment != null ? assignment.Span : ix.Span);
         if (assignment != null) {
             var setter = BoundCall.Instance(target, owner, key, args, count, method.Signature, assignment.Span, new Z42VoidType());
+            if (slot == null) { setter.InstanceMethod = method; }
             if (slot != null) { setter.BindIfaceSlot(slot, method.Name); }
             return setter;
         }
         Z42Type raw = method.Signature.Ret;
         Z42Type result = slot == null ? MemberResolver.SubstForRecv(raw, type) : MemberResolver.InterfaceResult(raw, type, slot);
+        if (method.Signature.IsRefReturn) {
+            var refGetter = BoundCall.Instance(target, owner, key, args, count, method.Signature, ix.Span, result);
+            if (slot == null) { refGetter.InstanceMethod = method; }
+            if (slot != null) { refGetter.BindIfaceSlot(slot, method.Name); }
+            return RefReturnOps.WrapCallIfRefReturn(refGetter);
+        }
         Z42Type unbox = this._tc.StructUnboxTarget(raw, type);
         if (unbox != null || result is Z42GenericParamType) { result = new Z42UnknownType(); }
         var getter = BoundCall.Instance(target, owner, key, args, count, method.Signature, ix.Span, result);
+        if (slot == null) { getter.InstanceMethod = method; }
         if (slot != null) { getter.BindIfaceSlot(slot, method.Name); }
         if (unbox == null) { return getter; }
         getter.InstRetType = unbox;

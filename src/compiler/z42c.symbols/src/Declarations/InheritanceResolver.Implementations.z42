@@ -46,33 +46,44 @@ public sealed partial class InheritanceResolver {
                     // （impl 块补的接口静默失效）。
                     if (traitName != "") { target.AddInterfaceName(SymbolTable.IfaceFqnOf(table, traitName)); }
                     implD.Registered = true;
-                    int m = 0;
-                    while (m < implD.MethodCount) {
-                        Decl rawImplM = implD.Methods[m];
-                        Decl unwrappedM = this._sc._unwrap(rawImplM);
-                        if (unwrappedM is MethodDecl) {
-                            MethodDecl md = unwrappedM as MethodDecl;
-                            string[] aliases = implD.TargetParamNames;
-                            MethodSymbol method = this._sc._methodSymbol(table, md, targetName, aliases, aliases.Length);
-                            if (HandlerRegistry.ValidateNoSuspend(this._sc.Diags, rawImplM)) {
-                                md.IsNoSuspend = true;
-                                if (method.Signature != null) { method.Signature.IsNoSuspend = true; }
-                            }
-                            if (aliases.Length > 0) {
-                                method = method.WithSignature(ImplTargets.NormalizeSignature(method.Signature, aliases, target));
-                            }
-                            SymbolCollector.RegisterMethod(target, md, method, md.Name);
-                            target.AddOwnMethod(md.Name, Mod.Has(md.ModFlags, Mod.Virtual), false);
-                        } else if (HandlerRegistry.HasNoSuspend(rawImplM)) {
-                            this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                                "`[NoSuspend]` can only be applied to methods, properties, indexers, delegates, or delegate parameters",
-                                unwrappedM.Span);
-                        }
-                        m = m + 1;
-                    }
+                    this._registerImplMethods(table, implD, target, targetName);
                 }
             }
             i = i + 1;
+        }
+    }
+
+    private void _registerImplMethods(SymbolTable table, ImplDecl implD, Z42ClassType target, string targetName) {
+        int m = 0;
+        while (m < implD.MethodCount) {
+            Decl rawImplM = implD.Methods[m];
+            Decl unwrappedM = this._sc._unwrap(rawImplM);
+            if (unwrappedM is MethodDecl) {
+                MethodDecl md = unwrappedM as MethodDecl;
+                string[] aliases = implD.TargetParamNames;
+                MethodSymbol method = this._sc._methodSymbol(table, md, targetName, aliases, aliases.Length);
+                if (HandlerRegistry.ValidateNoSuspend(this._sc.Diags, rawImplM)) {
+                    md.IsNoSuspend = true;
+                    if (method.Signature != null) { method.Signature.IsNoSuspend = true; }
+                }
+                if (Mod.Has(md.ModFlags, Mod.Readonly) && (!target.IsStruct || method.IsStatic || md.IsCtor)) {
+                    this._sc.Diags.Error(DiagnosticCodes.InvalidModifier,
+                        "`readonly` modifier is only valid on non-static `struct` methods", md.Span);
+                }
+                if (target.IsStruct && !method.IsStatic && !md.IsCtor) {
+                    method.IsReadonlyMember = target.IsReadonlyStruct || Mod.Has(md.ModFlags, Mod.Readonly);
+                }
+                if (aliases.Length > 0) {
+                    method = method.WithSignature(ImplTargets.NormalizeSignature(method.Signature, aliases, target));
+                }
+                SymbolCollector.RegisterMethod(target, md, method, md.Name);
+                target.AddOwnMethod(md.Name, Mod.Has(md.ModFlags, Mod.Virtual), false);
+            } else if (HandlerRegistry.HasNoSuspend(rawImplM)) {
+                this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                    "`[NoSuspend]` can only be applied to methods, properties, indexers, delegates, or delegate parameters",
+                    unwrappedM.Span);
+            }
+            m = m + 1;
         }
     }
 

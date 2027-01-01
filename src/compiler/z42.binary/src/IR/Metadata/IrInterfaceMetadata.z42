@@ -46,6 +46,7 @@ public static class IrIfaceNullable {
 public static class IrIfaceRef {
     public static string ParamSentinel = "$IfaceByRef";
     public static string SignatureSentinel = "$IfaceRefSig";
+    public static string RetSentinel = "$IfaceRefRet";
 
     public static string ParamSlot(int methodIndex, int paramIndex) {
         return methodIndex.ToString() + ":" + paramIndex.ToString();

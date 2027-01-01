@@ -34,6 +34,12 @@ public sealed partial class ClassDescBuilder {
                 this._computedPropertyAttrs(combined, property.Name, raw as AttributedDecl);
             }
         }
+        if (owner != null && owner.InlineArrayLength > 1 && cd.FieldCount == 1) {
+            string iaElemType = cd.Fields[0].Type;
+            for (int ei = 1; ei < owner.InlineArrayLength; ei = ei + 1) {
+                ClassDescBuilder._appendField(cd, false, IrInlineArray.ElemPrefix + ei.ToString(), iaElemType, 1, new IrAttrRef[0]);
+            }
+        }
         if (owner != null && owner.SynthesizesNativePtr) {
             ClassDescBuilder._appendField(cd, false, "$native_ptr", "nint", 1, new IrAttrRef[0]);
         }

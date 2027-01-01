@@ -12,35 +12,52 @@ public sealed class IrOptPipeline {
     // 重算 reads/defs → 单独开启也正确（design D2 独立性约束）。
     // 自举过渡期（bootstrap-and-formats.md §二）：静态方法按完整签名 mangle，保旧 2 参重载供上一代种子发射层调用；待新种子覆盖后可合并默认参数。
     public static void Run(IrModule m, int optSet) {
-        IrOptPipeline._run(m, optSet, false, null, null, null);
+        IrOptPipeline._run(m, optSet, false, null, null, null, null);
     }
 
     public static void Run(IrModule m, int optSet, StrMap externalNoSuspend) {
-        IrOptPipeline._run(m, optSet, false, externalNoSuspend, null, null);
+        IrOptPipeline._run(m, optSet, false, externalNoSuspend, null, null, null);
     }
 
     public static void Run(IrModule m, int optSet, StrMap externalNoSuspend, StrMap externalPure, StrMap externalSpec) {
-        IrOptPipeline._run(m, optSet, false, externalNoSuspend, externalPure, externalSpec);
+        IrOptPipeline._run(m, optSet, false, externalNoSuspend, externalPure, externalSpec, null);
+    }
+
+    public static void Run(IrModule m, int optSet, StrMap externalNoSuspend,
+                           StrMap externalPure, StrMap externalSpec, StrMap externalReadOnlyParams) {
+        IrOptPipeline._run(m, optSet, false, externalNoSuspend, externalPure, externalSpec, externalReadOnlyParams);
     }
 
     public static void RunChecked(IrModule m, int optSet) {
-        IrOptPipeline._run(m, optSet, true, null, null, null);
+        IrOptPipeline._run(m, optSet, true, null, null, null, null);
     }
 
     public static void RunChecked(IrModule m, int optSet, StrMap externalNoSuspend) {
-        IrOptPipeline._run(m, optSet, true, externalNoSuspend, null, null);
+        IrOptPipeline._run(m, optSet, true, externalNoSuspend, null, null, null);
     }
 
     public static void RunChecked(IrModule m, int optSet, StrMap externalNoSuspend, StrMap externalPure, StrMap externalSpec) {
-        IrOptPipeline._run(m, optSet, true, externalNoSuspend, externalPure, externalSpec);
+        IrOptPipeline._run(m, optSet, true, externalNoSuspend, externalPure, externalSpec, null);
+    }
+
+    public static void RunChecked(IrModule m, int optSet, StrMap externalNoSuspend,
+                                  StrMap externalPure, StrMap externalSpec, StrMap externalReadOnlyParams) {
+        IrOptPipeline._run(m, optSet, true, externalNoSuspend, externalPure, externalSpec, externalReadOnlyParams);
     }
 
     private static void _run(IrModule m, int optSet, bool check, StrMap externalNoSuspend,
-                             StrMap externalPure, StrMap externalSpec) {
+                             StrMap externalPure, StrMap externalSpec, StrMap externalReadOnlyParams) {
         if (check) { IrVerifier.Check(m, "input"); }
         if (optSet == Opt.None) { return; }
         // 行表跟着指令走（IrLineTable）：入口标注须早于一切改写指令流的 pass（含 inline），出口按最终指令序回写。
         IrLineTable.Annotate(m);
+        bool hasStructCopy = Opt.Has(optSet, Opt.CopyProp) && IrStructParamAlias.HasStructCopyCall(m);
+        NoSuspendTable noSuspend = null;
+        if (hasStructCopy) {
+            noSuspend = IrNoSuspendTable.Compute(m, externalNoSuspend);
+            StructReadOnlyTable preRoTable = IrStructReadOnlyTable.Compute(m, noSuspend, externalReadOnlyParams);
+            IrStructParamAlias.Run(m, preRoTable, noSuspend);
+        }
         // inline 靠前（模块级，需 callee 跨函数解析）：产出更多下游 const-fold/copy-prop/dce 机会。
         // 单独开 Inline 也正确（只内联、不清理，留下的 copy 由后续 pass 或下一代自愈）——design D2。
         if (Opt.Has(optSet, Opt.Inline)) { IrInline.Run(m, Opt.Has(optSet, Opt.CopyProp)); }
@@ -48,9 +65,10 @@ public sealed class IrOptPipeline {
         // 仅 PureCall 开时算（否则 null，CSE/LICM 的纯调用分支不触发）。
         PureTable pureTable = null;
         if (Opt.Has(optSet, Opt.PureCall)) { pureTable = IrPureFunctionTable.Compute(m, externalPure, externalSpec); }
-        NoSuspendTable noSuspend = null;
+        bool postStructCopy = Opt.Has(optSet, Opt.CopyProp) && IrStructParamAlias.HasStructCopyCall(m);
         bool needNoSuspend = Opt.Has(optSet, Opt.StackAlloc) || Opt.Has(optSet, Opt.LoopAllocReuse)
-            || Opt.Has(optSet, Opt.Licm) || Opt.Has(optSet, Opt.ReadonlyLoad) || Opt.Has(optSet, Opt.PureCall);
+            || Opt.Has(optSet, Opt.Licm) || Opt.Has(optSet, Opt.ReadonlyLoad)
+            || Opt.Has(optSet, Opt.PureCall) || postStructCopy;
         if (needNoSuspend) {
             noSuspend = IrNoSuspendTable.Compute(m, externalNoSuspend);
         }
@@ -60,6 +78,10 @@ public sealed class IrOptPipeline {
         while (fi < m.FuncCount) {
             passes.Run(m.Functions[fi], check);
             fi = fi + 1;
+        }
+        if (postStructCopy) {
+            StructReadOnlyTable roTable = IrStructReadOnlyTable.Compute(m, noSuspend, externalReadOnlyParams);
+            IrStructParamAlias.Run(m, roTable, noSuspend);
         }
         if (Opt.Has(optSet, Opt.StackAlloc)) { IrEscapeAnalysis.Run(m, noSuspend); }
         if (Opt.Has(optSet, Opt.StackAlloc) && Opt.Has(optSet, Opt.CopyProp)) { IrFieldForward.Run(m); }

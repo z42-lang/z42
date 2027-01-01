@@ -90,6 +90,8 @@ public static partial class TsigReconcile {
                     ef.IsStaticNoSuspend = IrAsync.IsStaticNoSuspendSig(f, ef.IsAsync, false, false);
                     ef.IsPureIr = IrPureSummary.IsPure(f);
                     ef.IsSpeculatableIr = IrPureSummary.IsSpeculatable(f);
+                    ef.IsRefReturn = IrRefReturn.Has(f);
+                    ef.ReadOnlyParamsIr = IrReadonlyParam.Spec(f);
                     if (afc == allFuncs.Length) { ExportedFunc[] b = new ExportedFunc[allFuncs.Length * 2]; int k = 0; while (k < afc) { b[k] = allFuncs[k]; k = k + 1; } allFuncs = b; }
                     allFuncs[afc] = ef; afc = afc + 1;
                 }

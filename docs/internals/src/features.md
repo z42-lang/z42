@@ -209,10 +209,11 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 
 它是**字段槽位**不可变，不深冻被引用的对象——与 C# `readonly` 同义。优化器据此对同包与跨包 `readonly` 字段执行块内 CSE，并在接收者非空可证或位于循环头必执行前缀时外提循环不变读取。
 
-**已知边界**：`readonly struct` 尚未实现。
+`readonly struct` 要求所有实例字段声明为 `readonly` 且禁止含 `set` 的自动属性（违规报 **E0415**）；普通 `struct` 的实例方法、属性 `get` 与索引器 `get` 可单独标 `readonly`，编译期禁止修改 `this` 及其内联值类型字段链，调用未标 `readonly` 的实例方法时自动对接收者做防御性副本。编译器优化管线另对所有静态不挂起函数自动推导并跨包导出只读 `struct` 形参摘要（`$ReadOnlyParam`），在安全调用点消除冗余按值复制。
 
 → [readonly 字段](https://z42-lang.github.io/z42/reference/language/readonly-fields.html)、
-[const 编译期常量](https://z42-lang.github.io/z42/reference/language/const.html)；
+[const 编译期常量](https://z42-lang.github.io/z42/reference/language/const.html)、
+[结构体（值类型）](https://z42-lang.github.io/z42/reference/language/structs.html)；
 优化侧见[优化管线](runtime/optimization-pipeline.md)
 
 ## 九、并发
@@ -408,5 +409,4 @@ List / Dictionary 字面量。
 - hot reload 的 VM 实现（设计页在，`src/` 里零命中）
 - AOT 后端（cranelift-object）
 - VM 组件化 / stdlib 树摇
-- `readonly struct`
 - init-only 属性（`[Record]` 解构声明 `Point(x, y) = p` 与 `with` 非破坏性更新已落地，见语言参考）

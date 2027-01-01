@@ -153,7 +153,7 @@ public sealed partial class DeclParser {
         int mc = 0;
         // 位置参数就地展开：字段 + 主构造器，见 _expandPrimaryParams（fnlines 抽离）。
         if (primaryPc > 0) {
-            Decl[] pm = this._expandPrimaryParams(name, attrs, primaryParams, primaryPc, sp, docTok);
+            Decl[] pm = this._expandPrimaryParams(name, kind, mods, attrs, primaryParams, primaryPc, sp, docTok);
             int pk = 0;
             while (pk < pm.Length) {
                 members = this._growDecls(members, mc);
@@ -257,12 +257,15 @@ public sealed partial class DeclParser {
 
     // param-docs / add-record-attribute：位置参数就地展开为字段（[Record]=public / 否则 private）+
     // 主构造器（this.X=X，认领类型 doc）。自举硬约束：就地展开而非存 AST 字段（见调用处注释）。
-    private Decl[] _expandPrimaryParams(string name, AttrList attrs, Param[] primaryParams, int primaryPc, Span sp, int docTok) {
+    private Decl[] _expandPrimaryParams(string name, string kind, string mods, AttrList attrs,
+                                        Param[] primaryParams, int primaryPc, Span sp, int docTok) {
         Decl[] members = new Decl[primaryPc + 1];
         int mc = 0;
         bool hasRecord = this._attrsHaveRecord(attrs);
-        string fvis = "private";
-        if (hasRecord) { fvis = "public"; }
+        string fvis = hasRecord ? "public" : "private";
+        if (kind == "struct" && Mod.Has(Mod.Parse(mods), Mod.Readonly)) {
+            fvis = fvis + " readonly";
+        }
         int pi = 0;
         while (pi < primaryPc) {
             FieldDecl pf = new FieldDecl(fvis, primaryParams[pi].Type, primaryParams[pi].Name, false, null, primaryParams[pi].Span);
@@ -310,6 +313,8 @@ public sealed partial class DeclParser {
 
     internal Decl _parseTopLevelFunc(string mods) {
         Span sp = this._p._peek().Span;
+        bool isRefRet = false;
+        if (this._p._peek().Kind == TokenKind.Ref) { this._p._advance(); isRefRet = true; }
         TypeExpr retType = this._p._typeP._parseType();
         Token nameToken = this._p._peek();
         string name = nameToken.Text;
@@ -317,6 +322,7 @@ public sealed partial class DeclParser {
         else { this._p._errorOrIncomplete(DiagnosticCodes.ExpectedToken, "expected function name"); }
         TypeParamList typeParams = this._p._typeP._parseTypeParams();
         var method = this._p._memberP._parseMethodTail(mods, true, false, retType, name, typeParams, sp) as MethodDecl;
+        method.IsRefReturn = isRefRet;
         if (nameToken.Kind == TokenKind.Identifier) { method.NameSpan = nameToken.Span; }
         return method;
     }

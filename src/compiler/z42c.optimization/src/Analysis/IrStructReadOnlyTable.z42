@@ -1,0 +1,227 @@
+// IrStructReadOnlyTable —— 跨过程只读 struct 物理形参不动点推断与跨包摘要打标。
+//
+// 对每个同模块非虚具体且静态不挂起的函数 f（noSuspend.IsLocalNoSuspend(f.Name)），计算物理参数槽
+// 0 .. f.ParamCount - 1（含实例方法 this=槽0，排除 $ByRef 形参）在任意执行路径上是否仅发生只读访问：
+//   · 形参寄存器自身不被重定义（defs[p] == 0），也不被 LoadLocalAddr 取址；
+//   · 其前向单定义 CopyInstr 别名闭包（aliases）仅作为：
+//       - StructFieldGetPrimInstr.Base（只读标量/引用叶读取）
+//       - StructCopyInstr.Src（且 !aliases[Dst]，仅向外复制快照）
+//       - 只读结构体内建（__struct_eq / __struct_eq_same_type / __struct_hash_code / __box_struct）
+//       - CallInstr 的第 k 个实参，且 callee 静态不挂起、第 k 个物理形参亦被证明为只读；
+//   · 终结子不直接消费任何别名（防止句柄经 return / throw 逃逸）。
+//
+// 包编译期（ComputeAndStamp）对证明出至少一个只读物理形参的非虚具体函数在 Attrs 追加
+// `$ReadOnlyParam` 哨兵（载荷为逗号分隔的物理槽下标，如 `"0,2"`），供下游包零格式 bump 跨包消费。
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+public sealed class StructReadOnlyTable {
+    private StrMap _local;     // funcName → bool[ParamCount]
+    private StrMap _extSpecs;  // 跨包已证 funcName → StrBox("0,2")
+
+    public StructReadOnlyTable(StrMap local, StrMap extSpecs = null) {
+        this._local = local;
+        this._extSpecs = extSpecs;
+    }
+
+    public bool IsReadOnlyParam(string funcName, int physIdx) {
+        if (funcName == null || funcName == "" || physIdx < 0) { return false; }
+        if (this._local != null && this._local.ContainsKey(funcName)) {
+            bool[] flags = this._local.Get(funcName) as bool[];
+            return flags != null && physIdx < flags.Length && flags[physIdx];
+        }
+        if (this._extSpecs != null && this._extSpecs.ContainsKey(funcName)) {
+            string spec = this._extSpecs.Get(funcName) as string;
+            return spec != null && IrReadonlyParam.Contains(spec, physIdx);
+        }
+        return false;
+    }
+
+    public string EncodeLocalSpec(string funcName) {
+        if (this._local == null || !this._local.ContainsKey(funcName)) { return ""; }
+        bool[] flags = this._local.Get(funcName) as bool[];
+        if (flags == null) { return ""; }
+        string spec = "";
+        for (int i = 0; i < flags.Length; i = i + 1) {
+            if (flags[i]) {
+                spec = spec == "" ? i.ToString() : (spec + "," + i.ToString());
+            }
+        }
+        return spec;
+    }
+}
+
+public sealed class IrStructReadOnlyTable {
+    public static StructReadOnlyTable Compute(IrModule m, NoSuspendTable noSuspend, StrMap extReadOnly = null) {
+        StrMap map = new StrMap();
+        if (m == null || noSuspend == null) { return new StructReadOnlyTable(map, extReadOnly); }
+        for (int fi = 0; fi < m.FuncCount; fi = fi + 1) {
+            IrFunction f = m.Functions[fi];
+            if (IrStructReadOnlyTable._eligible(f, noSuspend)) {
+                bool[] init = new bool[f.ParamCount];
+                for (int p = 0; p < f.ParamCount; p = p + 1) {
+                    init[p] = !IrStructReadOnlyTable._isByRefParam(f, p);
+                }
+                map.Put(f.Name, init);
+            }
+        }
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (int fi = 0; fi < m.FuncCount; fi = fi + 1) {
+                IrFunction f = m.Functions[fi];
+                if (!map.ContainsKey(f.Name)) { continue; }
+                bool[] flags = map.Get(f.Name) as bool[];
+                if (IrStructReadOnlyTable._refineFunc(f, flags, map, noSuspend, extReadOnly)) {
+                    changed = true;
+                }
+            }
+        }
+        return new StructReadOnlyTable(map, extReadOnly);
+    }
+
+    public static StructReadOnlyTable ComputeAndStamp(IrModule m, NoSuspendTable noSuspend, StrMap extReadOnly = null) {
+        StructReadOnlyTable table = IrStructReadOnlyTable.Compute(m, noSuspend, extReadOnly);
+        if (m == null) { return table; }
+        for (int fi = 0; fi < m.FuncCount; fi = fi + 1) {
+            IrFunction f = m.Functions[fi];
+            if (!IrStructReadOnlyTable._eligible(f, noSuspend) || IrReadonlyParam.Spec(f) != "") { continue; }
+            string spec = table.EncodeLocalSpec(f.Name);
+            if (spec == "") { continue; }
+            int oldCount = f.AttrCount;
+            IrAttrRef[] next = new IrAttrRef[oldCount + 1];
+            for (int k = 0; k < oldCount; k = k + 1) { next[k] = f.Attrs[k]; }
+            next[oldCount] = new IrAttrRef(IrReadonlyParam.Sentinel, spec);
+            f.Attrs = next;
+            f.AttrCount = oldCount + 1;
+        }
+        return table;
+    }
+
+    private static bool _eligible(IrFunction f, NoSuspendTable noSuspend) {
+        if (f == null || f.BlockCount == 0 || f.ParamCount <= 0 || f.ParamsFrom != 255) { return false; }
+        if ((f.MethodFlags & 3) != 0) { return false; }
+        if (IrMethodImpl.Has(f, IrMethodImpl.NoInlining) || IrMethodImpl.Has(f, IrMethodImpl.NoOptimization)) { return false; }
+        return noSuspend.IsLocalNoSuspend(f.Name);
+    }
+
+    private static bool _isByRefParam(IrFunction f, int physIdx) {
+        if (f.ParamAttrs == null || physIdx < 0 || physIdx >= f.ParamAttrsLen || physIdx >= f.ParamAttrs.Length) {
+            return false;
+        }
+        IrAttrRefList list = f.ParamAttrs[physIdx];
+        if (list == null || list.Items == null) { return false; }
+        for (int i = 0; i < list.Count && i < list.Items.Length; i = i + 1) {
+            if (list.Items[i] != null && list.Items[i].TypeName == IrParamDefault.ByRefSentinel) { return true; }
+        }
+        return false;
+    }
+
+    private static bool _refineFunc(IrFunction f, bool[] flags, StrMap curMap,
+                                    NoSuspendTable noSuspend, StrMap extReadOnly) {
+        int rc = f.MaxReg + 2;
+        int[] defs = IrRegCounts.DefsCap(f, rc);
+        bool anyChanged = false;
+        for (int p = 0; p < f.ParamCount; p = p + 1) {
+            if (!flags[p]) { continue; }
+            if (p >= rc || defs[p] != 0 || !IrStructReadOnlyTable._paramIsReadOnly(f, p, defs, rc, curMap, noSuspend, extReadOnly)) {
+                flags[p] = false;
+                anyChanged = true;
+            }
+        }
+        return anyChanged;
+    }
+
+    private static bool _paramIsReadOnly(IrFunction f, int p, int[] defs, int rc,
+                                         StrMap curMap, NoSuspendTable noSuspend, StrMap extReadOnly) {
+        bool[] aliases = IrStructReadOnlyTable._computeAliases(f, p, defs, rc);
+        if (aliases == null) { return false; }
+        for (int bi = 0; bi < f.BlockCount; bi = bi + 1) {
+            IrBlock blk = f.Blocks[bi];
+            for (int ii = 0; ii < blk.InstrCount; ii = ii + 1) {
+                if (!IrStructReadOnlyTable._instrPreservesReadOnly(blk.Instrs[ii], aliases, rc, curMap, noSuspend, extReadOnly)) {
+                    return false;
+                }
+            }
+            if (blk.HasTerm && IrStructReadOnlyTable._termReadsAlias(blk.Term, aliases, rc)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool[] _computeAliases(IrFunction f, int p, int[] defs, int rc) {
+        bool[] aliases = new bool[rc];
+        aliases[p] = true;
+        bool progressed = true;
+        while (progressed) {
+            progressed = false;
+            for (int bi = 0; bi < f.BlockCount; bi = bi + 1) {
+                IrBlock blk = f.Blocks[bi];
+                for (int ii = 0; ii < blk.InstrCount; ii = ii + 1) {
+                    if (blk.Instrs[ii] is CopyInstr c && c.Src.Id >= 0 && c.Src.Id < rc && aliases[c.Src.Id]) {
+                        int d = c.Dst.Id;
+                        if (d < f.ParamCount || d >= rc || defs[d] != 1) { return null; }
+                        if (!aliases[d]) { aliases[d] = true; progressed = true; }
+                    }
+                }
+            }
+        }
+        return aliases;
+    }
+
+    private static bool _instrPreservesReadOnly(IrInstr ins, bool[] aliases, int rc,
+                                                StrMap curMap, NoSuspendTable noSuspend, StrMap extReadOnly) {
+        if (ins is LoadLocalAddrInstr la && la.Slot.Id >= 0 && la.Slot.Id < rc && aliases[la.Slot.Id]) {
+            return false;
+        }
+        bool touches = false;
+        int n = ins.ReadCount();
+        for (int k = 0; k < n; k = k + 1) {
+            TypedReg r = ins.ReadAt(k);
+            if (r != null && r.Id >= 0 && r.Id < rc && aliases[r.Id]) { touches = true; break; }
+        }
+        if (!touches) { return true; }
+        if (ins is CopyInstr) { return true; }
+        if (ins is StructFieldGetPrimInstr) { return true; }
+        if (ins is StructCopyInstr sc) {
+            return sc.Dst.Id >= 0 && sc.Dst.Id < rc && !aliases[sc.Dst.Id];
+        }
+        if (ins is BuiltinInstr bi) {
+            string bn = bi.Name;
+            return bn == "__struct_eq" || bn == "__struct_eq_same_type"
+                || bn == "__struct_hash_code" || bn == "__box_struct";
+        }
+        if (ins is CallInstr call && noSuspend.IsNoSuspend(call.Func)) {
+            for (int ai = 0; ai < call.ArgCount; ai = ai + 1) {
+                int aid = call.Args[ai].Id;
+                if (aid >= 0 && aid < rc && aliases[aid]
+                    && !IrStructReadOnlyTable._isReadOnlyInRound(call.Func, ai, curMap, extReadOnly)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static bool _isReadOnlyInRound(string funcName, int physIdx, StrMap curMap, StrMap extReadOnly) {
+        if (curMap != null && curMap.ContainsKey(funcName)) {
+            bool[] flags = curMap.Get(funcName) as bool[];
+            return flags != null && physIdx >= 0 && physIdx < flags.Length && flags[physIdx];
+        }
+        if (extReadOnly != null && extReadOnly.ContainsKey(funcName)) {
+            string spec = extReadOnly.Get(funcName) as string;
+            return spec != null && IrReadonlyParam.Contains(spec, physIdx);
+        }
+        return false;
+    }
+
+    private static bool _termReadsAlias(IrTerminator term, bool[] aliases, int rc) {
+        if (term is RetTerm rt) { return rt.HasReg && rt.Reg != null && rt.Reg.Id >= 0 && rt.Reg.Id < rc && aliases[rt.Reg.Id]; }
+        if (term is ThrowTerm tt) { return tt.Reg != null && tt.Reg.Id >= 0 && tt.Reg.Id < rc && aliases[tt.Reg.Id]; }
+        if (term is BrCondTerm bc) { return bc.Cond != null && bc.Cond.Id >= 0 && bc.Cond.Id < rc && aliases[bc.Cond.Id]; }
+        return false;
+    }
+}

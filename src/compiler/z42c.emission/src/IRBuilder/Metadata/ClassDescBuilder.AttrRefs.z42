@@ -72,6 +72,12 @@ public sealed partial class ClassDescBuilder {
             if (this._isNoSuspendDelegateTypeExpr(rmd.RetType)) {
                 refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.NoSuspendDelegateSentinel, "");
             }
+            if (Mod.Has(rmd.ModFlags, Mod.Readonly)) {
+                refs = ClassDescBuilder._appendAttrRef(refs, IrReadonlyMember.Sentinel, "");
+            }
+            if (rmd.IsRefReturn) {
+                refs = ClassDescBuilder._appendAttrRef(refs, IrRefReturn.Sentinel, "");
+            }
         }
         return refs;
     }
@@ -156,6 +162,9 @@ public sealed partial class ClassDescBuilder {
     }
 
     private static IrAttrRef[] _ifaceRefAttrs(IrAttrRef[] attrs, int methodIndex, MethodDecl method) {
+        if (method.IsRefReturn) {
+            attrs = ClassDescBuilder._appendAttrRef(attrs, IrIfaceRef.RetSentinel, methodIndex.ToString());
+        }
         if (method.ParamCount == 0) { return attrs; }
         attrs = ClassDescBuilder._appendAttrRef(attrs, IrIfaceRef.SignatureSentinel, methodIndex.ToString());
         int i = 0;

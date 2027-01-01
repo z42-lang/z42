@@ -78,10 +78,36 @@ public sealed partial class StmtBinder {
         return GenericCallRet.IsStruct(type) && !type.IsScalarType() && UnionCaseSymbol.UnionOf(type) == null;
     }
 
+    private BoundStmt _bindInlineArrayLoop(ForeachStmt fe, BoundExpr receiver, Z42Type elemType, int length, TypeEnv scope, Z42Type ret) {
+        Span sp = fe.Span;
+        string suffix = sp.Start.ToString();
+        string collection = "$ia_items" + suffix;
+        string index = "$ia_idx" + suffix;
+        this._tc.DefineLocal(scope, collection, receiver.Type(), sp);
+        var items = new IdentExpr(collection, sp);
+        var intType = NamedType.Synth("int", new TypeExpr[0], 0, sp);
+        var i = new IdentExpr(index, sp);
+        Stmt init = new VarDeclStmt(intType, index, new IntLitExpr("0", sp), sp);
+        Expr test = new BinaryExpr("<", i, new IntLitExpr(length.ToString(), sp), sp);
+        Expr step = new AssignExpr("=", i, new BinaryExpr("+", i, new IntLitExpr("1", sp), sp), sp);
+        Expr read = new IndexExpr(items, new Expr[] { i }, 1, sp);
+        Stmt bind = new VarDeclStmt(fe.Type, fe.Name, read, sp);
+        Stmt body = new BlockStmt(new Stmt[] { bind, fe.Body }, 2, sp);
+        var loop = new ForStmt(true, init, true, test, true, step, body, sp);
+        BoundStmt[] result = new BoundStmt[2];
+        result[0] = new BoundVarDeclStmt(collection, receiver.Type(), receiver, sp);
+        result[1] = this._bindFor(loop, scope, ret);
+        return new BoundBlock(result, 2, sp);
+    }
+
     private BoundStmt _bindForeach(ForeachStmt fe, TypeEnv env, Z42Type ret) {
             TypeEnv feScope = env.PushScope();
             BoundExpr feIter = this._tc._expr._bindExpr(fe.Iter, feScope);
             Z42Type ct0 = feIter.Type();
+            Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
+            if (Z42ClassType.TryGetInlineArray(ct0, ref iaDef, ref iaElem, ref iaLen)) {
+                return this._bindInlineArrayLoop(fe, feIter, iaElem, iaLen, feScope, ret);
+            }
             // 可迭代协议判定一律走成员面（ForeachProtocol）——类与接口是两条独立继承线，
             // 判定此前只认类，静态类型写成接口时整条短路、静默落数组臂对对象发 array_len。
             // **策略链问一次就够** —— 顺序（数组 → 索引面 → 枚举器）与每一步的判据都在

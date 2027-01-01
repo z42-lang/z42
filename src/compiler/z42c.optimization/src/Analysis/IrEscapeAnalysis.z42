@@ -45,6 +45,9 @@ public sealed class IrEscapeAnalysis {
         bool[] esc  = IrEscapeAnalysis.ComputeEscapedRegs(m, f, table, true, noSuspend);
         int[]  defs = IrRegCounts.Defs(f);
         int[] reads = null;
+        string[] consts = null;
+        LoopCfg loopCfg = null;
+        bool loopCfgBuilt = false;
         int bi = 0;
         while (bi < f.BlockCount) {
             IrBlock b = f.Blocks[bi];
@@ -54,7 +57,8 @@ public sealed class IrEscapeAnalysis {
                 IrInstr ins = b.Instrs[ii];
                 if (ins is ArrayNewInstr) {
                     ArrayNewInstr a = ins as ArrayNewInstr;
-                    if (IrEscapeAnalysis._ok(esc, defs, a.Dst.Id)) {
+                    if (IrEscapeAnalysis._ok(esc, defs, a.Dst.Id)
+                        && IrEscapeAnalysis._shouldStackAllocArray(f, bi, a, defs, ref consts, ref loopCfg, ref loopCfgBuilt)) {
                         a.StackAlloc = true;
                         if (reads == null) { reads = IrRegCounts.Reads(f); }
                         IrArrayScalars.FoldZeroed(f, b, ii, a, defs, reads);
@@ -88,6 +92,65 @@ public sealed class IrEscapeAnalysis {
             }
             bi = bi + 1;
         }
+    }
+
+    // 小定长数组（<= 64）始终允许栈分配；更大或动态长度数组若在循环外分配、在循环内访问，则保留堆 Value::Array
+    // 以命中 fast_mem / JIT / OSR 热循环快路，仅对直线短生命周期缓冲或循环体局部缓冲置 StackAlloc=true。
+    private static bool _shouldStackAllocArray(IrFunction f, int allocBlk, ArrayNewInstr a, int[] defs,
+                                               ref string[] consts, ref LoopCfg cfg, ref bool cfgBuilt) {
+        if (consts == null) { consts = IrEscapeAnalysis._singleDefConsts(f, defs); }
+        int szId = a.Size.Id;
+        if (szId >= 0 && szId < consts.Length && consts[szId] != null) {
+            long len = NumericLiteral.ParseInteger(consts[szId]);
+            if (len >= 0 && len <= 64) { return true; }
+        }
+        if (f.BlockCount < 2) { return true; }
+        if (!cfgBuilt) {
+            cfg = IrLoopUtil.BuildCfgWithExceptions(f);
+            cfgBuilt = true;
+        }
+        if (cfg == null) { return true; }
+        bool[] headers = IrLoopUtil.Headers(cfg);
+        for (int h = 0; h < cfg.N; h = h + 1) {
+            if (!headers[h]) { continue; }
+            bool[] inLoop = IrLoopUtil.LoopBody(cfg, h);
+            if (!inLoop[allocBlk] && IrEscapeAnalysis._regReadInBlocks(f, inLoop, a.Dst.Id)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static string[] _singleDefConsts(IrFunction f, int[] defs) {
+        string[] c = new string[f.MaxReg + 2];
+        for (int bi = 0; bi < f.BlockCount; bi = bi + 1) {
+            IrBlock blk = f.Blocks[bi];
+            for (int ii = 0; ii < blk.InstrCount; ii = ii + 1) {
+                IrInstr ins = blk.Instrs[ii];
+                if (ins is ConstI32Instr ci32 && ci32.Dst.Id >= 0 && ci32.Dst.Id < defs.Length && defs[ci32.Dst.Id] == 1) {
+                    c[ci32.Dst.Id] = ci32.Text;
+                } else if (ins is ConstI64Instr ci64 && ci64.Dst.Id >= 0 && ci64.Dst.Id < defs.Length && defs[ci64.Dst.Id] == 1) {
+                    c[ci64.Dst.Id] = ci64.Text;
+                }
+            }
+        }
+        return c;
+    }
+
+    private static bool _regReadInBlocks(IrFunction f, bool[] blocks, int regId) {
+        for (int b = 0; b < f.BlockCount; b = b + 1) {
+            if (!blocks[b]) { continue; }
+            IrBlock blk = f.Blocks[b];
+            for (int ii = 0; ii < blk.InstrCount; ii = ii + 1) {
+                IrInstr ins = blk.Instrs[ii];
+                int n = ins.ReadCount();
+                for (int k = 0; k < n; k = k + 1) {
+                    TypedReg r = ins.ReadAt(k);
+                    if (r != null && r.Id == regId) { return true; }
+                }
+            }
+        }
+        return false;
     }
 
     // 合格：单赋值 temp 且不逃逸。

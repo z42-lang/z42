@@ -157,7 +157,7 @@ public partial class List<T> : IEnumerable<T>, IBoxedStorage<T> {
     public void Sort() where T : IComparable {   // `CompareTo` 由方法级 where 细化类级 T 提供
         if (this._count < 2) return;
         if (Array.SortPrimitives(this.items, this._count)) return;   // 基元元素：原生稳定排序，同序
-        T[] scratch = new T[this._count];
+        T[] scratch = (T[])Array.GrowCopy(this.items, 0, this._count);
         this.MergeSort(scratch, 0, this._count);
     }
 
@@ -191,7 +191,7 @@ public partial class List<T> : IEnumerable<T>, IBoxedStorage<T> {
     /// 用调用方给定的比较函数排序：`comparison(a, b) < 0` ⇒ a 排在 b 前。同样稳定。
     public void Sort(Func<T, T, int> comparison) {
         if (this._count < 2) return;
-        T[] scratch = new T[this._count];
+        T[] scratch = (T[])Array.GrowCopy(this.items, 0, this._count);
         this.MergeSortCmp(scratch, 0, this._count, comparison);
     }
 
