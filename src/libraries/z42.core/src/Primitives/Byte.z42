@@ -1,8 +1,8 @@
 namespace Std;
 using Std.Buffers;
 
-/// 内置 `byte` 类型（8 位无符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
-public struct Byte : IComparable, IEquatable, INumber {
+/// 内置 `byte` 类型（8 位无符号整数）的包装结构体，实现 IComparable / IEquatable / IBinaryInteger。
+public struct Byte : IComparable, IEquatable, IBinaryInteger {
     /// 最大值：255。
     public static byte MaxValue = 255;
     /// 最小值：0。
@@ -32,15 +32,31 @@ public struct Byte : IComparable, IEquatable, INumber {
     }
 
     /// 加法。
-    public static byte op_Add(byte a, byte b)      { return (byte)(a + b); }
+    public static byte op_Add(byte a, byte b)           { return (byte)(a + b); }
     /// 减法。
-    public static byte op_Subtract(byte a, byte b) { return (byte)(a - b); }
+    public static byte op_Subtract(byte a, byte b)      { return (byte)(a - b); }
     /// 乘法。
-    public static byte op_Multiply(byte a, byte b) { return (byte)(a * b); }
+    public static byte op_Multiply(byte a, byte b)      { return (byte)(a * b); }
     /// 除法。
-    public static byte op_Divide(byte a, byte b)   { return (byte)(a / b); }
+    public static byte op_Divide(byte a, byte b)        { return (byte)(a / b); }
     /// 取模。
-    public static byte op_Modulo(byte a, byte b)   { return (byte)(a % b); }
+    public static byte op_Modulo(byte a, byte b)        { return (byte)(a % b); }
+    /// 加法单位元（0）。
+    public static byte Zero()                           { return (byte)0; }
+    /// 乘法单位元（1）。
+    public static byte One()                            { return (byte)1; }
+    /// 按位与。
+    public static byte op_BitwiseAnd(byte a, byte b)    { return (byte)(a & b); }
+    /// 按位或。
+    public static byte op_BitwiseOr(byte a, byte b)     { return (byte)(a | b); }
+    /// 按位异或。
+    public static byte op_ExclusiveOr(byte a, byte b)   { return (byte)(a ^ b); }
+    /// 按位取反。
+    public static byte op_OnesComplement(byte a)        { return (byte)(~a); }
+    /// 左移。
+    public static byte op_LeftShift(byte a, int shift)  { return (byte)(a << shift); }
+    /// 右移。
+    public static byte op_RightShift(byte a, int shift) { return (byte)(a >> shift); }
 
     /// 将只读字符视图解析为 Byte，解析失败时抛出异常。
     public static byte ParseSpan(ReadOnlySpan<char> s) {

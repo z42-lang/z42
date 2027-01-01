@@ -1,8 +1,8 @@
 namespace Std;
 using Std.Buffers;
 
-/// 内置 `ushort` 类型（16 位无符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
-public struct UInt16 : IComparable, IEquatable, INumber {
+/// 内置 `ushort` 类型（16 位无符号整数）的包装结构体，实现 IComparable / IEquatable / IBinaryInteger。
+public struct UInt16 : IComparable, IEquatable, IBinaryInteger {
     /// 最大值：65535。
     public static ushort MaxValue = 65535;
     /// 最小值：0。
@@ -32,15 +32,31 @@ public struct UInt16 : IComparable, IEquatable, INumber {
     }
 
     /// 加法。
-    public static ushort op_Add(ushort a, ushort b)      { return (ushort)(a + b); }
+    public static ushort op_Add(ushort a, ushort b)           { return (ushort)(a + b); }
     /// 减法。
-    public static ushort op_Subtract(ushort a, ushort b) { return (ushort)(a - b); }
+    public static ushort op_Subtract(ushort a, ushort b)      { return (ushort)(a - b); }
     /// 乘法。
-    public static ushort op_Multiply(ushort a, ushort b) { return (ushort)(a * b); }
+    public static ushort op_Multiply(ushort a, ushort b)      { return (ushort)(a * b); }
     /// 除法。
-    public static ushort op_Divide(ushort a, ushort b)   { return (ushort)(a / b); }
+    public static ushort op_Divide(ushort a, ushort b)        { return (ushort)(a / b); }
     /// 取模。
-    public static ushort op_Modulo(ushort a, ushort b)   { return (ushort)(a % b); }
+    public static ushort op_Modulo(ushort a, ushort b)        { return (ushort)(a % b); }
+    /// 加法单位元（0）。
+    public static ushort Zero()                               { return (ushort)0; }
+    /// 乘法单位元（1）。
+    public static ushort One()                                { return (ushort)1; }
+    /// 按位与。
+    public static ushort op_BitwiseAnd(ushort a, ushort b)    { return (ushort)(a & b); }
+    /// 按位或。
+    public static ushort op_BitwiseOr(ushort a, ushort b)     { return (ushort)(a | b); }
+    /// 按位异或。
+    public static ushort op_ExclusiveOr(ushort a, ushort b)   { return (ushort)(a ^ b); }
+    /// 按位取反。
+    public static ushort op_OnesComplement(ushort a)          { return (ushort)(~a); }
+    /// 左移。
+    public static ushort op_LeftShift(ushort a, int shift)    { return (ushort)(a << shift); }
+    /// 右移。
+    public static ushort op_RightShift(ushort a, int shift)   { return (ushort)(a >> shift); }
 
     /// 将只读字符视图解析为 UInt16，解析失败时抛出异常。
     public static ushort ParseSpan(ReadOnlySpan<char> s) {

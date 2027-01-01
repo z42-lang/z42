@@ -134,6 +134,7 @@ public static partial class ImportedSymbolLoader {
                 nct.IsMustDispose = cl.IsMustDispose;
                 nct.IsReadonlyStruct = nct.IsStruct && cl.IsReadonlyStruct;
                 nct.InlineArrayLength = nct.IsStruct ? cl.InlineArrayLength : 0;
+                nct.IsClosedHierarchy = cl.IsClosedHierarchy;
                 HandlerRegistry.ApplyStructLayoutSpec(nct, cl.StructLayoutSpec);
                 if (cl.NativePlaneSpec != null && cl.NativePlaneSpec != "") {
                     nct.HasNativePlane = true;

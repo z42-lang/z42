@@ -578,6 +578,7 @@ private static string _fqTrimTypeArgs(string fq) {
                 var sym = new MethodSymbol(srcName, m.Visibility, sig, m.IsStatic, ct.Name(), false, null);
                 sym.RegKey = m.Name;
                 sym.IsReadonlyMember = m.IsReadonlyMember || (ct.IsReadonlyStruct && !m.IsStatic && srcName != ct.Name());
+                sym.IsInitOnly = m.IsInitOnly;
                 sym.RequiredUnionTypes = m.UnionTypes;
                 sym.IsSharedFloatStructEquals = m.IsSharedFloatStructEquals;
                 sym.IsSealed = m.IsSealed;   // impl-sealed-semantics-devirt：跨包方法级 sealed（override 强制）

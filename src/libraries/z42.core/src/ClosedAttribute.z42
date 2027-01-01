@@ -1,0 +1,7 @@
+namespace Std;
+
+/// `[Closed]` —— 声明跨包封闭类层次，禁止包外派生并解锁跨包 switch 穷尽性检查。
+public class ClosedAttribute : Attribute {
+    /// 无参构造。
+    public ClosedAttribute() { }
+}

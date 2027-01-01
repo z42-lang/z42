@@ -105,12 +105,27 @@ void test_generic_property_destructure_ok() {
     Assert.Equal("", SemanticDump.FirstErrorCode(src));
 }
 
-// ── 泛型 struct record 解构 defer（需单态化 blob 布局，首版限泛型 class record）→ E0402 ──
+// ── 泛型 struct record 解构（Wave 5 起支持）──
 [Test]
-void test_generic_struct_destructure_defer_errors() {
+void test_generic_struct_destructure_succeeds() {
     string src = "namespace D; [Record] struct SBox<T>(T Value);"
         + " void f(SBox<int> b) { SBox<int>(v) = b; } void Main() { }";
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_init_property_assignment_outside_init_errors() {
+    string src = "namespace D; class Cfg { public int Port { get; init; } }"
+        + " void f() { var c = new Cfg { Port = 80 }; c.Port = 81; } void Main() { }";
+    Assert.Equal("E0415", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_closed_public_hierarchy_non_exhaustive_warns() {
+    string src = "namespace D; public class Attribute {} public class ClosedAttribute : Attribute {}"
+        + " [Closed] public abstract class E {} public sealed class A : E {} public sealed class B : E {}"
+        + " int f(E e) { switch (e) { case A a: return 1; } return 0; } void Main() { }";
+    Assert.Equal("W0700", SemanticDump.FirstErrorCode(src));
 }
 
 // ── 元组模式的判据是「整名精确匹配 ValueTuple2..8」，不是名字含子串 ────────────

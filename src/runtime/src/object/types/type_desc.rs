@@ -459,8 +459,14 @@ impl TypeDesc {
                 && layout.fields.iter().all(|field| field.kind == 3 && field.size == 0)
                 // Public union declarations carry cases, not instance fields. Their
                 // storage belongs to a separate descriptor, never a zero-width slot.
-                && !self.custom_attributes().iter().any(|attr| attr.type_name == "$UnionCases")
+                && !self.is_union()
         })
+    }
+
+    /// Whether this type was declared as a `union` (`Type.IsUnion`).
+    #[inline]
+    pub(crate) fn is_union(&self) -> bool {
+        self.custom_attributes().iter().any(|attr| attr.type_name == "$UnionCases")
     }
 
     /// add-enum-type-metadata: whether this type is an enum (Type.IsEnum).

@@ -115,4 +115,64 @@ public static partial class SequenceSlice {
         if (distance == 0) { throw new IndexOutOfRangeException("end is not an element"); }
         return source[SequenceSlice._offset(source.Length, distance, true)];
     }
+
+    /// 按 Range 值浅复制数组子区间。
+    public static T[] Copy<T>(T[] source, Range range) {
+        return SequenceSlice.Copy(source, range.Start, range.StartFromEnd, range.End, range.EndFromEnd, range.IsInclusive);
+    }
+
+    /// 按 Range 值切分只读视图子区间。
+    public static ReadOnlySpan<T> Copy<T>(ReadOnlySpan<T> source, Range range) {
+        return SequenceSlice.Copy(source, range.Start, range.StartFromEnd, range.End, range.EndFromEnd, range.IsInclusive);
+    }
+
+    /// 按 Range 值切分可变视图子区间。
+    public static Span<T> Copy<T>(Span<T> source, Range range) {
+        return SequenceSlice.Copy(source, range.Start, range.StartFromEnd, range.End, range.EndFromEnd, range.IsInclusive);
+    }
+
+    /// 按 Range 值截取字符串子区间。
+    public static string Copy(string source, Range range) {
+        return SequenceSlice.Copy(source, range.Start, range.StartFromEnd, range.End, range.EndFromEnd, range.IsInclusive);
+    }
+}
+
+/// 可复用的序列切片范围值，支持正反向端点与闭区间标记。
+///
+/// 配合 `a[range]` 对数组、字符串、`Span<T>` 与 `ReadOnlySpan<T>` 执行切片。
+public struct Range {
+    /// 起始偏移（由 StartFromEnd 决定是从头还是从尾计数）。
+    public int Start;
+    /// 结束偏移（由 EndFromEnd 决定是从头还是从尾计数）。
+    public int End;
+    /// 为 true 时 Start 从序列末尾倒数。
+    public bool StartFromEnd;
+    /// 为 true 时 End 从序列末尾倒数。
+    public bool EndFromEnd;
+    /// 为 true 时包含结束端点（闭区间）。
+    public bool IsInclusive;
+
+    /// 创建自定义切片范围。
+    public Range(int start, int end, bool startFromEnd, bool endFromEnd, bool isInclusive) {
+        this.Start = start;
+        this.End = end;
+        this.StartFromEnd = startFromEnd;
+        this.EndFromEnd = endFromEnd;
+        this.IsInclusive = isInclusive;
+    }
+
+    /// 匹配整个序列的范围。
+    public static Range All() { return new Range(0, 0, false, true, false); }
+
+    /// 从正向索引 start 到末尾的范围。
+    public static Range StartAt(int start) { return new Range(start, 0, false, true, false); }
+
+    /// 从开头到正向索引 end（不含）的范围。
+    public static Range EndAt(int end) { return new Range(0, end, false, false, false); }
+
+    /// 从正向索引 start 到 end（不含）的半开范围。
+    public static Range Between(int start, int end) { return new Range(start, end, false, false, false); }
+
+    /// 从正向索引 start 到 end（含）的闭区间范围。
+    public static Range Inclusive(int start, int end) { return new Range(start, end, false, false, true); }
 }

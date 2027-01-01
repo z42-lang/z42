@@ -178,6 +178,27 @@ public static class IrRefReturn {
     }
 }
 
+public static class IrInitOnly {
+    public static string Sentinel = "$InitOnly";
+    public static bool Has(IrFunction f) {
+        return IrAsync.Has(f, IrInitOnly.Sentinel);
+    }
+}
+
+public static class IrClosedHierarchy {
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null) {
+                string tn = attrs[i].TypeName;
+                if (tn == "Std.ClosedAttribute" || tn == "ClosedAttribute" || tn == "Closed") { return true; }
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+}
+
 public static class IrInlineArray {
     public static string Sentinel = "$InlineArray";
     public static string ElemPrefix = "$elem";

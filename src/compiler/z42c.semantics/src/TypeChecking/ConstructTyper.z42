@@ -33,12 +33,15 @@ public sealed class ConstructTyper {
         BoundStmt[] pre = new BoundStmt[oi.FieldCount + 1];
         Stmt declS = new VarDeclStmt(oiTy, tmp, new ObjNewExpr(oiTy, oi.Args, oi.ArgCount, sp), sp);
         pre[0] = this._tc._stmt.BindStmt(declS, env, voidT);
+        string prevInit = env.ObjInitTarget;
+        env.ObjInitTarget = tmp;
         int i = 0;
         while (i < oi.FieldCount) {
             Expr assign = new AssignExpr("=", new MemberExpr(new IdentExpr(tmp, sp), oi.FieldNames[i], sp), oi.FieldValues[i], sp);
             pre[i + 1] = this._tc._stmt.BindStmt(new ExprStmt(assign, sp), env, voidT);
             i = i + 1;
         }
+        env.ObjInitTarget = prevInit;
         BoundExpr val = this._et._bindExpr(new IdentExpr(tmp, sp), env);
         return new BoundSeqExpr(pre, oi.FieldCount + 1, val, val.Type(), sp);
     }
@@ -50,18 +53,12 @@ public sealed class ConstructTyper {
         Span sp = we.Span;
         BoundExpr targetB = this._et._bindExpr(we.Target, env);
         Z42Type tt = targetB.Type();
-        if (!(tt is Z42ClassType)) {
-            this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "`with` requires a record type, got " + tt.Name(), sp);
-            return new BoundError("with on non-record", new Z42ErrorType(), sp);
-        }
-        Z42ClassType ct = tt as Z42ClassType;
-        if (!ct.IsRecord) {
+        Z42ClassType ct = null;
+        if (tt is Z42InstantiatedType) { ct = (tt as Z42InstantiatedType).Def; }
+        else if (tt is Z42ClassType) { ct = tt as Z42ClassType; }
+        if (ct == null || !ct.IsRecord) {
             this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "`with` requires a record type: " + tt.Name(), sp);
             return new BoundError("with on non-record", new Z42ErrorType(), sp);
-        }
-        if (ct.IsStruct) {
-            this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "`with` on a struct record is not yet supported: " + tt.Name(), sp);
-            return new BoundError("with on struct record", new Z42ErrorType(), sp);
         }
         // 校验覆盖字段名均为该 record 的主构造器字段
         int k = 0;
