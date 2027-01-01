@@ -679,21 +679,34 @@ z42 package inspect graphics.zpkg
 `z42.toml`。编译库在包内使用 `.zbin`，原构建文件保持不变。若有同名调试符号，
 构建标识必须匹配。Indexed 库只携带索引引用的 `.zbc`。更新源码后请先重新构建。
 
-要随包提供其他库、原生文件、资源或源码地址，将已编译的库和分发清单放在同一暂存目录，
-给 `pack` 传入目录路径。例如 `stage/z42.toml` 的内容如下。
+**工程打包**时可以在已有的工程清单里直接写 `[package.managed]`、`[package.native.<os-arch>]`、
+`[package.resources]` 和 `[package.source]`。包名和版本从 `[project]` 继承。
+省略 `[package.managed]` 时只选当前库的 Release 产物。无需填写 `from` 或构建目录。
+只想改变包内目录时，使用以下配置。它将本库、匹配的符号和 Indexed 成员一起放到 `lib/` 下。
+
+```toml
+[package.managed]
+to = "lib/"
+```
+
+`to` 必须以 `/` 结束。若要自己选择文件，用 `files` 替换 `to`。
+`files` 里的字符串相对工程清单所在目录，默认沿用原路径。
+工程不自动扫描其他目录，含构建用 `[native.<名称>]` 的工程需明确指定分发的原生文件。
+
+**独立目录打包**时，给 `pack` 传入目录路径。例如 `stage/z42.toml` 的内容如下。
 
 ```toml
 [package]
 name = "graphics"
 version = "1.0.0"
 
-[managed]
+[package.managed]
 files = ["lib/graphics.zbin", "lib/graphics.zsym"]
 
-[native.linux-x64]
+[package.native.linux-x64]
 files = ["native/linux-x64/libgraphics.so"]
 
-[resources]
+[package.resources]
 images = ["icons/"]
 ```
 
@@ -729,16 +742,16 @@ z42 package restore "$id" -o host --rid linux-x64
 name = "graphics"
 version = "1.0.0"
 
-[managed]
+[package.managed]
 files = [
     { from = "dist/graphics.zbin", to = "lib/graphics.zbin" },
     { from = "dist/graphics.zsym", to = "lib/graphics.zsym" }
 ]
 
-[native.linux-x64]
+[package.native.linux-x64]
 files = [{ from = "build/libgraphics.so", to = "native/linux-x64/libgraphics.so" }]
 
-[resources]
+[package.resources]
 images = [{ from = "assets/icons/", to = "icons/" }]
 ```
 
@@ -749,7 +762,16 @@ images = [{ from = "assets/icons/", to = "icons/" }]
 输出目录必须尚不存在。只有显式使用 `pack --replace` 才可替换已有归档。解压后的 Tar 上限为 256 MiB。三个命令都不下载依赖或执行构建。
 `.zpkg` 是分发归档，解包后可运行带入口的 `.zbin`。
 
-普通库省略 `role` 时按 `library` 处理。`managed.files` 逐项列出编译文件、发布用 `.zbc`
+独立打包目录可以只写 `[package]` 的 `name` 和 `version`。
+未配置的区段分别按下表发现文件，显式配置覆盖整个对应区段。最终清单会列出实际选取的路径。
+
+| 省略的区段 | 默认目录 | 选取规则 |
+|---|---|---|
+| `package.managed` | `lib/` | 直接子文件中的 `.zbin`、`.zbc`、`.zsym` |
+| `package.native` | `native/<os-arch>/` | 各平台目录中的直接子文件 |
+| `package.resources` | `resources/<组>/` | 每个组递归收录，部署时只保留一层 `resources/<组>/` |
+
+普通库省略 `role` 时按 `library` 处理。`package.managed.files` 逐项列出编译文件、发布用 `.zbc`
 和可选的 `.zsym`，只收录声明的文件及资源目录。库分发清单不接受 `[dependencies]`。
 系统组件使用 `[package].role` 指明 `runtime`、`workload` 或 `editor`，
 打包时收录暂存目录的全部文件，请使用专用暂存目录。
@@ -787,7 +809,7 @@ z42 package prune
 `remove` 删除指定归档，并清理其恢复目录中有部署记录且内容未改动的文件。
 `prune` 对已失去归档的恢复目录执行相同清理。两者均保留用户改动、额外文件和外部 Workload 输出。
 
-`source` 接受已缓存包的摘要，按包内 `[source]` 下载。也可直接提供 HTTP(S) 地址，无需先获取分发包。
+`source` 接受已缓存包的摘要，按包内 `[package.source]` 下载。也可直接提供 HTTP(S) 地址，无需先获取分发包。
 
 ```sh
 z42 package source "$git_url" -o graphics-src --rev "$commit"
@@ -820,7 +842,7 @@ z42 package restore "$id" -o android-project --rid android-arm64
 多个归档提供同一个所需库时，移除多余归档或用独立的 `Z42_CACHE_DIR`。
 缺库和歧义都会在写入目标前报错。纯资源包没有托管引用，需要单独部署。
 
-`[native.<os-arch>]` 的候选整组选取。指定了 `abi`、`libc` 的候选要求
+`[package.native.<os-arch>]` 的候选整组选取。指定了 `abi`、`libc` 的候选要求
 `--abi`、`--libc` 匹配，`min_os` 和 `min_libc` 需要 `--os-version` 和 `--libc-version`
 达到相应下限。版本逐段比较，2.10 高于 2.9。仅选择各项约束都不弱于其余匹配项的唯一候选。
 未声明 Native 的包无需提供这些信息。

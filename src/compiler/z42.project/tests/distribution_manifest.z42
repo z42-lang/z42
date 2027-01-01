@@ -17,7 +17,7 @@ void _reject(string text) {
 
 [Test]
 void test_self_contained_package_needs_no_dependencies() {
-    var m = DistributionManifest.ParseText(_header() + "[managed]\nfiles=['lib/graphics.zbin','lib/codec.zbin']");
+    var m = DistributionManifest.ParseText(_header() + "[package.managed]\nfiles=['lib/graphics.zbin','lib/codec.zbin']");
     Assert.Equal(2, m.Managed.Length);
     Assert.Equal("lib/codec.zbin", m.Managed[1]);
     Assert.Equal("library", m.Role);
@@ -35,8 +35,8 @@ void test_package_role_is_independent_of_name() {
 
 [Test]
 void test_managed_roles() {
-    _reject(_header() + "[managed]\nfiles=['lib/a.zpkg']");
-    var m = DistributionManifest.ParseText(_header() + "[managed]\nfiles=['lib/a.zbin','release/a.zbc','a.zsym']");
+    _reject(_header() + "[package.managed]\nfiles=['lib/a.zpkg']");
+    var m = DistributionManifest.ParseText(_header() + "[package.managed]\nfiles=['lib/a.zbin','release/a.zbc','a.zsym']");
     Assert.Equal("graphics", m.Name);
     Assert.Equal("1.0.0", m.Version);
     Assert.Equal("lib/a.zbin", m.Managed[0]);
@@ -48,24 +48,24 @@ void test_managed_roles() {
 [Test]
 void test_resources_and_source() {
     var m = DistributionManifest.ParseText(_header()
-        + "[source]\ngit='https://example.org/gui.git'\nrev='abc'\n"
-        + "[resources]\nicons=['data/','logo.png']");
+        + "[package.source]\ngit='https://example.org/gui.git'\nrev='abc'\n"
+        + "[package.resources]\nicons=['data/','logo.png']");
     Assert.Equal("abc", m.SourceRevision);
     Assert.Equal("icons", m.Resources[0].Name);
     Assert.Equal("data/", m.Resources[0].Paths[0]);
-    _reject(_header() + "[managed]\nfiles=['a.zbin']\n[dependencies]\njson={zpkg='1.2.0'}");
+    _reject(_header() + "[package.managed]\nfiles=['a.zbin']\n[dependencies]\njson={zpkg='1.2.0'}");
 }
 
 [Test]
 void test_native_variants() {
     var m = DistributionManifest.ParseText(_header()
-        + "[[native.linux-x64]]\nlibc='glibc'\nmin_libc='2.28'\nfiles=['gnu/a.so']\n"
-        + "[[native.linux-x64]]\nlibc='musl'\nfiles=['musl/a.so']");
+        + "[[package.native.linux-x64]]\nlibc='glibc'\nmin_libc='2.28'\nfiles=['gnu/a.so']\n"
+        + "[[package.native.linux-x64]]\nlibc='musl'\nfiles=['musl/a.so']");
     Assert.Equal(2, m.Native.Length);
     Assert.Equal("linux-x64", m.Native[0].Target);
     Assert.Equal("2.28", m.Native[0].MinLibc);
     Assert.Equal("musl/a.so", m.Native[1].Files[0]);
-    var win = DistributionManifest.ParseText(_header() + "[native.windows-x64]\nabi='msvc'\nfiles=['a.dll']");
+    var win = DistributionManifest.ParseText(_header() + "[package.native.windows-x64]\nabi='msvc'\nfiles=['a.dll']");
     Assert.Equal("msvc", win.Native[0].Abi);
 }
 
@@ -73,32 +73,33 @@ void test_native_variants() {
 void test_reject_mixed_or_invalid_manifest() {
     _reject("[project]\nname='app'");
     _reject(_header());
+    _reject(_header() + "[managed]\nfiles=['lib.zbin']");
     _reject(_header() + "[files]\nbinary=['a.zbin']");
-    _reject(_header() + "[managed]\nindexed=['a.zbin']");
-    _reject(_header() + "[managed]\nbinary=['a.zsym']");
-    _reject(_header() + "[managed]\nfiles=['a.zasm']");
-    _reject(_header() + "[native.linux-x64-musl]\nfiles=['a.so']");
-    _reject(_header() + "[native.linux-x64]\nmin_libc='2.28'\nfiles=['a.so']");
-    _reject(_header() + "[resources]\na=['r/']\n[dependencies]\nx={zbin='x.zbin',source='y'}");
+    _reject(_header() + "[package.managed]\nindexed=['a.zbin']");
+    _reject(_header() + "[package.managed]\nbinary=['a.zsym']");
+    _reject(_header() + "[package.managed]\nfiles=['a.zasm']");
+    _reject(_header() + "[package.native.linux-x64-musl]\nfiles=['a.so']");
+    _reject(_header() + "[package.native.linux-x64]\nmin_libc='2.28'\nfiles=['a.so']");
+    _reject(_header() + "[package.resources]\na=['r/']\n[dependencies]\nx={zbin='x.zbin',source='y'}");
 }
 
 [Test]
 void test_reject_invalid_paths() {
-    _reject(_header() + "[managed]\nfiles=['../a.zbin']");
-    _reject(_header() + "[resources]\na=['/etc/']");
-    _reject(_header() + "[resources]\na=['src/a.z42']");
-    _reject(_header() + "[resources]\na=['C:/data/']");
-    _reject(_header() + "[resources]\na=['x/../y']");
-    _reject(_header() + "[resources]\na=['x\\y']");
+    _reject(_header() + "[package.managed]\nfiles=['../a.zbin']");
+    _reject(_header() + "[package.resources]\na=['/etc/']");
+    _reject(_header() + "[package.resources]\na=['src/a.z42']");
+    _reject(_header() + "[package.resources]\na=['C:/data/']");
+    _reject(_header() + "[package.resources]\na=['x/../y']");
+    _reject(_header() + "[package.resources]\na=['x\\y']");
 }
 
 [Test]
 void test_reject_missing_and_mistyped_fields() {
-    _reject("[resources]\na=['data/']");
-    _reject(_header() + "[managed]\nfiles=[42]");
-    _reject(_header() + "[native.windows-x64]\nabi='msvc'");
-    _reject(_header() + "[native.Windows-x64]\nfiles=['lib.dll']");
-    _reject(_header() + "[resources]\na=['data/']\n[source]\ngit='url'");
-    _reject(_header() + "[resources]\na=['data/']\n[dependencies]\nx={source='github:a/b'}");
-    _reject(_header() + "[resources]\na=['data/']\n[dependencies]\nx={zbin='../lib.zbin'}");
+    _reject("[package.resources]\na=['data/']");
+    _reject(_header() + "[package.managed]\nfiles=[42]");
+    _reject(_header() + "[package.native.windows-x64]\nabi='msvc'");
+    _reject(_header() + "[package.native.Windows-x64]\nfiles=['lib.dll']");
+    _reject(_header() + "[package.resources]\na=['data/']\n[package.source]\ngit='url'");
+    _reject(_header() + "[package.resources]\na=['data/']\n[dependencies]\nx={source='github:a/b'}");
+    _reject(_header() + "[package.resources]\na=['data/']\n[dependencies]\nx={zbin='../lib.zbin'}");
 }

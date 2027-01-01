@@ -120,14 +120,38 @@ public sealed class PackageArchive {
     // Pack only the selected release output. A workspace dist may contain unrelated projects.
     private static PackageArchive _project(string path) {
         var pm = ManifestLoader.Load(path);
-        if (pm.NativeCount != 0) {
-            throw new Exception("use a distribution directory for native files");
+        if (pm.UnknownKeys.Length > 0) { throw new Exception(pm.UnknownKeys[0]); }
+        if (pm.Project.Kind != "lib" || pm.ExeCount != 0) { throw new Exception("expected a library project"); }
+        var project = TomlValue.Parse(File.ReadAllText(path));
+        TomlValue pkg = null;
+        if (!project.TryGet("package", ref pkg)) { pkg = TomlValue.OfTable(); }
+        if (pm.NativeCount != 0 && !pkg.ContainsKey("native")) {
+            throw new Exception("declare native distribution files in [package.native.<os-arch>]");
         }
-        return PackageArchive.Library(path, pm);
+        PackageArchive primary = null;
+        TomlValue managed = null;
+        if (!pkg.TryGet("managed", ref managed) || !managed.ContainsKey("files")) {
+            string prefix = "";
+            if (managed != null) {
+                if (managed.Count() != 1 || !managed.ContainsKey("to")) { throw new Exception("expected package.managed.to or files"); }
+                prefix = managed.Get("to").AsString();
+                if (!prefix.EndsWith("/")) { throw new Exception("package.managed.to requires a directory ending in /"); }
+                CheckPath(prefix.Substring(0, prefix.Length - 1));
+            }
+            primary = PackageArchive.Library(path, pm, prefix);
+            if (pkg.Count() == 0) { return primary; }
+            var defaults = TomlValue.Parse(primary.ManifestText).Get("package");
+            pkg.Set("managed", defaults.Get("managed"));
+        }
+        pkg.Set("name", TomlValue.OfString(pm.Project.Name));
+        pkg.Set("version", TomlValue.OfString(pm.Project.Version));
+        var root = TomlValue.OfTable();
+        root.Set("package", pkg);
+        return _collect(Path.GetDirectoryName(BuildLayout.Absolute(path)), "z42.toml", TomlValue.Stringify(root), true, primary);
     }
 
     /// Select the primary managed library only. Its dependencies are deployed separately.
-    public static PackageArchive Library(string path, ProjectManifest pm) {
+    public static PackageArchive Library(string path, ProjectManifest pm, string prefix = "") {
         if (pm.Project.Kind != "lib" || pm.ExeCount != 0) { throw new Exception("expected a library project"); }
         string name = pm.Project.Name;
         CheckPath(name);
@@ -139,7 +163,7 @@ public sealed class PackageArchive {
         var entries = new List<TarEntry>();
         var files = TomlValue.OfArray();
         int total = 0;
-        byte[] bytes = _member(binary, name + ".zbin", entries, files, ref total);
+        byte[] bytes = _member(binary, prefix + name + ".zbin", entries, files, ref total);
         var info = ZpkgReader.Open(bytes, binary);
         if (info == null || info.IsExe || PkgKind.IsPluginPkg(info.PkgKind, info.PluginCaps)
             || info.Name != name || info.Version != pm.Project.Version) {
@@ -148,11 +172,11 @@ public sealed class PackageArchive {
         if (!info.Packed) {
             foreach (string rel in ZpkgReader.ReadIndexedZbcRels(info)) {
                 CheckPath(rel);
-                _member(Path.Join(dist, rel), rel, entries, files, ref total);
+                _member(Path.Join(dist, rel), prefix + rel, entries, files, ref total);
             }
         }
         string symbols = Path.Join(dist, name + ".zsym");
-        if (File.Exists(symbols) && !SymbolsMatch(info, _member(symbols, name + ".zsym", entries, files, ref total))) {
+        if (File.Exists(symbols) && !SymbolsMatch(info, _member(symbols, prefix + name + ".zsym", entries, files, ref total))) {
             throw new Exception("debug symbols do not match release library: " + symbols);
         }
         var root = TomlValue.OfTable();
@@ -162,7 +186,7 @@ public sealed class PackageArchive {
         root.Set("package", pkg);
         var managed = TomlValue.OfTable();
         managed.Set("files", files);
-        root.Set("managed", managed);
+        pkg.Set("managed", managed);
         entries.Add(new TarEntry("z42.toml", Utf8.GetBytes(TomlValue.Stringify(root)), 420));
         return new PackageArchive(entries.ToArray());
     }
@@ -180,11 +204,16 @@ public sealed class PackageArchive {
     public static PackageArchive Collect(string root) {
         if (File.Exists(root) && root.EndsWith(".toml")) { return _project(root); }
         string input = File.Exists(Path.Join(root, "z42.toml")) ? "z42.toml" : "manifest.toml";
-        byte[] manifest = File.ReadAllBytes(Path.Join(root, input));
+        string text = File.ReadAllText(Path.Join(root, input));
+        if (input == "z42.toml" && TomlValue.Parse(text).ContainsKey("project")) { return _project(Path.Join(root, input)); }
+        return _collect(root, input, text, false, null);
+    }
+
+    private static PackageArchive _collect(string root, string input, string text, bool project, PackageArchive primary) {
         var layout = new PackageLayout();
-        string normalized = layout.Normalize(Utf8.GetString(manifest));
+        string normalized = layout.Normalize(text, project ? "" : root);
         var m = DistributionManifest.ParseText(normalized);
-        if (m.Role == "library") { manifest = Utf8.GetBytes(normalized); }
+        byte[] manifest = Utf8.GetBytes(normalized);
         var sources = new Dictionary<string, string>();
         if (input != "z42.toml" && m.Role == "library") { throw new Exception("library requires z42.toml"); }
         var names = new List<string>();
@@ -193,7 +222,20 @@ public sealed class PackageArchive {
                 if (sub != input && !Directory.Exists(Path.Join(root, sub))) { names.Add(sub.Replace("\\", "/")); }
             }
         }
+        var included = new HashSet<string>();
+        var entries = new List<TarEntry>();
+        entries.Add(new TarEntry("z42.toml", manifest, 420));
+        int total = manifest.Length;
+        if (primary != null) {
+            foreach (var entry in primary._entries) {
+                if (entry.Name == "z42.toml") { continue; }
+                included.Add(entry.Name);
+                entries.Add(entry);
+                total += entry.Content.Length;
+            }
+        }
         foreach (string p in _paths(m)) {
+            if (included.Contains(p)) { continue; }
             string source = layout.Source(p);
             if (!p.EndsWith("/")) {
                 PackageLayout.Record(sources, p, source);
@@ -209,10 +251,7 @@ public sealed class PackageArchive {
             }
         }
         names.Sort();
-        var entries = new List<TarEntry>();
-        entries.Add(new TarEntry("z42.toml", manifest, 420));
         string last = "";
-        int total = manifest.Length;
         foreach (string name in names) {
             if (name == last) { continue; }
             CheckPath(name);

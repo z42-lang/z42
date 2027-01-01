@@ -2,22 +2,25 @@ namespace Z42.Package;
 
 using Std.Collections;
 using Std.Toml;
+using Std.IO;
 
 /// Only the pack input may name build-tree files. Archive readers accept plain paths.
 sealed class PackageLayout {
     private Dictionary<string, string> _sources = new Dictionary<string, string>();
     private bool _mapped;
 
-    public string Normalize(string text) {
+    public string Normalize(string text, string directory) {
         var root = TomlValue.Parse(text);
         TomlValue row = null;
         if (!root.TryGet("package", ref row) || !row.IsTable()) { return text; }
         if (row.ContainsKey("role") && row.Get("role").AsString() != "library") { return text; }
-        if (root.TryGet("managed", ref row)) { this._files(row, "files"); }
-        if (root.TryGet("resources", ref row)) {
+        var pkg = row;
+        if (directory != "") { this._defaults(directory, pkg); }
+        if (pkg.TryGet("managed", ref row)) { this._files(row, "files"); }
+        if (pkg.TryGet("resources", ref row)) {
             foreach (var group in row.Keys()) { this._files(row, group); }
         }
-        if (root.TryGet("native", ref row)) {
+        if (pkg.TryGet("native", ref row)) {
             foreach (var tag in row.Keys()) {
                 var value = row.Get(tag);
                 if (value.IsArray()) {
@@ -26,6 +29,54 @@ sealed class PackageLayout {
             }
         }
         return this._mapped ? TomlValue.Stringify(root) : text;
+    }
+
+    // Only a dedicated package tree opts into discovery. Never crawl a project.
+    private void _defaults(string dir, TomlValue pkg) {
+        if (!pkg.ContainsKey("managed")) {
+            var managed = _discoverFiles(dir, "lib", true);
+            if (managed != null) { pkg.Set("managed", managed); this._mapped = true; }
+        }
+        foreach (string section in new string[] { "native", "resources" }) {
+            string path = Path.Join(dir, section);
+            if (pkg.ContainsKey(section) || !Directory.Exists(path)) { continue; }
+            var rows = TomlValue.OfTable();
+            foreach (var name in _sorted(path)) {
+                if (name.StartsWith(".") || !Directory.Exists(Path.Join(path, name))) { continue; }
+                string rel = section + "/" + name;
+                if (section == "native") {
+                    var target = _discoverFiles(dir, rel, false);
+                    if (target != null) { rows.Set(name, target); }
+                } else {
+                    var list = TomlValue.OfArray();
+                    list.Add(TomlValue.OfString(rel + "/"));
+                    rows.Set(name, list);
+                }
+            }
+            if (rows.Count() > 0) { pkg.Set(section, rows); this._mapped = true; }
+        }
+    }
+
+    private static string[] _sorted(string dir) {
+        var names = new List<string>();
+        foreach (var name in Directory.Enumerate(dir)) { names.Add(name); }
+        names.Sort();
+        return names.ToArray();
+    }
+
+    private static TomlValue _discoverFiles(string dir, string rel, bool managed) {
+        string path = Path.Join(dir, rel);
+        if (!Directory.Exists(path)) { return null; }
+        var list = TomlValue.OfArray();
+        foreach (var name in _sorted(path)) {
+            if (name.StartsWith(".") || Directory.Exists(Path.Join(path, name))) { continue; }
+            if (managed && !name.EndsWith(".zbin") && !name.EndsWith(".zbc") && !name.EndsWith(".zsym")) { continue; }
+            list.Add(TomlValue.OfString(rel + "/" + name));
+        }
+        if (list.Length() == 0) { return null; }
+        var row = TomlValue.OfTable();
+        row.Set("files", list);
+        return row;
     }
 
     private void _files(TomlValue row, string key) {

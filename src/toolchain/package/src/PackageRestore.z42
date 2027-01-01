@@ -123,8 +123,11 @@ public sealed class PackageRestore {
         foreach (string p in group.Paths) {
             if (!p.EndsWith("/")) { this._add(dir, p, "resource", name); continue; }
             string root = Path.Join(dir, p);
+            string prefix = p == "resources/" + name + "/" ? "" : p;
             foreach (string sub in Directory.EnumerateRecursive(root)) {
-                if (!Directory.Exists(Path.Join(root, sub))) { this._add(dir, p + sub.Replace("\\", "/"), "resource", name); }
+                if (!Directory.Exists(Path.Join(root, sub))) {
+                    this.Files.Add(new PackageFile(Path.Join(root, sub), prefix + sub.Replace("\\", "/"), "resource", name));
+                }
             }
         }
     }

@@ -9,7 +9,7 @@
 | 文件 | 职责 |
 |---|---|
 | `src/PackageArchive.z42` | 收集清单声明的内容，读写和校验 TAR + Zstd 分发包 |
-| `src/PackageLayout.z42` | 将打包输入的 `from` 和 `to` 转换为包内相对路径 |
+| `src/PackageLayout.z42` | 补全独立目录的默认区段，将打包输入的 `from` 和 `to` 转换为包内相对路径 |
 | `src/PackageCache.z42` | 按 SHA-256 缓存、列出、重新校验和移除库分发包 |
 | `src/PackageTarget.z42` | 按目标平台、ABI 和版本选择完整的 Native 文件组 |
 | `src/PackageRestore.z42` | 按 `.zbin` 的 DEPS 从缓存恢复库和资源，拒绝歧义和冲突 |

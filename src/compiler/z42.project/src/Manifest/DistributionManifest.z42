@@ -29,15 +29,15 @@ public sealed class DistributionManifest {
             return m;
         }
         if (m.Role != "library") { throw new TomlException("unknown package role: " + m.Role); }
-        _keys(root, "root", "package/source/managed/resources/native");
-        _keys(pkg, "package", "name/version/role");
+        _keys(root, "root", "package");
+        _keys(pkg, "package", "name/version/role/source/managed/resources/native");
         TomlValue row = null;
-        if (root.TryGet("managed", ref row)) {
+        if (pkg.TryGet("managed", ref row)) {
             _keys(row, "managed", "files");
             m.Managed = _managedPaths(row);
         }
-        if (root.TryGet("resources", ref row)) {
-            if (!row.IsTable()) { throw new TomlException("expected [resources]"); }
+        if (pkg.TryGet("resources", ref row)) {
+            if (!row.IsTable()) { throw new TomlException("expected [package.resources]"); }
             string[] names = row.Keys();
             m.Resources = new DistributionResource[names.Length];
             for (int i = 0; i < names.Length; i++) {
@@ -46,8 +46,8 @@ public sealed class DistributionManifest {
                 m.Resources[i] = new DistributionResource(name, _paths(row.Get(name), name, true));
             }
         }
-        if (root.TryGet("native", ref row)) { m.Native = _nativeRows(row); }
-        if (root.TryGet("source", ref row)) {
+        if (pkg.TryGet("native", ref row)) { m.Native = _nativeRows(row); }
+        if (pkg.TryGet("source", ref row)) {
             _keys(row, "source", "git/rev/url/sha256");
             if (row.Keys().Length != 2) { throw new TomlException("source requires git + rev or url + sha256"); }
             if (_optional(row, "git") != "") {
@@ -114,7 +114,7 @@ public sealed class DistributionManifest {
 
     private static string[] _managedPaths(TomlValue row) {
         TomlValue list = null;
-        if (!row.TryGet("files", ref list)) { throw new TomlException("missing managed.files"); }
+        if (!row.TryGet("files", ref list)) { throw new TomlException("missing package.managed.files"); }
         string[] paths = _paths(list, "managed.files", false);
         foreach (string path in paths) {
             if (!path.EndsWith(".zbin")
@@ -138,7 +138,7 @@ public sealed class DistributionManifest {
     }
 
     private static DistributionNative[] _nativeRows(TomlValue row) {
-        if (!row.IsTable()) { throw new TomlException("expected [native]"); }
+        if (!row.IsTable()) { throw new TomlException("expected [package.native]"); }
         int count = 0;
         foreach (string tag in row.Keys()) {
             var v = row.Get(tag);

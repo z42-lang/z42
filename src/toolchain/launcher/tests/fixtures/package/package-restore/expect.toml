@@ -73,7 +73,7 @@ exit = 0
 [[step]]
 args = ["package", "inspect", "bridge.zpkg", "--verbose"]
 exit = 0
-stdout_contains = ["ncmid.zbin"]
+stdout_contains = ["lib/ncmid.zbin", "lib/ncmid.zsym", "package.managed", "package.resources", "meta/readme.txt"]
 
 [[step]]
 args = ["run", "restore.z42", "--", "{sdk}/z42{exe}"]
