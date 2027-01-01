@@ -52,11 +52,7 @@ public class ReleaseIndex {
     public ReleaseAsset Editor(string target) {
         var entry = _entry(_entry(_index, "editors"), target);
         if (!entry.IsObject()) { throw new Exception("release has no editor extension for " + target); }
-        var asset = _asset(entry, "editor", target);
-        if (!asset.Archive.EndsWith(".zpkg") && (!asset.Archive.StartsWith("z42-editor-") || !asset.Archive.EndsWith(".tar.gz"))) {
-            throw new Exception("invalid archive for editor " + target);
-        }
-        return asset;
+        return _asset(entry, "editor", target);
     }
 
     public ReleaseWorkload Workload(string name) {
@@ -79,7 +75,7 @@ public class ReleaseIndex {
     static ReleaseAsset _asset(JsonValue entry, string role, string target) {
         string archive = _stringValue(entry, "archive");
         string sha = _stringValue(entry, "sha256");
-        if ((!archive.EndsWith(".tar.gz") && !archive.EndsWith(".zip") && !archive.EndsWith(".zpkg"))
+        if (!archive.EndsWith(".zpkg")
             || archive.StartsWith(".") || archive.Contains("/") || archive.Contains("\\")
             || archive.Contains(":") || archive.Contains("?") || archive.Contains("#")
             || sha.Length != 64) {

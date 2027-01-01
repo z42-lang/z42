@@ -665,11 +665,13 @@ z42 export ios: bundle_id required — add [platform.ios] bundle_id in ./z42.tom
 
 ## `z42 package pack|inspect|unpack`
 
+每个 `package` 子命令最多接受一个位置参数，用来指定输入。`pack`、`unpack`、`extract` 和 `source` 需要用 `-o` 或 `--output` 指定输出文件或目录。`restore` 仅在部署到目标目录时需要输出选项。
+
 对于没有显式依赖和原生文件的普通类库，先构建，再把工程清单路径交给打包命令。
 
 ```sh
 z42 build graphics/z42.toml --release
-z42 package pack graphics/z42.toml graphics.zpkg
+z42 package pack graphics/z42.toml -o graphics.zpkg
 z42 package inspect graphics.zpkg
 ```
 
@@ -690,9 +692,9 @@ files = ["graphics.zpkg", "graphics.zsym"]
 ```
 
 ```sh
-z42 package pack stage graphics.zpkg
+z42 package pack stage -o graphics.zpkg
 z42 package inspect graphics.zpkg
-z42 package unpack graphics.zpkg extracted
+z42 package unpack graphics.zpkg -o extracted
 ```
 
 `pack` 生成 TAR + Zstd 分发包，`inspect` 校验并输出角色、包名、版本，`unpack` 写入新目录。
@@ -709,10 +711,10 @@ z42 package unpack graphics.zpkg extracted
 Runtime 和 Workload 恢复 `manifest.toml`，编辑器扩展只提取扩展内容。
 
 ```sh
-z42 package pack runtime-dir runtime.zpkg --replace
-z42 package unpack runtime.zpkg installed-runtime --role runtime
-z42 package pack workload-dir workload.zpkg --replace
-z42 package unpack workload.zpkg installed-workload --role workload
+z42 package pack runtime-dir -o runtime.zpkg --replace
+z42 package unpack runtime.zpkg -o installed-runtime --role runtime
+z42 package pack workload-dir -o workload.zpkg --replace
+z42 package unpack workload.zpkg -o installed-workload --role workload
 ```
 
 ## `z42 package add|list|extract|source|remove`
@@ -724,8 +726,8 @@ z42 package unpack workload.zpkg installed-workload --role workload
 ```sh
 id=$(z42 package add graphics.zpkg)
 z42 package list
-z42 package extract "$id" offline-copy
-z42 package source "$id" graphics-src
+z42 package extract "$id" -o offline-copy
+z42 package source "$id" -o graphics-src
 z42 package remove "$id"
 ```
 
@@ -735,8 +737,8 @@ z42 package remove "$id"
 `source` 接受已缓存包的摘要，按包内 `[source]` 下载。也可直接提供 HTTP(S) 地址，无需先获取分发包。
 
 ```sh
-z42 package source "$git_url" graphics-src --rev "$commit"
-z42 package source "$archive_url" graphics-copy --sha256 "$digest"
+z42 package source "$git_url" -o graphics-src --rev "$commit"
+z42 package source "$archive_url" -o graphics-copy --sha256 "$digest"
 ```
 
 Git 仓库需要安装 Git 并提供完整的 40 位提交号。ZIP 或 tar.gz 需要 64 位 SHA-256，
@@ -753,8 +755,8 @@ Git 仓库需要安装 Git 并提供完整的 40 位提交号。ZIP 或 tar.gz �
 按 `--rid` 确定布局，始终离线运行。交叉发布需提供目标信息。
 
 ```sh
-z42 package restore "$id" host --rid linux-x64 --libc glibc --libc-version 2.31
-z42 package restore "$id" android-project --rid android-arm64
+z42 package restore "$id" -o host --rid linux-x64 --libc glibc --libc-version 2.31
+z42 package restore "$id" -o android-project --rid android-arm64
 ```
 
 `[dependencies]` 的 `zpkg` 值是精确版本或 `sha256:<摘要>`。版本相同而内容不同的缓存需用摘要消除歧义。

@@ -185,8 +185,8 @@ git tag vY && git push origin vY           # ⑤ 触发 .github/workflows/releas
 SDK 解压后即可使用，保留安装布局中的 `manifest.toml` 和 Unix 执行权限。其余组件使用 TAR + Zstd 的 `.zpkg`，根目录 `z42.toml` 的 `[package].role` 声明 `runtime`、`workload` 或 `editor`。
 
 `xtask` 负责按 RID 组装组件和生成发行索引。Runtime、Workload 和编辑器扩展均直接调用
-`z42 package pack <目录> <归档> --replace`。合并桌面 Workload 时调用
-`z42 package unpack <归档> <新目录> --role workload`。组件清单转换和角色校验由
+`z42 package pack <目录> -o <归档> --replace`。合并桌面 Workload 时调用
+`z42 package unpack <归档> -o <新目录> --role workload`。组件清单转换和角色校验由
 `toolchain/package` 统一处理，和用户安装时使用同一份实现。
 
 `release-index.json` 是 launcher 的供给契约：从 `SHA256SUMS` 反推每个 RID 有哪些包、各自的
