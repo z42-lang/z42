@@ -5,7 +5,7 @@ z42 项目「编译 → 发布」管线的**框架库**（全 z42 实现）。�
 传给各相位的 `IPipelineContext` 契约、以及 workload 与项目 `build/` 脚本继承扩展的
 基类（`WorkloadBase` / `BuildHooks`）。
 
-**不做**：平台相关实现 —— 那住在各 workload 的 `*.workload.zpkg`
+**不做**：平台相关实现 —— 那住在各 workload 的 `*.workload.zbin`
 （见 `src/toolchain/workload/`），通过 `: WorkloadBase` 子类提供。
 
 ## 功能索引

@@ -28,16 +28,16 @@ void dependencyHits(int count) {
     string[] paths = new string[count];
     int ready = 0;
     try {
-        byte[] bytes = File.ReadAllBytes(Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg"));
+        byte[] bytes = File.ReadAllBytes(Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zbin"));
         for (int i = 0; i < count; i++) {
-            paths[i] = Path.Join(root, "lib" + i.ToString() + ".zpkg");
+            paths[i] = Path.Join(root, "lib" + i.ToString() + ".zbin");
             File.WriteAllBytes(paths[i], bytes);
             CachedZpkg entry = DepScanCache.Get(paths[i]);
             ready++;
             if (entry.Z == null) { throw new Exception("invalid benchmark package"); }
             entry.Identity = paths[i];
         }
-        string output = Path.Join(root, "app.zpkg");
+        string output = Path.Join(root, "app.zbin");
         for (int round = 0; round < 35; round++) {
             long before = Clock.MonoNanos();
             for (int n = 0; n < 16; n++) { DepScanCache.InvalidateOutput(output); }

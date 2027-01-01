@@ -31,7 +31,10 @@ public static partial class ManifestLoader {
         bool binary = value.TryGet("zbin", ref bin);
         TomlValue pkg = null;
         bool archive = value.TryGet("zpkg", ref pkg);
-        if (!source && !binary && !archive) { return; }
+        if (!source && !binary && !archive) {
+            if (entry.Path.ToLower().EndsWith(".zpkg")) { throw new TomlException("use zpkg with a SHA-256 digest for distribution archives"); }
+            return;
+        }
         string label = "[dependencies." + entry.Name + "] ";
         if ((source && binary) || (archive && (source || binary)) || value.TryGet("path", ref old)) {
             throw new TomlException(label + "choose only one of path, zpkg, source or zbin");
@@ -50,7 +53,7 @@ public static partial class ManifestLoader {
             throw new TomlException(label + "expected a local path");
         }
         if (binary && !path.EndsWith(".zbin")) { throw new TomlException(label + "expected a .zbin file"); }
-        if (source && (path.EndsWith(".zbin") || path.EndsWith(".zpkg") || path.EndsWith(".ZPKG"))) {
+        if (source && (path.ToLower().EndsWith(".zbin") || path.ToLower().EndsWith(".zpkg"))) {
             throw new TomlException(label + "source requires a project directory or manifest");
         }
         entry.Path = path;
@@ -72,8 +75,7 @@ public static partial class ManifestLoader {
         if (cache == "") { throw new TomlException("zpkg requires a user cache or Z42_CACHE_DIR"); }
         string dir = Path.Join(Path.Join(BuildLayout.Absolute(cache), "packages/restored"), digest);
         string stem = Path.Join(dir, name);
-        if (File.Exists(stem + ".zbin")) { return stem + ".zbin"; }
-        return stem + ".zpkg";
+        return stem + ".zbin";
     }
 
     // 普通依赖和显式插件读取 deploy。导出插件只额外读取 internal。

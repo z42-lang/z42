@@ -7,11 +7,11 @@ using Z42.Binary;
 using Z42.Project;
 
 bool _builderBinary(string file) {
-    return file.EndsWith(".zpkg") || file.EndsWith(".zbin");
+    return file.EndsWith(".zbin");
 }
 
 string[] _builderBinaries(string directory) {
-    return _concat(Path.Glob(directory, "*.zpkg"), Path.Glob(directory, "*.zbin"));
+    return Path.Glob(directory, "*.zbin");
 }
 
 // Resolve file references before passing them to the directory-based compiler input.
@@ -30,7 +30,7 @@ string[] _builderPrebuiltLibs(ProjectManifest manifest, string sourceDir) {
             ConsoleError.WriteLine("z42b: [dependencies] cannot read zpkg " + path);
             return null;
         }
-        if (path.EndsWith(".zbin") && (info.IsExe || PkgKind.IsPluginPkg(info.PkgKind, info.PluginCaps))) {
+        if (info.IsExe) {
             ConsoleError.WriteLine("z42b: [dependencies] expected a library: " + path);
             return null;
         }
@@ -258,19 +258,19 @@ void _builderPlanPrebuilt(BuilderPrebuiltCopies copies, ProjectManifest manifest
 
 int _builderBundleRuntime(ProjectManifest manifest, string sourceDir, string dist, ClosurePlan closure) {
     if (manifest.Project.Kind != "exe" || BuilderWorkspaceState.Current() != null) { return 0; }
-    BuilderPrebuiltCopies copies = new BuilderPrebuiltCopies(dist, manifest.Project.Name + ".zpkg");
+    BuilderPrebuiltCopies copies = new BuilderPrebuiltCopies(dist, manifest.Project.Name + ".zbin");
     try {
         bool[] selected = _builderRuntimeSourceMask(manifest, dist, closure);
         int i = 0;
         while (i < closure.Count) {
-            string file = closure.Names[i] + ".zpkg";
+            string file = closure.Names[i] + ".zbin";
             string dir = closure.Dists[i];
             if (selected[i] && File.Exists(Path.Join(dir, file))) { copies.Reserve(dir, file); }
             i = i + 1;
         }
         i = 0;
         while (i < closure.Count) {
-            if (selected[i]) { copies.Add(closure.Dists[i], closure.Names[i] + ".zpkg"); }
+            if (selected[i]) { copies.Add(closure.Dists[i], closure.Names[i] + ".zbin"); }
             i = i + 1;
         }
         _builderPlanPrebuilt(copies, manifest, sourceDir, closure.Dists, closure.Count);

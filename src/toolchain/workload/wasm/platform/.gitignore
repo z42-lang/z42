@@ -9,7 +9,7 @@ pkg-bundler/
 
 # stdlib zpkg bundles + namespace index/fetch-list — copied/derived at build
 # time (build.sh or `xtask test app wasm assets`); not tracked.
-js/stdlib/*.zpkg
+js/stdlib/*.zbin
 js/stdlib/index.json
 js/stdlib/files.json
 

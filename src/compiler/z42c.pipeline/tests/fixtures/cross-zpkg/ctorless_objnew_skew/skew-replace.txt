@@ -1,1 +1,1 @@
-demo.cktarget.zpkg
+demo.cktarget.zbin

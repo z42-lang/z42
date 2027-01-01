@@ -4,7 +4,7 @@ desc = "workspace 成员继承 [workspace.build]：被单独构建、被 workspa
 cwd = "ws2/lib.a"
 args = ["build", "cache.ws2.a.z42.toml", "--release"]
 exit = 0
-exists = ["ws2/out/cache.ws2.a/release/dist/cache.ws2.a.zpkg", "ws2/out/cache.ws2.a/release/.cache/package.meta"]
+exists = ["ws2/out/cache.ws2.a/release/dist/cache.ws2.a.zbin", "ws2/out/cache.ws2.a/release/.cache/package.meta"]
 absent = ["ws2/lib.a/dist", "ws2/lib.a/artifacts"]
 
 [[step]]
@@ -15,5 +15,5 @@ paths = ["ws2/out"]
 cwd = "consumer"
 args = ["build", "cache.cons.z42.toml", "--release"]
 exit = 0
-exists = ["ws2/out/cache.ws2.a/release/dist/cache.ws2.a.zpkg"]
+exists = ["ws2/out/cache.ws2.a/release/dist/cache.ws2.a.zbin"]
 absent = ["ws2/lib.a/dist", "ws2/lib.a/artifacts"]

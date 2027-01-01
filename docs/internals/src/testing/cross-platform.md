@@ -55,7 +55,7 @@ public interface ITestRunnerBackend {
 }
 
 public class AssetLayout {
-    public string   fixturesDir;    // fixture .zpkg 落点
+    public string   fixturesDir;    // fixture .zbin 落点
     public string[] stdlibDirs;     // 可能 >1（iOS 主 bundle + test bundle）
     public bool     wantFilesJson;  // 浏览器 fetch 清单（仅 wasm）
 }
@@ -64,7 +64,7 @@ public class AssetLayout {
 | 阶段 | 框架做（一份） | backend 做 |
 |---|---|---|
 | ① build project | — | desktop `cargo rustc` staticlib；wasm `rust-lld`；iOS cargo × targets + `xcframework`；Android `cargo-ndk` + gradle AAR |
-| ② build test assets | 编 R1–R7 fixture → `.zpkg` + 收 stdlib zpkg，落点参数化 | 只**声明**落点（`Assets()` 返回 `AssetLayout`） |
+| ② build test assets | 编 R1–R7 fixture → `.zbin` + 收 stdlib zpkg，落点参数化 | 只**声明**落点（`Assets()` 返回 `AssetLayout`） |
 | ③ run tests | 统一 JUnit 报告落点 `artifacts/reports/tests/<platform>/junit.xml` | desktop 链 `libz42.a` 跑 C 壳；wasm Playwright；iOS `xcodebuild test`；Android `connectedAndroidTest` |
 
 **阶段 ③ 只有 desktop 与 wasm 走这条驱动**（`DesktopBackend` / `WasmBackend` 另实现 `ITestRunnerBackend`）。

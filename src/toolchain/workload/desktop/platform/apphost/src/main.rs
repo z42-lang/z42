@@ -7,13 +7,13 @@
 //! app's zpkg **directly**:
 //!
 //! ```text
-//! z42vm <app.zpkg> -- <user argv>          (Z42_LIBS set)
+//! z42vm <app.zbin> -- <user argv>          (Z42_LIBS set)
 //! ```
 //!
-//! No `launcher.zpkg`, no muxer, single VM — a deployed app needs only the
+//! No `launcher.zbin`, no muxer, single VM — a deployed app needs only the
 //! apphost exe + its zpkg + a resolvable runtime (z42vm+libs). The stub is the
 //! only unavoidable native part: "find the VM + run the app". (The `z42` muxer
-//! / launcher.zpkg still exist in the SDK for `z42 run/list/install/apphost
+//! / launcher.zbin still exist in the SDK for `z42 run/list/install/apphost
 //! build`; the apphost just doesn't route through them.)
 
 use std::env;
@@ -103,7 +103,7 @@ fn main() {
         }
     };
 
-    // Run the app's zpkg directly: z42vm <app.zpkg> -- <user argv> (Z42_LIBS set).
+    // Run the app's zpkg directly: z42vm <app.zbin> -- <user argv> (Z42_LIBS set).
     let user_args: Vec<String> = env::args().skip(1).collect();
     exec_app(&rt, &app_zpkg, &user_args);
 }
@@ -127,13 +127,13 @@ mod tests {
 
     #[test]
     fn patched_roundtrips() {
-        let buf = patched("myapp.zpkg");
-        assert_eq!(parse_target_bytes(&buf), Some(PathBuf::from("myapp.zpkg")));
+        let buf = patched("myapp.zbin");
+        assert_eq!(parse_target_bytes(&buf), Some(PathBuf::from("myapp.zbin")));
     }
 
     #[test]
     fn magic_preserved_after_patch() {
-        let buf = patched("a.zpkg");
+        let buf = patched("a.zbin");
         assert_eq!(&buf[..MAGIC.len()], &MAGIC[..]);
     }
 }

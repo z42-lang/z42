@@ -86,7 +86,7 @@ BundleSeed _bundleSeed(ProjectManifest pm, string distDir, PathClosureOut closur
         while (rk < routedN) { if (routedDeps[rk] == pm.Deps[pi].Name) { routed = true; break; } rk = rk + 1; }
         if (!routed) {
             DepEntry dep = pm.Deps[pi];
-            s.Add(dep.Name, dep.Deploy, false, dep.Name + (dep.Path.EndsWith(".zbin") ? ".zbin" : ".zpkg"));
+            s.Add(dep.Name, dep.Deploy, false, dep.Name + ".zbin");
         }
         pi = pi + 1;
     }
@@ -94,7 +94,7 @@ BundleSeed _bundleSeed(ProjectManifest pm, string distDir, PathClosureOut closur
     return s;
 }
 
-// 本包各 main（[project].name + [[exe]] 目标）刚落盘的 zpkg → DEPS 段的包名（去 `.zpkg` 后缀、排除
+// 本包各 main（[project].name + [[exe]] 目标）刚落盘的 zpkg → DEPS 段的包名（去 `.zbin` 后缀、排除
 // 本包名）并入名单。zpkg 还没写出来 / 读不开 ⇒ 跳过（bundle 在产物写出后才跑，正常路径必然可读；
 // 防御的是手拼 dist 的边界）。
 void _seedOwnDeps(ProjectManifest pm, string distDir, BundleSeed s) {
@@ -104,7 +104,7 @@ void _seedOwnDeps(ProjectManifest pm, string distDir, BundleSeed s) {
     while (e < pm.ExeCount) { mains[e + 1] = pm.Exes[e].Name; e = e + 1; }
     int k = 0;
     while (k < mains.Length) {
-        string p = Path.Join(distDir, mains[k] + ".zpkg");
+        string p = Path.Join(distDir, mains[k] + ".zbin");
         k = k + 1;
         if (!File.Exists(p)) { continue; }
         ZpkgInfo zi = null;

@@ -32,7 +32,7 @@ string InstallAndExport(string sdk, string exe) {
         new TarEntry("pkg-web/z42.js", Utf8.GetBytes("export {};"), 420),
         new TarEntry("pkg-web/z42.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0}, 420),
         new TarEntry("pkg-web/z42.debug.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0, 0, 1, 0}, 420),
-        new TarEntry("libs/z42.core.zpkg", File.ReadAllBytes(Path.Join(sdk, "libs/z42.core.zpkg")), 420)
+        new TarEntry("libs/z42.core.zbin", File.ReadAllBytes(Path.Join(sdk, "libs/z42.core.zbin")), 420)
     }));
     string index = "{\"tag\":\"v1.2.3\",\"workloads\":{\"wasm\":{\"archive\":\"tooling.zpkg\",\"sha256\":\""
         + Sha256.HashHex(tooling) + "\",\"runtimes\":[\"browser-wasm\"]}},"
@@ -60,7 +60,7 @@ string InstallAndExport(string sdk, string exe) {
         Verify(File.Exists(Path.Join(sdk, "runtimes/browser-wasm/1.2.3/pkg-web/z42.wasm")),
             "export did not use the SDK release label");
         Verify(File.Exists("ready/stdlib-resolver.js"), "resolver was not copied from the workload");
-        Verify(File.Exists("ready/libs/z42.core.zpkg"), "platform core library missing from export");
+        Verify(File.Exists("ready/libs/z42.core.zbin"), "platform core library missing from export");
     } finally {
         mirror.Stop();
         worker.Join();
@@ -77,7 +77,7 @@ void VerifyPreview(string sdk, string exe) {
     File.WriteAllText("ready/native/z42.debugger.mjs", "export {};");
     File.WriteAllText("ready/native/private.mjs", "private");
     File.WriteAllText("ready/extra.txt", "outside the export manifest");
-    string entry = Path.Join(sdk, "programs/z42d/z42.devtools.zpkg");
+    string entry = Path.Join(sdk, "programs/z42d/z42.devtools.zbin");
     // Run the VM directly so cleanup closes the server and its stdio pipes together.
     using var preview = new Process(Path.Join(sdk, "bin/z42vm" + exe))
         .Arg(entry).Arg("--").Arg("serve").Arg("ready").Arg("--port").Arg("0")
@@ -105,7 +105,7 @@ void VerifyPreview(string sdk, string exe) {
         var wasm = client.Get(url + "z42.wasm");
         Verify(wasm.IsSuccess() && wasm.Body.Length == 8 && wasm.Headers.Get("Content-Type") == "application/wasm",
             "preview served the wrong Wasm type");
-        Verify((client.Get(url + "libs/wasm-export-helper.zpkg")).IsSuccess(), "private dependency not served");
+        Verify((client.Get(url + "libs/wasm-export-helper.zbin")).IsSuccess(), "private dependency not served");
         Verify((client.Get(url + "extra.txt")).StatusCode == 404, "preview served files outside the manifest");
     } finally {
         if (preview.TryWait() == null) {
@@ -123,8 +123,8 @@ void PrepareMobile(string sdk) {
     foreach (var rid in new string[]{ "android-arm64", "ios-arm64" }) {
         string root = Path.Join(sdk, "runtimes/" + rid + "/1.2.3");
         Directory.Create(Path.Join(root, "libs"));
-        File.Copy(Path.Join(sdk, "libs/z42.core.zpkg"), Path.Join(root, "libs/z42.core.zpkg"));
-        File.WriteAllText(Path.Join(root, "libs/unused.zpkg"), "unreachable");
+        File.Copy(Path.Join(sdk, "libs/z42.core.zbin"), Path.Join(root, "libs/z42.core.zbin"));
+        File.WriteAllText(Path.Join(root, "libs/unused.zbin"), "unreachable");
         File.WriteAllText(Path.Join(root, "libs/z42.core.zsym"), "not a runtime dependency");
         Directory.Create(Path.Join(root, "native/include"));
         File.WriteAllText(Path.Join(root, "native/include/z42.h"), "// fixture");
@@ -138,7 +138,7 @@ void PrepareMobile(string sdk) {
     }
     string tooling = Path.Join(sdk, "runtimes/1.2.3/workloads/android");
     foreach (var file in new string[]{ "gradlew", "gradlew.bat", "gradle.properties", "gradle/wrapper/test",
-            "z42vm/build.gradle.kts", "z42vm/src/main/assets/stdlib/unused.zpkg",
+            "z42vm/build.gradle.kts", "z42vm/src/main/assets/stdlib/unused.zbin",
             "z42vm/src/main/jniLibs/arm64-v8a/libz42_profiler.so",
             "z42vm/src/main/jniLibs/arm64-v8a/libz42_debugger.so",
             "z42vm/src/main/jniLibs/arm64-v8a/libz42.so", "z42vm/src/main/jniLibs/x86_64/libz42.so" }) {

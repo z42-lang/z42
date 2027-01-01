@@ -10,7 +10,7 @@ stdout_contains = ["z42 run"]
 [[step]]
 args = ["build", "--output-dir", "output", "hello", "--release"]
 exit = 0
-exists = ["output/hello.zpkg"]
+exists = ["output/hello.zbin"]
 
 [[step]]
 args = ["build", "hello/src"]
@@ -38,7 +38,7 @@ stdout_equals = "Hello, World!"
 args = ["build"]
 cwd = "hello"
 exit = 0
-exists = ["hello/artifacts/debug/dist/hello.zpkg"]
+exists = ["hello/artifacts/debug/dist/hello.zbin"]
 output_contains = ["-> ./"]
 output_not_contains = ["{case}", "/./"]
 
@@ -69,12 +69,12 @@ stdout_equals = "Hello, World!"
 [[step]]
 args = ["run", "hello/z42.toml", "--no-build", "--release"]
 exit = 1
-stderr_contains = ["release", "hello.zpkg"]
+stderr_contains = ["release", "hello.zbin"]
 
 [[step]]
 args = ["build", "hello/z42.toml", "--release"]
 exit = 0
-exists = ["hello/artifacts/debug/dist/hello.zpkg", "hello/artifacts/release/dist/hello.zpkg"]
+exists = ["hello/artifacts/debug/dist/hello.zbin", "hello/artifacts/release/dist/hello.zbin"]
 absent = ["hello/dist", "hello/artifacts/release/dist/src/Main.zbc"]
 
 [[step]]
@@ -85,7 +85,7 @@ stdout_equals = "Hello, World!"
 [[step]]
 args = ["export", "hello/z42.toml", "--rid", "{rid}", "--no-build"]
 exit = 0
-exists = ["hello/projects/{rid}/CMakeLists.txt", "hello/projects/{rid}/main.cpp", "hello/projects/{rid}/payload/app.zpkg"]
+exists = ["hello/projects/{rid}/CMakeLists.txt", "hello/projects/{rid}/main.cpp", "hello/projects/{rid}/payload/app.zbin"]
 
 [[step]]
 args = ["clean", "hello/z42.toml"]

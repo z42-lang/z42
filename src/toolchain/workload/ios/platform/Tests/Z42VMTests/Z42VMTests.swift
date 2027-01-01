@@ -4,9 +4,9 @@
 //       变更 define-platform-test-contract/specs/platform-test-contract/spec.md
 //
 // Resources (produced by build.sh, exposed via Bundle.module):
-//   test-fixtures/hello.zpkg        — single line "hello, world"
-//   test-fixtures/multi_line.zpkg   — three lines "a" / "b" / "c"
-//   stdlib/*.zpkg                  — corelib + Std.IO etc.
+//   test-fixtures/hello.zbin        — single line "hello, world"
+//   test-fixtures/multi_line.zbin   — three lines "a" / "b" / "c"
+//   stdlib/*.zbin                  — corelib + Std.IO etc.
 
 import XCTest
 @testable import Z42VM
@@ -16,7 +16,7 @@ private struct SmokeFiles: FileResolver {
     let libraries: BundleZpkgResolver
 
     func resolve(fileName: String, kind: UInt32) throws -> Data? {
-        if fileName == "hello.zpkg" { return app }
+        if fileName == "hello.zbin" { return app }
         return try libraries.resolve(fileName: fileName, kind: kind)
     }
 }
@@ -30,15 +30,15 @@ final class Z42VMTests: XCTestCase {
         BundleZpkgResolver(bundle: .module, subdirectory: "stdlib")
     }
 
-    /// Load a fixture .zpkg by basename.
+    /// Load a fixture .zbin by basename.
     private func fixture(_ name: String) throws -> Data {
         guard let url = Bundle.module.url(
             forResource: name,
-            withExtension: "zpkg",
+            withExtension: "zbin",
             subdirectory: "test-fixtures"
         ) else {
-            XCTFail("fixture missing: test-fixtures/\(name).zpkg")
-            throw Z42VMError.internal("fixture missing: \(name).zpkg")
+            XCTFail("fixture missing: test-fixtures/\(name).zbin")
+            throw Z42VMError.internal("fixture missing: \(name).zbin")
         }
         return try Data(contentsOf: url)
     }
@@ -55,10 +55,10 @@ final class Z42VMTests: XCTestCase {
         return (vm, collector)
     }
 
-    /// Run hello.zpkg to completion; return collected stdout bytes.
+    /// Run hello.zbin to completion; return collected stdout bytes.
     private func runHelloAndCollect() throws -> Data {
         let (vm, collector) = try makeVMWithSink()
-        let mod = try vm.loadBytes(fixture("hello"), fileName: "hello.zpkg")
+        let mod = try vm.loadBytes(fixture("hello"), fileName: "hello.zbin")
         let entry = try vm.resolveEntry(mod, fqn: "Hello.Main")
         _ = try vm.invoke(entry)
         return collector.bytes
@@ -70,7 +70,7 @@ final class Z42VMTests: XCTestCase {
         let collector = Collector()
         let resolver = SmokeFiles(app: try fixture("hello"), libraries: bundleResolver())
         let vm = try Z42VM(fileResolver: resolver, stdoutHandler: { collector.append($0) })
-        try vm.runApp("hello.zpkg")
+        try vm.runApp("hello.zbin")
         XCTAssertEqual(String(data: collector.bytes, encoding: .utf8), "hello, world\n")
     }
 
@@ -78,7 +78,7 @@ final class Z42VMTests: XCTestCase {
     func testIndependentJitComponentExecutesHelloWorld() throws {
         let collector = Collector()
         let vm = try Z42VM(fileResolver: bundleResolver(), stdoutHandler: { collector.append($0) }, execMode: .jit)
-        let module = try vm.loadBytes(fixture("hello"), fileName: "hello.zpkg")
+        let module = try vm.loadBytes(fixture("hello"), fileName: "hello.zbin")
         _ = try vm.invoke(vm.resolveEntry(module, fqn: "Hello.Main"))
         XCTAssertEqual(String(data: collector.bytes, encoding: .utf8), "hello, world\n")
     }
@@ -102,7 +102,7 @@ final class Z42VMTests: XCTestCase {
 
     func testResolveUnknownEntryThrowsEntryNotFound() throws {
         let (vm, _) = try makeVMWithSink()
-        let mod = try vm.loadBytes(fixture("hello"), fileName: "hello.zpkg")
+        let mod = try vm.loadBytes(fixture("hello"), fileName: "hello.zbin")
         XCTAssertThrowsError(try vm.resolveEntry(mod, fqn: "App.Ghost")) { error in
             guard let err = error as? Z42VMError else {
                 XCTFail("expected Z42VMError, got \(type(of: error))")
@@ -120,7 +120,7 @@ final class Z42VMTests: XCTestCase {
 
     func testInvokeWrongArgCountThrowsArgMismatch() throws {
         let (vm, _) = try makeVMWithSink()
-        let mod = try vm.loadBytes(fixture("hello"), fileName: "hello.zpkg")
+        let mod = try vm.loadBytes(fixture("hello"), fileName: "hello.zbin")
         let entry = try vm.resolveEntry(mod, fqn: "Hello.Main")
         // Hello.Main is `void Main()` — passing any arg must trip arg-count check.
         XCTAssertThrowsError(try vm.invoke(entry, args: [.i64(42)])) { error in
@@ -139,14 +139,14 @@ final class Z42VMTests: XCTestCase {
         // are absent. loadZbc or invoke must fail with badZbc (status 10)
         // or vmException (status 30) and the message must reference an
         // unresolved stdlib namespace.
-        let resolver = MapZpkgResolver(["phantom.zpkg": Data()])
+        let resolver = MapZpkgResolver(["phantom.zbin": Data()])
         let vm = try Z42VM(fileResolver: resolver, stdoutHandler: { _ in })
         let packageBytes = try fixture("hello")
         do {
-            let mod = try vm.loadBytes(packageBytes, fileName: "hello.zpkg")
+            let mod = try vm.loadBytes(packageBytes, fileName: "hello.zbin")
             let entry = try vm.resolveEntry(mod, fqn: "Hello.Main")
             _ = try vm.invoke(entry)
-            XCTFail("expected hello.zpkg to fail under empty resolver, but it succeeded")
+            XCTFail("expected hello.zbin to fail under empty resolver, but it succeeded")
         } catch let err as Z42VMError {
             let acceptable: Set<Int32> = [10, 30]
             XCTAssertTrue(
@@ -176,7 +176,7 @@ final class Z42VMTests: XCTestCase {
 
     func testMultiLineStdoutPreservesOrder() throws {
         let (vm, collector) = try makeVMWithSink()
-        let mod = try vm.loadBytes(fixture("multi_line"), fileName: "multi_line.zpkg")
+        let mod = try vm.loadBytes(fixture("multi_line"), fileName: "multi_line.zbin")
         let entry = try vm.resolveEntry(mod, fqn: "MultiLine.Main")
         _ = try vm.invoke(entry)
         // Contract D3: assert accumulated bytes, not per-callback shape.

@@ -1,4 +1,4 @@
-desc = "deps-plugin-routing：[dependencies] 的 .zpkg path 指向插件产物 ⇒ 读头分流进编译器，generator 产的符号可用；只换产物内容（源没动）消费方必须重编出新值（指纹覆盖 zpkg 字节）（见 README）"
+desc = "deps-plugin-routing：[dependencies] 的 .zbin path 指向插件产物 ⇒ 读头分流进编译器，generator 产的符号可用；只换产物内容（源没动）消费方必须重编出新值（指纹覆盖 zpkg 字节）（见 README）"
 
 # ① 先编出插件产物
 [[step]]
@@ -12,7 +12,7 @@ exit = 0
 
 [[step]]
 tool = "run"
-target = "app/artifacts/release/dist/e2e.papp.zpkg"
+target = "app/artifacts/release/dist/e2e.papp.zbin"
 exit = 0
 stdout_equals = "42"
 
@@ -32,6 +32,6 @@ exit = 0
 
 [[step]]
 tool = "run"
-target = "app/artifacts/release/dist/e2e.papp.zpkg"
+target = "app/artifacts/release/dist/e2e.papp.zbin"
 exit = 0
 stdout_equals = "7"

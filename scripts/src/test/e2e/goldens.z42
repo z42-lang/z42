@@ -64,7 +64,7 @@ int _runVmGoldensF(string[] modes, int jobs, int shardK, int shardN, string dirF
     // else the build-tree stdlib.
     string tc = _toolchainDir(root);
     string tcLibs = (tc.Length > 0) ? _toolchainLibs(tc) : "";
-    string goldenLibs = (tcLibs.Length > 0 && File.Exists(Path.Join(tcLibs, "z42.core.zpkg")))
+    string goldenLibs = (tcLibs.Length > 0 && File.Exists(Path.Join(tcLibs, "z42.core.zbin")))
         ? tcLibs : _libsDir(root);
 
     int overallPass = 0;

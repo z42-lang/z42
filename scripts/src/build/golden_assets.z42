@@ -171,7 +171,7 @@ int _regenGoldenF(string dirFilter, string fileFilter) {
         ConsoleError.WriteLine("       Build it via stdlib/compiler build first.");
         return 1;
     }
-    string driverZpkg = Path.Join(driverHome, "z42c.driver.zpkg");
+    string driverZpkg = Path.Join(driverHome, "z42c.driver.zbin");
     string stdlibDist = (tc.Length > 0) ? _toolchainLibs(tc) : _libsDir(root);
     // Golden regen z42c-compiles EVERY case — prefer the RELEASE z42vm (z42c runs many× faster than on the
     // debug vm); fall back to the debug vm only if release is absent. Regen only COMPILES the .zbc

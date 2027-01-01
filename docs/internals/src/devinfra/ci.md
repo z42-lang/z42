@@ -60,7 +60,7 @@ WASM 打包是唯一需要 Binaryen 的步骤。CI 和发版共用 `setup-wasm-o
 冷构建时间计入 WASM 打包的超时预算。浏览器测试分片直接下载 `runtime-pack-browser-wasm`，先经 `xtask test app wasm prime` 预热 npm 依赖与 Chromium，再运行 `xtask test app wasm`。Android 模拟器作业同样经 `xtask ci enable-kvm` 与 `xtask ci test-android` 执行等待就绪、持续抓取 logcat、运行测试、校验 JUnit 并回收 tombstones。
 `ci-ok` 和 nightly 发布直接依赖 `package-wasm`，安装或校验失败会阻止发布。
 
-`test-consume` 把 `current-sdk-ubuntu-latest` 下载到 `.z42/`，直接调用 `./.github/ci/xtask --toolchain .z42 test e2e --mode interp --no-rebuild --goldens-archive .z42/goldens.tar --jobs 4`：垫片在无预编译 `xtask.zpkg` 时先用 `.z42/` 内的 `z42vm` + `z42c.driver.zpkg` 编译并启动 `xtask`，随后解包共享 `.zbc` 并把 cross-zpkg 与 multi-exe 各编跑一次，整条路径都只使用下载的工具链。
+`test-consume` 把 `current-sdk-ubuntu-latest` 下载到 `.z42/`，直接调用 `./.github/ci/xtask --toolchain .z42 test e2e --mode interp --no-rebuild --goldens-archive .z42/goldens.tar --jobs 4`：垫片在无预编译 `xtask.zbin` 时先用 `.z42/` 内的 `z42vm` + `z42c.driver.zbin` 编译并启动 `xtask`，随后解包共享 `.zbc` 并把 cross-zpkg 与 multi-exe 各编跑一次，整条路径都只使用下载的工具链。
 
 `test-host` 是例外——它每条腿自己从上一版 nightly 种子完整自举一遍（`ci-bootstrap` action），
 这既是 gate 也是「种子能编当前源」这条边界的实测。
@@ -77,9 +77,9 @@ xtask ci test-host --plan artifacts/ci-plan.json
 
 **xtask 跑在 `.z42` SDK 上，与本地 `./xtask` 完全一致**。两个 bootstrap action 都先经
 [`setup-z42-sdk`](https://github.com/z42-lang/z42/blob/main/.github/actions/setup-z42-sdk/action.yml) 调用 `scripts/install-z42.{sh,ps1} --archive` 把上一版 nightly 装进仓库根 `.z42/`（同一台 runner 上已存在有效 `.z42/` 时直接复用）——
-与本地安装同位置同形态；xtask.zpkg 也是用这份 SDK 的 z42c 编的。垫片于是只做本地
+与本地安装同位置同形态；xtask.zbin 也是用这份 SDK 的 z42c 编的。垫片于是只做本地
 apphost 做的事：`.z42/bin/z42vm`（Windows 带 `.exe`）+ `Z42_LIBS=.z42/libs`（调用方设了则尊重）跑
-`artifacts/xtask/xtask.zpkg`，**不设** `Z42_PORTABLE_VM` / `Z42_HOME`。
+`artifacts/xtask/xtask.zbin`，**不设** `Z42_PORTABLE_VM` / `Z42_HOME`。
 
 这带来两点：
 
@@ -92,9 +92,9 @@ apphost 做的事：`.z42/bin/z42vm`（Windows 带 `.exe`）+ `Z42_LIBS=.z42/lib
 构建树的 z42vm（Cargo 现编或同轮预编译产物）仍然要有：那是**被测对象**，xtask 构建、测试当前源码时由它自己去
 定位，与本地相同。
 
-`xtask-bootstrap-artifact` 消费的 xtask.zpkg 来自 `compile-toolchain`，是用**那个 job** 装到的 SDK 编的，
+`xtask-bootstrap-artifact` 消费的 xtask.zbin 来自 `compile-toolchain`，是用**那个 job** 装到的 SDK 编的，
 同目录的 `seed-id.txt` 记着那份 SDK 的身份。如果两个 job 之间 nightly 被重发了（并发运行的 `publish-nightly`
-会这样），本 job 装到的就是新的一版，而跨格式 bump 时旧 xtask.zpkg 在新 VM 上加载不了。所以 action 会比对
+会这样），本 job 装到的就是新的一版，而跨格式 bump 时旧 xtask.zbin 在新 VM 上加载不了。所以 action 会比对
 `artifacts/xtask/seed-id.txt` 与 `.z42/seed-id.txt`，不一致就用本机 SDK 的 z42c 原地重编 xtask（约 1 分钟）。
 
 ⇒ xtask 的启动方式只在这一个文件里，**CI 侧只改这一个文件**。`ci.yml` / `release.yml` / `bench-pr.yml` / `deploy-book.yml` 全部走它（`test-consume` 同样调用该垫片，让其在 `.z42` 下的 `current-sdk` 上现场自编译并运行）。`bench-pr.yml` 里
@@ -486,7 +486,7 @@ nightly 再 use。成功 CI 运行的产物顶多落后一两个 commit，牢牢
 > （实例：v0.5.0 是 minor 43、当时源码 48，差 5 个），会触发 [1.5] 两代自举；
 > 而两代自举**全程用种子自带的旧 VM**，它加载不了 gen1 产出的新格式 stdlib——
 > run 35290607109 的日志就停在
-> `z42.core.zpkg … zpkg minor 48 not supported (writer is at 0.43)`。
+> `z42.core.zbin … zpkg minor 48 not supported (writer is at 0.43)`。
 > 成功 CI 运行的 artifact 格式天然对得上，**根本不进两代路径**。
 >
 > 附带一个好处：不依赖 release 是否被正确发布（artifact 里就是 package job 出好的同一份归档）。保留期 90 天，所以逐个试最近 5 次。
@@ -531,8 +531,8 @@ bootstrap job。实测（run 35287940676）照样全红。
    `gh api -X PATCH repos/z42-lang/z42/git/refs/tags/nightly -f sha=<run 的 head sha> -F force=true` →
    `gh release edit nightly --title … --target <sha> --prerelease --draft=false`，再校验非 draft
 
-发布前务必逐个核对 SDK 包**真的带种子**：解包后 `programs/z42c/*.zpkg` 非空、
-`bin/z42vm` 在、`z42c.driver.zpkg` 的 zpkg minor 与当前源码一致
+发布前务必逐个核对 SDK 包**真的带种子**：解包后 `programs/z42c/*.zbin` 非空、
+`bin/z42vm` 在、`z42c.driver.zbin` 的 zpkg minor 与当前源码一致
 （`od -An -tu2 -j6 -N2` 读，源码侧看 `z42.binary/src/ZpkgWriter.z42` 的 `Minor`）。
 minor 不一致就会把所有 job 推进两代自举那条已知会挂的路。
 

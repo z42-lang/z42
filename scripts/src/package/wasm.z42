@@ -109,7 +109,7 @@ string _wasmPackageJson(string version) {
 
 void _pkgEmitManifestWasm(string pkgDir, string rid, string version, string profile, string buildHost) {
     string binList = _quotedDirList(Path.Join(pkgDir, "bin"), "");
-    string libsList = _quotedDirList(Path.Join(pkgDir, "libs"), ".zpkg");
+    string libsList = _quotedDirList(Path.Join(pkgDir, "libs"), ".zbin");
     string staticList = _quotedExisting(Path.Join(pkgDir, "native"), "libz42.a", "");
     string dynamicList = _quotedExisting(Path.Join(pkgDir, "native"), "z42.wasm", "");
     string m = _workloadPkgHeader("z42-workload-wasm", version, rid, profile, buildHost);

@@ -1,4 +1,4 @@
-// 编译器侧 `.zpkg` 元数据读取器。packed 从 MODS 读取模块元数据，indexed 从散装 .zbc 读取 NSPC/TYPE。
+// 编译器侧 `.zbin` 元数据读取器。packed 从 MODS 读取模块元数据，indexed 从散装 .zbc 读取 NSPC/TYPE。
 // 只导入声明和签名，不解码 FUNC 体。
 namespace Z42.Binary;
 
@@ -85,7 +85,7 @@ public static partial class ZpkgReader {
         return r;
     }
 
-    // DEPS 段 → 本包声明的依赖 **zpkg 文件名**（如 `z42.core.zpkg`）。
+    // DEPS 段 → 本包声明的依赖 **zpkg 文件名**（如 `z42.core.zbin`）。
     //
     // 段布局（`ZpkgSections._buildDeps`）：`u32 depCount` + 每项 `u32 fileIdx` / `u16 nsCount`
     // / `u32[] nsIdx` / `u32 symCount` / `u32[] symIdx`（zpkg 0.52）。这里只要文件名，其余按 count 跳过。

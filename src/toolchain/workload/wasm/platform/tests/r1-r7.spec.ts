@@ -58,14 +58,14 @@ test('application resolver only requests a declared configuration and reports a 
     await page.route('**/config-test/**', route => {
         const url = route.request().url();
         if (url.endsWith('/libs/files.json')) return route.fulfill({ json: [] });
-        if (url.endsWith('/app.zpkg')) return route.fulfill({ body: 'app' });
+        if (url.endsWith('/app.zbin')) return route.fulfill({ body: 'app' });
         requests++;
         return installed ? route.fulfill({ body: 'profile' }) : route.fulfill({ status: 404 });
     });
     const load = (mode: boolean | null) => page.evaluate(async hasConfig => {
         const moduleUrl = new URL('/js/stdlib-resolver.js', location.href);
         const { bundleApplicationBrowser } = await import(moduleUrl.href);
-        const app = new URL('/config-test/app.zpkg', location.href);
+        const app = new URL('/config-test/app.zbin', location.href);
         const resolve = await bundleApplicationBrowser(app, undefined, hasConfig ?? undefined);
         const config = resolve('app.runtimeconfig.toml', 3);
         return config === null ? null : new TextDecoder().decode(config);

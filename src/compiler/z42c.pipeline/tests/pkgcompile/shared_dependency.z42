@@ -10,7 +10,7 @@ long _bindSharedPlugins(string entry, string lib, AssemblyLoadContext a, Assembl
     try {
         Assembly shared = owner.LoadFromPath(lib);
         Assembly first = a.LoadWithSharedDependencies(entry, (parent, file) => {
-            if (file != "demo.privateversion.zpkg") { return null; }
+            if (file != "demo.privateversion.zbin") { return null; }
             Assert.Equal(entry, parent);
             GC.ForceCollect();
             return shared;
@@ -23,14 +23,14 @@ long _bindSharedPlugins(string entry, string lib, AssemblyLoadContext a, Assembl
         bool mismatch = false;
         try {
             a.LoadWithSharedDependencies(entry,
-                (parent, file) => file == "demo.privateversion.zpkg" ? second : null);
+                (parent, file) => file == "demo.privateversion.zbin" ? second : null);
         } catch (InvalidOperationException ex) { mismatch = ex.Message.Contains("expected dependency"); }
         Assert.True(mismatch);
         owner.Unload();
         bool inactive = false;
         try {
             a.LoadWithSharedDependencies(entry,
-                (parent, file) => file == "demo.privateversion.zpkg" ? shared : null);
+                (parent, file) => file == "demo.privateversion.zbin" ? shared : null);
         } catch (InvalidOperationException ex) { inactive = true; }
         Assert.True(inactive);
         Assert.Equal(1, a.GetAssemblies().Length);
@@ -53,7 +53,7 @@ void _checkDependencyReport(long id, long a, long b) {
         Assert.Equal("Assembly", path.Reason);
         var edge = path.Steps[0];
         Assert.Equal("Dependency", edge.Kind);
-        Assert.Equal("demo.privateversion.zpkg", edge.Name);
+        Assert.Equal("demo.privateversion.zbin", edge.Name);
         Assert.Equal("", edge.TypeName);
         Assert.Equal("", edge.FieldName);
         Assert.Equal(-1L, edge.ArrayIndex);
@@ -92,7 +92,7 @@ long _exerciseSharedClients(string entry, string lib) {
         bool second = false;
         foreach (string line in paths) {
             if (line == "Truncated") { continue; }
-            Assert.True(line.StartsWith("dependency demo.privateversion.zpkg from "));
+            Assert.True(line.StartsWith("dependency demo.privateversion.zbin from "));
             Assert.True(line.Contains("package=\"demo.isolated\""));
             Assert.True(line.Contains("to [context=" + id.ToString() + ", assembly="));
             Assert.True(line.Contains("name=\"shared\" package=\"demo.privateversion\" version=\"1.10.0\""));
@@ -105,7 +105,7 @@ long _exerciseSharedClients(string entry, string lib) {
         a.Unload();
         GC.ForceCollect();
         string[] path = AssemblyLoadContext.GetUnloadPath(id);
-        Assert.True(path[0].Contains("dependency demo.privateversion.zpkg"));
+        Assert.True(path[0].Contains("dependency demo.privateversion.zbin"));
         Assert.True(path[0].Contains("name=\"client-b\""));
         Assert.True(path[0].Contains("from [context=" + b.Id.ToString() + ", assembly="));
         _invokeRetainedDependency(b);
@@ -130,7 +130,7 @@ void test_shared_dependency() {
         dep.Version = "1.10.0";
         CompileArtifacts art = PackageCompile.Compile(dep);
         Assert.Equal(0, art.ErrorCount);
-        string lib = Path.Join(dir, "renamed.zpkg");
+        string lib = Path.Join(dir, "renamed.zbin");
         File.WriteAllBytes(lib, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
         _checkSharedSignature(dir, libs, lib);
         long id = _exerciseSharedClients(entry, lib);
@@ -157,7 +157,7 @@ void _checkNameResolution(AssemblyLoadContext source, AssemblyLoadContext client
         catch (InvalidOperationException ex) { tooOld = true; }
         Assert.True(tooOld);
         Assert.Equal(0, probe.Calls);
-        Assert.True(Object.ReferenceEquals(api, source.Load(name + ".zpkg")));
+        Assert.True(Object.ReferenceEquals(api, source.Load(name + ".zbin")));
         Assert.Equal(1, probe.Calls);
     } finally { token.Dispose(); }
 
@@ -191,7 +191,7 @@ void _checkNameResolution(AssemblyLoadContext source, AssemblyLoadContext client
 }
 
 void _checkSharedSignature(string dir, string libs, string lib) {
-    string canonical = Path.Join(dir, "demo.privateversion.zpkg");
+    string canonical = Path.Join(dir, "demo.privateversion.zbin");
     File.WriteAllBytes(canonical, File.ReadAllBytes(lib));
     CompileInputs call = _inputs("namespace Consumer; using LocalDep; public class Entry {"
         + " public string Invoke(string s) { return Version.Echo(s); } }", "lib");
@@ -202,13 +202,13 @@ void _checkSharedSignature(string dir, string libs, string lib) {
     call.DepCount = 1;
     CompileArtifacts caller = PackageCompile.Compile(call);
     Assert.Equal(0, caller.ErrorCount);
-    string path = Path.Join(dir, "demo.consumer.zpkg");
+    string path = Path.Join(dir, "demo.consumer.zbin");
     File.WriteAllBytes(path, ZpkgWriter.WritePacked(caller.Z, false).ToBytes());
     var source = AssemblyLoadContext.CreateCollectible("api");
     var client = AssemblyLoadContext.CreateCollectible("consumer");
     try {
         Assembly api = source.LoadFromPath(lib);
-        string oldPath = Path.Join(Path.Join(dir, "local"), "demo.privateversion.zpkg");
+        string oldPath = Path.Join(Path.Join(dir, "local"), "demo.privateversion.zbin");
         bool conflict = false;
         try { source.LoadFromPath(oldPath); }
         catch (InvalidOperationException ex) { conflict = ex.Message.Contains("demo.privateversion"); }
@@ -226,7 +226,7 @@ void _checkSharedSignature(string dir, string libs, string lib) {
         Assert.True(Object.ReferenceEquals(api, api.GetTypes()[0].Assembly));
         Assert.False(Object.ReferenceEquals(api, older));
         Assembly[] choices = new Assembly[] { older, api, alias };
-        string fileName = "demo.privateversion.zpkg";
+        string fileName = "demo.privateversion.zbin";
         Assert.True(AssemblyLoadContext.SelectSharedDependency(fileName, new Version(0, 1), choices) == api);
         _checkNameResolution(source, client, api);
         Assembly consumer = client.Load(path, source.LoadFromAssemblyName("demo.privateversion", new Version(1, 9)));
@@ -246,7 +246,7 @@ void _checkSharedSignature(string dir, string libs, string lib) {
         Assert.True(ambiguous);
         Assert.True(Object.ReferenceEquals(api, source.LoadFromAssemblyName(api.PackageName)));
         Assembly missing = client.LoadResolved(path,
-            (parent, file) => file == "demo.privateversion.zpkg" ? DependencyResolution.Share(older) : null, true);
+            (parent, file) => file == "demo.privateversion.zbin" ? DependencyResolution.Share(older) : null, true);
         bool rejected = false;
         try { var plugin = new PluginInstance(missing, "Consumer.Entry"); }
         catch (InvalidOperationException ex) { rejected = ex.Message.Contains("Missing shared method"); }

@@ -186,7 +186,7 @@ void _dtSort(DevTarget[] a, int n) {
 ///   deps   = [dependencies] ∪ [<kind>s.dependencies] ∪ [[target]].dependencies（三层，后者优先）
 ///   build  = 每目标独立的 output_dir / cache_dir（防两个目标的 source.zbc 互相覆盖）
 // parentDep：父包有自己的源（⇒ 会被建出来）时才把它列为目标的第一依赖。纯测试工程（父包无源）不列——
-// 否则按清单解析依赖时会撞「未找到 <父包>.zpkg」（add-build-session 起 z42b 与 z42c 一样核验 [dependencies]）。
+// 否则按清单解析依赖时会撞「未找到 <父包>.zbin」（add-build-session 起 z42b 与 z42c 一样核验 [dependencies]）。
 ProjectManifest _deriveTargetManifest(ProjectManifest m, DevTarget t, string kind, string outRoot, bool parentDep,
                                       string pkgKind = "lib") {
     string derivedName = m.Project.Name + "." + kind + "." + t.Name;
@@ -469,7 +469,7 @@ int _buildOnlyOne(string name, string dist, bool json) {
 }
 
 string _zsymForZpkg(string dist) {
-    if (!dist.EndsWith(".zpkg")) { return ""; }
+    if (!dist.EndsWith(".zbin")) { return ""; }
     string zsym = dist.Substring(0, dist.Length - 5) + ".zsym";
     return File.Exists(zsym) ? zsym : "";
 }

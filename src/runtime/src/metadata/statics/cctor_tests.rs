@@ -205,11 +205,11 @@ fn unregistered_type_never_blocks() {
 fn free_function_barrier_loads_no_package() {
     use crate::loader::locate::namespace_index::ZpkgCandidate;
     let zpkg = std::path::PathBuf::from(env!("Z42_RUNTIME_DIR"))
-        .join("../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+        .join("../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zbin");
     let ctx = crate::vm::VmContext::new();
     ctx.loader().install_lazy_loader_with_deps(
         Vec::new(), 0,
-        vec![("packed.zpkg".to_string(), ZpkgCandidate { file_path: zpkg, namespaces: vec!["Packed".to_string()] })],
+        vec![("packed.zbin".to_string(), ZpkgCandidate { file_path: zpkg, namespaces: vec!["Packed".to_string()] })],
         Vec::new(),
     );
     // Some type with a pending static constructor keeps the global gate open.

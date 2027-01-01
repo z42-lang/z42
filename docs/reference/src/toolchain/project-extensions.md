@@ -14,7 +14,7 @@
 "noisy.lint"        = false                   # 关闭携带进来的插件（见 [plugins.export]）
 ```
 
-源码插件使用 `[plugins]` 的工程路径或源文件集。已编译插件通过 `[dependencies]` 按名或 `.zpkg` 路径引用，构建工具会识别并加载插件。
+源码插件使用 `[plugins]` 的工程路径或源文件集。已编译插件通过 `[dependencies]` 按名或 `.zbin` 路径引用，构建工具会识别并加载插件。
 
 | | `[dependencies]` | `[plugins]` |
 |---|---|---|
@@ -22,8 +22,8 @@
 | 进不进产物 | 进 | **不进** |
 | 在哪找（按名） | 依赖目录（`Z42_LIBS` / SDK `libs/`）；命中插件包（读头分流）则认领进工具链 | **插件目录**（`Z42_PLUGINS` / `Z42_HOME/plugins`）——仅供携带链与 deps 分流解析，查找域刻意分开，插件不污染运行期解析域 |
 | `include = [...]` | 不支持 | **源集条目（推荐）**：相对本工程目录的源码 glob（须以文件模式收尾），`exclude` 同语义——与 `[tests]` 同键同配置法 |
-| `path = "..."` | 支持，z42c 代建整个**闭包**；`.zpkg` 文件 = 现成产物直连（读头分流） | 支持工程目录或清单文件（代建**那一个工程**，它的依赖由它自己解析）；指 `.z42` 源文件 / 无清单源目录已删除（改用源集条目），指 `.zpkg` 已删除（改写 [dependencies]）|
-| 被引工程的 `kind` | `lib`；**独立分发的插件包例外**（deps-plugin-routing）：zpkg 头自述包类型（lib/exe/plugin/harness，flags bit6–7）——插件包按名（插件目录）或 `.zpkg` path 声明即**自动分流**进工具链，不链入产物；插件**工程目录**经 `[dependencies]` 仍拒绝（源码引用属 `[plugins]`）；libs 里出现插件包 = 硬错 | 必须是 `plugin`（引普通库会在定位阶段被拒：头里没有插件能力位）|
+| `path = "..."` | 支持，z42c 代建整个**闭包**；`.zbin` 文件 = 现成产物直连（读头分流） | 支持工程目录或清单文件（代建**那一个工程**，它的依赖由它自己解析）；指 `.z42` 源文件 / 无清单源目录已删除（改用源集条目），指 `.zbin` 已删除（改写 [dependencies]）|
+| 被引工程的 `kind` | `lib`；**独立分发的插件包例外**（deps-plugin-routing）：zpkg 头自述包类型（lib/exe/plugin/harness，flags bit6–7）——插件包按名（插件目录）或 `.zbin` path 声明即**自动分流**进工具链，不链入产物；插件**工程目录**经 `[dependencies]` 仍拒绝（源码引用属 `[plugins]`）；libs 里出现插件包 = 硬错 | 必须是 `plugin`（引普通库会在定位阶段被拒：头里没有插件能力位）|
 
 **源集条目（include/exclude，推荐）**：与 `[tests]` 同键同语义——`include` 是相对本工程目录的
 源码 glob（须以文件模式收尾，如 `hooks/**/*.z42` / `hooks/hook.z42`），`exclude` 圈掉不要的。

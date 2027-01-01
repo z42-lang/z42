@@ -9,8 +9,8 @@
 //
 // Assets (produced by `xtask test app desktop --platform android`, exposed via the
 // test Context.assets):
-//   embedded/app/z42.testagent.zpkg
-//   embedded/libs/*.zpkg
+//   embedded/app/z42.testagent.zbin
+//   embedded/libs/*.zbin
 //   embedded/bundle/manifest.json + *.zbc
 //
 // Runs inside the emulator via `./gradlew :z42vm:connectedAndroidTest`.
@@ -55,7 +55,7 @@ class Z42EmbeddedInstrumentedTest {
         root.deleteRecursively()
         copyAsset("embedded", root)
 
-        val app = File(root, "app/z42.testagent.zpkg").absolutePath
+        val app = File(root, "app/z42.testagent.zbin").absolutePath
         val libs = File(root, "libs").absolutePath
         val manifest = File(root, "bundle/manifest.json").absolutePath
         val out = File(ctx.cacheDir, "z42-report.json")

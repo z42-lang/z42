@@ -51,7 +51,7 @@ z42 workload install desktop --version nightly
 z42 publish --output publish
 ```
 
-把整个 `publish/` 目录交给使用者。目录中包含可执行文件、`greet.zpkg` 和应用需要的其他文件。目标 RID 默认与当前机器一致，运行它的机器需要配套 SDK 提供的 `z42vm` 和标准库。
+把整个 `publish/` 目录交给使用者。目录中包含可执行文件、`greet.zbin` 和应用需要的其他文件。目标 RID 默认与当前机器一致，运行它的机器需要配套 SDK 提供的 `z42vm` 和标准库。
 
 在 macOS 或 Linux 上运行 `./publish/greet`，在 Windows PowerShell 里运行 `.\publish\greet.exe`。这个示例输出「你好，世界！」。
 

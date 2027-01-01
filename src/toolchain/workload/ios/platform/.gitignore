@@ -16,7 +16,7 @@ Z42VM.xcframework/
 
 # stdlib zpkg bundles + namespace index copied in by build.sh from
 # artifacts/intermediate/libraries/flat/release/.
-Resources/stdlib/*.zpkg
+Resources/stdlib/*.zbin
 Resources/stdlib/index.json
 
 # Compiled demo fixtures (produced by build.sh).
@@ -25,9 +25,9 @@ demo/fixtures/*.zbc
 # Test bundle resources (produced by build.sh from src/toolchain/workload/fixtures/*
 # and artifacts/intermediate/libraries/flat/release/). Re-generated on every build.
 Tests/Z42VMTests/Resources/test-fixtures/
-Tests/Z42VMTests/Resources/stdlib/*.zpkg
+Tests/Z42VMTests/Resources/stdlib/*.zbin
 Tests/Z42VMTests/Resources/stdlib/index.json
 
 # Embedded test-host corpus (produced by `xtask test app desktop --platform ios`:
-# agent app.zpkg + flat stdlib zpkgs + test bundle). Re-generated per build.
+# agent app.zbin + flat stdlib zpkgs + test bundle). Re-generated per build.
 Tests/Z42VMTests/Resources/embedded/

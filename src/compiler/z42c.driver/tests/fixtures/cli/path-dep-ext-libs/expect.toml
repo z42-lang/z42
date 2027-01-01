@@ -3,7 +3,7 @@ desc = "path 依赖（mid）自己依赖一个只在 Z42_LIBS 里的包（pdbase
 # full/ = Z42_LIBS（stdlib + pdbase）
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "full/"
 
 [[step]]
@@ -13,7 +13,7 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "base/artifacts/release/dist/pdbase.zpkg"
+from = "base/artifacts/release/dist/pdbase.zbin"
 to = "full/"
 
 [[step]]

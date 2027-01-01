@@ -40,7 +40,7 @@ int _pubDesktopSelfContained(PublishCommand r, TomlValue toml, string tomlPath, 
         return 1;
     }
 
-    // build app.zpkg（依赖 zpkg 由 z42c 一并 colocate 进 dist，同上）
+    // build app.zbin（依赖 zpkg 由 z42c 一并 colocate 进 dist，同上）
     string zpkgSrc = _pubEnsureBuilt(tomlPath, toml, projName, r.NoBuild);
     if (zpkgSrc.Length == 0) { return 1; }
     string distDir = Path.GetDirectoryName(zpkgSrc);
@@ -54,7 +54,7 @@ int _pubDesktopSelfContained(PublishCommand r, TomlValue toml, string tomlPath, 
         ConsoleError.WriteLine("z42 publish: " + error.Message);
         return 1;
     }
-    DeploymentCopies appPlan = _pubPlanApp(zpkgSrc, Path.Join(appDir, "app.zpkg"));
+    DeploymentCopies appPlan = _pubPlanApp(zpkgSrc, Path.Join(appDir, "app.zbin"));
     string libsOut = Path.Join(appDir, "libs");
     DeploymentCopies depsPlan = null;
     try { depsPlan = _pubPlanDistDeps(distDir, projName, libsOut, "", true); }
@@ -65,7 +65,7 @@ int _pubDesktopSelfContained(PublishCommand r, TomlValue toml, string tomlPath, 
     _pubValidatePayload(appPlan, depsPlan);
     Directory.Create(appDir);
 
-    // exe = prebuilt embed apphost; app.zpkg + libs/ beside it
+    // exe = prebuilt embed apphost; app.zbin + libs/ beside it
     string exe = _pubInstallEmbeddedApp(isWin, projName, appDir, host, libsSrc, libsOut, appPlan, depsPlan);
     runtimePlan.Apply();
     Console.WriteLine("z42 publish (" + rid + ", self-contained/" + link + ") → " + appDir);
@@ -103,7 +103,7 @@ string _pubInstallEmbeddedApp(bool isWin, string projName, string appDir, string
     if (!isWin) { new Process("chmod").Arg("+x").Arg(exe).Run(); }   // File.Copy drops the mode bit
     if (appPlan != null) { appPlan.Apply(); }
     Directory.Create(libsOut);
-    foreach (var p in Path.Glob(libsSrc, "*.zpkg")) {               // stdlib
+    foreach (var p in Path.Glob(libsSrc, "*.zbin")) {               // stdlib
         File.Copy(p, Path.Join(libsOut, Path.GetFileName(p)));
     }
     if (depsPlan != null) { depsPlan.Apply(); }

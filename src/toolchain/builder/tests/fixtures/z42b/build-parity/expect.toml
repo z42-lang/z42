@@ -6,7 +6,7 @@ args = ["build", "{case}/z42.toml", "--quiet", "--no-incremental"]
 exit = 0
 output_not_contains = ["compiled:"]
 exists = [
-    "artifacts/debug/dist/parity-app.zpkg",
+    "artifacts/debug/dist/parity-app.zbin",
     "artifacts/debug/dist/parity-app.runtimeconfig.toml",
     "artifacts/debug/generated/__gen$Outer$fld$Outer$_inner$augment.z42",
 ]
@@ -22,7 +22,7 @@ args = ["build", "{case}/ws", "-q", "--no-incremental"]
 exit = 0
 output_not_contains = ["[1/1]", "compiled:"]
 exists = [
-    "ws/artifacts/ws.parity/debug/dist/ws.parity.zpkg",
+    "ws/artifacts/ws.parity/debug/dist/ws.parity.zbin",
     "ws/artifacts/ws.parity/debug/dist/ws.parity.runtimeconfig.toml",
 ]
 file_contains = [

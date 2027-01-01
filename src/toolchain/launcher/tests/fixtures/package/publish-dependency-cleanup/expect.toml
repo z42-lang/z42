@@ -19,7 +19,7 @@ exit = 0
 args = ["publish", "{case}/app/z42.toml"]
 env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
 exit = 0
-exists = ["app/published/programs/republish.leaf.zpkg", "app/published/programs/app.runtimeconfig.toml"]
+exists = ["app/published/programs/republish.leaf.zbin", "app/published/programs/app.runtimeconfig.toml"]
 
 [[step]]
 tool = "exec"
@@ -40,7 +40,7 @@ exit = 0
 
 [[step]]
 tool = "check"
-absent = ["app/dist/republish.leaf.zpkg", "app/published/programs/republish.leaf.zpkg", "app/dist/republish.app.runtimeconfig.toml", "app/published/programs/app.runtimeconfig.toml"]
+absent = ["app/dist/republish.leaf.zbin", "app/published/programs/republish.leaf.zbin", "app/dist/republish.app.runtimeconfig.toml", "app/published/programs/app.runtimeconfig.toml"]
 
 [[step]]
 tool = "exec"
@@ -64,8 +64,8 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "invalid.zpkg"
-to = "app/dist/unrelated.zpkg"
+from = "invalid.zbin"
+to = "app/dist/unrelated.zbin"
 
 [[step]]
 args = ["publish", "{case}/app/z42.toml", "--no-build"]
@@ -74,8 +74,8 @@ exit = 0
 
 [[step]]
 tool = "check"
-absent = ["app/published/programs/republish.other.zpkg", "app/published/programs/unrelated.zpkg"]
-exists = ["app/dist/republish.other.zpkg", "app/dist/unrelated.zpkg"]
+absent = ["app/published/programs/republish.other.zbin", "app/published/programs/unrelated.zbin"]
+exists = ["app/dist/republish.other.zbin", "app/dist/unrelated.zbin"]
 
 # 无清单配置时，编译器保留用户手写侧车。
 [[step]]
@@ -110,7 +110,7 @@ to = "app/z42.toml"
 tool = "z42c"
 args = ["build", "{case}/leaf/z42.toml", "--output-dir", "{case}/vendor"]
 exit = 0
-exists = ["vendor/republish.leaf.zpkg", "vendor/Leaf.zbc"]
+exists = ["vendor/republish.leaf.zbin", "vendor/Leaf.zbc"]
 
 [[step]]
 tool = "z42c"
@@ -126,7 +126,7 @@ to = "app/dist/{native_prefix}republish{native_suffix}"
 args = ["publish", "{case}/app/z42.toml", "--no-build"]
 env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
 exit = 0
-exists = ["app/published/programs/republish.leaf.zpkg", "app/published/programs/Leaf.zbc", "app/published/programs/Main.zbc", "app/published/programs/{native_prefix}republish{native_suffix}"]
+exists = ["app/published/programs/republish.leaf.zbin", "app/published/programs/Leaf.zbc", "app/published/programs/Main.zbc", "app/published/programs/{native_prefix}republish{native_suffix}"]
 
 [[step]]
 tool = "exec"
@@ -167,7 +167,7 @@ exit = 0
 # check 不会像 z42c/z42b 工具那样在执行前清理 absent。
 [[step]]
 tool = "check"
-absent = ["app/dist/republish.leaf.zpkg", "app/published/programs/republish.leaf.zpkg", "app/published/programs/{native_prefix}republish{native_suffix}"]
+absent = ["app/dist/republish.leaf.zbin", "app/published/programs/republish.leaf.zbin", "app/published/programs/{native_prefix}republish{native_suffix}"]
 exists = ["app/published/programs/Main.zbc"]
 same_bytes = [["manual.txt", "app/published/programs/Leaf.zbc"], ["manual.txt", "app/published/programs/manual.zbc"]]
 
@@ -187,8 +187,8 @@ stdout_equals = "leaf"
 # Preserve the installed main when selected-dependency validation fails.
 [[step]]
 tool = "copy"
-from = "app/published/programs/app.zpkg"
-to = "saved-app.zpkg"
+from = "app/published/programs/app.zbin"
+to = "saved-app.zbin"
 
 # Reachable invalid packages still reject publish, even when unrelated junk is ignored.
 [[step]]
@@ -203,23 +203,23 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "invalid.zpkg"
-to = "app/dist/republish.leaf.zpkg"
+from = "invalid.zbin"
+to = "app/dist/republish.leaf.zbin"
 
 [[step]]
 args = ["publish", "{case}/app/z42.toml", "--no-build"]
 env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
 exit = 1
-stderr_contains = ["stale runtime deployment record", "republish.leaf.zpkg"]
+stderr_contains = ["stale runtime deployment record", "republish.leaf.zbin"]
 
 [[step]]
 tool = "check"
-same_bytes = [["saved-app.zpkg", "app/published/programs/app.zpkg"]]
+same_bytes = [["saved-app.zbin", "app/published/programs/app.zbin"]]
 
 [[step]]
 tool = "copy"
-from = "vendor/republish.leaf.zpkg"
-to = "app/dist/republish.leaf.zpkg"
+from = "vendor/republish.leaf.zbin"
+to = "app/dist/republish.leaf.zbin"
 
 [[step]]
 args = ["publish", "{case}/app/z42.toml", "--no-build"]
@@ -228,7 +228,7 @@ exit = 0
 
 [[step]]
 tool = "check"
-same_bytes = [["app/dist/republish.app.zpkg", "app/published/programs/app.zpkg"]]
+same_bytes = [["app/dist/republish.app.zbin", "app/published/programs/app.zbin"]]
 
 [[step]]
 tool = "exec"

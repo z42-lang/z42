@@ -22,7 +22,7 @@ int _roundtrip(int caps) {
     ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
     z.PluginCaps = caps;
     byte[] bytes = ZpkgWriter.WritePacked(z, false).ToBytes();
-    ZpkgInfo info = ZpkgReader.Open(bytes, "p.zpkg");
+    ZpkgInfo info = ZpkgReader.Open(bytes, "p.zbin");
     Assert.NotNull(info);
     return info.PluginCaps;
 }
@@ -105,7 +105,7 @@ void test_plgs_roundtrip() {
     cs[0] = new CarriedPlugin("foo.gen", "1.2.0");
     cs[1] = new CarriedPlugin("bar.lint", "0.0.3");
     byte[] packed = ZpkgWriter.WritePacked(_carryPkg(cs, 2), false).ToBytes();
-    ZpkgInfo pi = ZpkgReader.Open(packed, "p.zpkg");
+    ZpkgInfo pi = ZpkgReader.Open(packed, "p.zbin");
     Assert.NotNull(pi);
     Assert.Equal(2, pi.CarriedCount);
     Assert.Equal("foo.gen", pi.Carried[0].Name);
@@ -119,7 +119,7 @@ void test_plgs_absent_means_empty() {
     // 无携带 → 不写 PLGS 段 → 读出空数组（不是 null）；非携带包逐字节不受新段影响。
     ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
     byte[] b = ZpkgWriter.WritePacked(z, false).ToBytes();
-    ZpkgInfo pi = ZpkgReader.Open(b, "p.zpkg");
+    ZpkgInfo pi = ZpkgReader.Open(b, "p.zbin");
     Assert.NotNull(pi);
     Assert.Equal(0, pi.CarriedCount);
     Assert.False(pi.HasSection("PLGS"));
@@ -131,7 +131,7 @@ void test_plgs_section_present_when_carried() {
     CarriedPlugin[] cs = new CarriedPlugin[1];
     cs[0] = new CarriedPlugin("demo.toolkit", "9.9.9");
     byte[] b = ZpkgWriter.WritePacked(_carryPkg(cs, 1), false).ToBytes();
-    ZpkgInfo pi = ZpkgReader.Open(b, "p.zpkg");
+    ZpkgInfo pi = ZpkgReader.Open(b, "p.zbin");
     Assert.True(pi.HasSection("PLGS"));
     Assert.Equal("demo.toolkit", pi.Carried[0].Name);
 }
@@ -142,7 +142,7 @@ int _kindRoundtrip(int kind) {
     ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
     z.PkgKind = kind;
     byte[] bytes = ZpkgWriter.WritePacked(z, false).ToBytes();
-    ZpkgInfo info = ZpkgReader.Open(bytes, "p.zpkg");
+    ZpkgInfo info = ZpkgReader.Open(bytes, "p.zbin");
     Assert.NotNull(info);
     return info.PkgKind;
 }

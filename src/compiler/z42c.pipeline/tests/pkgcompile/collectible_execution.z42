@@ -43,7 +43,7 @@ string _privatePackage(string dir, string version, string source) {
     inputs.LibsDirsN = inputs.LibsDirs.Length;
     CompileArtifacts art = PackageCompile.Compile(inputs);
     Assert.Equal(0, art.ErrorCount);
-    string path = Path.Join(dir, version + ".zpkg");
+    string path = Path.Join(dir, version + ".zbin");
     File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     return path;
 }

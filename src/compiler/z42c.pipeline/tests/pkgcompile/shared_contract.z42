@@ -20,7 +20,7 @@ string _implementation(string dir) {
     input.DepCount = 1;
     CompileArtifacts art = PackageCompile.Compile(input);
     Assert.Equal(0, art.ErrorCount);
-    string path = Path.Join(dir, "demo.implementation.zpkg");
+    string path = Path.Join(dir, "demo.implementation.zbin");
     File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     return path;
 }

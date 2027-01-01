@@ -257,7 +257,7 @@ Process _fxEnv(FixtureCtx cx, FixtureTool t, TomlValue st, Process p) {
     return p;
 }
 
-// 拷贝：`from` 是一个文件、一个目录（整棵拷成 `to`），或 `<目录>/<通配>`（如 `{stdlib}/*.zpkg`）；
+// 拷贝：`from` 是一个文件、一个目录（整棵拷成 `to`），或 `<目录>/<通配>`（如 `{stdlib}/*.zbin`）；
 // `to` 以 `/` 结尾 = 拷进该目录。
 string _fxCopy(FixtureCtx cx, TomlValue st) {
     string from = _fxStr(st, "from", cx);

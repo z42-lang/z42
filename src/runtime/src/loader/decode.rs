@@ -10,7 +10,7 @@ use crate::pal::fs::Vfs;
 ///
 /// Format is determined by file extension (case-insensitive):
 /// - `.zbc`  → binary zbc (full mode)
-/// - `.zpkg` → binary zpkg (packed mode)
+/// - `.zbin` → binary zpkg (packed mode)
 pub fn decode_program_file(fs: &dyn Vfs, path: &str) -> anyhow::Result<DecodedProgram> {
     package::decode_program_file(fs, path)
 }

@@ -50,7 +50,7 @@ int _testLibCore(string kind, string[] projects, bool noBuild, string filter, st
                  string ovVm, string ovDriver, string ovLibs, bool benchSmoke = false, bool requireMatch = false) {
     // 已选中的真实工程清单；test / bench 目标由 z42b 按同一份清单发现与执行。
     // ovVm/ovDriver/ovLibs (empty = derive from in-tree): when all set, use that PROVIDED
-    // toolchain (vm + z42c.driver.zpkg + flat libs dir) and skip the in-tree rebuild — the
+    // toolchain (vm + z42c.driver.zbin + flat libs dir) and skip the in-tree rebuild — the
     // micro A/B base capture (bench-pr.yml) points these at the base toolchain the e2e A/B uses.
     // 调用方已完成全库 / 单库 / 分片选择；空集合是合法空分片，不能扩大或准备工具链。
     if (projects.Length == 0) {

@@ -22,14 +22,14 @@ owned pin buffer 在非 native 平台也保留，native 库句柄则活到其他
 ## 编译边界：host 编，mobile 跑
 
 **z42c 是 host-only 工具**。iOS / Android / wasm 等嵌入式平台**只装 VM**，不带编译器；
-嵌入应用由 host 端 `z42c` 构建为 packed `.zpkg`，再由平台绑定加载。
+嵌入应用由 host 端 `z42c` 构建为 packed `.zbin`，再由平台绑定加载。
 
 后果有三条，都会在改测试基建时撞上：
 
 - 各平台的测试资产步骤（`xtask test app <plat> assets`，实现在
-  `scripts/src/test/app/platform.z42`）把 `src/toolchain/workload/dev/fixtures/*.z42` 在 **host 端**编成 packed `.zpkg`，
+  `scripts/src/test/app/platform.z42`）把 `src/toolchain/workload/dev/fixtures/*.z42` 在 **host 端**编成 packed `.zbin`，
   再拷进 `Z42VM.xcframework/Resources/` / `z42vm/src/main/assets/` / `pkg-{web,nodejs}/`。
-- 平台 facade 的 test harness（XCTest / JUnit / Playwright）加载预编的 `.zpkg`，测试代码里不出现 `z42c`。
+- 平台 facade 的 test harness（XCTest / JUnit / Playwright）加载预编的 `.zbin`，测试代码里不出现 `z42c`。
 - 这条约束在编译器不再需要 host 工具链之前不会变。
 
 ---
@@ -217,9 +217,9 @@ facade 的 API 细节由各平台自己定，这里只规定最小语义契约�
 
 桌面侧还有两个直接吃 `z42_host_run_app` 的 C shell，它们是**最小可读的嵌入示例**：
 
-- `workload/desktop/shell/testhost.c`（32 行）—— 跑 app.zpkg，`Z42_LIBS` 指 stdlib；
+- `workload/desktop/shell/testhost.c`（32 行）—— 跑 app.zbin，`Z42_LIBS` 指 stdlib；
 - `workload/desktop/shell/apphost_embed.c`（81 行）—— 自己解析可执行文件所在目录，
-  跑同目录下的 `app.zpkg` + `./libs`，`z42 publish --self-contained` 直接拷它，发布时不编译。
+  跑同目录下的 `app.zbin` + `./libs`，`z42 publish --self-contained` 直接拷它，发布时不编译。
 
 `z42_host_run_app` 和 `Host::run_app` 在调用线程收集启动包与配置，再执行 VM。目录与资源的检索只发生在宿主回调中。
 C 入口从已装配程序取得 `thread-stack-bytes`，默认 16 MiB。程序主线程和 worker 使用所属 VM 的栈尺寸。

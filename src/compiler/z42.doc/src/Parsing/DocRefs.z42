@@ -211,7 +211,7 @@ public static class DocRefs {
     private static bool _isDigit(char c) { return c >= '0' && c <= '9'; }
 
     private static bool _isFileExt(string e) {
-        return e == "z42" || e == "rs" || e == "md" || e == "toml" || e == "json" || e == "zpkg" || e == "zbc"
+        return e == "z42" || e == "rs" || e == "md" || e == "toml" || e == "json" || e == "zpkg" || e == "zbin" || e == "zbc"
             || e == "zsym" || e == "zdoc" || e == "idx" || e == "txt" || e == "sh" || e == "yml" || e == "yaml"
             || e == "lock" || e == "h" || e == "c" || e == "py" || e == "html" || e == "js" || e == "ts"
             // 平台产物 / 库后缀（libz42.a、z42.dll、libz42.dylib、z42vm.exe…）与跨语言示例文件名

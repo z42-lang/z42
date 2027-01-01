@@ -66,7 +66,7 @@ public class BuildPipeline {
     // —— head 相位（z42.build 拥有；接口 / 流程占位，实现逻辑留待深加工）——
     private void Resolve(IPipelineContext ctx) { }   // 解析 z42 依赖 + 按 RID 激活 workload
 
-    // 经注入的 ICompiler 调编译器库（in-process）：源码 → app.zpkg (+zsym)。
+    // 经注入的 ICompiler 调编译器库（in-process）：源码 → app.zbin (+zsym)。
     // 与独立 z42c.driver 共享同一实现，不 fork z42c 子进程（见 ICompiler.z42）。
     // 返回 false = 编译失败（诊断已打印）；调用方据此以非零退出码收尾，不抛异常。
     private bool Compile(IPipelineContext ctx) {
@@ -79,7 +79,7 @@ public class BuildPipeline {
 
         CompileRequest req = new CompileRequest(
             ctx.Dirs.Source,
-            ctx.Dirs.Intermediate + "/app.zpkg",
+            ctx.Dirs.Intermediate + "/app.zbin",
             ctx.Inputs.Deps,
             ctx.Target.Profile,
             ctx.Target.Profile == "release",   // add-build-session：strip ≡ release（此前写死 false ⇒ release 主包被剥、.zsym 被丢）

@@ -1,7 +1,7 @@
 # z42c.driver
 
 ## 职责
-CLI 入口（声明式命令路由）。唯一 **exe** 子包，对外别名 = 用户 `z42c` 命令。命令树基于 `Std.Cli.Command` 定义：`build [<目标>]`（产 `.zpkg`，含文件级增量 + 运行配置侧车 + `[profile.*.runtime]` 旋钮校验）、`build --workspace`（多包拓扑序）、`emit-zbc` / `emit-zbc-batch`（单文件 / 批量编裸 `.zbc`，供编译器与测试工具使用）、`dump <keywords|tokens|ast|doc|bound|ir>`（编译阶段转储）。编译实现在 `z42c.pipeline` / `z42c.emission` / `z42c.semantics`，本包只做命令路由、构建编排与 dist 装配。
+CLI 入口（声明式命令路由）。唯一 **exe** 子包，对外别名 = 用户 `z42c` 命令。命令树基于 `Std.Cli.Command` 定义：`build [<目标>]`（产 `.zbin`，含文件级增量 + 运行配置侧车 + `[profile.*.runtime]` 旋钮校验）、`build --workspace`（多包拓扑序）、`emit-zbc` / `emit-zbc-batch`（单文件 / 批量编裸 `.zbc`，供编译器与测试工具使用）、`dump <keywords|tokens|ast|doc|bound|ir>`（编译阶段转储）。编译实现在 `z42c.pipeline` / `z42c.emission` / `z42c.semantics`，本包只做命令路由、构建编排与 dist 装配。
 
 ## 功能索引
 
@@ -29,7 +29,7 @@ CLI 入口（声明式命令路由）。唯一 **exe** 子包，对外别名 = �
 ## 基础用法
 SDK 安装后 `z42c` 直接可用；dev 树下经 VM 运行 driver zpkg：
 ```bash
-z42vm <programs/z42c>/z42c.driver.zpkg -- emit-zbc <file.z42> <out.zbc>
+z42vm <programs/z42c>/z42c.driver.zbin -- emit-zbc <file.z42> <out.zbc>
 z42vm <out.zbc> Main        # 执行产物
 ```
 跨包 dep 解析读 `Z42_LIBS`。通常无需手动设置：z42vm 把它解析出的 libs 目录（`<binary>/../libs` SDK 布局 / dev flat view）回写进 `$Z42_LIBS`（见 vm-architecture.md「VM 启动流程」的 `libs_env_to_publish`）。仅当 libs 不在 VM 默认搜索路径时才显式 `Z42_LIBS=<flat>`——此时**必须是单个**目录含全部依赖（见 self-hosting.md 的 Z42_LIBS 单目录陷阱）。

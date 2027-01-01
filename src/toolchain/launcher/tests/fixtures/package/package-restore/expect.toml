@@ -24,7 +24,7 @@ args = ["publish", "leafsrc/z42.toml", "-o", "vendor"]
 exit = 0
 exists = ["vendor/ncleaf.zbin", "vendor/ncleaf.zsym"]
 absent = ["vendor/ncleaf.zpkg", "vendor/z42.toml", "vendor/lib.z42"]
-same_bytes = [["vendor/ncleaf.zbin", "leafsrc/artifacts/release/dist/ncleaf.zpkg"]]
+same_bytes = [["vendor/ncleaf.zbin", "leafsrc/artifacts/release/dist/ncleaf.zbin"]]
 
 [[step]]
 args = ["publish", "leafsrc/z42.toml", "--no-build", "-o", "vendor"]
@@ -36,7 +36,7 @@ exit = 0
 stdout_equals = "leaf"
 
 [[step]]
-args = ["package", "pack", "leafsrc/z42.toml", "-o", "leafsrc/artifacts/release/dist/ncleaf.zpkg", "--replace"]
+args = ["package", "pack", "leafsrc/z42.toml", "-o", "leafsrc/artifacts/release/dist/ncleaf.zbin", "--replace"]
 exit = 1
 stderr_contains = ["expected a Zstandard distribution archive"]
 
@@ -54,7 +54,7 @@ args = ["package", "unpack", "library.zpkg", "-o", "unpacked"]
 exit = 0
 exists = ["unpacked/z42.toml", "unpacked/ncleaf.zsym"]
 absent = ["unpacked/lib.z42", "unpacked/ncleaf.zpkg"]
-same_bytes = [["unpacked/ncleaf.zbin", "leafsrc/artifacts/release/dist/ncleaf.zpkg"]]
+same_bytes = [["unpacked/ncleaf.zbin", "leafsrc/artifacts/release/dist/ncleaf.zbin"]]
 
 [[step]]
 args = ["run", "restore.z42", "--", "{sdk}/z42{exe}"]

@@ -38,7 +38,7 @@ log     = "z42=error"
 `--set` 的 key 只接受下表的旋钮名（kebab-case），**不接受环境变量名**：
 
 ```console
-$ z42vm --set Z42_GC_MODE=stw app.zpkg
+$ z42vm --set Z42_GC_MODE=stw app.zbin
 z42: unknown runtime knob `Z42_GC_MODE` in --set.
      Run `z42vm --list-knobs` (or `--list-knobs --all`) to see every knob.
 ```
@@ -51,7 +51,7 @@ z42: unknown runtime knob `Z42_GC_MODE` in --set.
 | 环境变量 / 配置文件 / 应用侧车 | 环境变量不检测；配置文件里的未知 key 警告 | 警告，回落默认后继续 |
 
 ```console
-$ z42vm --set gc-mdoe=1 app.zpkg
+$ z42vm --set gc-mdoe=1 app.zbin
 z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
 $ echo $?
 2
@@ -307,7 +307,7 @@ z42: knob `jit-profile` (Z42_JIT_PROFILE, from [env]) is unavailable in this bui
 
 ## 应用侧车
 
-`z42c build` 在产 `dist/<name>.zpkg` 的同时，把清单里生效 profile 的
+`z42c build` 在产 `dist/<name>.zbin` 的同时，把清单里生效 profile 的
 `[profile.<n>.runtime]` 表烤成 `dist/<name>.runtimeconfig.toml`：
 
 ```toml
@@ -333,7 +333,7 @@ gc-mode = "stw"
   build 直接失败。
 
 **运行时不需要任何人指路**：VM 按「与 app 文件同目录、同 stem」自己推出侧车路径。
-`z42vm <app.zpkg>` 直跑、`z42 run`、publish 出的（非自包含）apphost 都是这样。找不到侧车是常态
+`z42vm <app.zbin>` 直跑、`z42 run`、publish 出的（非自包含）apphost 都是这样。找不到侧车是常态
 （多数工程没有 `[profile.*]` 旋钮），安静跳过。
 
 嵌入式宿主通过 [文件回调](../embedding/c-abi.md#文件-resolver-回调) 提供侧车。每次启动解析自己的设置，

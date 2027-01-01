@@ -2,7 +2,7 @@
 
 ## 职责
 
-Tier 1 核心运行时（`z42` / `libz42`）与 Rust workspace 组合根，执行 `.zbc` / `.zpkg` 编译产物；提供共享执行语义、域服务表、分代/增量 GC、宿主 C/Rust 嵌入 API 与平台抽象层（PAL），并按需装配纯 C ABI 外部组件（基线解释器 `z42-interp`、Cranelift JIT `z42-jit`、采样器 `z42-profiler`、调试器 `z42-debugger`；生产运行时不链接任何具体执行或观测组件）。不含编译器（`src/compiler/`）与标准库（`src/libraries/`）。
+Tier 1 核心运行时（`z42` / `libz42`）与 Rust workspace 组合根，执行 `.zbc` / `.zbin` 编译产物；提供共享执行语义、域服务表、分代/增量 GC、宿主 C/Rust 嵌入 API 与平台抽象层（PAL），并按需装配纯 C ABI 外部组件（基线解释器 `z42-interp`、Cranelift JIT `z42-jit`、采样器 `z42-profiler`、调试器 `z42-debugger`；生产运行时不链接任何具体执行或观测组件）。不含编译器（`src/compiler/`）与标准库（`src/libraries/`）。
 
 四层制品分级（Tier 0–4）、可见性契约（L1–L4）与跨平台链接模型统一见[组件化运行时](../../docs/internals/src/runtime/componentized-runtime.md)与[运行时模块边界](../../docs/internals/src/runtime/module-boundaries.md)。
 

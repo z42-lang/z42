@@ -36,7 +36,7 @@
 
 ## 四、工具链与脚本（`src/toolchain/`、`scripts/`）
 
-- **`build` 永不分叉**：`z42c build` 始终产出平台无关的 `.zpkg`，不引入 `--rid` 旗标；平台分叉只发生在 `export`、`publish` 与设备侧 `test`（见[平台发布与导出](../../internals/src/toolchain/platform-export.md)）。
+- **`build` 永不分叉**：`z42c build` 始终产出平台无关的 `.zbin`，不引入 `--rid` 旗标；平台分叉只发生在 `export`、`publish` 与设备侧 `test`（见[平台发布与导出](../../internals/src/toolchain/platform-export.md)）。
 - **`xtask` 与 `flows.toml` 改动纪律**：修改 `scripts/src/common/` 等共享 helper 会经 `flows.toml` 扩散触发所有消费者验证，非必要不让窄检查脚本反向依赖公共模块；改 `scripts/` 或 `scripts/flows.toml` 后必跑 `xtask check xtask` 与 `xtask flow check`（机制见[按改动规划流程](../../internals/src/devinfra/flows.md)）。
 
 ### 工具链三层委派原则（CI → xtask → SDK 工具）

@@ -1,6 +1,6 @@
 namespace Z42.Binary;
 
-// 读取游标（byte[] + pos；LE 助手）。.zbc / .zpkg / .zsym 三种容器共用这一个（unify-package-codecs：
+// 读取游标（byte[] + pos；LE 助手）。.zbc / .zbin / .zsym 三种容器共用这一个（unify-package-codecs：
 // 此前 ZbcReader 另有一份逐字相同的 ZbcCursor——理由「z42c.ir 是叶子包不能反向依赖」随两包合并成 z42.binary 已不成立）。
 public sealed class ZpkgCursor {
     public byte[] Data;
@@ -8,7 +8,7 @@ public sealed class ZpkgCursor {
     public ZpkgCursor(byte[] data, int pos) { this.Data = data; this.Pos = pos; }
     // ⚠️ 性能（perf/zpkg-cursor）：U16/U32/Varint/I64 **刻意不复用 U8/U16**，字节展开是有意的重复。
     // 解释执行下建一个 VmFrame 的成本与被调函数体大小无关（一层纯转发 ≈ 0.5% 全负载），
-    // 原写法读一个 u32 = U32+2×U16+4×U8 = 7 个帧；`.zpkg` 全是 u32 池索引，量级极大。
+    // 原写法读一个 u32 = U32+2×U16+4×U8 = 7 个帧；`.zbin` 全是 u32 池索引，量级极大。
     // 位运算逐位等价于原转发版（U32 仍按两个 16 位半字合成）。**别"重构"回转发。**
     public int U8()  { int v = (int)this.Data[this.Pos]; this.Pos = this.Pos + 1; return v; }
     public int U16() {

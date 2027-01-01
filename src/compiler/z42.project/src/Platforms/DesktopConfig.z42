@@ -11,10 +11,10 @@ public sealed class DesktopConfig {
     public string BundleId;     // macOS .app
     // 部署布局（用户面通用旋钮，add-package-layout-config）：apphost 二进制与 payload
     // zpkg 在部署/包根下的**完整相对路径**。空字符串 = 未设 → 由消费方（publish）按约定
-    // 推导（bin = "bin/<name>"，payload = "programs/<name>/<name>.zpkg"）。apphost 内嵌
+    // 推导（bin = "bin/<name>"，payload = "programs/<name>/<name>.zbin"）。apphost 内嵌
     // 的 payload 路径 = 从 Bin 所在目录到 Payload 的相对路径，由 publish 计算（用户不手算）。
     public string Bin;          // apphost 二进制路径，如 "bin/z42d" / "z42"（落根）
-    public string Payload;      // payload zpkg 路径，如 "programs/z42d/z42.devtools.zpkg"
+    public string Payload;      // payload zpkg 路径，如 "programs/z42d/z42.devtools.zbin"
     // `z42 publish --self-contained` 选哪种内嵌宿主："static" / "dynamic"（默认，旁带 libz42 动态库）。
     // 构造后赋值：ctor 签名是种子 ABI，不动。
     public string Link;

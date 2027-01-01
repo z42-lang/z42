@@ -155,7 +155,7 @@ pub(crate) fn prepare_startup(
         Vec::new()
     };
 
-    let entry_identity = super::package_identity::PackageIdentity::from_program(&entry_program, logical_name.or(source_path));
+    let entry_identity = super::package_identity::PackageIdentity::from_program(&entry_program);
     let entry_package = super::contexts::ResidentPackage::from_program(&entry_program);
     eager_impl_pairs.extend(entry_program.impl_pairs);
 

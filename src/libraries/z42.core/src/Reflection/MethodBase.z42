@@ -2,7 +2,7 @@ namespace Std.Reflection;
 
 /// `MethodInfo` 与 `ConstructorInfo` 的公共基类，对标 C# `System.Reflection.MethodBase`。
 ///
-/// 持有方法与构造器共享的静态性和参数列表。堆外原生平面直接映射 `.zpkg` 只读 `mmap`
+/// 持有方法与构造器共享的静态性和参数列表。堆外原生平面直接映射 `.zbin` 只读 `mmap`
 /// `RMET` 表的 32 字节 `ZpkgMethodDef` 行。`Invoke` 由各子类定义：
 /// `MethodInfo.Invoke` 调方法，`ConstructorInfo.Invoke` 分配并构造实例。
 [StructLayout(LayoutKind.Sequential)]

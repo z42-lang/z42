@@ -81,7 +81,7 @@ pub struct Function {
     /// 128-bit GC root mask `[lo, hi]` published by the optimizing JIT for `Normal` activations
     /// with `<= 128` registers. `[u64::MAX; 2]` means scan all slots `0..len`.
     jit_gc_root_mask: [std::sync::atomic::AtomicU64; 2],
-    /// Optional lazy ZBC body source `(member_bodies, slot)` for packed `.zpkg` functions.
+    /// Optional lazy ZBC body source `(member_bodies, slot)` for packed `.zbin` functions.
     lazy_body: Option<(Arc<crate::zpkg::reader::LazyMemberBodies>, u32)>,
     /// Materialized `ir::Function` once a lazy body has been decoded on first access.
     decoded_def: OnceLock<Arc<ir::Function>>,
@@ -144,13 +144,13 @@ impl Function {
     pub fn is_body_lazy(&self) -> bool {
         self.lazy_body.is_some() && self.decoded_def.get().is_none()
     }
-    /// Optional lazy body source for packed `.zpkg` functions.
+    /// Optional lazy body source for packed `.zbin` functions.
     #[inline]
     pub(crate) fn lazy_bodies(&self) -> Option<&Arc<crate::zpkg::reader::LazyMemberBodies>> {
         self.lazy_body.as_ref().map(|(bodies, _)| bodies)
     }
     /// Return the materialized `ir::Function` (decoding its ZBC body on first access
-    /// if this function was loaded lazily from a packed `.zpkg`).
+    /// if this function was loaded lazily from a packed `.zbin`).
     #[inline]
     pub fn body(&self) -> &ir::Function {
         if let Some((bodies, slot)) = self.lazy_body.as_ref() {

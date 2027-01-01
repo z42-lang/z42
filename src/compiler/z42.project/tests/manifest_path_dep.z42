@@ -86,7 +86,7 @@ void test_path_plan_preserves_the_manifests_of_unique_nodes() {
         _writeProject(root, "left", "[dependencies]\nshared = { path = \"../shared\" }\n");
         _writeProject(root, "right", "[dependencies]\nshared = { path = \"../left/../shared\" }\n");
         string deps = "[dependencies]\nright = { path = \"right\" }\nleft = { path = \"left\" }\n"
-            + "external = { path = \"external.zpkg\" }\n";
+            + "external = { path = \"external.zbin\" }\n";
         ProjectManifest consumer = ManifestLoader.ParseText(_manifestFor("consumer") + deps);
         string consumerPath = Path.Join(root, "z42.toml");
         PathDepClosure plan = PathDepPlan.Resolve(consumerPath, consumer);
@@ -134,7 +134,7 @@ void test_local_reference_must_be_unambiguous() {
     _rejectLocal("zpkg='abc',source='lib'");
     _rejectLocal("path='p',source='p'");
     _rejectLocal("source='p',zbin='foo.zbin'");
-    _rejectLocal("zbin='foo.zpkg'");
+    _rejectLocal("zbin='foo.zbin'");
     _rejectLocal("zbin=42");
     _rejectLocal("source='foo.zbin'");
     _rejectLocal("source=''");
@@ -146,6 +146,6 @@ void test_distribution_digest_points_at_offline_libraries() {
     string id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     var m = ManifestLoader.ParseText(_manifestFor("consumer") + "[dependencies]\nfoo={zpkg='sha256:" + id + "'}\n");
     Assert.Equal(0, m.UnknownKeys.Length);
-    Assert.True(m.Deps[0].Path.Replace("\\", "/").EndsWith("/packages/restored/" + id + "/foo.zpkg"));
+    Assert.True(m.Deps[0].Path.Replace("\\", "/").EndsWith("/packages/restored/" + id + "/foo.zbin"));
     Assert.Equal(0, PathDepPlan.Resolve("consumer.z42.toml", m).Count);
 }

@@ -92,7 +92,7 @@ z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写
 包内仍可并行。编译器工作区没有编译器插件，不带 `--package-jobs` 的 `z42c build --workspace --release`
 缺省也走这条路径。要由隔离的 worker 并行构建已就绪的包，加 `--package-jobs 4`。显式图要求独立的成员输出目录。
 
-**stdlib 由 z42c 构建**：`xtask build stdlib` 用 z42vm 跑 `z42c.driver.zpkg build --workspace --workspace-in-process --release`，per-member 落 `artifacts/build/libraries/<name>/<profile>/dist/`，再 verify + 装配 flat view。整个 stdlib 构建同时是 z42c 的 dogfood。
+**stdlib 由 z42c 构建**：`xtask build stdlib` 用 z42vm 跑 `z42c.driver.zbin build --workspace --workspace-in-process --release`，per-member 落 `artifacts/build/libraries/<name>/<profile>/dist/`，再 verify + 装配 flat view。整个 stdlib 构建同时是 z42c 的 dogfood。
 
 ### 运行 z42c 的库目录
 
@@ -203,7 +203,7 @@ Std.MissingSymbolException: undefined function `Z42.Build.Project.ManifestLoader
 的副本供编译期用；再把这份新名产物 `cp` 到消费者 zpkg 旁边（搜索序 `[entry-dir, Z42_LIBS, probing]`，
 entry-dir 最优先）供运行期用。两件齐了，改名就能**一步落**，不必拆成跨 nightly 的三步。
 
-> ⭐ **消掉这一整类危险的思路**：把旧 `<pkg>.zpkg` 拷进 driver **自己的 dist**（同样靠 entry-dir 最优先），
+> ⭐ **消掉这一整类危险的思路**：把旧 `<pkg>.zbin` 拷进 driver **自己的 dist**（同样靠 entry-dir 最优先），
 > 带改名的 stdlib 重建就过去了——即「让编译器对它运行期要用的 stdlib 库自包含」。注意
 > `scripts/src/build/stdlib.z42` 步骤 4 的注释本就写着要给 driver「稳定 stdlib 快照」，而
 > 「fresh member 从 workspace dist 解析、优先于快照」恰好把那个意图吃掉了。
@@ -269,7 +269,7 @@ kind=lib，经 z42b 运行；`z42.harness` 自动可用，不在 toml 声明。�
 
 ### self-hosting-future-seed-syntax-capability
 
-- **当前形态**：种子的校验只有**格式**维度——`ci-bootstrap` 的版本差 gate 比种子 `z42c.driver.zpkg` 的
+- **当前形态**：种子的校验只有**格式**维度——`ci-bootstrap` 的版本差 gate 比种子 `z42c.driver.zbin` 的
   zpkg minor 与当前 writer minor（不等则走两代自举），strict-pin 也天然拒读旧格式。
   **语法能力维度没有校验**：种子 z42c 若不懂当前源码用的新语法，只会在编译期以普通编译错误暴露，
   而不是"种子太旧"这类明确诊断。

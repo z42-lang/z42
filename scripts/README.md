@@ -200,7 +200,7 @@ scripts/
     │   ├── dispatch.z42          sdk / runtime / workload 入口、cargo 助手、native/stdlib 拷贝与 source-identity 门
     │   ├── {desktop,ios,ios_dynamic,android,wasm}.z42  各 RID 类别的管道
     │   ├── dev.z42               `package dev-sdk` / `package ci`（只组装已编好的产物）
-    │   ├── dev_workload.z42      **`package workload dev`**：打平台无关的 `dev` 能力 workload（`templates/` 工程模板集 + `z42.testagent.zpkg`）
+    │   ├── dev_workload.z42      **`package workload dev`**：打平台无关的 `dev` 能力 workload（`templates/` 工程模板集 + `z42.testagent.zbin`）
     │   ├── editors.z42           发布汇总用的独立编辑器扩展归档
     │   ├── install.z42           组件安装：按 packages.toml 安装产物，将所有者 C 声明聚合为 native 统一头
     │   ├── installer_smoke.z42   `package installer-smoke`：用真实 install-z42.{sh,ps1} 对打包出的 SDK 归档跑离线安装冒烟

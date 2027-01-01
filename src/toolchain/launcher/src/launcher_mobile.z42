@@ -59,7 +59,7 @@ sealed class MobileTarget {
         string sdk = _platformSdkDir(this.Rid, this.Version);
         string name = this.Manifest.Project.Name;
         this.Id = id;
-        if (!skeleton && !File.Exists(Path.Join(sdk, "libs/z42.core.zpkg"))) {
+        if (!skeleton && !File.Exists(Path.Join(sdk, "libs/z42.core.zbin"))) {
             throw new Exception("missing runtime: " + sdk);
         }
         bool android = _ridCategory(this.Rid) == "android";

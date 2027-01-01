@@ -560,7 +560,7 @@ JIT 的冷回落和热点提升通过已注册的基线引擎 / `ActiveTier` 交
 依赖 zpkg 按文件名在 `search_dirs` 列表里**按序**解析，而非单一 `libs_dir`。z42vm CLI
 组装 `search_dirs = [入口 zpkg 所在目录, probing-paths 展开结果, stdlib libs 目录]`
 （去重、顺序固定 → 解析确定性；入口目录优先）。**动机**：apphost 把 payload 与它的包依赖放在一起发布——
-`bin/z42c`(apphost) → `programs/z42c/z42c.driver.zpkg`，其兄弟 `z42c.core.zpkg` 等也在
+`bin/z42c`(apphost) → `programs/z42c/z42c.driver.zbin`，其兄弟 `z42c.core.zbin` 等也在
 `programs/z42c/`，**不在 stdlib `libs/`**。同址搜索让 driver 既能找到同址的 `z42c.*`，
 又能从 `libs/` 找 `z42.*`，无需把两者拍平到一个目录。
 

@@ -3,7 +3,7 @@ outside_repo = true
 
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "libs/"
 
 [[step]]
@@ -13,7 +13,7 @@ exit = 0
 
 [[step]]
 tool = "run"
-target = "app/artifacts/release/dist/scm.zpkg"
+target = "app/artifacts/release/dist/scm.zbin"
 libs = "libs"
 exit = 0
 stdout_equals = "static-main"

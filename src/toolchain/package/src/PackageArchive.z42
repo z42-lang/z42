@@ -133,9 +133,6 @@ public sealed class PackageArchive {
         string dir = Path.GetDirectoryName(BuildLayout.Absolute(path));
         string dist = BuildLayout.Resolve(pm, dir, true).DistDir;
         string binary = Path.Join(dist, name + ".zbin");
-        string legacy = Path.Join(dist, name + ".zpkg");
-        if (File.Exists(binary) && File.Exists(legacy)) { throw new Exception("ambiguous release library: " + name); }
-        if (!File.Exists(binary)) { binary = legacy; }
         if (!File.Exists(binary)) { throw new Exception("missing release library, run z42 build --release first"); }
         var entries = new List<TarEntry>();
         var files = TomlValue.OfArray();

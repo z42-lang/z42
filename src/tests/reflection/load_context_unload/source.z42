@@ -59,7 +59,7 @@ void Main() {
     // C. 向 Unloading context 再 Load → 抛（不接受新 assembly）。
     bool loadRejected = false;
     try {
-        ctx.Load("nonexistent.zpkg");
+        ctx.Load("nonexistent.zbin");
     } catch (Exception e) {
         loadRejected = true;
     }

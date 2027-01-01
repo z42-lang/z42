@@ -17,7 +17,7 @@
 namespace Z42Xtask;
 
 // ⚠️ 这个命名空间**不能随手改名**：xtask 是**两头都挂在上一代 SDK 上**的消费者 —— CI 用下载的
-// nightly SDK libs **编译** xtask.zpkg，之后又用**本轮新建的 flat** 当 `Z42_LIBS` **运行**它。
+// nightly SDK libs **编译** xtask.zbin，之后又用**本轮新建的 flat** 当 `Z42_LIBS` **运行**它。
 // 抹掉旧 FQN 的改名会让其中一头必炸。
 //
 // 🔴 要动它，别按直觉「在 `z42.project` 里加一版并存」——编不出来（同包内两套同短名类串味 `E0401`，
@@ -84,9 +84,9 @@ string _compilerMemberDist(string root, string member, string profile) {
     return _memberDist(_compilerWsToml(root), member, profile);
 }
 
-// per-member <name>.zpkg full path.
+// per-member <name>.zbin full path.
 string _compilerMemberZpkg(string root, string member, string profile) {
-    return Path.Join(_compilerMemberDist(root, member, profile), member + ".zpkg");
+    return Path.Join(_compilerMemberDist(root, member, profile), member + ".zbin");
 }
 
 // z42c driver dist / zpkg (the self-host seed entry). Just the compiler member
@@ -99,7 +99,7 @@ string _driverGenLibs(string root, string profile) {
 }
 string _driverZpkg(string root, string profile) { return _compilerMemberZpkg(root, "z42c.driver", profile); }
 
-// z42c driver 的「home」= 它自己 release dist 的目录：自包含（z42c.driver.zpkg + 编译器兄弟包），z42vm 从入口
+// z42c driver 的「home」= 它自己 release dist 的目录：自包含（z42c.driver.zbin + 编译器兄弟包），z42vm 从入口
 // zpkg 所在目录解析兄弟包，stdlib 走 Z42_LIBS。driver 未构建返回 ""。
 string _driverHome(string root) {
     string d = _driverZpkg(root, "release");

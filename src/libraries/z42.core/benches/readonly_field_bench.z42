@@ -3,9 +3,9 @@
 //   - ReadonlyLoad 开：LICM 把 field_get 提到 pre-header（每次进循环只读一次）+ 块内 CSE 消重。
 //   - ReadonlyLoad 关（`--opt -readonly-load`）：每迭代重复读堆。
 // A/B 跑法（编两份产物比时间）：
-//   z42b bench <z42.core-with-readonly-load.zpkg>   --format json   # 后
-//   z42b bench <z42.core-no-readonly-load.zpkg>     --format json   # 前（--opt -readonly-load 编）
-// 或 `z42 xtask.zpkg bench stdlib z42.core`（release 全开 = 后）。
+//   z42b bench <z42.core-with-readonly-load.zbin>   --format json   # 后
+//   z42b bench <z42.core-no-readonly-load.zbin>     --format json   # 前（--opt -readonly-load 编）
+// 或 `z42 xtask.zbin bench stdlib z42.core`（release 全开 = 后）。
 //
 // 实测（interp，热循环 15000×15000 迭代、每迭代 3 次 this.factor 读；macOS arm64）：
 //   OFF（--no-opt readonly-load）≈ 13.9s   →   ON（默认）≈ 7.43s   ≈ **1.87×**

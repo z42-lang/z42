@@ -28,15 +28,15 @@ int _reconcileStdlibReadback(string root, string vm, string driver, string libs,
     string snap = Path.Join(scratch, "stdlib-full-snap");
     _resetDir(snap);
     foreach (var m in members) {
-        string z = Path.Join(_memberDist(ws, m, "release"), m + ".zpkg");
-        if (File.Exists(z)) { File.Copy(z, Path.Join(snap, m + ".zpkg")); }
+        string z = Path.Join(_memberDist(ws, m, "release"), m + ".zbin");
+        if (File.Exists(z)) { File.Copy(z, Path.Join(snap, m + ".zbin")); }
         Directory.Delete(_memberDist(ws, m, "release"), true);
     }
     if (_wsReadbackBuild(vm, driver, libs, srcLibs, false) != 0) { ConsoleError.WriteLine("  ✗ stdlib all-cached rebuild failed"); return 1; }
     List<string> bad = new List<string>();
     foreach (var m in members) {
-        string z = Path.Join(_memberDist(ws, m, "release"), m + ".zpkg");
-        if (!_filesEqual(z, Path.Join(snap, m + ".zpkg"))) { bad.Add(m); }
+        string z = Path.Join(_memberDist(ws, m, "release"), m + ".zbin");
+        if (!_filesEqual(z, Path.Join(snap, m + ".zbin"))) { bad.Add(m); }
     }
     if (bad.Count > 0) {
         ConsoleError.WriteLine("  ✗ MISMATCH: all-cached reassembly != full for " + bad.Count.ToString()

@@ -84,7 +84,7 @@ impl ZpkgCandidate {
     /// the first directory that actually contains the file. Enables colocated
     /// dependency resolution (support-colocated-zpkg-deps): an
     /// apphost whose payload + its deps live together (e.g.
-    /// `programs/z42c/z42c.driver.zpkg` next to `z42c.core.zpkg`) resolves
+    /// `programs/z42c/z42c.driver.zbin` next to `z42c.core.zbin`) resolves
     /// those siblings even though they aren't in the stdlib `libs/` dir.
     pub fn build_in_dirs(fs: &dyn Vfs, dirs: &[PathBuf], file_name: &str) -> Result<Self> {
         for dir in dirs {
@@ -109,7 +109,7 @@ fn is_file(fs: &dyn Vfs, path: &Path) -> bool {
     }
 }
 
-/// Scan `dirs` (in caller order) for `.zbin` and `.zpkg` files, reading each one's NSPC
+/// Scan `dirs` (in caller order) for `.zbin` files, reading each one's NSPC
 /// namespace list. Unreadable / non-zpkg / bad-magic files are skipped.
 ///
 /// Returns owned candidates; the caller filters by its own match policy
@@ -127,7 +127,7 @@ pub fn scan_zpkg_candidates(fs: &dyn Vfs, dirs: &[PathBuf]) -> Vec<ZpkgCandidate
         names.dedup();
         for name in names {
             let path = dir.join(&name);
-            if !matches!(path.extension().and_then(|e| e.to_str()), Some("zpkg" | "zbin")) { continue; }
+            if !matches!(path.extension().and_then(|e| e.to_str()), Some("zbin")) { continue; }
             let path_str = match path.to_str() { Some(s) => s, None => continue };
             let namespaces = match cached_zpkg_namespaces(fs, path_str) { Some(v) => v, None => continue };
             out.push(ZpkgCandidate { file_path: path, namespaces });

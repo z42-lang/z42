@@ -86,7 +86,7 @@ title = "My App"   # optional: HTML <title>（默认 = project name）
 apphost = true
 publish_dir = "published"
 bin = "bin/myapp"
-payload = "programs/myapp/myapp.zpkg"
+payload = "programs/myapp/myapp.zbin"
 ```
 
 可执行工程默认启用桌面启动器发布，`apphost = false` 可关闭。`publish_dir` 相对工程目录解析，命令行的 `--output` 优先。`bin` 和 `payload` 是发布目录内的相对路径，分别指定启动器和程序包的位置。自包含发布使用 `link = "static"` 或 `"dynamic"` 选择运行时链接方式。 [发布命令](cli-z42.md)

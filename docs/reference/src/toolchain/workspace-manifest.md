@@ -99,7 +99,7 @@ builder 图模式的外部运行期依赖还须预先位于 `Z42_LIBS`；普通�
 
 ## L6.5 `[workspace.build]` 集中产物
 
-默认按 `artifacts/<包名>/<profile>/` 分开各成员的缓存和分发产物。例如，`greet` 成员的 debug 包位于工作区根下的 `artifacts/greet/debug/dist/greet.zpkg`。
+默认按 `artifacts/<包名>/<profile>/` 分开各成员的缓存和分发产物。例如，`greet` 成员的 debug 包位于工作区根下的 `artifacts/greet/debug/dist/greet.zbin`。
 
 ```toml
 [workspace.build]

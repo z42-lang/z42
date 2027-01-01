@@ -59,7 +59,7 @@ pub(crate) fn decode_private(
     let mut bound = std::collections::HashSet::new();
     // A renamed entry owns its manifest identity, not its file name.
     if let Some(name) = &entry.package_name {
-        bound.insert(format!("{name}.zpkg"));
+        bound.insert(format!("{name}.zbin"));
         bound.insert(format!("{name}.zbin"));
     } else if let Some(name) = Path::new(path).file_name().and_then(|n| n.to_str()) {
         bound.insert(name.to_owned());

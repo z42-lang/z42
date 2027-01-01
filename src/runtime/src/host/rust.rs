@@ -11,14 +11,14 @@
 //!
 //! # fn run() -> anyhow::Result<()> {
 //! let files = Arc::new(MapResolver::new());
-//! files.insert("hello.zpkg", std::fs::read("hello.zpkg")?);
-//! files.insert("z42.core.zpkg", std::fs::read("libs/z42.core.zpkg")?);
+//! files.insert("hello.zbin", std::fs::read("hello.zbin")?);
+//! files.insert("z42.core.zbin", std::fs::read("libs/z42.core.zbin")?);
 //! let host = Host::new(HostConfig {
 //!     exec_mode: HostExecMode::Interp,
 //!     file_resolver: Some(files),
 //!     ..Default::default()
 //! })?;
-//! host.run_app("hello.zpkg", None, Vec::new())?;
+//! host.run_app("hello.zbin", None, Vec::new())?;
 //! # Ok(())
 //! # }
 //! ```
@@ -94,7 +94,7 @@ impl Default for HostConfig {
 /// ```no_run
 /// # use z42::host::rust::MapResolver;
 /// let r = MapResolver::new();
-/// r.insert("z42.core.zpkg", std::fs::read("z42.core.zpkg").unwrap());
+/// r.insert("z42.core.zbin", std::fs::read("z42.core.zbin").unwrap());
 /// ```
 pub struct MapResolver {
     map: std::sync::RwLock<std::collections::HashMap<String, Vec<u8>>>,

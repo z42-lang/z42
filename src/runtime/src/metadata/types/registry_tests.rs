@@ -56,9 +56,9 @@ fn private_base_layout_and_lineage_require_the_same_import_and_arguments() {
     build_package_type_registry(&mut library).unwrap();
     let target = SharedTarget { assembly: AssemblyId(1), module: Arc::new(library) };
     let mut imports = PrivateImports::default();
-    imports.bind("lib.zpkg".into(), target.clone(), Value::Null);
-    imports.fixture_symbol("lib.zpkg", "Lib.Base");
-    imports.fixture_symbol("lib.zpkg", "Lib.Stateful");
+    imports.bind("lib.zbin".into(), target.clone(), Value::Null);
+    imports.fixture_symbol("lib.zbin", "Lib.Base");
+    imports.fixture_symbol("lib.zbin", "Lib.Stateful");
 
     let mut caller = declarations(vec![
         class("Good", Some("Lib.Base<int>")),

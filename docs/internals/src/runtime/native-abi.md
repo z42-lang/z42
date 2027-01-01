@@ -544,7 +544,7 @@ z42.net 改调新方法，旧方法与旧 builtin 一起挂债；种子不再声
 
 | # | 问题 | 倾向 |
 |---|---|---|
-| 1 | Tier 3 的元数据载体：JSON manifest / FlatBuffer / 直接复用 `.zpkg` 形态？ | 重启 Tier 3 时一并定；现有 JSON schema 不构成承诺 |
+| 1 | Tier 3 的元数据载体：JSON manifest / FlatBuffer / 直接复用 `.zbin` 形态？ | 重启 Tier 3 时一并定；现有 JSON schema 不构成承诺 |
 | 2 | 元数据分发位置：与 `.so` 同目录 / 嵌进 ELF section / 包注册表？ | 先同目录，注册表留到 1.0 后 |
 | 3 | `import T from "lib"` 里的 `lib` 是库名（文件系统）还是包名（注册表）？ | 先库名 |
 | 4 | Tier 1 ABI 的稳定性承诺：1.0 之后怎么破坏性变更？ | 等 Tier 1 有外部使用者再定 |

@@ -80,7 +80,7 @@ string _findCompilerZpkg() {
     string[] msDirs = ModuleSearch.Dirs();
     int msI = 0;
     while (msI < msDirs.Length) {
-        string pm = Path.Join(msDirs[msI], "z42c.pipeline.zpkg");
+        string pm = Path.Join(msDirs[msI], "z42c.pipeline.zbin");
         if (File.Exists(pm)) { return pm; }
         msI = msI + 1;
     }
@@ -99,7 +99,7 @@ string _findCompilerZpkg() {
     // ⚠️ 开发树里由 xtask 运行的 z42b 会经 `Z42_PROBING_PATHS` 拿到各编译器成员的 dist（上面①命中
     // z42c.pipeline 自己的 dist，drop-alllibs）；这一档兜底的是没设 probing 的开发树调用。此前靠 Z42_LIBS 碰巧是
     // 混装编译器包的 alllibs 才命中——`build toolchain` 期间不是，macOS 降级为无 hook、Windows package-host 硬失败。
-    string p3 = "artifacts/build/compiler/z42c.driver/release/dist/z42c.pipeline.zpkg";
+    string p3 = "artifacts/build/compiler/z42c.driver/release/dist/z42c.pipeline.zbin";
     if (File.Exists(p3)) { return p3; }
     // 找不到 = **这个部署形态不带编译能力**，不是"路径没配对"。
     //

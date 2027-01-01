@@ -84,7 +84,7 @@ public static class ZpkgBuilder {
     // DEPS 条目（镜像 C# BuildDependencyMap）：每单元 usings → usedDepNs 顺序 AddDepNs；
     // ns→file 经 nsNames/nsFiles 平行表（DepScan 产物）。z42 无交错数组/out 参 →
     // 扁平 (file,ns) 对收集（去重保序）+ 二遍按 file 首现序聚合，holder 返回。
-    // selfZpkgFile（"pkgname.zpkg"）= 当前包自身 zpkg 文件名；nsMap 含 self 后此处过滤自依赖
+    // selfZpkgFile（"pkgname.zbin"）= 当前包自身 zpkg 文件名；nsMap 含 self 后此处过滤自依赖
     // （镜像 C# BuildDependencyMap 的 `if (depFile == selfZpkgName) return` 行）。
     public static ZpkgDepList BuildDependencyMap(ZbcFile[] modules, int moduleCount,
                                                  string[] nsNames, string[] nsFiles, int nsCount,
@@ -145,7 +145,7 @@ public static class ZpkgBuilder {
     // fix-crosspkg-ns-reachability：一个 ns 的**全部**提供包都进 DEPS，不再只取一个。
     //
     // 此前这里在 nsMap 里找到一行就完事（而 nsMap 本身是 ns→单包 first-wins），于是命名空间跨包时
-    // 第二个提供包永远进不了 DEPS —— `Std.Collections` 恒记成 `z42.core.zpkg`，`z42.collections.zpkg`
+    // 第二个提供包永远进不了 DEPS —— `Std.Collections` 恒记成 `z42.core.zbin`，`z42.collections.zbin`
     // 拿不到运行期候选资格 ⇒ `new Stack<int>()` 编得过、跑起来 `MissingSymbolException`。
     // `PackageCompile._unionDeclaredDeps` 是针对这条的**补救**，但它只救得了写了 `[dependencies]`
     // 的工程；单文件的合成清单根本没有那一段。

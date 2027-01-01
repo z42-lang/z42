@@ -17,7 +17,7 @@ exists = ["app/artifacts/debug/dist/src/main.zbc"]
 args = ["build", "app", "--rid", "host", "--jobs", "1", "-o", "out"]
 exit = 0
 stdout_contains = ["DIST-HOOKS-SMOKE: BeforeAssets ran"]
-exists = ["out/src/main.zbc", "out/hooksmoke.zpkg"]
+exists = ["out/src/main.zbc", "out/hooksmoke.zbin"]
 
 [[step]]
 args = ["run", "app"]
@@ -33,14 +33,14 @@ stdout_equals = "hook app"
 args = ["build", "app", "--rid", "browser-wasm", "--jobs", "1"]
 exit = 0
 stdout_contains = ["DIST-HOOKS-SMOKE: BeforeAssets ran"]
-exists = ["app/artifacts/debug/dist/packed/hooksmoke.zpkg", "app/artifacts/debug/dist/src/main.zbc"]
+exists = ["app/artifacts/debug/dist/packed/hooksmoke.zbin", "app/artifacts/debug/dist/src/main.zbc"]
 absent = ["app/artifacts/debug/dist/packed/src/main.zbc"]
 
 [[step]]
 args = ["export", "app", "--rid", "host", "-o", "ide"]
 exit = 0
 stdout_contains = ["DIST-HOOKS-SMOKE: BeforeAssets ran"]
-exists = ["ide/payload/app.zpkg"]
+exists = ["ide/payload/app.zbin"]
 
 [[step]]
 args = ["publish", "app", "--rid", "host", "-o", "delivery"]

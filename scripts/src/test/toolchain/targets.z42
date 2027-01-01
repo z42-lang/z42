@@ -31,10 +31,10 @@ bool _smokeBegin(string toml, string title) {
     return true;
 }
 
-// True when the release build-tree stdlib exists (z42.core.zpkg present). The
+// True when the release build-tree stdlib exists (z42.core.zbin present). The
 // A gate leg that offloaded stdlib can skip its unnamed fixture sweep.
 bool _releaseStdlibReady(string root) {
-    return File.Exists(Path.Join(_libsDir(root), "z42.core.zpkg"));
+    return File.Exists(Path.Join(_libsDir(root), "z42.core.zbin"));
 }
 
 // `xtask test toolchain builder [--target name]` / `xtask bench targets [name]` core. kind =
@@ -123,7 +123,7 @@ int _smokeDevTargetInternal(string root, TargetTooling tt) {
     foreach (var t in new string[] { "internals_tests", "dirunit" }) {
         string distDir = Path.Join(Path.Join(targetsRoot, t), "dist");
         Directory.Create(distDir);
-        File.WriteAllText(Path.Join(distDir, "dt.internal.zpkg"), "STALE-COLOCATED-PARENT-COPY");
+        File.WriteAllText(Path.Join(distDir, "dt.internal.zbin"), "STALE-COLOCATED-PARENT-COPY");
     }
     int rc = _exec(_z42bVerb(root, tt, "test").Arg(toml));
     if (rc != 0) {

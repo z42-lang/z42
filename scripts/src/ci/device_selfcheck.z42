@@ -30,8 +30,8 @@ void _ciSetupSdkChecks(string root) {
         string pkgDir = Path.Join(dir, "fake-sdk");
         _scWrite(pkgDir, "z42", "#!/bin/sh\necho 'z42 0.9.0-nightly'\n");
         _scWrite(pkgDir, "bin/z42vm", "#!/bin/sh\necho 'z42vm 0.9.0'\n");
-        _scWrite(pkgDir, "programs/z42c/z42c.driver.zpkg", "driver");
-        _scWrite(pkgDir, "libs/z42.core.zpkg", "core");
+        _scWrite(pkgDir, "programs/z42c/z42c.driver.zbin", "driver");
+        _scWrite(pkgDir, "libs/z42.core.zbin", "core");
         _makeExe(Path.Join(pkgDir, "z42"));
         _makeExe(Path.Join(pkgDir, "bin/z42vm"));
         string tarPath = Path.Join(dir, "fake-sdk.tar.gz");

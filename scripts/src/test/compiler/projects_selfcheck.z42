@@ -13,12 +13,12 @@ int _selfcheckCompilerProjects(string root, string vm, string flat, string drive
             "namespace CompilerProjectSmoke;\nusing Std.Harness;\n[Test] void test_selected_project() {}\n");
         string dist = Path.Join(dir, "out/payload");
         Directory.Create(dist);
-        string stale = Path.Join(dist, "old.zpkg");
+        string stale = Path.Join(dist, "old.zbin");
         File.WriteAllText(stale, "this stale package must never be executed");
         if (_runCompilerTestProject(root, vm, flat, driver, builder, _findManifest(dir).ManifestPath) != 0) {
             throw new Exception("compiler projects: canonical manifest, declared layout or main product selection");
         }
-        if (!File.Exists(stale) || !File.Exists(Path.Join(dist, "compiler-project-smoke.zpkg"))) {
+        if (!File.Exists(stale) || !File.Exists(Path.Join(dist, "compiler-project-smoke.zbin"))) {
             throw new Exception("compiler projects: expected main product beside retained stale package");
         }
     } finally { Directory.Delete(dir, true); }
@@ -44,7 +44,7 @@ void _selfcheckBootstrapInput(string root) {
             + "[plugins]\n\"input.hook\"={include=[\"hook.z42\"]}\n"
             + "[dependencies]\n\"input.dep\"={path=\"../dep\",version=\"*\",deploy=\"sdk\"}\n"
             + "[build]\nincremental=false\n");
-        string prerequisite = Path.Join(libs, "input.dep.zpkg");
+        string prerequisite = Path.Join(libs, "input.dep.zbin");
         File.WriteAllText(prerequisite, "existence guard fixture; never compiled or loaded");
         string input = _bootstrapInputManifest(toml, staged, libs);
         TomlValue parsed = TomlValue.Parse(File.ReadAllText(input));

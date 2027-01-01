@@ -163,7 +163,7 @@ void test_known_keys_audit_clean() {
                 + "[tests]\ninclude = [\"tests/*.z42\"]\nauto = false\n[tests.dependencies]\n\"z42.harness\" = \"0.1.0\"\n"
                 + "[[test]]\nname = \"t\"\ninclude = [\"t.z42\"]\ntest = true\n"
                 + "[[exe]]\nname = \"e\"\ninclude = [\"e.z42\"]\n"
-                + "[platform.desktop]\napphost = true\npublish_dir = \"p\"\nbin = \"bin/k\"\npayload = \"k.zpkg\"\nlink = \"dynamic\"\n"
+                + "[platform.desktop]\napphost = true\npublish_dir = \"p\"\nbin = \"bin/k\"\npayload = \"k.zbin\"\nlink = \"dynamic\"\n"
                 + "[platform.wasm]\ntitle = \"w\"\n"
                 + "[native.foo]\ndir = \"prebuilt\"\n"
                 + "[lints]\nZ9002 = \"error\"\nwarnings_as_errors = true\n"

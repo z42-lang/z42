@@ -60,7 +60,7 @@ void test_cross_package_must_dispose_enforces_e0513_and_allows_using() {
     if (libs == "") { return; }
     string[] baseDirs = _depDirs(libs);
 
-    // 1. 编译导出 `[MustDispose] ScopeGuard : IDisposable` 的生产者包并写出 packed .zpkg。
+    // 1. 编译导出 `[MustDispose] ScopeGuard : IDisposable` 的生产者包并写出 packed .zbin。
     string prodSrc = "namespace DemoGuard;\n"
         + "[MustDispose]\n"
         + "public sealed class ScopeGuard : IDisposable {\n"
@@ -80,7 +80,7 @@ void test_cross_package_must_dispose_enforces_e0513_and_allows_using() {
 
     string tmpDir = Path.Join(_tmpRoot(), "must-dispose-crosspkg");
     Directory.Create(tmpDir);
-    string zpkgPath = Path.Join(tmpDir, "demo.guard.zpkg");
+    string zpkgPath = Path.Join(tmpDir, "demo.guard.zbin");
     try {
         File.WriteAllBytes(zpkgPath, ZpkgWriter.WritePacked(prodArt.Z, true).ToBytes());
 

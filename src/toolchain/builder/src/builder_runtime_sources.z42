@@ -18,14 +18,14 @@ bool[] _builderRuntimeSourceMask(ProjectManifest root, string rootDist, ClosureP
         List<string> names = new List<string>();
         int d = 0;
         while (d < manifest.DepCount) { names.Add(manifest.Deps[d].Name); d = d + 1; }
-        string path = Path.Join(dist, manifest.Project.Name + ".zpkg");
+        string path = Path.Join(dist, manifest.Project.Name + ".zbin");
         ZpkgInfo info = ZpkgReader.Open(File.ReadAllBytes(path), path);
         if (info == null) { throw new Exception("cannot read runtime source package: " + path); }
         foreach (var file in ZpkgReader.ReadDependencies(info)) {
             if (_builderBinary(file)) { names.Add(Path.GetFileNameWithoutExtension(file)); }
         }
         foreach (var name in names) {
-            string policy = _builderPrebuiltDeploy(manifest, name + ".zpkg");
+            string policy = _builderPrebuiltDeploy(manifest, name + ".zbin");
             if (policy == "shared" || _builderIsFileReference(manifest, name)) { continue; }
             int i = 0;
             while (i < closure.Count) {

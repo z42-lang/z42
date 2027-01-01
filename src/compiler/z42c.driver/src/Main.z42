@@ -1,6 +1,6 @@
 // z42c driver — 自举编译器 CLI 入口（= z42c）。
 // 命令面由 `DriverCommand`（基于 `Std.Cli.Command`）声明式定义：
-//   z42c build          [<target>] [options]       编译工程或工作区到 .zpkg
+//   z42c build          [<target>] [options]       编译工程或工作区到 .zbin
 //   z42c emit-zbc       <file.z42> <out> [--opt-all] 单文件编译到裸 .zbc
 //   z42c emit-zbc-batch <manifest>                 共享一次依赖扫描的批量单文件 .zbc 编译
 //   z42c dump           <keywords|tokens|ast|doc|bound|ir> [...] 编译阶段中间表示转储

@@ -64,14 +64,14 @@ pub(crate) fn candidates(name: &str, policy: &NativeLoading) -> Vec<PathBuf> {
 当前唯一的组件私有 native 库是 REPL 的 `libz42_repl`（host-only 行编辑器 cdylib，详见
 [native-extensions.md](native-extensions.md)的 C ABI / 回调机制）。它的
 「消费方 zpkg 目录」= interactive apphost 的 payload 目录 **`<sdk>/programs/z42i/`**（`z42i` 的
-`z42.interactive.zpkg` 就在那）。
+`z42.interactive.zbin` 就在那）。
 
 - **产出 + 打包**：`libz42_repl` 由 **z42.repl 自己的 build hook**
   （`repl/hooks/hooks.z42` 的 `ProvideNative`）在 `z42b publish z42.interactive` 时现场
   `cargo build -p z42-repl` 产出，经 `_pubBundleProjectNativeDeps` 沿 path-dep 闭包平铺进
   `programs/z42i/`——packaging 只整目录拷 publish 输出，无 repl 特殊处理。`_pkgInstallZ42vm` **不**往 `bin/` 放 repl 库；`_copyNativeLibs` 按精确文件名
   白名单拷（`_isEmbedLib` / `_isNativeExtLib`），repl 不在名单里（hook 把它建进共享 cargoOut，白名单防其漏进 `<sdk>/native/`）。
-- **发现**：`z42i` 的入口是 `programs/z42i/z42.interactive.zpkg`，它所在的目录就是上面那条规则
+- **发现**：`z42i` 的入口是 `programs/z42i/z42.interactive.zbin`，它所在的目录就是上面那条规则
   登记的程序目录，运行时里不写死库名或 `programs/z42i/`。查找序：`Z42_NATIVE_PATH` →
   `<exe>/../native/` → `<exe>/native/` → `<exe>/`（开发树的 cargo target 目录，与 z42vm 同目录）→
   Core 映像所在目录 → 入口程序目录 `<sdk>/programs/z42i/`。

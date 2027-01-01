@@ -6,8 +6,8 @@
 // 解析规则（按条目形态）：
 //   · 名字条目：名 = 条目名，版本 = 条目版本串；
 //   · `path = "<dir>"`：定位插件工程清单（须 kind = "plugin" 且名字一致）→ 版本取该清单的 version；
-//   · `path = "x.zpkg"`：读产物（须带插件能力位、META 名与条目一致）→ 版本取 META。
-// release 加验（#11，防把坏件钉进发布件）：path 条目要求产物 dist/<name>.zpkg 存在、头能力位非零、
+//   · `path = "x.zbin"`：读产物（须带插件能力位、META 名与条目一致）→ 版本取 META。
+// release 加验（#11，防把坏件钉进发布件）：path 条目要求产物 dist/<name>.zbin 存在、头能力位非零、
 // META 名/版本与解析值一致；dev（#12 快路径）只读清单/产物头、不代建不查 dist。
 // 失败 → 经 reporter 报构建级错误并返回 null；调用方判**构建失败**——「携带了却给不出可解析条目」不许静默落空。
 namespace Z42.Pipeline;
@@ -54,7 +54,7 @@ public static class PluginCarry {
                     return null;
                 }
             }
-            else if (e.Path.EndsWith(".zpkg")) {
+            else if (e.Path.EndsWith(".zbin")) {
                 string zp = Path.IsRooted(e.Path) ? e.Path : Path.Join(projectDir, e.Path);
                 ZpkgInfo info = _open(zp);
                 if (info == null) {
@@ -102,10 +102,10 @@ public static class PluginCarry {
         return version;
     }
 
-    // release 验产物：dist/<name>.zpkg 在、能力位非零、名/版本与清单一致。
+    // release 验产物：dist/<name>.zbin 在、能力位非零、名/版本与清单一致。
     static bool _verifyDist(string name, string dir, ProjectManifest cpm, string version, IBuildReporter rep) {
         BuildLayout bl = BuildLayout.Resolve(cpm, dir, true);
-        string dist = Path.Join(bl.DistDir, name + ".zpkg");
+        string dist = Path.Join(bl.DistDir, name + ".zbin");
         ZpkgInfo zi = _open(dist);
         if (zi == null) {
             rep.Fail("[plugins.export] `" + name + "` 的 release 验证失败："
@@ -162,7 +162,7 @@ public static class PluginCarry {
             ZpkgInfo info = PluginCarry._depInfo(dep, depDirs, depDirsN);
             if (info == null) { continue; }
             foreach (string file in ZpkgReader.ReadDependencies(info)) {
-                string next = file.EndsWith(".zpkg") ? file.Substring(0, file.Length - 5) : file;
+                string next = file.EndsWith(".zbin") ? file.Substring(0, file.Length - 5) : file;
                 PluginCarry._enqueue(queue, seen, next);
             }
             bool lenient = pm.Project.Name.StartsWith(dep + ".");
@@ -217,7 +217,7 @@ public static class PluginCarry {
             string problem = "";
             ZpkgInfo pz = null;
             if (got.Length == 0) {
-                problem = "（" + pver + "），但插件目录里没有 " + pname + ".zpkg（" + PluginCarry._searchedNote()
+                problem = "（" + pver + "），但插件目录里没有 " + pname + ".zbin（" + PluginCarry._searchedNote()
                     + "）——携带是发布承诺：把该插件放进插件目录（Z42_PLUGINS / Z42_HOME/plugins），或用 [plugins] `"
                     + pname + "` = false 关闭它。";
             } else {
@@ -249,14 +249,14 @@ public static class PluginCarry {
         return true;
     }
 
-    // ambient 阶段的携带方：解析域里各目录的 *.zpkg 名（去重、按名排序——确定性）。编译器域包不作携带载体
+    // ambient 阶段的携带方：解析域里各目录的 *.zbin 名（去重、按名排序——确定性）。编译器域包不作携带载体
     // （`IsToolchainProject`）：它们不面向用户工程分发，且冷自举时 flat 里躺着上一代 driver——打开它会把
     // 双代 driver 拉进同一进程。
     private static string[] _ambientCarriers(string[] depDirs, int depDirsN) {
         var acc = new StrMap();
         int d = 0;
         while (d < depDirsN) {
-            string[] files = Path.Glob(depDirs[d], "*.zpkg");
+            string[] files = Path.Glob(depDirs[d], "*.zbin");
             int f = 0;
             while (f < files.Length) {
                 string nm = Path.GetFileName(files[f]);
@@ -276,7 +276,7 @@ public static class PluginCarry {
     private static ZpkgInfo _depInfo(string dep, string[] depDirs, int depDirsN) {
         int d = 0;
         while (d < depDirsN) {
-            string cand = Path.Join(depDirs[d], dep + ".zpkg");
+            string cand = Path.Join(depDirs[d], dep + ".zbin");
             if (File.Exists(cand)) {
                 try { return DepScanCache.Get(cand).Z; } catch (Exception ex) { return null; }
             }
@@ -285,12 +285,12 @@ public static class PluginCarry {
         return null;
     }
 
-    // 插件目录按名找 `<name>.zpkg`——刻意不查依赖目录（那是运行期解析域，插件混进去会污染包枚举）。找不到 ⇒ ""。
+    // 插件目录按名找 `<name>.zbin`——刻意不查依赖目录（那是运行期解析域，插件混进去会污染包枚举）。找不到 ⇒ ""。
     private static string _inPluginDirs(string name) {
         string[] dirs = PluginDirs.Search();
         int d = 0;
         while (d < dirs.Length) {
-            string cand = Path.Join(dirs[d], name + ".zpkg");
+            string cand = Path.Join(dirs[d], name + ".zbin");
             if (File.Exists(cand)) { return cand; }
             d = d + 1;
         }

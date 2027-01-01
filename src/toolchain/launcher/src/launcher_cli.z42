@@ -5,7 +5,7 @@
 //   - 原样转发 z42b：new / build / test / bench / clean（launcher 不直连 z42c）
 //   - 原样转发 z42i：repl（剥离 VM 级 --mode / --config / --set 后启动交互进程）
 //   - 原样转发 z42d：doc
-//   - 简写与别名：`z42 version`、`z42 help [<cmd>...]`、`z42 <app.zbin|.zpkg|.zbc|.z42> [-- args]`
+//   - 简写与别名：`z42 version`、`z42 help [<cmd>...]`、`z42 <app.zbin|.zbc|.z42> [-- args]`
 namespace Z42Launcher;
 
 using Std.IO;
@@ -251,11 +251,11 @@ sealed class WorkloadUninstallCommand : Command {
 int _forwardZ42b(string[] argv) { return _forwardZ42b(argv, "", ""); }
 
 int _forwardZ42b(string[] argv, string extraKey, string extraVal) {
-    return _forwardProgram("z42b", "programs/z42b/z42.builder.zpkg", argv, extraKey, extraVal);
+    return _forwardProgram("z42b", "programs/z42b/z42.builder.zbin", argv, extraKey, extraVal);
 }
 
 int _forwardZ42d(string[] argv) {
-    return _forwardProgram("z42d", "programs/z42d/z42.devtools.zpkg", argv, "", "");
+    return _forwardProgram("z42d", "programs/z42d/z42.devtools.zbin", argv, "", "");
 }
 
 int _forwardProgram(string tool, string rel, string[] argv, string extraKey, string extraVal) {
@@ -292,7 +292,7 @@ void _printReplHelp() {
     Console.WriteLine("  .exit / .quit  quit the REPL (or Ctrl-D)");
 }
 
-// repl → z42i：`z42vm [--mode m] [--set k=v]... programs/z42i/z42.interactive.zpkg -- <argv>`。
+// repl → z42i：`z42vm [--mode m] [--set k=v]... programs/z42i/z42.interactive.zbin -- <argv>`。
 // 单遍解析跳过 `-c` 后的表达式值，避免 `z42 repl -c "--mode"` 被误剥成 launcher 选项。
 int _forwardRepl(string[] argv) {
     string cfgOpt = "";
@@ -337,7 +337,7 @@ int _forwardRepl(string[] argv) {
 }
 
 int _spawnReplVm(string modeOpt, string cfgOpt, string[] setBuf, int setN, string[] z42iArgs, int z42iN) {
-    string z42i = Path.Join(_home(), "programs/z42i/z42.interactive.zpkg");
+    string z42i = Path.Join(_home(), "programs/z42i/z42.interactive.zbin");
     if (!File.Exists(z42i)) {
         ConsoleError.WriteLine("z42: REPL not found at " + z42i + " — reinstall z42");
         return 2;

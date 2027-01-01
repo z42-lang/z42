@@ -44,7 +44,7 @@ int _componentVerify(string root, string pkg, string profile) {
         patch = _exec(new Process("codesign").Arg("--force").Arg("--sign").Arg("-").Arg(test));
         if (patch != 0) { return patch; }
     }
-    string probe = Path.Join(work, "engine.zpkg");
+    string probe = Path.Join(work, "engine.zbin");
     int c = _componentCompileProbe(root, pkg, profile, work); if (c != 0) { return c; }
     ProcessResult result = _componentFixtureProcess(test, native, probe, Path.Join(pkg, "libs"))
         .Arg("--test-threads=1").Arg("--nocapture").Run();

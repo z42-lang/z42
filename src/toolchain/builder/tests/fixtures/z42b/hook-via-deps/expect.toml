@@ -1,4 +1,4 @@
-desc = "deps-plugin-routing：[dependencies] 声明的插件 zpkg 读头分流加载 BuildHooks，普通 .zpkg 继续用于编译依赖（两 hook 都执行）"
+desc = "deps-plugin-routing：[dependencies] 声明的插件 zpkg 读头分流加载 BuildHooks，普通 .zbin 继续用于编译依赖（两 hook 都执行）"
 [[step]]
 args = ["build", "{case}/pluga"]
 exit = 0
@@ -13,17 +13,17 @@ args = ["build", "{case}/ordinary"]
 exit = 0
 [[step]]
 tool = "copy"
-from = "leaf/artifacts/debug/dist/hp.leaf.zpkg"
+from = "leaf/artifacts/debug/dist/hp.leaf.zbin"
 to = "ordinary/artifacts/debug/dist/"
 [[step]]
 args = ["build", "{case}/z42.toml"]
 exit = 0
 output_contains = ["HOOK-PLUGIN-SMOKE: A BeforeCompile", "HOOK-PLUGIN-SMOKE: B BeforeCompile"]
-exists = ["artifacts/debug/dist/hp.lib.zpkg", "artifacts/debug/dist/hp.leaf.zpkg"]
-absent = ["artifacts/debug/dist/hp.a.zpkg", "artifacts/debug/dist/hp.b.zpkg"]
+exists = ["artifacts/debug/dist/hp.lib.zbin", "artifacts/debug/dist/hp.leaf.zbin"]
+absent = ["artifacts/debug/dist/hp.a.zbin", "artifacts/debug/dist/hp.b.zbin"]
 
 [[step]]
 tool = "run"
-target = "artifacts/debug/dist/hp.app.zpkg"
+target = "artifacts/debug/dist/hp.app.zbin"
 exit = 0
 stdout_equals = "42"

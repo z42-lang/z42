@@ -4,13 +4,13 @@
 
 z42 项目生命周期与构建编排器：基于 `Std.Cli.Command` 提供 `new` / `build` / `test` / `bench` / `clean` 与桌面端 `publish`。
 读 `z42.toml` / 工作区清单 / `-p` / `--rid` → 负责工作区 `default_members` 规划、成员间产物可见性（`WsSiblings`）、`BuildHooks` 相位注入、反射式 `[Test]` / `[Benchmark]` 执行以及桌面端 apphost 打包。
-编译为 `z42.builder.zpkg`（Exe-mode），由 launcher 单向转发调用（`z42 new` / `build` / `test` / `bench` / `clean` / 桌面端 `publish`），也可直接运行 `bin/z42b`。
+编译为 `z42.builder.zbin`（Exe-mode），由 launcher 单向转发调用（`z42 new` / `build` / `test` / `bench` / `clean` / 桌面端 `publish`），也可直接运行 `bin/z42b`。
 
 类比关系（沿用 launcher 的「z42 源 → zpkg → apphost」模式）：
 
 ```
-src/toolchain/builder/src/*.z42  →  z42b.zpkg  →  apphost z42b
-（同 launcher 模式：launcher/src/*.z42 → launcher.zpkg → z42）
+src/toolchain/builder/src/*.z42  →  z42b.zbin  →  apphost z42b
+（同 launcher 模式：launcher/src/*.z42 → launcher.zbin → z42）
 ```
 
 **不做**：
@@ -52,7 +52,7 @@ xtask test stdlib       # z42b 作为 [Test] 运行器跑全部 stdlib 单元
 `builder/z42.toml` 中的 `[[bench]]` 声明了四包菱形构建基准 `package-graph`。
 从仓库根运行 `z42 bench src/toolchain/builder --list` 可列出该目标。
 测试夹具和串行参考构建在计时前准备。每次测量包含父进程及 worker 启动，full-reset 场景还包含清除夹具产物。
-默认测量本次构建的 builder，也可以用 `Z42_PACKAGE_BENCH_BUILDER` 指定被测的 `z42.builder.zpkg`。基准按串行参考核对主包及 release sidecar 哈希，不代替真实工程整体 A/B。
+默认测量本次构建的 builder，也可以用 `Z42_PACKAGE_BENCH_BUILDER` 指定被测的 `z42.builder.zbin`。基准按串行参考核对主包及 release sidecar 哈希，不代替真实工程整体 A/B。
 
 `tests/fixtures/` 放 harness 驱动的夹具工程，不是 `[Test]` 单元。常规 CLI 断言用
 [z42b 夹具](tests/fixtures/z42b/README.md)的 `expect.toml`，复用通用引擎；状态构造与插件顺序检查保留专用代码。约定见
@@ -72,7 +72,7 @@ xtask test stdlib       # z42b 作为 [Test] 运行器跑全部 stdlib 单元
 | `src/builder_hooks.z42` | 项目 build hook 注入：`[plugins]` 里带 hook 位的插件（工程条目经 ICompiler 代建）反射全部 `BuildHooks` 具体类，多者经 `CompositeBuildHooks` 按声明序调用；`[dependencies]` 的预构建包先按包类型分流，普通库进入编译解析域，exe 按 deploy 策略装配其产物与 DEPS 闭包。哪些包是插件、依赖库里携带了哪些插件，判据与 z42c 是同一份（`z42c.pipeline` 的 `PluginResolution.TryRouteDeps` 与 `PluginCarry.CollectCarried`），这里只取 hook 位加载；旧 `[build] hooks` 目录写法已删除（1b） |
 | `src/builder_prebuilt_deps.z42` | 普通预构建依赖按声明所在工程解析。构建独立 exe 时，根工程和源码 path 闭包成员的预构建运行依赖共同装配，使用各自的 deploy 策略与同一份目标路径冲突检查。 |
 | `src/builder_new.z42` | **`new` 脚手架**：生成 z42.toml + src 模板（exe/lib）+ .gitignore + README；工程名校验、`--path` 为父目录 |
-| `src/builder_test.z42` | **test / bench**：反射式 `[Test]`/`[Benchmark]` 运行器。target 双形态：已编译 `.zbc/.zpkg` 直跑 / 工程 `z42.toml`（或无 target）→ compile-then-test |
+| `src/builder_test.z42` | **test / bench**：反射式 `[Test]`/`[Benchmark]` 运行器。target 双形态：已编译 `.zbc/.zbin` 直跑 / 工程 `z42.toml`（或无 target）→ compile-then-test |
 | `src/builder_workspace.z42` | **工作区根**：`_wsDispatch` 判目标、按 `WorkspacePlan.PlanDefault` / `PlanLayout` 逐成员跑；`WsSiblings` 登记本轮已建成员（编译期排在 Z42_LIBS 前、path 闭包复用、测试产物旁并置）|
 | `src/builder_dev_targets.z42` | test / bench 目标从真 manifest 解析并在内存派生 `ProjectManifest`（保留父包身份）|
 | `src/builder_publish.z42` | **desktop publish**：产 apphost + `[platform.desktop]` `bin`/`payload` 布局 + 依赖/native/payload 落位；launcher 转发 `z42 publish` 至此 |

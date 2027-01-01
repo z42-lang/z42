@@ -17,12 +17,12 @@ zpkg minor <旧> not supported (writer is at <新>)
 **解法：让 CI 先把新格式工具链建出来，下载回本地 overlay 成种子**——种子与 cargo VM 同为新格式之后，
 warm 建 / 测 / fixture 重生全部走通，两代自举彻底不需要。
 
-> zpkg 是可移植字节码——linux 建出的 `z42c.driver.zpkg` 也能在 macOS 的 cargo VM 上跑（CI 的 macOS /
+> zpkg 是可移植字节码——linux 建出的 `z42c.driver.zbin` 也能在 macOS 的 cargo VM 上跑（CI 的 macOS /
 > Windows job 一直这么用），所以只需 linux 一份 artifact。
 
 ## 一、bump 清单（唯一 SoT）
 
-改 `.zbc` / `.zpkg` wire 格式（新 opcode / 新 section / 已定义 section 字段语义变化）时，**单次 commit 必须同步以下各处**，
+改 `.zbc` / `.zbin` wire 格式（新 opcode / 新 section / 已定义 section 字段语义变化）时，**单次 commit 必须同步以下各处**，
 否则 Rust reader 的 strict-pin 校验、`zbc_compat` 字节基线、或 z42c golden hex 单测任一会 fail。
 
 ### 版本常量坐标（唯一真相表）
@@ -85,7 +85,7 @@ z42 pre-1.0 是 **strict-pin**：Rust reader 精确匹配 writer 的 major + min
 7. **`format/versions.rs`** — `ZPKG_VERSION_MINOR` 同步；上方 zpkg changelog 注释块追加一行（指明耦合的 inner zbc minor）。
 8. **[zpkg.md](../formats/zpkg.md)** — 页内不写当前版本号；只有 outer 布局变化时才改对应章节。
    zpkg 的逐 minor 记录写在写端常量旁（步骤 6 已覆盖）。
-9. **regen zpkg-format fixture** — 覆写 `src/compiler/z42.binary/tests/fixtures/zpkg-format/*/source.zpkg`
+9. **regen zpkg-format fixture** — 覆写 `src/compiler/z42.binary/tests/fixtures/zpkg-format/*/source.zbin`
    （该目录下全部 committed 基线）。
    每个 fixture 目录自带 **committed 构建配方 `<fixture>.z42.toml`**：`[project].pack` 决定 packed / indexed，
    是否带 `--release` 决定 strip / sidecar。完整重生命令见
@@ -130,10 +130,10 @@ gh run download $RUN -n toolchain-ubuntu-latest -D /tmp/tc
 rm -rf artifacts/build/compiler artifacts/build/libraries
 cp -R /tmp/tc/artifacts/build/compiler   artifacts/build/
 cp -R /tmp/tc/artifacts/build/libraries  artifacts/build/
-cp    /tmp/tc/artifacts/xtask/xtask.zpkg artifacts/xtask/xtask.zpkg
+cp    /tmp/tc/artifacts/xtask/xtask.zbin artifacts/xtask/xtask.zbin
 ```
 
-🔴 **`xtask.zpkg` 很可能比 `libraries/` 旧一代——拷完必须重建它。** artifact 里的 `xtask.zpkg` 是流水线
+🔴 **`xtask.zbin` 很可能比 `libraries/` 旧一代——拷完必须重建它。** artifact 里的 `xtask.zbin` 是流水线
 **早期**用**种子 stdlib** 建的，同一个 artifact 里的 `libraries/` 是**末期**的新格式产物，两者差一代。
 症状是一个离现场很远的缺符号：
 
@@ -148,14 +148,14 @@ Error: uncaught exception: Std.MissingSymbolException:
 修法是用刚 overlay 进来的新 z42c 直接编 xtask 源：
 
 ```bash
-rm -f artifacts/xtask/xtask.zpkg artifacts/xtask/xtask.zsym    # 不删则 publish 不重编
+rm -f artifacts/xtask/xtask.zbin artifacts/xtask/xtask.zsym    # 不删则 publish 不重编
 Z42_LIBS="$PWD/artifacts/intermediate/libraries/flat/release" \
   artifacts/build/runtime/release/z42vm \
-  artifacts/build/compiler/z42c.driver/release/dist/z42c.driver.zpkg \
+  artifacts/build/compiler/z42c.driver/release/dist/z42c.driver.zbin \
   -- build scripts/xtask.z42.toml --release
 ```
 
-⚠️ **不要**手工把某个 `.zpkg` 拷进 `Z42_LIBS` 去「修」依赖——那会弄坏依赖解析，报
+⚠️ **不要**手工把某个 `.zbin` 拷进 `Z42_LIBS` 去「修」依赖——那会弄坏依赖解析，报
 「A skipped package is invisible to dependency resolution」外加一片**假的** `undefined: <Type>` /
 `undefined function`，离真因更远。
 
@@ -180,12 +180,12 @@ xtask test                                   # 完整 GREEN，含自举不动点
 
 ```bash
 VM=$PWD/artifacts/build/runtime/release/z42vm
-Z42C=$(find /tmp/tc -name z42c.driver.zpkg | head -1)
+Z42C=$(find /tmp/tc -name z42c.driver.zbin | head -1)
 LIBS=$PWD/artifacts/intermediate/libraries/flat/release
 # 临时工程：name 用 demo.minimal / demo.multi / demo.indexed（按 fixture 目录名对应），kind=lib
 #   packed → --release；indexed → 无 --release（另产散装 source.zbc）
 Z42_LIBS="$LIBS" "$VM" "$Z42C" -- build <temp>/demo.minimal.z42.toml --release
-cp <temp>/dist/demo.minimal.zpkg src/compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg
+cp <temp>/dist/demo.minimal.zbin src/compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zbin
 # indexed 另拷 dist/source.zbc → indexed-minimal/source.zbc（散装 + FILE 段 hash 自动同步）
 ```
 

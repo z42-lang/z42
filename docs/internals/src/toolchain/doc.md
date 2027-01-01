@@ -14,7 +14,7 @@
 
 ```
 z42 doc <args>                      launcher：`doc` 原样转发
-  └─ z42vm programs/z42d/z42.devtools.zpkg -- doc <args>
+  └─ z42vm programs/z42d/z42.devtools.zbin -- doc <args>
        └─ DocCommand                定索引根、校验选项、选择入口并输出结果
             ├─ 默认查询 → DocQuery.Run
             │    ├─ BuildIndex      从源码建索引，按文件复用缓存

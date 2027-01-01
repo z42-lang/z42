@@ -10,8 +10,8 @@ namespace Z42Xtask;
 
 // `package dev-sdk [--out <dir>]` — assemble the current toolchain into a `.z42` layout
 // consumable by `--toolchain <dir>`:
-//   <out>/programs/z42c/*.zpkg   (z42c members)
-//   <out>/libs/*.zpkg + *.zsym   (stdlib flat)
+//   <out>/programs/z42c/*.zbin   (z42c members)
+//   <out>/libs/*.zbin + *.zsym   (stdlib flat)
 //   <out>/bin/z42vm[.exe]        (host VM)
 //   <out>/bin/{z42,z42c,z42b,z42d,z42i} + programs/<app>/   (apphosts, from each toml's publish_dir)
 // Default --out = artifacts/.z42 (the local SDK set). outOpt is the raw `--out` value
@@ -30,7 +30,7 @@ int _packageDevSdk(string outOpt, bool bundleGoldens = false) {
     string cargoOut = _runtimeOut(root, "release");
     string vmName = Platform.IsWindows() ? "z42vm.exe" : "z42vm";
     if (_devSdkMissing(_driverZpkg(root, "release"), "build compiler")
-        || _devSdkMissing(Path.Join(_libsDir(root), "z42.core.zpkg"), "build stdlib")
+        || _devSdkMissing(Path.Join(_libsDir(root), "z42.core.zbin"), "build stdlib")
         || _devSdkMissing(Path.Join(cargoOut, vmName), "build runtime")) {
         return 1;
     }
@@ -44,7 +44,7 @@ int _packageDevSdk(string outOpt, bool bundleGoldens = false) {
     string[] members = _compilerMembers(root);
     foreach (var m in members) {
         string distDir = _compilerMemberDist(root, m, "release");
-        _copyIfExists(Path.Join(distDir, m + ".zpkg"), Path.Join(z42cDir, m + ".zpkg"));
+        _copyIfExists(Path.Join(distDir, m + ".zbin"), Path.Join(z42cDir, m + ".zbin"));
         _copyIfExists(Path.Join(distDir, m + ".zsym"), Path.Join(z42cDir, m + ".zsym"));
     }
     Console.WriteLine("  ✓ programs/z42c/ (" + members.Length.ToString() + " pkgs)");
@@ -137,8 +137,8 @@ void _devSdkMergeApphosts(string root, string outDir) {
 }
 
 // ── package ci ───────────────────────────────────────────────────────────────────
-// Stage ONLY the .zpkg/.zsym products (z42c per-member dist + stdlib flat dist +
-// per-member dist + xtask.zpkg) into <dest> for upload as the `toolchain-<os>` CI
+// Stage ONLY the .zbin/.zsym products (z42c per-member dist + stdlib flat dist +
+// per-member dist + xtask.zbin) into <dest> for upload as the `toolchain-<os>` CI
 // artifact. NOT z42vm or cargo intermediates — consuming jobs cargo-build their
 // own host z42vm.
 int _packageCi(string dest) {
@@ -155,21 +155,21 @@ int _packageCi(string dest) {
     if (Directory.Exists(pluginsSrc)) {
         string pluginsDst = Path.Join(dest, _rootRel(root, pluginsSrc));
         Directory.Create(pluginsDst);
-        _stageCopyExt(pluginsSrc, pluginsDst, "*.zpkg");
+        _stageCopyExt(pluginsSrc, pluginsDst, "*.zbin");
     }
     // 2. stdlib per-member dist (warm-seed self-build inputs)
     _stageMembers(_libsBuildRoot(root), dest, _rootRel(root, _libsBuildRoot(root)));
-    // 3. z42c compiler per-member dist (incl z42c.driver.zpkg = warm seed)
+    // 3. z42c compiler per-member dist (incl z42c.driver.zbin = warm seed)
     _stageMembers(_compilerBuildRoot(root), dest, _rootRel(root, _compilerBuildRoot(root)));
     // 3b. warm 种子 driver 那一代的 stdlib 锚（下游再跑 `build compiler` 时作种子 run-libs，见 `_relocateSeedRunLibs`）。
     string genLibs = _driverGenLibs(root, "release");
     if (Directory.Exists(genLibs)) {
         string genDst = Path.Join(dest, _rootRel(root, genLibs));
         Directory.Create(genDst);
-        _stageCopyExt(genLibs, genDst, "*.zpkg");
+        _stageCopyExt(genLibs, genDst, "*.zbin");
         _stageCopyExt(genLibs, genDst, "*.zsym");
     }
-    // 4. xtask dev CLI —— **整目录拷，不能只拷 .zpkg**。
+    // 4. xtask dev CLI —— **整目录拷，不能只拷 .zbin**。
     //
     // 🔴 侧车（`xtask.runtimeconfig.toml`）承载 `[runtime]` 的声明，其中包括
     // `probing-paths`（编译器域搜索路径）。只拷 zpkg ⇒ **声明在 artifact 里丢失** ⇒ 消费方
@@ -178,7 +178,7 @@ int _packageCi(string dest) {
     string xtDst = Path.Join(dest, _rootRel(root, xtSrc));
     Directory.Create(xtDst);
     _stageCopyExt(xtSrc, xtDst, "*");   // 只拷文件：glob 也会返回目录（这里有个 `.cache/`）
-    // 5. z42b（z42.builder.zpkg）—— 单-target 执行器。
+    // 5. z42b（z42.builder.zbin）—— 单-target 执行器。
     //
     // 为什么必须进这个 artifact：`test app desktop` / `test app {ios,android}`
     // 都经 _z42bDevice 调 z42b，而消费方（tier-2 的 test-ios/test-android 等）只
@@ -226,7 +226,7 @@ void _stageMembers(string baseSrc, string dest, string relBase) {
         if (Directory.Exists(srcDist)) {
             string dstDist = Path.Join(Path.Join(Path.Join(dest, relBase), m), "release/dist");
             Directory.Create(dstDist);
-            _stageCopyExt(srcDist, dstDist, "*.zpkg");
+            _stageCopyExt(srcDist, dstDist, "*.zbin");
             _stageCopyExt(srcDist, dstDist, "*.zsym");
         }
     }

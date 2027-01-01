@@ -15,7 +15,7 @@
 | 类 | 成员 | 内容 |
 |---|---|---|
 | **平台 workload** | `ios` / `android` / `wasm` / `desktop` | 平台工具链工程（SwiftPM / Gradle / npm 包）+ 原生绑定；ios/android/wasm 另带该平台的 **runtime pack** |
-| **能力 workload** | `dev` | 平台无关的开发与测试载荷（`templates/` 工程模板 + `z42.testagent.zpkg` on-device test-agent） |
+| **能力 workload** | `dev` | 平台无关的开发与测试载荷（`templates/` 工程模板 + `z42.testagent.zbin` on-device test-agent） |
 
 `desktop` 是平台 workload 里的例外：它**不含 runtime pack**（桌面复用宿主已装的运行时），
 只带每个桌面 RID 的 apphost stub `apphost-<rid>`。这也是为什么 desktop workload 是
@@ -49,7 +49,7 @@ SDK 是单版本的，由安装脚本装与更新。
 `release-index.json` 资产作为稳定契约（对标 rustup channel manifest / dotnet release-index）。
 
 生成方是 `xtask package release` 的最后一步（`_releaseGenIndex`），release 与 nightly 共用同一份实现，
-**schema 只有这一处定义**。Launcher 与 `z42d` 加载 SDK 中同一份 `z42.package.zpkg`。一次联网安装只读取一次发行索引，
+**schema 只有这一处定义**。Launcher 与 `z42d` 加载 SDK 中同一份 `z42.package.zbin`。一次联网安装只读取一次发行索引，
 并从中查询所需的 workload、Runtime 或 `editors` 条目。共享客户端校验发行标签和归档摘要，在暂存目录解包后替换目标目录。
 平台组装由 launcher 完成，编辑器扩展内容由 `z42d` 验证。以下是与 Runtime 和 workload 相关的字段：
 

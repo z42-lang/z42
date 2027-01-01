@@ -37,7 +37,7 @@ int _packageDesktop(string root, string pkgDir, string rid, string version, stri
     string z42cDir = Path.Join(pkgDir, "programs/z42c");
     Directory.Create(z42cDir);
     foreach (var m in _compilerMembers(root)) {
-        _copyIfExists(_compilerMemberZpkg(root, m, "release"), Path.Join(z42cDir, m + ".zpkg"));
+        _copyIfExists(_compilerMemberZpkg(root, m, "release"), Path.Join(z42cDir, m + ".zbin"));
     }
     Console.WriteLine("      ✓ programs/z42c/ (z42c.* seed zpkgs)");
 
@@ -74,7 +74,7 @@ int _packageDesktop(string root, string pkgDir, string rid, string version, stri
     // 的插件查找域（Z42_HOME/plugins）。flat 同级 plugins 由 xtask build stdlib 平铺；空则不发目录。
     string flatPlugins = Path.Join(Path.GetDirectoryName(_toolchainCompileLibs(root)), "plugins");
     if (Directory.Exists(flatPlugins)) {
-        string[] pz = Path.Glob(flatPlugins, "*.zpkg");
+        string[] pz = Path.Glob(flatPlugins, "*.zbin");
         if (pz.Length > 0) {
             Directory.Create(Path.Join(pkgDir, "plugins"));
             foreach (var z in pz) { _copyFile(z, Path.Join(pkgDir, "plugins", Path.GetFileName(z))); }
@@ -117,7 +117,7 @@ int _pkgBuildToolchainComponents(string root, string z42cDir, string cargoOut, s
         Console.WriteLine("      ✓ toolchain zpkgs reused (--no-build)");
         return 0;
     }
-    c = _buildToolchainProjects(root, _pkgHostVm(cargoOut), Path.Join(z42cDir, "z42c.driver.zpkg"),
+    c = _buildToolchainProjects(root, _pkgHostVm(cargoOut), Path.Join(z42cDir, "z42c.driver.zbin"),
         _toolchainCompileLibs(root), _toolchainApphostTomls());
     if (c != 0) { return c; }
     Console.WriteLine("      ✓ toolchain zpkgs built");
@@ -217,7 +217,7 @@ int _buildRuntimePackage(string root, string rid, string version, string profile
 void _pkgEmitManifest(string pkgDir, string rid, string version, string profile, string buildHost, string releaseTag) {
     string buildDate = _utcNow();
     string binList = _quotedDirList(Path.Join(pkgDir, "bin"), "");
-    string libsList = _quotedDirList(Path.Join(pkgDir, "libs"), ".zpkg");
+    string libsList = _quotedDirList(Path.Join(pkgDir, "libs"), ".zbin");
     // Manifest lists the actual shared runtime closure; static archives and headers belong to runtime packages.
     string staticList = _quotedExisting(Path.Join(pkgDir, "native"), "libz42.a", "z42.lib");
     string dynamicList = _quotedDirList(Path.Join(pkgDir, "native"), rid.StartsWith("windows-") ? ".dll" : (rid.StartsWith("macos-") ? ".dylib" : ".so"));
@@ -239,7 +239,7 @@ void _pkgEmitManifest(string pkgDir, string rid, string version, string profile,
     m = m + "[contents]\n";
     m = m + "bin         = [" + binList + "]\n";
     m = m + "libs        = [" + libsList + "]\n";
-    m = m + "plugins     = [" + _quotedDirList(Path.Join(pkgDir, "plugins"), ".zpkg") + "]\n\n";
+    m = m + "plugins     = [" + _quotedDirList(Path.Join(pkgDir, "plugins"), ".zbin") + "]\n\n";
     m = m + "[contents.native]\n";
     m = m + "static      = [" + staticList + "]\n";
     m = m + "dynamic     = [" + dynamicList + "]\n";

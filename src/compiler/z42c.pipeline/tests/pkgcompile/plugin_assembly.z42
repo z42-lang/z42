@@ -33,7 +33,7 @@ void _checkBorrowedLifetime(PluginInstance a, PluginInstance b, Assembly assembl
     try { a.Unload(); } catch (InvalidOperationException ex) { rejected = true; }
     Assert.True(rejected);
     rejected = false;
-    try { b.Reload("missing.zpkg", "Isolated.Entry"); }
+    try { b.Reload("missing.zbin", "Isolated.Entry"); }
     catch (InvalidOperationException ex) { rejected = ex.Message.Contains("host owns"); }
     Assert.True(rejected);
     rejected = false;

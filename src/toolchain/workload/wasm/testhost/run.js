@@ -1,7 +1,7 @@
 // z42 wasm embedded test-host harness (add-wasm-testhost G6).
 //
 // Mirrors the desktop testhost.c flow, but in a browser: mount every asset
-// (agent app.zpkg + stdlib zpkgs + test-bundle manifest/zbcs) into the wasm
+// (agent app.zbin + stdlib zpkgs + test-bundle manifest/zbcs) into the wasm
 // in-memory VFS, run the shared z42 test-agent through `runTestApp`
 // (→ Host::run_app → Std.Harness.Runner), then read the JSON report back out of
 // the VFS. The agent + bundle are byte-identical to the desktop run — only the
@@ -10,7 +10,7 @@
 // Playwright / CI reads `window.__report` (JSON string) once `window.__done`.
 import init, { mountAsset, runTestApp, readAsset } from "./z42.js";
 
-const AGENT = "/app/z42.testagent.zpkg";
+const AGENT = "/app/z42.testagent.zbin";
 const LIBS = "/libs";
 const MANIFEST = "/bundle/manifest.json";
 // Write at the VFS root. Mounting the bundle does not create an output directory.

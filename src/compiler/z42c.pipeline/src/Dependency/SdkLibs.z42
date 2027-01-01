@@ -80,11 +80,11 @@ public static class SdkLibs {
         while (di < dom.Length) {
             bool dirInBase = SdkLibs._has(baseDirs, baseN, dom[di]);
             if (!dirInBase) { dirs[dirsN] = dom[di]; dirsN = dirsN + 1; }
-            string[] hits = Path.Glob(dom[di], "*.zpkg");
+            string[] hits = Path.Glob(dom[di], "*.zbin");
             int hi = 0;
             while (hi < hits.Length) {
                 string nm = Path.GetFileNameWithoutExtension(hits[hi]);
-                if (!dirInBase && !SdkLibs._inDirs(baseDirs, baseN, nm + ".zpkg")) {
+                if (!dirInBase && !SdkLibs._inDirs(baseDirs, baseN, nm + ".zbin")) {
                     if (!SdkLibs._has(names, n, nm)) {
                         if (n == names.Length) { names = SdkLibs._grow(names); paths = SdkLibs._grow(paths); }
                         names[n] = nm; paths[n] = hits[hi]; n = n + 1;
@@ -220,12 +220,12 @@ public static class SdkLibs {
         int di = 0;
         while (di < dom.Length) {
             bool inScope = SdkLibs._has(libsDirs, libsN, dom[di]);
-            string[] hits = Path.Glob(dom[di], "*.zpkg");
+            string[] hits = Path.Glob(dom[di], "*.zbin");
             int hi = 0;
             while (hi < hits.Length) {
                 string nm = Path.GetFileNameWithoutExtension(hits[hi]);
                 bool hidden = !inScope || (tier != null && SdkLibs._has(tier.Hidden, tier.HiddenN, nm));
-                if (hidden && !SdkLibs._inNonDomain(libsDirs, libsN, dom, nm + ".zpkg")) {
+                if (hidden && !SdkLibs._inNonDomain(libsDirs, libsN, dom, nm + ".zbin")) {
                     CachedZpkg ce = DepScanCache.Get(hits[hi]);
                     if (ce.Z != null) {
                         string[] nss = ZpkgReader.ReadNamespaces(ce.Z);
@@ -287,14 +287,14 @@ public static class SdkLibs {
             DepEntry d = pm.Deps[b];
             b = b + 1;
             if (d.Path.Length > 0 || SdkLibs._has(allowed, an, d.Name) || SdkLibs._has(names, n, d.Name)) { continue; }
-            string found = SdkLibs._firstHaving(baseDirs, baseN, d.Name + ".zpkg");
+            string found = SdkLibs._firstHaving(baseDirs, baseN, d.Name + ".zbin");
             if (found.Length == 0) { continue; }
             CachedZpkg ce = DepScanCache.Get(found);
             if (ce.Z == null) { continue; }
             string[] deps = ZpkgReader.ReadDependencies(ce.Z);
             int k = 0;
             while (k < deps.Length) {
-                string dn = deps[k].EndsWith(".zpkg") ? deps[k].Substring(0, deps[k].Length - 5) : deps[k];
+                string dn = deps[k].EndsWith(".zbin") ? deps[k].Substring(0, deps[k].Length - 5) : deps[k];
                 if (SdkLibs._has(names, n, dn) && !SdkLibs._has(allowed, an, dn)) {
                     allowed[an] = dn; an = an + 1;
                 }
@@ -306,14 +306,14 @@ public static class SdkLibs {
             int pi = SdkLibs._indexOf(names, n, allowed[w]);
             CachedZpkg ce2 = DepScanCache.Get(paths[pi]);
             if (ce2.Z != null) {
-                // 🔴 DEPS 段存的是**文件名**（`z42.binary.zpkg`），names 里是包名 —— 比较前先去掉后缀。
+                // 🔴 DEPS 段存的是**文件名**（`z42.binary.zbin`），names 里是包名 —— 比较前先去掉后缀。
                 // 此前直接拿文件名比，永远对不上 ⇒ 传递闭包从未生效（只声明 z42c.semantics 的工程看不见它依赖的
                 // z42.binary）。alllibs 在时编译器包本就全在 Z42_LIBS 里，看不出来；drop-alllibs 后编译器单元测试
                 // （`using Z42.IR` 却只声明 z42c.semantics）当场 E0494。同一约定见 ExeDeps 的传递复制。
                 string[] deps = ZpkgReader.ReadDependencies(ce2.Z);
                 int k2 = 0;
                 while (k2 < deps.Length) {
-                    string dn2 = deps[k2].EndsWith(".zpkg") ? deps[k2].Substring(0, deps[k2].Length - 5) : deps[k2];
+                    string dn2 = deps[k2].EndsWith(".zbin") ? deps[k2].Substring(0, deps[k2].Length - 5) : deps[k2];
                     if (SdkLibs._has(names, n, dn2) && !SdkLibs._has(allowed, an, dn2)) {
                         allowed[an] = dn2; an = an + 1;
                     }

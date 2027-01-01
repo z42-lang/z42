@@ -42,7 +42,7 @@ public sealed class PackageGraphFixture {
         string[] dirs = ModuleSearch.Dirs();
         int i = 0;
         while (i < dirs.Length) {
-            string path = Path.Join(dirs[i], "z42.builder.zpkg");
+            string path = Path.Join(dirs[i], "z42.builder.zbin");
             if (File.Exists(path)) { return path; }
             i = i + 1;
         }
@@ -91,7 +91,7 @@ public sealed class PackageGraphFixture {
         foreach (string member in members) {
             string name = "bench.graph." + member;
             string root = Path.Join(Path.Join(Path.Join(this.Root, "artifacts/" + name), this._release ? "release" : "debug"), "dist");
-            value = value + Murmur3.Hash128Hex(File.ReadAllBytes(Path.Join(root, name + ".zpkg")));
+            value = value + Murmur3.Hash128Hex(File.ReadAllBytes(Path.Join(root, name + ".zbin")));
             if (this._release) { value = value + Murmur3.Hash128Hex(File.ReadAllBytes(Path.Join(root, name + ".zsym"))); }
         }
         return value;

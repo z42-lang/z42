@@ -113,7 +113,7 @@ fn main() {
     if paths.peek().is_none() {
         measure_package(
             "packed-multi-module",
-            include_bytes!("../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg"),
+            include_bytes!("../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-multi-module/source.zbin"),
         );
     }
     for path in paths {

@@ -35,4 +35,4 @@ probing-paths = "../z42c"
 [platform.desktop]
 apphost     = true
 bin         = "bin/z42i"
-payload     = "programs/z42i/z42.interactive.zpkg"
+payload     = "programs/z42i/z42.interactive.zbin"

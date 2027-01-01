@@ -124,7 +124,7 @@ fn substitute_placeholders(pat: &std::path::Path, z42_home_roots: &[PathBuf]) ->
 ///   ② `$Z42_PORTABLE_VM`  —— 反推 SDK 根（`<root>/bin/z42vm` ⇒ 上两级）；apphost 启动前会设它
 ///   ③ `current_exe()`     —— 正在跑的这个 z42vm 自己的位置，同样上两级
 ///
-/// ③ 是兜底而非多余：两个环境变量都没设时（直接 `z42vm app.zpkg`），VM 仍然知道自己住在哪。
+/// ③ 是兜底而非多余：两个环境变量都没设时（直接 `z42vm app.zbin`），VM 仍然知道自己住在哪。
 /// 展开结果**必须是真实存在的目录**才会进搜索序（`expand_probing_paths_with` 的既有过滤），
 /// 所以反推错了的档自然落空，不会变成一个假目录。
 fn z42_home_roots() -> Vec<PathBuf> {

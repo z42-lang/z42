@@ -1,7 +1,7 @@
 // xtask — embedded test-host：golden / 单元发射（+ `--zbc <golden-dir>` 的一例 bundle）
 //
 // golden 编成 .zbc，在隔离 VM 中比对 stdout。stdlib [Test] 单元交 `z42b test --release --build-only`
-// 编成 packed .zpkg，供共享 VM 按包声明解析依赖。语料枚举与分片见 test/app/embedded_corpus.z42。
+// 编成 packed .zbin，供共享 VM 按包声明解析依赖。语料枚举与分片见 test/app/embedded_corpus.z42。
 namespace Z42Xtask;
 
 // ── 单个 golden 用例 → 一例 bundle（`test app desktop --zbc <golden-dir>`）──────
@@ -71,16 +71,16 @@ bool _prepareBundleUnitParents(string root, _CorpusCase[] sel) {
     if (libs.Count == 0) { return true; }
     string builder = _toolchainZpkg(root, _z42bToml());
     if (builder.Length == 0 || !File.Exists(builder)) {
-        ConsoleError.WriteLine("error: z42b (z42.builder.zpkg) not built; run build toolchain");
+        ConsoleError.WriteLine("error: z42b (z42.builder.zbin) not built; run build toolchain");
         return false;
     }
     string flat = _libsDir(root);
     foreach (var lib in libs) {
-        string zpkg = Path.Join(flat, lib + ".zpkg");
+        string zpkg = Path.Join(flat, lib + ".zbin");
         if (!File.Exists(zpkg)) { continue; }
         string distDir = Path.Join(_bundleUnitOutRoot(root, lib), lib + "/release/dist");
         Directory.Create(distDir);
-        File.Copy(zpkg, Path.Join(distDir, lib + ".zpkg"));
+        File.Copy(zpkg, Path.Join(distDir, lib + ".zbin"));
         string zsym = Path.Join(flat, lib + ".zsym");
         if (File.Exists(zsym)) { File.Copy(zsym, Path.Join(distDir, lib + ".zsym")); }
     }
@@ -102,7 +102,7 @@ Process _bundleLibBuildProc(string root, string lib, string[] leaves) {
 }
 
 // 解析 `z42b test <lib> --name u1,u2,... --build-only --format json` 的输出，按目标名复制各单元的
-// `.zpkg` / `.zsym` 进 `bundleDir/<safe>.*`，返回每个入参索引对应的成功标志数组。
+// `.zbin` / `.zsym` 进 `bundleDir/<safe>.*`，返回每个入参索引对应的成功标志数组。
 bool[] _copyBundleLibUnitsFromJson(string stdout, _CorpusCase[] sel, int[] idxs, string bundleDir) {
     bool[] ok = new bool[idxs.Length];
     JsonValue doc;
@@ -126,7 +126,7 @@ bool[] _copyBundleLibUnitsFromJson(string stdout, _CorpusCase[] sel, int[] idxs,
         string status = ""; item.TryGetValue<string>("status", ref status);
         if (status != "built" || zpkg.Length == 0 || !File.Exists(zpkg)) { continue; }
         string basename = Path.Join(bundleDir, _bundleSafeName(c.name));
-        File.Copy(zpkg, basename + ".zpkg");
+        File.Copy(zpkg, basename + ".zbin");
         if (zsym.Length > 0 && File.Exists(zsym)) { File.Copy(zsym, basename + ".zsym"); }
         ok[i] = true;
     }

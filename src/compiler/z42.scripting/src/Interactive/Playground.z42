@@ -4,7 +4,7 @@
 // 编组）：源码经 VFS 字节入、输出经 Console → HostSink → JS `stdoutHandler` 出。
 //
 // 约定的 VFS 布局（宿主 `Z42VM.mountFile` 挂载）：
-//   /libs/*.zpkg   ← stdlib + z42c 编译器 + z42.scripting（编译期 DepScan 从此扫）
+//   /libs/*.zbin   ← stdlib + z42c 编译器 + z42.scripting（编译期 DepScan 从此扫）
 //   /input.z42     ← 本次源码（facade `evalIn` 写入）
 //
 // 调用方（facade）：`loadZbc(z42.scripting)` → `resolveEntry("Z42.Scripting.evalFromVfs")`

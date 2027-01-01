@@ -77,7 +77,7 @@ LayoutEntriesZ _layoutEntries(string root) {
     string xz = _xtaskZpkg(root);
     string xdir = Path.GetDirectoryName(xz);
     string xrel = _layoutRel(root, xdir, true);
-    e.Add(xrel, xrel, 0, "xtask 自身（xtask.zpkg）", xdir);
+    e.Add(xrel, xrel, 0, "xtask 自身（xtask.zbin）", xdir);
     string sdk = _layoutRel(root, _devSdkDir(root), true);
     e.Add(sdk, sdk, 0, "dev SDK（package dev-sdk）", _devSdkDir(root));
     string pk = _layoutRel(root, _packagesDir(root), true);

@@ -3,7 +3,7 @@ using Std.Reflection;
 
 /// 运行期类型描述符，由 `Object.GetType()` 返回（C# System.Type 对标）。
 ///
-/// 携带 native 句柄指向真实 VM `TypeDesc`；堆外原生平面直接映射 `.zpkg` 只读 `mmap`
+/// 携带 native 句柄指向真实 VM `TypeDesc`；堆外原生平面直接映射 `.zbin` 只读 `mmap`
 /// `RMET` 表的 40 字节 `ZpkgTypeDef` 行。基元（int / long / bool / …）解析到其真实
 /// `Std.*` 包装结构体句柄——`typeof(int)` 与 `(5).GetType()` **值相等**（按运行时身份，见
 /// `operator ==`），Name 为 `Int32`、FullName 为 `Std.Int32`、IsValueType true、成员可枚举。

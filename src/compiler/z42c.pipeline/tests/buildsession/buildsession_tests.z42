@@ -28,7 +28,7 @@ string _mkProj(string name, string toml, string file, string src) {
 BuildResult _run(string dir, bool release, CollectingReporter rep) {
     ProjectManifest pm = ManifestLoader.Load(Path.Join(dir, "z42.toml"));
     BuildOptions o = new BuildOptions(pm, dir, BuildRole.HostTarget, release, rep);
-    o.OutputZpkg = Path.Join(dir, "out/app.zpkg");
+    o.OutputZpkg = Path.Join(dir, "out/app.zbin");
     return new BuildSession(o).Run();
 }
 
@@ -207,7 +207,7 @@ void test_compiler_domain_uses_loaded_component_when_explicit_roots_are_absent()
     try {
         string[] dirs = _domainWith(_mkDir(Path.Join(root, "libs")), "", "");
         Assert.True(dirs.Length > 0);
-        foreach (string dir in dirs) { Assert.True(File.Exists(Path.Join(dir, "z42c.pipeline.zpkg"))); }
+        foreach (string dir in dirs) { Assert.True(File.Exists(Path.Join(dir, "z42c.pipeline.zbin"))); }
     } finally { Directory.Delete(root, true); }
 }
 
@@ -216,12 +216,12 @@ void test_compiler_domain_program_only_entry_keeps_root_and_appends_component() 
     string root = _cdRoot();
     try {
         string entry = _mkDir(Path.Join(root, "sdk/programs/z42c"));
-        File.WriteAllText(Path.Join(entry, "z42c.driver.zpkg"), "location marker, not a loaded package");
+        File.WriteAllText(Path.Join(entry, "z42c.driver.zbin"), "location marker, not a loaded package");
         string[] dirs = _domainWith(_mkDir(Path.Join(root, "sdk/libs")), Path.Join(root, "sdk"), "");
         Assert.True(dirs.Length > 1);
         Assert.Equal(entry, dirs[0]);
         int i = 1;
-        while (i < dirs.Length) { Assert.True(File.Exists(Path.Join(dirs[i], "z42c.pipeline.zpkg"))); i = i + 1; }
+        while (i < dirs.Length) { Assert.True(File.Exists(Path.Join(dirs[i], "z42c.pipeline.zbin"))); i = i + 1; }
     } finally { Directory.Delete(root, true); }
 }
 
@@ -256,9 +256,9 @@ void test_sdk_plan_plugin_allows_packages_when_compiler_dir_in_base() {
     try {
         string libs = _mkDir(Path.Join(root, "sdk/libs"));
         string comp = _mkDir(Path.Join(root, "sdk/programs/z42c"));
-        File.WriteAllText(Path.Join(comp, "z42c.pipeline.zpkg"), "stub");
-        File.WriteAllText(Path.Join(comp, "z42c.plugin.zpkg"), "stub");
-        File.WriteAllText(Path.Join(comp, "z42c.syntax.zpkg"), "stub");
+        File.WriteAllText(Path.Join(comp, "z42c.pipeline.zbin"), "stub");
+        File.WriteAllText(Path.Join(comp, "z42c.plugin.zbin"), "stub");
+        File.WriteAllText(Path.Join(comp, "z42c.syntax.zbin"), "stub");
         string tomlPath = Path.Join(root, "z42.toml");
         File.WriteAllText(tomlPath, _hdr("bs.plug", "plugin"));
         ProjectManifest pm = ManifestLoader.Load(tomlPath);
@@ -284,10 +284,10 @@ void test_sdk_plan_plugin_allows_packages_when_zpkg_in_probing_base() {
         string libs = _mkDir(Path.Join(root, "sdk/libs"));
         string comp = _mkDir(Path.Join(root, "sdk/programs/z42c"));
         string probing = _mkDir(Path.Join(root, "probing-plugin"));
-        File.WriteAllText(Path.Join(comp, "z42c.pipeline.zpkg"), "stub");
-        File.WriteAllText(Path.Join(comp, "z42c.plugin.zpkg"), "stub");
-        File.WriteAllText(Path.Join(comp, "z42c.driver.zpkg"), "stub");
-        File.WriteAllText(Path.Join(probing, "z42c.plugin.zpkg"), "stub");
+        File.WriteAllText(Path.Join(comp, "z42c.pipeline.zbin"), "stub");
+        File.WriteAllText(Path.Join(comp, "z42c.plugin.zbin"), "stub");
+        File.WriteAllText(Path.Join(comp, "z42c.driver.zbin"), "stub");
+        File.WriteAllText(Path.Join(probing, "z42c.plugin.zbin"), "stub");
         string tomlPath = Path.Join(root, "z42.toml");
         File.WriteAllText(tomlPath, _hdr("bs.plug2", "plugin"));
         ProjectManifest pm = ManifestLoader.Load(tomlPath);

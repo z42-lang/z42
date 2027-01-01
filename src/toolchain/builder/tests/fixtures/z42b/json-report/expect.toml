@@ -117,7 +117,7 @@ desc = "目标产物跟着 output_dir 走"
 args = ["test", ".", "--name", "pass_case"]
 exit = 0
 stdout_contains = ["1 passed, 0 failed"]
-exists = ["out/debug/tests/test-targets/pass_case/dist/json.report.test.pass_case.zpkg"]
+exists = ["out/debug/tests/test-targets/pass_case/dist/json.report.test.pass_case.zbin"]
 absent = ["artifacts"]
 
 [[step]]

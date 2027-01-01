@@ -1,1 +1,1 @@
-demo.mtskewtarget.zpkg
+demo.mtskewtarget.zbin

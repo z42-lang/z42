@@ -1,7 +1,7 @@
 name: xtask-bootstrap-artifact
 description: >
   Bootstrap by CONSUMING the `toolchain-ubuntu-latest` artifact produced by the
-  toolchain-bootstrap job (z42c dist + stdlib dist + xtask.zpkg), plus a host
+  toolchain-bootstrap job (z42c dist + stdlib dist + xtask.zbin), plus a host
   build-tree VM when requested, plus the
   previous nightly SDK in `.z42` that xtask itself runs on (same as local `./xtask`). After this, drive work via
   `xtask <cmd>` (the .github/ci/xtask shim, put on PATH here) exactly like ci-bootstrap.
@@ -80,7 +80,7 @@ runs:
         name: z42vm-linux-x64
         path: artifacts/build/runtime/release-dynamic
 
-    # z42c + stdlib + xtask + z42b (.zpkg products) → restored at their repo-relative
+    # z42c + stdlib + xtask + z42b (.zbin products) → restored at their repo-relative
     # build-tree locations (`xtask package ci` snapshot). 所有宿主都取同一份 linux 产物（zpkg 与宿主无关）。
     - name: Download toolchain artifact
       uses: actions/download-artifact@v8
@@ -95,17 +95,17 @@ runs:
       with:
         gh-token: ${{ inputs.gh-token }}
 
-    # artifact 里的 xtask.zpkg 是 compile-toolchain 用**它那时**装的 SDK 编的（同目录 seed-id.txt 记身份）。
+    # artifact 里的 xtask.zbin 是 compile-toolchain 用**它那时**装的 SDK 编的（同目录 seed-id.txt 记身份）。
     # 两 job 之间 nightly 被重发（并发运行的 publish-nightly）⇒ 这里装到的 SDK 换了一版 —— 跨格式 bump
-    # 时旧 xtask.zpkg 在新 VM 上加载不了。对不上就用本机 SDK 的 z42c 原地重编（~1 min），编与跑始终同一工具链。
+    # 时旧 xtask.zbin 在新 VM 上加载不了。对不上就用本机 SDK 的 z42c 原地重编（~1 min），编与跑始终同一工具链。
     - name: Rebuild xtask if the SDK seed changed
       shell: bash
       run: |
         set -euo pipefail
         have="$(cat artifacts/xtask/seed-id.txt 2>/dev/null || echo none)"
         want="$(cat .z42/seed-id.txt)"
-        if [ "$have" = "$want" ]; then echo "xtask.zpkg built by seed $want — reuse"; exit 0; fi
-        echo "xtask.zpkg seed '$have' ≠ installed SDK '$want' — rebuilding xtask on the installed SDK"
+        if [ "$have" = "$want" ]; then echo "xtask.zbin built by seed $want — reuse"; exit 0; fi
+        echo "xtask.zbin seed '$have' ≠ installed SDK '$want' — rebuilding xtask on the installed SDK"
         z42c=.z42/bin/z42c; [ -f "$z42c.exe" ] && z42c="$z42c.exe"
         env -u Z42_LIBS -u Z42_HOME -u Z42_PORTABLE_VM \
           "$z42c" build scripts/xtask.z42.toml --release --no-incremental

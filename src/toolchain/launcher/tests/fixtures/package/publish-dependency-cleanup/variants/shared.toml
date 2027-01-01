@@ -5,11 +5,11 @@ pack = false
 [sources]
 include = ["Main.z42"]
 [dependencies]
-"republish.leaf" = { path = "../vendor/republish.leaf.zpkg", deploy = "shared" }
+"republish.leaf" = { path = "../vendor/republish.leaf.zbin", deploy = "shared" }
 [build]
 dist_dir = "dist"
 [platform.desktop]
 apphost = true
 publish_dir = "published"
 bin = "bin/app"
-payload = "programs/app.zpkg"
+payload = "programs/app.zbin"

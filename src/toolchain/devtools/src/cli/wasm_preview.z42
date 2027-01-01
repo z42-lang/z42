@@ -31,7 +31,7 @@ public static class WasmPreview {
         var assets = new Dictionary<string, string>();
         string[] required = new string[]{
             "index.html", "index.js", "z42.js", "z42.wasm",
-            "stdlib-resolver.js", "app.zpkg", "libs/files.json"
+            "stdlib-resolver.js", "app.zbin", "libs/files.json"
         };
         foreach (var name in required) { _addAsset(assets, root, name); }
         assets["/"] = assets["/index.html"];
@@ -50,8 +50,8 @@ public static class WasmPreview {
             }
             _addAsset(assets, root, "libs/" + entry.AsString());
         }
-        if (!assets.ContainsKey("/libs/z42.core.zpkg")) {
-            throw new Exception("export is missing z42.core.zpkg; run z42 export --rid browser-wasm");
+        if (!assets.ContainsKey("/libs/z42.core.zbin")) {
+            throw new Exception("export is missing z42.core.zbin; run z42 export --rid browser-wasm");
         }
         return assets;
     }
@@ -65,7 +65,7 @@ public static class WasmPreview {
     }
 
     static bool _isPackageName(string name) {
-        if (!name.EndsWith(".zpkg") || name.StartsWith(".")) { return false; }
+        if (!name.EndsWith(".zbin") || name.StartsWith(".")) { return false; }
         for (int i = 0; i < name.Length; i++) {
             char c = name.CharAt(i);
             bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');

@@ -11,7 +11,7 @@ DeploymentCopies _pubPlanDistDeps(string distDir, string projName, string target
     if (Path.Normalize(distDir) == Path.Normalize(targetDir)) { return null; }
     DeploymentCopies copies = new DeploymentCopies(targetDir, projName, ".z42-publish-deps-");
     if (appFile.Length > 0) { copies.Keep(appFile); copies.Keep(_pubSidecarOf(appFile)); }
-    string main = Path.Join(distDir, projName + ".zpkg");
+    string main = Path.Join(distDir, projName + ".zbin");
     ZpkgInfo app = ZpkgReader.Open(File.ReadAllBytes(main), main);
     if (app == null) { throw new Exception("cannot read publish application: " + main); }
     if (embedded) { _pubRequireEmbeddedPackage(app, main); }
@@ -39,13 +39,13 @@ void _pubRequireEmbeddedPackage(ZpkgInfo info, string source) {
 }
 
 void _pubPlanManagedDeps(string distDir, string projName, ZpkgInfo app, DeploymentCopies copies, bool embedded) {
-    string[] selection = RuntimeDeployment.Read(distDir, projName + ".zpkg");
+    string[] selection = RuntimeDeployment.Read(distDir, projName + ".zbin");
     StrMap selected = new StrMap();
     if (selection != null) { foreach (var file in selection) { selected.Put(file, ""); } }
     List<string> queue = new List<string>();
     queue.AddRange(ZpkgReader.ReadDependencies(app));
     StrMap seen = new StrMap();
-    seen.Put(projName + ".zpkg", "");
+    seen.Put(projName + ".zbin", "");
     int cursor = 0;
     while (cursor < queue.Count) {
         string name = queue[cursor];
@@ -79,12 +79,12 @@ void _pubPlanManagedDeps(string distDir, string projName, ZpkgInfo app, Deployme
 // 非 packed 包的散装 .zbc 与 dist 内同置的 native 库都必须已落进 payloadDir。
 void _pubVerifyPayload(string distDir, string payloadDir, string projName, string appFile) {
     if (Path.Normalize(distDir) == Path.Normalize(payloadDir)) { return; }
-    string[] selection = RuntimeDeployment.Read(distDir, projName + ".zpkg");
+    string[] selection = RuntimeDeployment.Read(distDir, projName + ".zbin");
     StrMap selected = new StrMap();
     if (selection != null) { foreach (var file in selection) { selected.Put(file, ""); } }
 
     List<string> queue = new List<string>();
-    queue.Add(projName + ".zpkg");
+    queue.Add(projName + ".zbin");
     StrMap seen = new StrMap();
     int cursor = 0;
     int missing = 0;
