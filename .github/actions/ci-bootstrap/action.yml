@@ -77,11 +77,9 @@ runs:
         # embeddable pack: native + stdlib only).
         SDK="$ROOT/.z42"
         echo "── [1/5] seed SDK = $SDK (${SEED_SRC:-unknown}) ──"
-        seed_ext=zbin
-        [ -f "$SDK/programs/z42c/z42c.driver.zbin" ] || seed_ext=zpkg
-        # The previous SDK needs xtask's suffix bridge before the current VM can run its output.
+
         # Only product builds consume the staged seed and bridge product format changes.
-        if [ "${XTASK_ONLY:-false}" != "true" ] && [ "$seed_ext" = zbin ]; then
+        if [ "${XTASK_ONLY:-false}" != "true" ]; then
           seed="$ROOT/.ci-seed"; rm -rf "$seed"; mkdir -p "$seed"
           cp -f "$SDK/programs/z42c/"*.zbin "$seed/"
           cp -f "$SDK/libs/"*.zbin "$seed/"
@@ -151,23 +149,23 @@ runs:
         # 清掉 z42 相关环境变量：apphost 自己从所在 SDK 推出 VM / libs / 编译器目录（SDK 库从那里解析）。
         # --no-incremental + `|| echo` + 产物守卫：老 nightly z42c 在 Windows 写增量缓存会在**写完 zpkg 之后**崩（os error 3），
         # 缓存只是优化，跳过它；真失败（没产出 zpkg）由守卫判红。
-        echo "── [2/5] SDK z42c builds current xtask.$seed_ext ──"
-        if [ -f "$ROOT/artifacts/xtask/xtask.$seed_ext" ] && [ -f "$ROOT/artifacts/xtask/seed-id.txt" ] \
+        echo "── [2/5] SDK z42c builds current xtask.zbin ──"
+        if [ -f "$ROOT/artifacts/xtask/xtask.zbin" ] && [ -f "$ROOT/artifacts/xtask/seed-id.txt" ] \
             && cmp -s "$SDK/seed-id.txt" "$ROOT/artifacts/xtask/seed-id.txt"; then
-          echo "  reusing built xtask.$seed_ext (seed-id matches)"
+          echo "  reusing built xtask.zbin (seed-id matches)"
         else
           z42c="$SDK/bin/z42c"; [ -f "$z42c.exe" ] && z42c="$z42c.exe"
           env -u Z42_LIBS -u Z42_HOME -u Z42_PORTABLE_VM \
             "$z42c" build scripts/xtask.z42.toml --release --no-incremental \
-            || echo "  seed z42c exited non-zero (nightly Windows cache write?) — verifying xtask.$seed_ext below"
-          [ -f "$ROOT/artifacts/xtask/xtask.$seed_ext" ] || { echo "::error::xtask.$seed_ext not produced"; exit 1; }
+            || echo "  seed z42c exited non-zero (nightly Windows cache write?) — verifying xtask.zbin below"
+          [ -f "$ROOT/artifacts/xtask/xtask.zbin" ] || { echo "::error::xtask.zbin not produced"; exit 1; }
           # 种子身份随 xtask 走（toolchain artifact 带着它）：下游 job 装的 SDK 若不是同一份，就用自己的 SDK 重编 xtask。
           cp -f "$SDK/seed-id.txt" "$ROOT/artifacts/xtask/seed-id.txt"
         fi
 
         # xtask-only：只要 xtask 跑纯源码 / 文档检查的 job 到此为止 —— 省掉 build compiler / stdlib。
         if [ "${XTASK_ONLY:-false}" = "true" ]; then
-          echo "✅ CI bootstrap (xtask-only) OK ($RID) — xtask.$seed_ext built by and running on the SDK"
+          echo "✅ CI bootstrap (xtask-only) OK ($RID) — xtask.zbin built by and running on the SDK"
           exit 0
         fi
 

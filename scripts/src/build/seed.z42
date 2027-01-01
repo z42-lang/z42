@@ -198,9 +198,6 @@ int _ensureSeed(string root) {
     }
     _vNormal("  seed: z42c   ← " + driverHome);
     _vNormal("  seed: stdlib ← " + stdlibDir);
-    if (!File.Exists(Path.Join(driverHome, "z42c.driver.zbin")) && File.Exists(Path.Join(driverHome, "z42c.driver.zpkg"))) {
-        return _bridgeSeed(root, driverHome, stdlibDir);
-    }
     // 记下出处：种子 driver 的运行期 libs 就该是它那一代，见 `_seedLibsSource` ①。
     SeedStage.NoteStdlibFrom(stdlibDir);
     // 本树上一个 driver 的代际锚与种子不同代 ⇒ 作废（否则 `_relocateSeedRunLibs` 拿它压过种子 stdlib）。
@@ -363,32 +360,4 @@ void _seedRunLibsFallbackFlat(string root, string profile, string dst, string st
     _copyAll(stdlibFlat, dst, "*.zbin");
     _copyAll(stdlibFlat, dst, "*.zsym");
     _vNormal("  ⚠ seed run-libs ← flat（既无 bundle 也无同代 SDK libs）——改命名空间/删符号类变更在这种树上救不了");
-}
-
-// Only the previous SDK uses .zpkg for compiled files. Keep its VM and
-// dependencies together until the current writer has rebuilt both workspaces.
-string _seedExt(string driver) {
-    return driver.EndsWith(".zpkg") ? ".zpkg" : ".zbin";
-}
-
-int _bridgeSeed(string root, string home, string libs) {
-    string vm = _toolchainVm(_seedSdkDir(root));
-    string work = _compilerWsWork(root, "suffix-bridge");
-    string[] members = _compilerMembers(root);
-    _resetDir(work);
-    if (_bcRunWorkspace(root, "bridge", vm, Path.Join(home, "z42c.driver.zpkg"), libs, members, work) != 0) { return 1; }
-    string run = Path.Join(work, "bridge-runlibs");
-    string driver = Path.Join(run, "z42c.driver.zpkg");
-    string flat = _libsFlatDist(root, "release");
-    _resetDir(flat);
-    // Compile-time inputs only. The old VM resolves its own dependencies in run.
-    foreach (var lib in _stdlibList(root)) {
-        string input = Path.Join(run, lib + ".zpkg");
-        if (File.Exists(input)) { File.Copy(input, Path.Join(flat, lib + ".zbin")); }
-    }
-    if (_z42cWorkspaceBuild(vm, driver, Path.Join(root, "src/libraries"), flat, true, run, "interp") != 0) { return 1; }
-    _assembleStdlibFlatView(root, "release");
-    if (_z42cWorkspaceBuild(vm, driver, Path.Join(root, "src/compiler"), flat, true, run, "interp") != 0) { return 1; }
-    _ensureDriverSelfContained(root, "release", members);
-    return 0;
 }

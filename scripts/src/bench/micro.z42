@@ -10,7 +10,6 @@ class MicroCapture {
         string mode = this.Mode.Length > 0 ? this.Mode : "interp";
         // Separate processes keep repo-root and tool-discovery caches isolated per tree.
         string xroot = this.Root.Length > 0 ? this.Root : _root();
-        if (driver.EndsWith(".zpkg")) { xroot = tree; }
         var process = _benchSelfXtask(xroot, new string[]{ "bench", "stdlib", "--json", output, "--no-build", "--mode", mode,
             "--vm", vm, "--libs", libs, "--driver", driver });
         if (owners.Length > 0) { process.Args(new string[]{ "--owners", owners }); }
