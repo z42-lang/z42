@@ -80,7 +80,7 @@ class Z42VMInstrumentedTest {
             val bytes = byteArrayOf(42)
             java.io.File(dir, name).writeBytes(bytes)
             val resolver = AssetZpkgResolver(ctx.assets, directories = listOf(dir))
-            org.junit.Assert.assertArrayEquals(bytes, resolver.resolve(name, FileResolver.ZBIN))
+            org.junit.Assert.assertArrayEquals(bytes, resolver.resolve(name, FileResolver.ZPKG))
         } finally {
             dir.deleteRecursively()
         }
