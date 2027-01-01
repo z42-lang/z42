@@ -1,6 +1,6 @@
 # 扩展语言与 IR：新增词法元素 / 语法 / IR 指令
 
-> 页型：操作页 ｜ 代码：`src/compiler/z42c.syntax/`、`src/compiler/z42.package/`、`src/runtime/`
+> 页型：操作页 ｜ 代码：`src/compiler/z42c.syntax/`、`src/compiler/z42.binary/`、`src/runtime/`
 > 相关：[架构总览](architecture.md) · [源代码编译流程](source-compile.md) ·
 > [格式 bump：清单与本地验证](../devinfra/format-bump.md) · [IR 指令集](../formats/ir.md)
 
@@ -53,10 +53,10 @@
 
 ### 真要加 opcode：完整清单
 
-**编译器侧**（`z42.package` + `z42c.optimization` + `z42c.emission`）：
+**编译器侧**（`z42.binary` + `z42c.optimization` + `z42c.emission`）：
 
-1. `src/compiler/z42.package/src/IR/Instructions/*.z42` — 新 `sealed class XxxInstr : IrInstr`
-2. `src/compiler/z42.package/src/Zbc/ZbcFormat.z42`（`static class Op`）— 新 opcode 常量
+1. `src/compiler/z42.binary/src/IR/Instructions/*.z42` — 新 `sealed class XxxInstr : IrInstr`
+2. `src/compiler/z42.binary/src/Zbc/ZbcFormat.z42`（`static class Op`）— 新 opcode 常量
 3. `IrInstr.Write` 实现指令编码。涉及字符串时同步检查 `Zbc/Encoding/ZbcInstructionWriter.z42` 的 `InternStrings`
 4. `Zbc/Decoding/ZbcInstructionReader.z42` — 解码分支 + 寄存器上界 / 重映射
 5. `src/compiler/z42c.optimization/src/Analysis/IrOptInfo.z42` — **4 处**：Dst / args 计数 / args 替换 / Dst 改写
@@ -75,7 +75,7 @@
 **格式 bump（强制链）**：新增 opcode **必然** bump zbc + zpkg。完整 9 步同步清单是
 [格式 bump：清单与本地验证](../devinfra/format-bump.md) 的 §一（唯一 SoT）——**本页不复列**。
 
-**文档**：IR 参考页（[formats/ir.md](../formats/ir.md)）、`src/compiler/z42.package/README.md`、
+**文档**：IR 参考页（[formats/ir.md](../formats/ir.md)）、`src/compiler/z42.binary/README.md`、
 `src/runtime/crates/z42-interp/README.md`。
 
 ### 验证

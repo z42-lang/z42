@@ -8,7 +8,7 @@ namespace Z42cPipelineIncrementalTests;
 using Std.IO;
 using Z42.Pipeline;
 using Z42.Core;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Semantics;
 using Z42.IR;
 using Z42.Zbc;

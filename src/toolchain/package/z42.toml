@@ -1,0 +1,14 @@
+[project]
+name = "z42.package"
+version = "0.1.0"
+kind = "lib"
+
+[sources]
+include = ["src/*.z42"]
+
+[build]
+output_dir = "../../../artifacts/build/toolchain/package"
+
+[dependencies]
+"z42.project" = { version = "0.1.0", deploy = "shared" }
+"z42.binary" = { version = "0.1.0", deploy = "shared" }

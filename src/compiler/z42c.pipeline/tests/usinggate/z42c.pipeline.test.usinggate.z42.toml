@@ -11,7 +11,7 @@ include = ["**/*.z42"]
 "z42c.emission"  = "0.1.0"   # IrDump / CompiledModule（整包编译取诊断）
 "z42c.pipeline"  = "0.1.0"
 "z42c.plugin"    = "0.1.0"   # LintConfig
-"z42.package"        = "0.1.0"   # converge-z42c-ir-metadata: IR+zbc+zpkg 后端
+"z42.binary"        = "0.1.0"   # converge-z42c-ir-metadata: IR+zbc+zpkg 后端
 "z42c.semantics" = "0.1.0"
 "z42c.core"      = "0.1.0"
 

@@ -26,7 +26,7 @@ void _ciHostChecks(FlowConfig cfg) {
     try {
         string origin = Path.Join(dir, "origin"); Directory.Create(origin);
         _scGit(origin, new string[]{ "init", "-q", "-b", "main" });
-        string golden = "src/compiler/z42.package/tests/fixtures/zbc-format/example.txt";
+        string golden = "src/compiler/z42.binary/tests/fixtures/zbc-format/example.txt";
         _scWrite(origin, golden, "baseline\n"); _scWrite(origin, "README.md", "base\n");
         _scGit(origin, new string[]{ "add", "." }); _scGit(origin, new string[]{ "commit", "-qm", "base" });
         string client = Path.Join(dir, "client"); _scGit(dir, new string[]{ "clone", "--quiet", origin, client });

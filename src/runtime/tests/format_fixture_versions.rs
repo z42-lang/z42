@@ -1,6 +1,6 @@
 //! Anti-rot gate for the committed wire-format byte baselines.
 //!
-//! `src/compiler/z42.package/tests/fixtures/zbc-format/` and `src/compiler/z42.package/tests/fixtures/zpkg-format/` hold check-in'd `.zbc` /
+//! `src/compiler/z42.binary/tests/fixtures/zbc-format/` and `src/compiler/z42.binary/tests/fixtures/zpkg-format/` hold check-in'd `.zbc` /
 //! `.zpkg` bytes whose purpose is to make wire-format drift visible. Under the
 //! pre-1.0 **strict-pin** policy (reader matches writer's major+minor exactly,
 //! no compat fallback) a baseline emitted by an older writer is simply dead
@@ -24,14 +24,14 @@
 //! header version equals the current constant, so "someone bumped the format and
 //! forgot step 4/9 of the bump checklist in `docs/internals/src/devinfra/format-bump.md`" is a red test rather
 //! than a silent diff. Regenerate with the per-fixture recipes documented in
-//! `src/compiler/z42.package/tests/fixtures/zpkg-format/README.md`.
+//! `src/compiler/z42.binary/tests/fixtures/zpkg-format/README.md`.
 
 use std::path::{Path, PathBuf};
 
 use z42_zpkg::format::{ZBC_VERSION_MAJOR, ZBC_VERSION_MINOR, ZPKG_VERSION_MAJOR, ZPKG_VERSION_MINOR};
 
 fn tests_root() -> PathBuf {
-    PathBuf::from(env!("Z42_RUNTIME_DIR")).join("../compiler/z42.package/tests/fixtures")
+    PathBuf::from(env!("Z42_RUNTIME_DIR")).join("../compiler/z42.binary/tests/fixtures")
 }
 
 /// Header prelude shared by both containers: 4-byte magic, then `major`,
@@ -115,7 +115,7 @@ fn committed_zpkg_baselines_match_the_current_writer() {
         ZPKG_VERSION_MAJOR,
         ZPKG_VERSION_MINOR,
         "Fix: rebuild each fixture from its committed `<name>.z42.toml` \
-         (see src/compiler/z42.package/tests/fixtures/zpkg-format/README.md) and commit the result \
+         (see src/compiler/z42.binary/tests/fixtures/zpkg-format/README.md) and commit the result \
          (docs/internals/src/devinfra/format-bump.md step 9).",
     );
 }
@@ -149,7 +149,7 @@ fn sym_only_fixture_really_holds_sidecar_bytes() {
          package, not the .zsym sidecar this fixture is supposed to freeze.\n\
          Fix: rebuild it from sym-only-sidecar.z42.toml with --release and commit \
          `dist/demo.sidecar.zsym` (NOT dist/demo.sidecar.zpkg) as source.zpkg \
-         (see src/compiler/z42.package/tests/fixtures/zpkg-format/README.md).",
+         (see src/compiler/z42.binary/tests/fixtures/zpkg-format/README.md).",
         p.display()
     );
 }
@@ -337,11 +337,11 @@ fn version_bumping_coordinate_table_matches_the_real_constants() {
 fn writer_and_reader_pin_the_same_format_versions() {
     let root = repo_root();
     let zbc_w = std::fs::read_to_string(
-        root.join("src/compiler/z42.package/src/Zbc/ZbcFormat.z42"),
+        root.join("src/compiler/z42.binary/src/Zbc/ZbcFormat.z42"),
     )
     .expect("read ZbcFormat.z42");
     let zpkg_w =
-        std::fs::read_to_string(root.join("src/compiler/z42.package/src/ZpkgWriter.z42"))
+        std::fs::read_to_string(root.join("src/compiler/z42.binary/src/ZpkgWriter.z42"))
             .expect("read ZpkgWriter.z42");
 
     assert_eq!(

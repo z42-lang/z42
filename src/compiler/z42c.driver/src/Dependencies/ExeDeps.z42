@@ -9,7 +9,7 @@ using Std.IO;
 using Std.Collections;
 using Z42.Core;
 using Z42.Build;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 using Z42.IR;
 using Z42.Pipeline;    // CompilerDomain（编译器域解析域，与 BuildSession 共用）

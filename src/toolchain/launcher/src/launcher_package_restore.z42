@@ -4,7 +4,7 @@ using Std.Cli;
 using Std.Collections;
 using Std.IO;
 using Z42.Build;
-using Z42.Distribution;
+using Z42.Package;
 using Z42.Project;
 
 sealed class PackageRestoreCommand : Command {

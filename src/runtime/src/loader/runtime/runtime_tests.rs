@@ -44,7 +44,7 @@ fn context_load_registers_a_private_assembly_and_rejects_inactive_contexts() {
     let fs = Arc::new(crate::pal::fs::MemoryFs::new());
     let decoded = include_bytes!(concat!(
         env!("Z42_RUNTIME_DIR"),
-        "/../compiler/z42.package/tests/fixtures/zpkg-format/indexed-minimal/source.zbc"
+        "/../compiler/z42.binary/tests/fixtures/zpkg-format/indexed-minimal/source.zbc"
     ));
     fs.mount("/fixtures/plugin.zbc", decoded.to_vec());
     let state = crate::loader::LoaderState::new(fs);
@@ -180,7 +180,7 @@ fn namespace_read_wait_during_module_reload() {
     );
     let bytes = include_bytes!(concat!(
         env!("Z42_RUNTIME_DIR"),
-        "/../compiler/z42.package/tests/fixtures/zpkg-format/indexed-minimal/source.zbc"
+        "/../compiler/z42.binary/tests/fixtures/zpkg-format/indexed-minimal/source.zbc"
     ));
     RuntimeLoader::new(&state, &metadata, &cache, &NoopLoadObserver).install_lazy_loader(None, 0);
     let probe = Probe(Barrier::new(2));

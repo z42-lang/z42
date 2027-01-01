@@ -14,7 +14,7 @@ namespace Z42Devtools;
 
 using Std.Collections;
 using Z42.IR;
-using Z42.Package;
+using Z42.Binary;
 
 public static class Symbolicate {
 

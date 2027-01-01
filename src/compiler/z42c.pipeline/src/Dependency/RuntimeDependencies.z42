@@ -1,7 +1,7 @@
 namespace Z42.Pipeline;
 
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 
 // 路径依赖已由入口构建，插件已分流。校验和生成声明列表使用同一次遍历，避免两者选择不同的包。

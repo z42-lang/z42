@@ -51,7 +51,7 @@ fn program(mode: ExecMode, throws: bool) -> LoadedProgram {
 
 use crate::loader::test_support::empty_zbc;
 const PACKED_FIXTURE: &[u8] =
-    include_bytes!("../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    include_bytes!("../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
 
 #[test]
 fn file_and_bytes_share_preparation_and_preserve_input_errors() {

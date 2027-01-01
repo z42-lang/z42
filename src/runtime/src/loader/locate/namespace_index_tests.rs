@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 const PACKED_MINIMAL: &[u8] = include_bytes!(concat!(
     env!("Z42_RUNTIME_DIR"),
-    "/../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg"
+    "/../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg"
 ));
 
 // Minimal zpkg builder: MAGIC + a directory with one NSPC section holding the

@@ -6,6 +6,6 @@ kind="exe"
 include=["purity_demotion_bench.z42"]
 [dependencies]
 "z42c.optimization"="*"
-"z42.package"="*"
+"z42.binary"="*"
 [build]
 output_dir="../../../../artifacts/build/compiler/z42c.optimization/${profile}/benches/demotion"

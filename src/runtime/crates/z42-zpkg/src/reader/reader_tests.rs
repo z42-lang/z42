@@ -482,7 +482,7 @@ fn namespace_scan_rejects_out_of_range_indices() {
 
 #[test]
 fn packed_reader_loads_metadata_and_modules_from_one_buffer() {
-    let bytes = include_bytes!("../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    let bytes = include_bytes!("../../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
     let mut reader = ZpkgReader::new(bytes).unwrap();
     let meta = reader.metadata().unwrap();
     let modules = reader.modules().unwrap();
@@ -494,7 +494,7 @@ fn packed_reader_loads_metadata_and_modules_from_one_buffer() {
 }
 
 const PACKED_TWO_MODULES: &[u8] = include_bytes!(
-    "../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg"
+    "../../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg"
 );
 
 #[test]
@@ -531,7 +531,7 @@ fn string_pool_remaps_repeated_indices_in_first_use_order() {
 
 #[test]
 fn indexed_reader_loads_metadata_and_file_entries_from_one_buffer() {
-    let bytes = include_bytes!("../../../../../compiler/z42.package/tests/fixtures/zpkg-format/indexed-minimal/source.zpkg");
+    let bytes = include_bytes!("../../../../../compiler/z42.binary/tests/fixtures/zpkg-format/indexed-minimal/source.zpkg");
     let mut reader = ZpkgReader::new(bytes).unwrap();
     let meta = reader.metadata().unwrap();
     let files = reader.file_entries().unwrap();

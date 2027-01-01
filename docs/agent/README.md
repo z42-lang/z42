@@ -24,7 +24,7 @@
 | 要动什么 | 目录 README | internals | reference | 规则 |
 |---|---|---|---|---|
 | 编译器 z42c | [src/compiler](../../src/compiler/README.md) → 子包 README | [编译器](../internals/src/compiler/README.md) | [语言](../reference/src/language/README.md) | [code-organization](rules/code-organization.md) · [bootstrap-and-formats](rules/bootstrap-and-formats.md) |
-| 产物格式 zbc / zpkg / IR | [src/compiler/z42.package](../../src/compiler/z42.package/README.md) | [产物格式](../internals/src/formats/README.md) | — | [bootstrap-and-formats](rules/bootstrap-and-formats.md) |
+| 产物格式 zbc / zpkg / IR | [src/compiler/z42.binary](../../src/compiler/z42.binary/README.md) | [产物格式](../internals/src/formats/README.md) | — | [bootstrap-and-formats](rules/bootstrap-and-formats.md) |
 | 虚拟机 z42vm | [src/runtime](../../src/runtime/README.md) | [运行时](../internals/src/runtime/README.md) | [嵌入](../reference/src/embedding/README.md) | [runtime-rust](rules/runtime-rust.md) |
 | 标准库 | [src/libraries](../../src/libraries/README.md) → 包 README | [标准库](../internals/src/stdlib/README.md) | [标准库](../reference/src/stdlib/README.md) | [code-organization](rules/code-organization.md) · [bootstrap-and-formats](rules/bootstrap-and-formats.md) |
 | 工具链 z42 / z42b | [src/toolchain](../../src/toolchain/README.md) | [工具链](../internals/src/toolchain/README.md) | [工具链](../reference/src/toolchain/README.md) | [code-organization](rules/code-organization.md) |

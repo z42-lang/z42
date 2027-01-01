@@ -22,7 +22,19 @@ namespace Z42Xtask;
 using Std.Crypto;
 using Std.Encoding;
 using Z42.Project;
-using Z42.Package;
+
+// 自举前即可校验候选文件。调用方已用 _selfHostDirectoryValid 校验目录和每一段的范围。
+int _incrSectionOffset(byte[] data, string tag, int minSize) {
+    byte[] key = Utf8.GetBytes(tag);
+    int count = _zpkgU16(data, 10);
+    for (int i = 0; i < count; i = i + 1) {
+        int entry = 16 + i * 12;
+        if (_zpkgTagEq(data, entry, key, 0) && _zpkgU32(data, entry + 8) >= minSize) {
+            return _zpkgU32(data, entry + 4);
+        }
+    }
+    return -1;
+}
 
 int _testIncremental() {
     Stopwatch sw = _procStart("test compiler incremental");
@@ -100,14 +112,13 @@ string _incrCandidateError(string actual, string expected, int minor) {
         || _zpkgU32(side, 4) != _zpkgU32(main, 4)) {
         return "invalid symbol sidecar " + path;
     }
-    var sections = SectionDir.Read(side, _zpkgU16(side, 10));
-    var a = SectionDir.Find(SectionDir.Read(main, _zpkgU16(main, 10)), "BLID");
-    var b = SectionDir.Find(sections, "BLID");
-    if (SectionDir.Find(sections, "MDBG") == null || a == null || b == null || a.Size < 16 || b.Size < 16) {
+    int a = _incrSectionOffset(main, "BLID", 16);
+    int b = _incrSectionOffset(side, "BLID", 16);
+    if (_incrSectionOffset(side, "MDBG", 0) < 0 || a < 0 || b < 0) {
         return "missing MDBG or invalid BLID for " + path;
     }
     for (int i = 0; i < 16; i = i + 1) {
-        if (main[a.Offset + i] != side[b.Offset + i]) { return "build_id mismatch: " + path; }
+        if (main[a + i] != side[b + i]) { return "build_id mismatch: " + path; }
     }
     return "";
 }

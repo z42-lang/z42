@@ -97,7 +97,7 @@ fn entry_ctx() -> std::pin::Pin<Box<VmContext>> {
 fn direct_load_publishes_the_packed_pool_without_building_local_indices() {
     use crate::loader::package::decode::Registration;
 
-    let raw = include_bytes!("../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg");
+    let raw = include_bytes!("../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg");
     let editable = crate::loader::decode_program_bytes(raw).unwrap();
     let direct = Registration::from_bytes(raw).unwrap();
     let pool = Arc::downgrade(direct.packed.as_ref().unwrap());
@@ -130,7 +130,7 @@ fn direct_load_publishes_the_packed_pool_without_building_local_indices() {
 fn direct_file_and_byte_loads_resolve_the_same_deferred_literal_once() {
     use crate::pal::fs::MemoryFs;
 
-    let raw = include_bytes!("../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    let raw = include_bytes!("../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
     let expected = crate::loader::decode_program_bytes(raw).unwrap();
     let fs = Arc::new(MemoryFs::new());
     fs.mount("/demo.zpkg", raw.to_vec());
@@ -161,7 +161,7 @@ fn direct_file_and_byte_loads_resolve_the_same_deferred_literal_once() {
 
 #[test]
 fn direct_and_editable_loads_report_the_same_invalid_package() {
-    let raw = include_bytes!("../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    let raw = include_bytes!("../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
     let mut loader = LazyLoader::new(vec![], 2, vec![], vec![]);
     for bad in [&raw[..3], &raw[..raw.len() / 2], b"NOPE"] {
         let expected = crate::loader::decode_program_bytes(bad).err().unwrap();

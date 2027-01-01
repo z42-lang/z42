@@ -12,7 +12,7 @@
 //   z42 workload uninstall <wl> [--version <ver>]
 //
 // `--from` / `--runtime` take a LOCAL package dir (produced by `xtask package`)
-// — the local path (B2-2). Network installs resolve assets via Z42.Distribution.
+// — the local path (B2-2). Network installs resolve assets via Z42.Package.
 //
 // `--from` (re)installs the workload tooling; omit it (give only --runtime/--rid)
 // to add a runtime slice ADDITIVELY to an already-installed workload. android has
@@ -25,7 +25,7 @@
 namespace Z42Launcher;
 
 using Std.IO;
-using Z42.Distribution;
+using Z42.Package;
 using Z42.Workload.Ios;
 
 string _workloadsDir(string ver) {

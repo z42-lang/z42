@@ -1,0 +1,178 @@
+// unify-plugin-packages：zpkg 头的插件能力位（bit3–5）往返与判别。
+// 位落在头 flags 的**闲置位**（此前恒 0），旧 reader 只认 bit0–2、忽略其余——加位不 bump 版本，
+// 0.53 直接承载（bump 的代价是 strict-pin 双向拒旧，这里不需要）。
+namespace Z42PackagePluginCapsTests;
+
+using Z42.Binary;
+using Z42.IR;
+using Std.Harness;
+
+ZbcFile _pmod() {
+    string[] exports = new string[1];
+    exports[0] = "F";
+    string[] pool = new string[1];
+    IrClassDesc[] classes = new IrClassDesc[0];
+    IrFunction[] fns = new IrFunction[0];
+    var irm = new IrModule("Demo", pool, 1, classes, 0, fns, 0);
+    return new ZbcFile("a.z42", "HASH", "Demo", exports, 1, irm);
+}
+
+// 写一个带指定能力位的 packed zpkg 再读回来，返回 reader 侧看到的能力位。
+int _roundtrip(int caps) {
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
+    z.PluginCaps = caps;
+    byte[] bytes = ZpkgWriter.WritePacked(z, false).ToBytes();
+    ZpkgInfo info = ZpkgReader.Open(bytes, "p.zpkg");
+    Assert.NotNull(info);
+    return info.PluginCaps;
+}
+
+ZbcFile[] _one() {
+    ZbcFile[] m = new ZbcFile[1];
+    m[0] = _pmod();
+    return m;
+}
+
+[Test]
+void test_caps_roundtrip_all_combinations() {
+    // 三位可组合：单独、两两、三合一。往返值 = 写入值（构建推导 → 头 → 消费方读）。
+    Assert.Equal(0, _roundtrip(0));                          // 普通包三位全 0
+    Assert.Equal(PluginCaps.Analyzer, _roundtrip(PluginCaps.Analyzer));
+    Assert.Equal(PluginCaps.Generator, _roundtrip(PluginCaps.Generator));
+    Assert.Equal(PluginCaps.Hook, _roundtrip(PluginCaps.Hook));
+    Assert.Equal(PluginCaps.Analyzer | PluginCaps.Generator, _roundtrip(PluginCaps.Analyzer | PluginCaps.Generator));
+    Assert.Equal(PluginCaps.Analyzer | PluginCaps.Hook, _roundtrip(PluginCaps.Analyzer | PluginCaps.Hook));
+    Assert.Equal(PluginCaps.Generator | PluginCaps.Hook, _roundtrip(PluginCaps.Generator | PluginCaps.Hook));
+    int all3 = PluginCaps.Analyzer | PluginCaps.Generator | PluginCaps.Hook;
+    Assert.Equal(all3, _roundtrip(all3));
+}
+
+[Test]
+void test_header_bytes_carry_caps() {
+    // 头 flags 字节级：Packed(bit0) | Analyzer(bit3) | Hook(bit5) = 0x01|0x08|0x20 = 0x29。
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
+    z.PluginCaps = PluginCaps.Analyzer | PluginCaps.Hook;
+    byte[] b = ZpkgWriter.WritePacked(z, false).ToBytes();
+    Assert.Equal(0x29, (int)b[8]);      // flags 低字节（LE）
+    Assert.Equal(0x00, (int)b[9]);      // 高字节
+}
+
+[Test]
+void test_caps_mask_ignores_layout_bits() {
+    // Mask 只取 bit3–5：Packed/Exe/SymOnly 等布局位不参战——能力判别与布局判别不相干。
+    Assert.Equal(PluginCaps.Analyzer, PluginCaps.Mask(1 | 2 | PluginCaps.Analyzer));
+    Assert.Equal(0, PluginCaps.Mask(1 | 2 | 4));
+}
+
+[Test]
+void test_caps_predicates() {
+    // 路由判别：ForCompiler（analyzer|generator）→ z42c；ForBuild（hook）→ z42b；IsPlugin 任一位。
+    Assert.False(PluginCaps.IsPlugin(0));
+    Assert.True(PluginCaps.IsPlugin(PluginCaps.Hook));
+    Assert.True(PluginCaps.ForCompiler(PluginCaps.Analyzer));
+    Assert.True(PluginCaps.ForCompiler(PluginCaps.Generator));
+    Assert.False(PluginCaps.ForCompiler(PluginCaps.Hook));          // 只带 hook → z42c 不收
+    Assert.True(PluginCaps.ForBuild(PluginCaps.Hook));
+    Assert.False(PluginCaps.ForBuild(PluginCaps.Analyzer));         // 只带 analyzer → z42b 不收
+    Assert.True(PluginCaps.ForBuild(PluginCaps.Analyzer | PluginCaps.Hook));   // 组合包两边各取所需
+}
+
+[Test]
+void test_caps_describe() {
+    // 摘要行（构建日志与诊断用）：可读、有序、全 0 → none。
+    Assert.Equal("none", PluginCaps.Describe(0));
+    Assert.Equal("analyzer", PluginCaps.Describe(PluginCaps.Analyzer));
+    Assert.Equal("generator", PluginCaps.Describe(PluginCaps.Generator));
+    Assert.Equal("analyzer, generator", PluginCaps.Describe(PluginCaps.Analyzer | PluginCaps.Generator));
+    Assert.Equal("analyzer, hook", PluginCaps.Describe(PluginCaps.Analyzer | PluginCaps.Hook));
+    Assert.Equal("analyzer, generator, hook", PluginCaps.Describe(
+        PluginCaps.Analyzer | PluginCaps.Generator | PluginCaps.Hook));
+}
+
+// ── PLGS 段（1c 携带）往返 ──────────────────────────────────────────────────
+
+ZpkgFile _carryPkg(CarriedPlugin[] carried, int n) {
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
+    z.Carried = carried;
+    z.CarriedCount = n;
+    return z;
+}
+
+[Test]
+void test_plgs_roundtrip() {
+    // 携带表写进 PLGS 段再读回来：名 + 精确版本逐条保留、序不变；packed 与 indexed 两种布局同。
+    CarriedPlugin[] cs = new CarriedPlugin[2];
+    cs[0] = new CarriedPlugin("foo.gen", "1.2.0");
+    cs[1] = new CarriedPlugin("bar.lint", "0.0.3");
+    byte[] packed = ZpkgWriter.WritePacked(_carryPkg(cs, 2), false).ToBytes();
+    ZpkgInfo pi = ZpkgReader.Open(packed, "p.zpkg");
+    Assert.NotNull(pi);
+    Assert.Equal(2, pi.CarriedCount);
+    Assert.Equal("foo.gen", pi.Carried[0].Name);
+    Assert.Equal("1.2.0", pi.Carried[0].Version);
+    Assert.Equal("bar.lint", pi.Carried[1].Name);
+    Assert.Equal("0.0.3", pi.Carried[1].Version);
+}
+
+[Test]
+void test_plgs_absent_means_empty() {
+    // 无携带 → 不写 PLGS 段 → 读出空数组（不是 null）；非携带包逐字节不受新段影响。
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
+    byte[] b = ZpkgWriter.WritePacked(z, false).ToBytes();
+    ZpkgInfo pi = ZpkgReader.Open(b, "p.zpkg");
+    Assert.NotNull(pi);
+    Assert.Equal(0, pi.CarriedCount);
+    Assert.False(pi.HasSection("PLGS"));
+}
+
+[Test]
+void test_plgs_section_present_when_carried() {
+    // 有携带 → 段在；且名字串走 STRS 池（不重复 intern，往返可读）。
+    CarriedPlugin[] cs = new CarriedPlugin[1];
+    cs[0] = new CarriedPlugin("demo.toolkit", "9.9.9");
+    byte[] b = ZpkgWriter.WritePacked(_carryPkg(cs, 1), false).ToBytes();
+    ZpkgInfo pi = ZpkgReader.Open(b, "p.zpkg");
+    Assert.True(pi.HasSection("PLGS"));
+    Assert.Equal("demo.toolkit", pi.Carried[0].Name);
+}
+
+// ── 包类型位（deps-plugin-routing 第③刀）：往返 + 判别 + 旧代兜底 ────────────────
+// 复用上面 _roundtrip 的装配路径：ZpkgFile.PkgKind → flags bit6–7 → ZpkgInfo.PkgKind。
+int _kindRoundtrip(int kind) {
+    ZpkgFile z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", _one(), 1);
+    z.PkgKind = kind;
+    byte[] bytes = ZpkgWriter.WritePacked(z, false).ToBytes();
+    ZpkgInfo info = ZpkgReader.Open(bytes, "p.zpkg");
+    Assert.NotNull(info);
+    return info.PkgKind;
+}
+
+[Test]
+void test_pkg_kind_roundtrip_all_four() {
+    Assert.Equal(PkgKind.Lib,     _kindRoundtrip(PkgKind.Lib));
+    Assert.Equal(PkgKind.Exe,     _kindRoundtrip(PkgKind.Exe));
+    Assert.Equal(PkgKind.Plugin,  _kindRoundtrip(PkgKind.Plugin));
+    Assert.Equal(PkgKind.Harness, _kindRoundtrip(PkgKind.Harness));
+}
+
+[Test]
+void test_pkg_kind_plugin_identity_and_fallback() {
+    // 新代：类型位 plugin ⇒ 插件包（即便能力位因为坏输入是 0——判别权威是类型位）。
+    Assert.True(PkgKind.IsPluginPkg(PkgKind.Plugin, 0));
+    Assert.True(PkgKind.IsPluginPkg(PkgKind.Plugin, PluginCaps.Hook));
+    // 新代 lib/exe/harness ⇒ 不是插件包，即便 caps 误非 0。
+    Assert.False(PkgKind.IsPluginPkg(PkgKind.Lib, 0));
+    Assert.False(PkgKind.IsPluginPkg(PkgKind.Exe, PluginCaps.Hook));
+    Assert.False(PkgKind.IsPluginPkg(PkgKind.Harness, PluginCaps.Hook));
+    // 旧代兜底：类型位 0（lib）但能力位非 0（旧文件只有 caps）⇒ 判插件。
+    Assert.True(PkgKind.IsPluginPkg(PkgKind.Lib, PluginCaps.Generator));
+    Assert.True(PkgKind.IsPluginPkg(PkgKind.Lib, PluginCaps.Mask(56)));
+}
+
+[Test]
+void test_pkg_kind_describe() {
+    Assert.Equal("lib", PkgKind.Describe(PkgKind.Lib));
+    Assert.Equal("exe", PkgKind.Describe(PkgKind.Exe));
+    Assert.Equal("plugin", PkgKind.Describe(PkgKind.Plugin));
+    Assert.Equal("harness", PkgKind.Describe(PkgKind.Harness));
+}

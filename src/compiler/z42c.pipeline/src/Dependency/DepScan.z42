@@ -8,7 +8,7 @@ namespace Z42.Pipeline;
 using Std.IO;
 using Std.Time;
 using Z42.IR;
-using Z42.Package;
+using Z42.Binary;
 
 
 // libs 目录扫描主入口 + 惰性扫描 + 增量并包 + 按需加载/reconcile 编排（refactor-depscan-concern-split）。

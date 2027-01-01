@@ -17,7 +17,7 @@ namespace Z42.Workload.Wasm;
 using Std.IO;
 using Std.Crypto;
 using Std.Json;
-using Z42.Package;
+using Z42.Binary;
 
 public static class WasmExport {
     public static bool HasSdk(string sdkDir, string workloadDir) {

@@ -41,7 +41,7 @@ void _ciBootstrapChecks() {
         foreach (var file in new string[]{ ".z42/bin/z42c", ".z42/bin/z42vm", ".github/ci/xtask" }) { _ciProbe(dir, file, "scripts/src/ci/testdata/bootstrap-probe.sh"); }
         int minor = scenario == "bridge" || scenario == "gap-tool" ? 2 : 1;
         if (scenario != "missing-format-tool") {
-            _scWrite(dir, "src/compiler/z42.package/src/ZpkgWriter.z42", scenario == "missing-format-full" ? "// missing\n" : "public static int Minor = " + minor.ToString() + ";\n");
+            _scWrite(dir, "src/compiler/z42.binary/src/ZpkgWriter.z42", scenario == "missing-format-full" ? "// missing\n" : "public static int Minor = " + minor.ToString() + ";\n");
         }
         Directory.Create(Path.Join(dir, "src/libraries"));
         bool full = scenario == "full" || scenario == "bridge" || scenario == "missing-format-full";

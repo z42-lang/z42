@@ -1,7 +1,7 @@
 namespace Z42.Workload;
 
 using Z42.Build;
-using Z42.Package;
+using Z42.Binary;
 
 /// iOS 平台 workload —— 接管 `configure → package` 尾相位。host 限 macos；
 /// runtime pack：ios-arm64 / iossim-arm64，提供原生库、Framework 与 C 头。

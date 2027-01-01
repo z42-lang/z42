@@ -53,7 +53,7 @@ src/toolchain/devtools/src/{cli,core,debug,lsp}/*.z42  →  z42.devtools.zpkg  �
 | **SDK 用户** | `z42d install vscode` | `~/.vscode/extensions/z42.z42-lang/`（用户级） | 按 SDK 发行标签下载并校验扩展归档 |
 | **仓库开发者** | `xtask setup vscode` | `<repo>/.vscode/extensions/`（工作区） | **symlink 回源码树**，且先经 `z42c dump keywords` 重新生成 grammar——改 Lexer 关键字即时生效 |
 
-发行汇总按扩展清单打出独立归档。安装命令调用 SDK 共享的 [distribution](../distribution/) 解析和下载资产，
+发行汇总按扩展清单打出独立归档。安装命令调用 SDK 共享的 [z42.package](../package/) 解析和下载资产，
 `xtask package sdk --verify` 检查发行索引、归档内容和安装流程。
 grammar 防漂移 = `xtask check vscode-syntax`（GREEN gate）。
 
@@ -92,11 +92,11 @@ xtask check vscode-syntax    # 编辑器 grammar 一致性
 | `src/cli/symbolicate.z42` | **离线符号化引擎**：读崩溃栈 + `.zsym`（多目录递归）→ `ZsymReader` 建 frame-name→行表 索引 → `+0x<off>` 解包(block<<16\|instr) → `file:line:col` |
 | `src/cli/editor_install.z42` | `z42d install <target>`：从当前 SDK 的发布索引下载安装扩展 |
 | `src/cli/wasm_preview.z42` | `z42d serve`：读取导出清单，经本地 HTTP 提供页面与程序包 |
-| `z42.toml` | 包清单（exe / pack / apphost；依赖 z42.package / z42.project，path 依赖 z42.doc）|
+| `z42.toml` | 包清单（exe / pack / apphost；依赖 z42.binary / z42.project，path 依赖 z42.doc）|
 
 ## 依赖关系
 
-- 依赖 `z42.core` / `z42.io` / `z42.cli`（命令面）、`z42.package`（`.zsym` 读取）、`z42.project`（用户缓存根）与
+- 依赖 `z42.core` / `z42.io` / `z42.cli`（命令面）、`z42.binary`（`.zsym` 读取）、`z42.project`（用户缓存根）与
   `z42.doc`（path 依赖，连同 `z42c.syntax` / `z42c.core` 复制进 `programs/z42d`：编译器 driver 不依赖它，
   SDK 的 `programs/z42c` 里没有）。
 - 被 launcher 命令分发调用。

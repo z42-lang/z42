@@ -1,6 +1,6 @@
 # 格式 bump：清单与本地验证
 
-> 代码：`src/compiler/z42.package/src/Zbc/`、`src/runtime/crates/z42-zpkg/src/`
+> 代码：`src/compiler/z42.binary/src/Zbc/`、`src/runtime/crates/z42-zpkg/src/`
 > 相关：[zbc 格式](../formats/zbc.md) · [zpkg 格式](../formats/zpkg.md) · [CI 拓扑](ci.md) · [测试怎么跑](testing.md)
 >
 > §一 是**改哪些文件**的同步清单（唯一 SoT）；§二 是 bump 后**在本地怎么重建工具链、重生 fixture、跑门**
@@ -32,9 +32,9 @@ z42 pre-1.0 是 **strict-pin**：Rust reader 精确匹配 writer 的 major + min
 
 | 端 | 文件 | 常量 |
 |----|------|------|
-| zbc writer（z42c） | `src/compiler/z42.package/src/Zbc/ZbcFormat.z42` | `ZbcVersion.Major` / `.Minor` |
+| zbc writer（z42c） | `src/compiler/z42.binary/src/Zbc/ZbcFormat.z42` | `ZbcVersion.Major` / `.Minor` |
 | zbc reader（Rust） | `src/runtime/crates/z42-zpkg/src/format/versions.rs` | `ZBC_VERSION_MAJOR` / `_MINOR` |
-| zpkg writer（z42c） | `src/compiler/z42.package/src/ZpkgWriter.z42` | `ZpkgWriter.Major` / `.Minor` |
+| zpkg writer（z42c） | `src/compiler/z42.binary/src/ZpkgWriter.z42` | `ZpkgWriter.Major` / `.Minor` |
 | zpkg reader（Rust） | `src/runtime/crates/z42-zpkg/src/format/versions.rs` | `ZPKG_VERSION_MAJOR` / `_MINOR` |
 
 > 🔒 **本表有防腐门**：`cargo test --test format_fixture_versions` 的
@@ -46,7 +46,7 @@ z42 pre-1.0 是 **strict-pin**：Rust reader 精确匹配 writer 的 major + min
 
 ### Bumping `.zbc` minor version —— 5 步
 
-1. **`src/compiler/z42.package/src/Zbc/ZbcFormat.z42`** — `ZbcVersion.Minor++`，常量旁注释本次 bump 内容
+1. **`src/compiler/z42.binary/src/Zbc/ZbcFormat.z42`** — `ZbcVersion.Minor++`，常量旁注释本次 bump 内容
    （参考已有行格式）。若 bump 改了指令 / section 布局，`ZbcInstructionWriter.z42`（编码）+ `ZbcInstructionReader.z42`（解码）或
    `ZbcWriter.z42` 的对应 `Build*` / `_assemble` 逻辑同步。
 2. **`src/runtime/crates/z42-zpkg/src/format/versions.rs`** — `ZBC_VERSION_MINOR` 同步，**同时改钉值单测**
@@ -54,11 +54,11 @@ z42 pre-1.0 是 **strict-pin**：Rust reader 精确匹配 writer 的 major + min
    注释块追加一行（日期 / PR / 字段变化）；reader 解码逻辑（`read_*_section`）同步新格式。
 3. **[zbc.md](../formats/zbc.md)** — 格式描述（指令表 / section 布局）变了就同步对应章节；页内不记版本历史。
 4. **regen zbc-format fixture** — 跑 `xtask build test`（前置 `build compiler` + `build stdlib` 已用新格式重建），
-   原地覆写 `src/compiler/z42.package/tests/fixtures/zbc-format/*/source.zbc`（该目录下全部 committed 字节基线）；`git diff` 应显示格式
+   原地覆写 `src/compiler/z42.binary/tests/fixtures/zbc-format/*/source.zbc`（该目录下全部 committed 字节基线）；`git diff` 应显示格式
    delta，**必须连同 bump 一起提交**。
 
    > 🔒 **CI 有门（`refresh-format-fixtures`）**：`test-host` 的三条非 Windows 腿在 `test`（其 build wave 就地 regen）
-   > 之后跑 `git diff --quiet -- src/compiler/z42.package/tests/fixtures/zbc-format`，**有差异即红**。
+   > 之后跑 `git diff --quiet -- src/compiler/z42.binary/tests/fixtures/zbc-format`，**有差异即红**。
    > 为什么需要这道门：regen 在所有消费者**之前**就地覆写，于是 `zbc_compat` 校验的永远是刚重生的字节、
    > **从不是 committed 的那份** —— 陈旧基线因此可以一直绿着，同时把每个人的工作树弄脏。
 5. **z42c golden hex 单测 —— `zbc_tests.z42` 里有 *三* 个逐字节断言，不是一个**（三个都要改）：
@@ -73,7 +73,7 @@ z42 pre-1.0 是 **strict-pin**：Rust reader 精确匹配 writer 的 major + min
    （例：bump 只改了 struct 指令的编码，而三个用例都**一条 struct 指令都不发** ⇒ 只有 header 的 minor 那一个字节变）。
    第一个从 regen 后的 fixture 重截：
    ```bash
-   xxd -p src/compiler/z42.package/tests/fixtures/zbc-format/empty/source.zbc | tr -d '\n'
+   xxd -p src/compiler/z42.binary/tests/fixtures/zbc-format/empty/source.zbc | tr -d '\n'
    ```
    验证：`xtask test compiler`（z42c zbc 单元须绿）。
 
@@ -81,15 +81,15 @@ z42 pre-1.0 是 **strict-pin**：Rust reader 精确匹配 writer 的 major + min
 
 **zbc minor bump 必须同步 bump zpkg minor**（zpkg 内嵌 zbc，见 [zpkg.md](../formats/zpkg.md)）。在上述 5 步外加：
 
-6. **`src/compiler/z42.package/src/ZpkgWriter.z42`** — `ZpkgWriter.Minor++`，注释更新内嵌 zbc 版本。
+6. **`src/compiler/z42.binary/src/ZpkgWriter.z42`** — `ZpkgWriter.Minor++`，注释更新内嵌 zbc 版本。
 7. **`format/versions.rs`** — `ZPKG_VERSION_MINOR` 同步；上方 zpkg changelog 注释块追加一行（指明耦合的 inner zbc minor）。
 8. **[zpkg.md](../formats/zpkg.md)** — 页内不写当前版本号；只有 outer 布局变化时才改对应章节。
    zpkg 的逐 minor 记录写在写端常量旁（步骤 6 已覆盖）。
-9. **regen zpkg-format fixture** — 覆写 `src/compiler/z42.package/tests/fixtures/zpkg-format/*/source.zpkg`
+9. **regen zpkg-format fixture** — 覆写 `src/compiler/z42.binary/tests/fixtures/zpkg-format/*/source.zpkg`
    （该目录下全部 committed 基线）。
    每个 fixture 目录自带 **committed 构建配方 `<fixture>.z42.toml`**：`[project].pack` 决定 packed / indexed，
    是否带 `--release` 决定 strip / sidecar。完整重生命令见
-   [zpkg-format fixture README](https://github.com/z42-lang/z42/blob/main/src/compiler/z42.package/tests/fixtures/zpkg-format/README.md)「维护流程」。
+   [zpkg-format fixture README](https://github.com/z42-lang/z42/blob/main/src/compiler/z42.binary/tests/fixtures/zpkg-format/README.md)「维护流程」。
 
    > 🔒 **有防腐门**：`cargo test --test format_fixture_versions` 读 committed 字节、断言 header 版本 == 当前常量，
    > **陈旧即红**（zbc 与 zpkg 两套一起覆盖）。
@@ -185,13 +185,13 @@ LIBS=$PWD/artifacts/intermediate/libraries/flat/release
 # 临时工程：name 用 demo.minimal / demo.multi / demo.indexed（按 fixture 目录名对应），kind=lib
 #   packed → --release；indexed → 无 --release（另产散装 source.zbc）
 Z42_LIBS="$LIBS" "$VM" "$Z42C" -- build <temp>/demo.minimal.z42.toml --release
-cp <temp>/dist/demo.minimal.zpkg src/compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg
+cp <temp>/dist/demo.minimal.zpkg src/compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zpkg
 # indexed 另拷 dist/source.zbc → indexed-minimal/source.zbc（散装 + FILE 段 hash 自动同步）
 ```
 
 `sym-only-sidecar` 没有 Rust 字节读测试 → 保持旧格式不动。各 fixture 目录自带 committed 构建配方
 （`[project].pack` 决定 packed / indexed，是否带 `--release` 决定 strip / sidecar），完整重生命令见
-[zpkg-format fixture README](https://github.com/z42-lang/z42/blob/main/src/compiler/z42.package/tests/fixtures/zpkg-format/README.md)。
+[zpkg-format fixture README](https://github.com/z42-lang/z42/blob/main/src/compiler/z42.binary/tests/fixtures/zpkg-format/README.md)。
 
 ### 5. 收尾
 

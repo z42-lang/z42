@@ -1,0 +1,149 @@
+// 跨包依赖调用索引（port-z42c-import CI-2）。镜像 C# z42.IR/DependencyIndex.cs。
+// static 键 "Cls.Method[$arity]" / instance 键 "Method$userArity"+"Method"；
+// first-wins 注册（输入须 prelude-first 排序——加载顺序确定性规则）；instance 歧义键剔除。
+namespace Z42.IR;
+
+public sealed class DepCallEntry {
+    public string QualifiedName;   // "Std.Console.WriteLine"
+    public string Namespace;       // "Std"
+    public string RetType;
+    public int    ParamCount;      // 含隐式 this（instance）
+    public DepCallEntry(string qualifiedName, string ns, string retType, int paramCount) {
+        this.QualifiedName = qualifiedName; this.Namespace = ns;
+        this.RetType = retType; this.ParamCount = paramCount;
+    }
+}
+
+public sealed class DependencyIndex {
+    public StrMap Statics;     // "Cls.Method" → DepCallEntry
+    public StrMap Instances;   // "Method$N"/"Method" → DepCallEntry
+    public StrMap Ambiguous;   // instance 歧义键（Seal 时剔除）
+    public DependencyIndex() {
+        this.Statics = new StrMap();
+        this.Instances = new StrMap();
+        this.Ambiguous = new StrMap();
+    }
+
+    // 静态查找：先全键 "Cls.Method"，cls 带 ns 前缀则再试短类名键（镜像 TryGetStatic）。
+    public DepCallEntry? GetStatic(string cls, string method) {
+        string key = cls + "." + method;
+        int _sl0 = this.Statics.Find(key); if (_sl0 >= 0) { return this.Statics.ValAt(_sl0) as DepCallEntry; }
+        int cut = cls.LastIndexOf('.');
+        if (cut >= 0) {
+            string shortCls = cls.Substring(cut + 1, cls.Length - cut - 1);
+            string k2 = shortCls + "." + method;
+            int _sl1 = this.Statics.Find(k2); if (_sl1 >= 0) { return this.Statics.ValAt(_sl1) as DepCallEntry; }
+        }
+        return null;
+    }
+
+    // using-scoped 静态查找（path C：namespace-qualified 消歧，根治短类名 first-wins 串味（加载顺序确定性规则））。
+    // 按本 CU 的**活跃命名空间集**（usings + 本 ns，prelude-first 序）逐个尝试全名键
+    // `ns.ShortCls.Method[$arity]`——同短类名跨 ns（如 Z42.Binary.SourceDiscovery 与
+    // Z42.Project.SourceDiscovery）各占独立键，只命中调用方 using 到的那份。
+    // 未命中（调用目标 ns 不在活跃集，或该短名只有一份）→ 返回 null，由调用方回落 GetStatic
+    // 短键 first-wins（保持既有行为 → 自举字节不动）。
+    // 语义：**恰好一个**活跃 ns 命中 `ns.ShortCls.Method` 时才返回它（消歧成功）；0 个（目标不在活跃集）
+    // 或 ≥2 个不同实体命中（活跃集内仍歧义——本仓自 unify-assert-api 起已无此类语料，
+    // 唯一那对 Std.Assert / Std.Harness.Assert 已合并；分支保留以覆盖将来的同短名对）→ 返回 null，
+    // 由调用方回落短键 first-wins（prelude-first，既有行为）。→ 既根治「跨 ns 同短名 first-wins 串到未
+    // using 的那份」（converge：只 Z42.Binary 活跃、Z42.Project 不活跃 → 唯一命中），又对既有活跃集内
+    // 歧义完全保持原判（字节不动）。
+    public DepCallEntry? GetStaticScoped(string[] activeNs, int activeCount, string shortCls, string method) {
+        if (activeNs == null) { return null; }
+        DepCallEntry found = null;
+        int hits = 0;
+        int i = 0;
+        while (i < activeCount) {
+            string ns = activeNs[i];
+            if (ns != null && ns.Length > 0) {
+                string fullKey = ns + "." + shortCls + "." + method;
+                if (this.Statics.ContainsKey(fullKey)) {
+                    DepCallEntry e = this.Statics.Get(fullKey) as DepCallEntry;
+                    if (found == null) { found = e; hits = 1; }
+                    else if (found.QualifiedName != e.QualifiedName) { hits = hits + 1; }
+                }
+            }
+            i = i + 1;
+        }
+        if (hits == 1) { return found; }
+        return null;
+    }
+
+    // 实例查找：арity 键优先，bare 兜底（镜像 TryGetInstance）。
+    public DepCallEntry? GetInstance(string method, int userArgCount) {
+        string k = method + "$" + userArgCount.ToString();
+        int _sl2 = this.Instances.Find(k); if (_sl2 >= 0) { return this.Instances.ValAt(_sl2) as DepCallEntry; }
+        int _sl3 = this.Instances.Find(method); if (_sl3 >= 0) { return this.Instances.ValAt(_sl3) as DepCallEntry; }
+        return null;
+    }
+
+    // 注册一个依赖模块的全部函数签名（镜像 DependencyIndex.Build 单模块段）。
+    // fname 形态：ns.Class.Method[$arity] 或 ns.Func。__static_init__ / 非本 ns 前缀跳过。
+    // 各键都是 name 的后缀 / 前缀切片（`Cls.Method` 即 local），直接截取，不再逐段拼接。
+    public void AddModule(IrFunction[] fns, int fnCount, string ns) {
+        string nsDot = ns + ".";
+        int pre = nsDot.Length;
+        int i = 0;
+        while (i < fnCount) {
+            IrFunction f = fns[i];
+            string name = f.Name;
+            if (!name.EndsWith("__static_init__") && name.StartsWith(nsDot)) {
+                string local = name.Substring(pre, name.Length - pre);
+                // local = "Class.Method[$N]" 或 "Func[$N]"
+                int dot = local.LastIndexOf('.');
+                if (dot >= 0) {
+                    string cls = local.Substring(0, dot);
+                    string method = local.Substring(dot + 1, local.Length - dot - 1);
+                    var entry = new DepCallEntry(name, ns, f.RetType, f.ParamCount);
+                    this.Statics.TryAdd(local, entry);                                  // Cls.Method[$N]
+                    int dollar = method.IndexOf('$');
+                    string bare = method;
+                    if (dollar >= 0) {
+                        bare = method.Substring(0, dollar);
+                        this.Statics.TryAdd(local.Substring(0, dot + 1 + dollar), entry);   // Cls.Method
+                    }
+                    // path C：额外注册全名键 ns.ShortCls.Method[$arity]（供 GetStaticScoped 精确消歧；
+                    // name == ns + "." + local == ns.Cls.Method[$arity]）。同短类名跨 ns 各占独立键，不 first-wins。
+                    this.Statics.TryAdd(name, entry);
+                    if (dollar >= 0) {
+                        this.Statics.TryAdd(name.Substring(0, pre + dot + 1 + dollar), entry);   // ns.Cls.Method
+                    }
+                    if (!f.IsStatic && cls != "Object" && !DependencyIndex._isProtocol(bare)) {
+                        int userArity = f.ParamCount - 1;
+                        this._regInstance(bare + "$" + userArity.ToString(), entry);
+                        this._regInstance(bare, entry);
+                    }
+                }
+            }
+            i = i + 1;
+        }
+    }
+
+    // instance 注册带歧义跟踪：同键二次出现且 FQ 不同 → 标记歧义（Seal 时剔除）。
+    private void _regInstance(string key, DepCallEntry entry) {
+        if (this.Instances.ContainsKey(key)) {
+            DepCallEntry prev = this.Instances.Get(key) as DepCallEntry;
+            if (prev.QualifiedName != entry.QualifiedName) { this.Ambiguous.TryAdd(key, entry); }
+            return;
+        }
+        this.Instances.Put(key, entry);
+    }
+
+    // 终结：剔除歧义 instance 键（镜像 C# ambiguous 集过滤）。StrMap 无 Remove → 重建。
+    public void Seal() {
+        if (this.Ambiguous.Count() == 0) { return; }
+        var clean = new StrMap();
+        string[] keys = this.Instances.Keys();
+        int i = 0;
+        while (i < keys.Length) {
+            if (!this.Ambiguous.ContainsKey(keys[i])) { clean.Put(keys[i], this.Instances.Get(keys[i])); }
+            i = i + 1;
+        }
+        this.Instances = clean;
+    }
+
+    private static bool _isProtocol(string m) {
+        return m == "ToString" || m == "Equals" || m == "GetHashCode" || m == "GetType";
+    }
+}

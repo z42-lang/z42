@@ -1,7 +1,7 @@
 # z42c.pipeline
 
 ## 职责
-编译管线编排（单文件 + 包级 Lexer→Parser→Sem→IR→Emit）+ 依赖扫描 + workspace 构建 + 文件级增量。编译器后端的编排层，向下调 `z42c.emission` 编译（包编译入口 `PackageCompilation`）、`z42.package` 产 zpkg。
+编译管线编排（单文件 + 包级 Lexer→Parser→Sem→IR→Emit）+ 依赖扫描 + workspace 构建 + 文件级增量。编译器后端的编排层，向下调 `z42c.emission` 编译（包编译入口 `PackageCompilation`）、`z42.binary` 产 zpkg。
 
 `Session/PackageOutput` 按编译并行度为写包器提供模块调度。单线程或单模块直接使用串行写端。
 
@@ -104,7 +104,7 @@ HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提�
 | `src/Incremental/CompilerFingerprint.z42` | 增量缓存使用的编译器内容身份。详见 [compiler-fingerprint.md](../../../docs/internals/src/compiler/compiler-fingerprint.md) |
 
 ## 依赖关系
-`z42c.core`、`z42c.syntax`、`z42c.semantics`、`z42c.emission`（`IrDump` / `CompiledModule`）、`z42c.optimization`（`Opt` 开关解析）、`z42.package`、`z42.project`、`z42.io` + `z42.encoding`（CacheStore）。stdlib 自动可用。
+`z42c.core`、`z42c.syntax`、`z42c.semantics`、`z42c.emission`（`IrDump` / `CompiledModule`）、`z42c.optimization`（`Opt` 开关解析）、`z42.binary`、`z42.project`、`z42.io` + `z42.encoding`（CacheStore）。stdlib 自动可用。
 
 ## 缓存恢复与基准
 

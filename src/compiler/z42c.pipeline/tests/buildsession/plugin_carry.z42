@@ -2,7 +2,7 @@ namespace HostIncrementalTests;
 
 using Std.Harness;
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 using Z42.Pipeline;
 

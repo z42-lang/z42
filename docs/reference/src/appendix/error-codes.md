@@ -449,7 +449,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 
 ## WSxxx — 工作区清单（⚠️ 大部分未接线）
 
-> 🔴 这一组码由已删除的 C# `Z42.Package.ManifestErrors` 抛出。自举后只有 WS001 / WS005 / WS031 有发射点。
+> 🔴 这一组码由已删除的 C# `Z42.Binary.ManifestErrors` 抛出。自举后只有 WS001 / WS005 / WS031 有发射点。
 > 下表保留编号登记。WS001 / WS005 / WS031 已由工作区规划以错误行报出；其余**当前不生效**：循环依赖（另有无码的 `circular member dependency` 错误）、policy 冲突、
 > include 环 / 超深 / 路径越界、模板变量错误，工作区构建都不会拦。
 >

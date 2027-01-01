@@ -51,7 +51,7 @@ int _ensureZ42b(string root) {
 }
 
 string[] _toolchainSharedLibTomls() {
-    return new string[] { "src/toolchain/distribution/z42.toml" };
+    return new string[] { "src/toolchain/package/z42.toml" };
 }
 
 // 编齐所有平台无关的 workload 与工具链 .zpkg（不编 apphost 原生 stub、不做 publish），

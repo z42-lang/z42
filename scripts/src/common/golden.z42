@@ -15,7 +15,7 @@ namespace Z42Xtask;
 // where the sets differ ON PURPOSE.
 //
 // Every src/tests category is a runnable language golden (test-layout.md). The
-// wire-format byte baselines live in z42.package's tests/fixtures/ and are only
+// wire-format byte baselines live in z42.binary's tests/fixtures/ and are only
 // regenerated, never run — `build test` appends them itself (_formatZbcFixtureCases).
 //
 // Segments, emitted in this order:
@@ -150,7 +150,7 @@ string[] _z42FilesSorted(string dir) {
 // regen writes here; the `test e2e` golden runner + Rust `zbc_compat` read here.
 //
 // Not routed through here: the wire-format byte baselines under
-// `src/compiler/z42.package/tests/fixtures/zbc-format/` are checked in and regen
+// `src/compiler/z42.binary/tests/fixtures/zbc-format/` are checked in and regen
 // overwrites them in place so `git diff` flags real format drift
 // (_formatZbcFixtureCases).
 //

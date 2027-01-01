@@ -15,7 +15,7 @@ namespace Z42.Pipeline;
 using Std.Collections;
 using Z42.IR;
 using Std.IO;
-using Z42.Package;   // CarriedPlugin / PluginZpkg / PluginCaps
+using Z42.Binary;   // CarriedPlugin / PluginZpkg / PluginCaps
 using Z42.Project;   // ProjectManifest / ManifestLocator / BuildLayout
 
 sealed class CarriedPlugins {
@@ -194,7 +194,7 @@ public static class PluginCarry {
     public static bool IsToolchainProject(string name) {
         if (name.EndsWith(".") || name.Contains("..")) { return false; }
         string[] roots = new string[9];
-        roots[0] = "z42c"; roots[1] = "z42.build"; roots[2] = "z42.project"; roots[3] = "z42.package";
+        roots[0] = "z42c"; roots[1] = "z42.build"; roots[2] = "z42.project"; roots[3] = "z42.binary";
         roots[4] = "z42.doc"; roots[5] = "z42.scripting"; roots[6] = "z42.repl"; roots[7] = "z42.builder"; roots[8] = "xtask";
         int i = 0;
         while (i < roots.Length) {

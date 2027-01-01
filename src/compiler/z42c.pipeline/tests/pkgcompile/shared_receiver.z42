@@ -3,7 +3,7 @@ using Std.Harness;
 using Std.IO;
 using Std.Reflection;
 using Z42.Pipeline;
-using Z42.Package;
+using Z42.Binary;
 
 // Both contexts load the exact same file. A name or package comparison
 // would incorrectly allow the second instance to cross this boundary.

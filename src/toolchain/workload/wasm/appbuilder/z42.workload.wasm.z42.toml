@@ -16,7 +16,7 @@ kind    = "lib"
 # parked — imports the not-yet-compiled z42.build — so excluded here.
 include = ["export.z42"]
 [dependencies]
-"z42.package" = { version = "0.1.0", deploy = "shared" }
+"z42.binary" = { version = "0.1.0", deploy = "shared" }
 
 [build]
 # cache-dir-layout：显式 output_dir，让 cache（${output_dir}/.cache）与 z42b 中间产物也落进 artifacts，

@@ -3,7 +3,7 @@ namespace Z42Builder;
 using Std.Collections;
 using Z42.Build;
 using Z42.IR;
-using Z42.Package;
+using Z42.Binary;
 
 // dist supplies deployment bytes, not package membership: it may be shared by
 // independent applications. Follow only the main package's managed closure.
