@@ -104,6 +104,17 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().context_is_collectible(context)
     }
 
+    /// Return every plan owner, including modules with no imported calls.
+    pub(crate) fn clear_context_receivers(&self, context: ContextId) -> Option<Vec<AssemblyId>> {
+        let (assemblies, receivers) = self.state.context_registry.lock().cache_cleanup(context)?;
+        if let Some(modules) = receivers {
+            for (_, module) in modules.iter() {
+                module.private.as_ref().unwrap().imports.clear_receivers();
+            }
+        }
+        Some(assemblies)
+    }
+
     pub(crate) fn context_assemblies(&self, context: ContextId) -> Vec<AssemblyId> {
         self.state.context_registry.lock().context_assemblies(context)
     }

@@ -127,6 +127,9 @@ struct AssemblyEntry {
     module: Option<Arc<Module>>,
 }
 
+/// Shared with cache cleanup. Only a concurrent publication copies the list.
+pub(super) type StaticModules = Arc<Vec<(AssemblyId, Arc<Module>)>>;
+
 /// Per-`VmCore` registry of load contexts and assemblies. Guarded by a
 /// `Mutex` on `VmCore`. Root context (id 0) + root assembly (id 0) are
 /// pre-populated by [`ContextRegistry::new`].
@@ -145,8 +148,8 @@ pub(crate) struct ContextRegistry {
     /// hook on this being > 0 (zero-cost when no unload is in flight). `Arc` so
     /// the GC can read it cheaply without locking the registry.
     unloading_count: Arc<AtomicUsize>,
-    /// Only modules declaring traced static slots participate in root scans.
-    static_modules: HashMap<ContextId, Vec<AssemblyId>>,
+    /// Modules with traced static slots or private imports.
+    static_modules: HashMap<ContextId, StaticModules>,
     pub(super) static_owners: Arc<AtomicUsize>,
 }
 
@@ -338,7 +341,7 @@ impl ContextRegistry {
         self.next_assembly = self.next_assembly.checked_add(1).expect("assembly ID exhaustion");
         let module = Arc::new(module);
         if module.private.as_ref().is_some_and(|p| p.has_references()) {
-            self.static_modules.entry(ctx).or_default().push(aid);
+            Arc::make_mut(self.static_modules.entry(ctx).or_default()).push((aid, module.clone()));
             self.static_owners.store(self.static_modules.len(), Ordering::Release);
         }
         if owner.is_collectible {
@@ -364,8 +367,7 @@ impl ContextRegistry {
     ) {
         for (&id, assemblies) in &self.static_modules {
             let unconditional = !self.pending.unloading.contains(&id);
-            for &aid in assemblies {
-                let module = self.assemblies[&aid.0].module.as_ref().expect("private module");
+            for &(aid, ref module) in assemblies.iter() {
                 visit(id, aid, unconditional, module);
             }
         }
@@ -549,6 +551,14 @@ impl ContextRegistry {
 
     pub(crate) fn package_assembly(&self, ctx: ContextId, name: &str) -> Option<AssemblyId> {
         self.contexts.get(&ctx.0)?.packages.get(name).copied()
+    }
+
+    /// Snapshot both lists under one guard. Every linked receiver belongs to
+    /// an import, so its module is already indexed for conditional GC roots.
+    pub(super) fn cache_cleanup(&self, ctx: ContextId) -> Option<(Vec<AssemblyId>, Option<StaticModules>)> {
+        let owner = self.contexts.get(&ctx.0)?;
+        if !owner.is_collectible { return None; }
+        Some((owner.assemblies.clone(), self.static_modules.get(&ctx).cloned()))
     }
 
     pub(crate) fn context_assemblies(&self, ctx: ContextId) -> Vec<AssemblyId> {
