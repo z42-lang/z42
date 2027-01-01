@@ -1,0 +1,108 @@
+// Wave 4 E2E 测试：ref 返回、ref 索引器、跨帧 ref 转发、通用 ref 局部与结构体原地修改。
+
+struct Vec2 {
+    public int X;
+    public int Y;
+
+    public Vec2(int x, int y) {
+        this.X = x;
+        this.Y = y;
+    }
+}
+
+interface IRefStore {
+    ref int Slot(int index);
+    ref int this[int index] { get; }
+}
+
+class Store : IRefStore {
+    public int[] Data;
+    public int Single;
+
+    public Store(int n) {
+        this.Data = new int[n];
+        this.Single = 0;
+    }
+
+    public ref int Slot(int index) {
+        return ref this.Data[index];
+    }
+
+    public ref int this[int index] {
+        get { return ref this.Data[index]; }
+    }
+
+    public ref int SingleRef() {
+        return ref this.Single;
+    }
+}
+
+ref int PickElem(int[] arr, int idx) {
+    return ref arr[idx];
+}
+
+ref Vec2 PickVec(Vec2[] arr, int idx) {
+    return ref arr[idx];
+}
+
+ref int ForwardRef(ref int x) {
+    return ref x;
+}
+
+void Main() {
+    int[] arr = new int[] { 10, 20, 30, 40 };
+    Assert.Equal(20, PickElem(arr, 1));
+    PickElem(arr, 1) = 200;
+    Assert.Equal(200, arr[1]);
+    PickElem(arr, 2) += 5;
+    Assert.Equal(35, arr[2]);
+    PickElem(arr, 3)++;
+    Assert.Equal(41, arr[3]);
+
+    // 结构体数组 ref 返回原地修改字段
+    Vec2[] pts = new Vec2[2];
+    pts[0] = new Vec2(1, 2);
+    pts[1] = new Vec2(3, 4);
+    PickVec(pts, 1).X = 99;
+    Assert.Equal(99, pts[1].X);
+    Assert.Equal(4, pts[1].Y);
+
+    // 跨帧 ref 形参转发
+    int local = 5;
+    ref int aliasLocal = ref ForwardRef(ref local);
+    aliasLocal = 55;
+    Assert.Equal(55, local);
+
+    // 通用 ref 局部（局部变量、对象字段、数组元素）
+    ref int rLocal = ref local;
+    rLocal += 10;
+    Assert.Equal(65, local);
+
+    var store = new Store(3);
+    ref int rField = ref store.Single;
+    rField = 77;
+    Assert.Equal(77, store.Single);
+    store.SingleRef() += 3;
+    Assert.Equal(80, store.Single);
+
+    // ref 索引器与接口分发
+    store[0] = 11;
+    store[1] = 22;
+    IRefStore iface = store;
+    iface.Slot(1) = 222;
+    Assert.Equal(222, store.Data[1]);
+    iface[2] = 333;
+    Assert.Equal(333, store.Data[2]);
+
+    // 标识符实参的 ref 返回调用赋值（消歧位置解构声明）
+    int idx = 1;
+    PickElem(arr, idx) = 201;
+    Assert.Equal(201, arr[1]);
+
+    // 局部 ref 返回函数（不捕获外层变量）
+    ref int PickLocal(int[] a, int i) {
+        return ref a[i];
+    }
+    PickLocal(arr, 0) = 999;
+    Assert.Equal(999, arr[0]);
+}

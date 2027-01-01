@@ -557,7 +557,7 @@ public sealed class StmtParser {
         int at = this._p._peekAt(o).Kind;
         // 属性带类型：`T { ... } =`
         if (at == TokenKind.LBrace) { return this._braceBalancedThenEq(o); }
-        return at == TokenKind.LParen && this._parenBalancedThenEq(o);
+        return at == TokenKind.LParen && this._parenBalancedThenEq(o) && this._isPositionalDeconstructArgs(o);
     }
 
     // 从 o 处的 `(` 起配平圆括号（支持嵌套元组 `((a,b),c)`），匹配 `)` 后须见 `=`。遇 `;`/`{`/Eof 提前否决
@@ -565,6 +565,25 @@ public sealed class StmtParser {
     private bool _parenBalancedThenEq(int o) {
         int after = this._p._afterParens(o);
         return after > 0 && this._p._peekAt(after).Kind == TokenKind.Eq;
+    }
+
+    // `T(...) = e;` 位置解构声明与 `ref` 返回调用赋值 `F(a, 1) = e;` 消歧：
+    // 空参数 `F() = e;`、字面量、`ref`/`new`/`this`/`base`、下标与运算符实参必定是调用赋值。
+    private bool _isPositionalDeconstructArgs(int o) {
+        int after = this._p._afterParens(o);
+        if (after <= o + 2) { return false; }
+        for (int i = o + 1; i < after - 1; i = i + 1) {
+            int k = this._p._peekAt(i).Kind;
+            if (k == TokenKind.IntLiteral || k == TokenKind.FloatLiteral || k == TokenKind.StringLiteral
+                || k == TokenKind.CharLiteral || k == TokenKind.True || k == TokenKind.False
+                || k == TokenKind.Null || k == TokenKind.Ref || k == TokenKind.Out
+                || k == TokenKind.New || k == TokenKind.LBracket || k == TokenKind.Plus || k == TokenKind.Minus
+                || k == TokenKind.Star || k == TokenKind.Slash || k == TokenKind.Percent
+                || k == TokenKind.PlusPlus || k == TokenKind.MinusMinus) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // 从 o 处的 `{` 起配平大括号（支持嵌套属性子模式 `{A:{B:x}}`），匹配 `}` 后须见 `=`。
