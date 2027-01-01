@@ -7,13 +7,13 @@ using Z42.Project;
 
 sealed class PackageCommand : Command {
     public PackageCommand() : base("package", "manage distribution archives") {
-        this.AddCommand(new ArchiveCommand("pack", "pack <directory|library.toml> <output.zpkg>"));
+        this.AddCommand(new ArchiveCommand("pack", "pack a directory or library manifest into a distribution archive"));
         this.AddCommand(new ArchiveCommand("inspect", "validate <archive.zpkg> and print its identity"));
-        this.AddCommand(new ArchiveCommand("unpack", "extract <archive.zpkg> <new-directory>"));
+        this.AddCommand(new ArchiveCommand("unpack", "extract an archive to a new directory"));
         this.AddCommand(new PackageAddCommand());
         this.AddCommand(new PackageListCommand());
         this.AddCommand(new PackageRestoreCommand());
-        this.AddCommand(new CachedCommand("extract", "extract <sha256> <new-directory>"));
+        this.AddCommand(new CachedCommand("extract", "extract a cached archive to a new directory"));
         this.AddCommand(new PackageSourceCommand());
         this.AddCommand(new CachedCommand("remove", "remove <sha256>"));
     }
@@ -23,43 +23,42 @@ sealed class ArchiveCommand : Command {
     [Argument(name: "input", required: true, description: "package directory, library manifest or archive")]
     public string Input = "";
 
-    [Argument(name: "output", description: "new archive or directory")]
-    public string Output = "";
+    CliOption<string> _output;
+    CliOption<bool> _replace;
+    CliOption<string> _role;
 
-    [Option(description: "pack: atomically replace an existing output archive")]
-    public bool Replace = false;
-
-    [Option(description: "unpack: check component role and extract its installation layout")]
-    public string Role = "";
-
-    public ArchiveCommand(string name, string description) : base(name, description) {}
+    public ArchiveCommand(string name, string description) : base(name, description) {
+        if (name == "inspect") { return; }
+        this._output = this.AddOption<string>("output", "", name == "pack" ? "output archive" : "new directory",
+            shortName: "o", required: true);
+        if (name == "pack") {
+            this._replace = this.AddOption<bool>("replace", false, "atomically replace an existing output archive");
+        } else {
+            this._role = this.AddOption<string>("role", "", "check component role and extract its installation layout");
+        }
+    }
 
     public override int Run() {
         string action = this.CommandName();
-        if ((action == "inspect") != (this.Output == "")
-            || (this.Replace && action != "pack") || (this.Role != "" && action != "unpack")) {
-            ConsoleError.WriteLine(this.HelpText());
-            return 2;
-        }
         try {
             if (action == "pack") {
-                if ((!this.Replace && File.Exists(this.Output)) || Directory.Exists(this.Output)) {
-                    throw new Exception("destination already exists: " + this.Output);
+                string output = this._output.Value;
+                if ((!this._replace.Value && File.Exists(output)) || Directory.Exists(output)) {
+                    throw new Exception("destination already exists: " + output);
                 }
-                if (File.Exists(this.Input) && File.Exists(this.Output)) {
+                if (File.Exists(this.Input) && File.Exists(output)) {
                     // A distribution and the compiler output can share the same extension.
-                    PackageArchive.Decode(File.ReadAllBytes(this.Output));
+                    PackageArchive.Decode(File.ReadAllBytes(output));
                 }
                 var package = PackageArchive.Collect(this.Input);
-                File.WriteAllBytesAtomic(this.Output, package.Encode());
+                File.WriteAllBytesAtomic(output, package.Encode());
             } else {
                 var archive = PackageArchive.Decode(File.ReadAllBytes(this.Input));
-                if (this.Role != "") { archive.ExtractComponent(this.Output, this.Role); }
-                else if (action == "unpack") { archive.Extract(this.Output); }
-                else {
+                if (action == "inspect") {
                     var m = archive.Manifest;
                     Console.WriteLine(m.Role + " " + m.Name + " " + m.Version);
-                }
+                } else if (this._role.Value != "") { archive.ExtractComponent(this._output.Value, this._role.Value); }
+                else { archive.Extract(this._output.Value); }
             }
             return 0;
         } catch (Exception error) {
@@ -114,20 +113,19 @@ sealed class PackageListCommand : Command {
 sealed class CachedCommand : Command {
     [Argument(name: "sha256", required: true, description: "cached package digest")]
     public string Id = "";
-    [Argument(name: "output", description: "new directory")]
-    public string Output = "";
+    CliOption<string> _output;
 
-    public CachedCommand(string name, string description) : base(name, description) {}
+    public CachedCommand(string name, string description) : base(name, description) {
+        if (name == "extract") {
+            this._output = this.AddOption<string>("output", "", "new directory", shortName: "o", required: true);
+        }
+    }
 
     public override int Run() {
         string action = this.CommandName();
-        if ((action == "remove") != (this.Output == "")) {
-            ConsoleError.WriteLine(this.HelpText());
-            return 2;
-        }
         try {
             if (action == "remove") { PackageCache.Remove(this.Id); }
-            else { PackageCache.Open(this.Id).Extract(this.Output); }
+            else { PackageCache.Open(this.Id).Extract(this._output.Value); }
             return 0;
         } catch (Exception error) {
             ConsoleError.WriteLine("z42 package " + action + ": " + error.Message);
@@ -139,7 +137,7 @@ sealed class CachedCommand : Command {
 sealed class PackageSourceCommand : Command {
     [Argument(name: "input", required: true, description: "cached package digest or HTTP(S) source URL")]
     public string Input = "";
-    [Argument(name: "output", required: true, description: "new source directory")]
+    [Option(shortName: "o", required: true, description: "new source directory")]
     public string Output = "";
     [Option(description: "expected SHA-256 of the source ZIP or tar.gz")]
     public string Sha256 = "";

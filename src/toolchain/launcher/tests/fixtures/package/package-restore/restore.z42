@@ -6,12 +6,12 @@ Process Package(string verb) {
 
 string Cache(string dir) {
     string file = dir + ".zpkg";
-    Package("pack").Arg(dir).Arg(file).Run().EnsureSuccess();
+    Package("pack").Arg(dir).Arg("-o").Arg(file).Run().EnsureSuccess();
     return Package("add").Arg(file).Run().EnsureSuccess().Stdout.Trim();
 }
 
 Process Restore(string digest, string target, string rid) {
-    return Package("restore").Arg(digest).Arg(target).Arg("--rid").Arg(rid);
+    return Package("restore").Arg(digest).Arg("-o").Arg(target).Arg("--rid").Arg(rid);
 }
 
 void Check(string path, string expected) {

@@ -105,9 +105,9 @@ id=$(z42 package add "$pkg_url" --sha256 "$pkg_sha256") && z42 package restore "
 **下载源码**。选择下面一条命令，目标目录 `checkout` 必须尚不存在。Git 方式需要安装 Git，并指定完整的 40 位提交号。ZIP 或 tar.gz 使用源码归档自己的 SHA-256。若已缓存的包声明了 `[source]`，也可以按包摘要获取对应源码。
 
 ```sh
-z42 package source "$repo" checkout --rev "$commit"
-z42 package source "$archive_url" checkout --sha256 "$archive_sha256"
-z42 package source "$id" checkout
+z42 package source "$repo" -o checkout --rev "$commit"
+z42 package source "$archive_url" -o checkout --sha256 "$archive_sha256"
+z42 package source "$id" -o checkout
 ```
 
 下载不会触发构建。先检查源码，再找到库的 `z42.toml`。如果它位于 `checkout/greeting/`，把 `app/z42.toml` 的依赖改成下面这样，然后运行 `z42 run app/z42.toml`。

@@ -12,10 +12,10 @@ $ z42 run app/direct.z42.toml
 Hello, z42!
 # ANCHOR_END: binary
 # ANCHOR: pack
-$ z42 package pack greeting/z42.toml greeting.zpkg
+$ z42 package pack greeting/z42.toml -o greeting.zpkg
 $ z42 package inspect greeting.zpkg
 library greeting 1.0.0
-$ z42 package unpack greeting.zpkg contents
+$ z42 package unpack greeting.zpkg -o contents
 $ ls contents
 greeting.zbin
 greeting.zsym

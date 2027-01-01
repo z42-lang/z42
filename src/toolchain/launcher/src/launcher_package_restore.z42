@@ -10,7 +10,7 @@ using Z42.Project;
 sealed class PackageRestoreCommand : Command {
     [Argument(name: "sha256", required: true, description: "cached root package digest")]
     public string Id = "";
-    [Argument(name: "output", description: "workload output directory (iOS: app source directory)")]
+    [Option(shortName: "o", description: "workload output directory (iOS: app source directory)")]
     public string Output = "";
     [Option(description: "target os-arch")]
     public string Rid = "";
@@ -29,7 +29,7 @@ sealed class PackageRestoreCommand : Command {
         bool libraries = this.Output == "" && this.Rid == "" && this.Abi == "" && this.Libc == ""
             && this.OsVersion == "" && this.LibcVersion == "";
         if (!libraries && (this.Output == "" || RuntimeTarget.Family(this.Rid) == "")) {
-            ConsoleError.WriteLine("z42 package restore: provide a supported --rid <os-arch>");
+            ConsoleError.WriteLine("z42 package restore: deployment requires --output <directory> and a supported --rid <os-arch>");
             return 2;
         }
         var target = new PackageTarget(this.Rid);

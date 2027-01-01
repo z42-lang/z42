@@ -2,6 +2,37 @@ desc = "同名 .zpkg 按内容区分，包内角色独立于归档名称"
 tags = ["launcher"]
 
 [[step]]
+args = ["package", "pack", "stage"]
+exit = 2
+stderr_contains = ["required option '--output'"]
+
+[[step]]
+args = ["package", "pack", "stage", "legacy.zpkg"]
+exit = 2
+stderr_contains = ["unexpected positional argument"]
+absent = ["legacy.zpkg"]
+
+[[step]]
+args = ["package", "inspect", "graphics.zpkg", "--output", "unexpected"]
+exit = 2
+stderr_contains = ["unknown option"]
+
+[[step]]
+args = ["package", "extract", "abc"]
+exit = 2
+stderr_contains = ["required option '--output'"]
+
+[[step]]
+args = ["package", "restore", "abc", "--rid", "linux-x64"]
+exit = 2
+stderr_contains = ["--output"]
+
+[[step]]
+args = ["package", "source", "abc", "legacy"]
+exit = 2
+stderr_contains = ["unexpected positional argument"]
+
+[[step]]
 tool = "copy"
 from = "{sdk}/libs/z42.core.zpkg"
 to = "stage/graphics.zpkg"
@@ -12,7 +43,7 @@ from = "{sdk}/libs/z42.core.zsym"
 to = "stage/graphics.zsym"
 
 [[step]]
-args = ["package", "pack", "stage", "graphics.zpkg"]
+args = ["package", "pack", "stage", "--output", "graphics.zpkg"]
 exit = 0
 exists = ["graphics.zpkg"]
 
@@ -27,22 +58,22 @@ exit = 1
 stderr_contains = ["expected a Zstandard distribution archive"]
 
 [[step]]
-args = ["package", "unpack", "graphics.zpkg", "extracted"]
+args = ["package", "unpack", "graphics.zpkg", "-o", "extracted"]
 exit = 0
 exists = ["extracted/z42.toml", "extracted/graphics.zpkg", "extracted/graphics.zsym"]
 
 [[step]]
-args = ["package", "unpack", "graphics.zpkg", "extracted"]
+args = ["package", "unpack", "graphics.zpkg", "-o", "extracted"]
 exit = 1
 stderr_contains = ["destination already exists"]
 
 [[step]]
-args = ["package", "pack", "bad", "rejected.zpkg"]
+args = ["package", "pack", "bad", "-o", "rejected.zpkg"]
 exit = 1
 stderr_contains = ["invalid package path"]
 
 [[step]]
-args = ["package", "pack", "sdk", "other-name.zpkg"]
+args = ["package", "pack", "sdk", "-o", "other-name.zpkg"]
 exit = 0
 
 [[step]]
@@ -80,52 +111,52 @@ exit = 1
 stderr_contains = ["expected 64 hex digits"]
 
 [[step]]
-args = ["package", "pack", "runtime", "vm.zpkg"]
+args = ["package", "pack", "runtime", "-o", "vm.zpkg"]
 exit = 0
 exists = ["runtime/manifest.toml", "vm.zpkg"]
 absent = ["runtime/z42.toml"]
 
 [[step]]
-args = ["package", "pack", "runtime", "vm.zpkg"]
+args = ["package", "pack", "runtime", "-o", "vm.zpkg"]
 exit = 1
 stderr_contains = ["destination already exists"]
 
 [[step]]
-args = ["package", "pack", "runtime", "vm.zpkg", "--replace"]
+args = ["package", "pack", "runtime", "-o", "vm.zpkg", "--replace"]
 exit = 0
 
 [[step]]
-args = ["package", "unpack", "vm.zpkg", "raw"]
+args = ["package", "unpack", "vm.zpkg", "-o", "raw"]
 exit = 0
 exists = ["raw/z42.toml", "raw/payload.txt"]
 absent = ["raw/manifest.toml"]
 
 [[step]]
-args = ["package", "unpack", "vm.zpkg", "installed", "--role", "workload"]
+args = ["package", "unpack", "vm.zpkg", "-o", "installed", "--role", "workload"]
 exit = 1
 stderr_contains = ["expected component role workload"]
 absent = ["installed"]
 
 [[step]]
-args = ["package", "unpack", "vm.zpkg", "installed", "--role", "runtime"]
+args = ["package", "unpack", "vm.zpkg", "-o", "installed", "--role", "runtime"]
 exit = 0
 exists = ["installed/manifest.toml", "installed/payload.txt"]
 absent = ["installed/z42.toml"]
 
 [[step]]
-args = ["package", "source", "https://example.invalid/src.zip", "src"]
+args = ["package", "source", "https://example.invalid/src.zip", "-o", "src"]
 exit = 2
 stderr_contains = ["exactly one of --sha256 or --rev"]
 absent = ["src"]
 
 [[step]]
-args = ["package", "source", "https://example.invalid/repo.git", "src", "--rev", "main"]
+args = ["package", "source", "https://example.invalid/repo.git", "-o", "src", "--rev", "main"]
 exit = 1
 stderr_contains = ["expected 40 hex digits"]
 absent = ["src"]
 
 [[step]]
-args = ["package", "source", "https://example.invalid/src.zip", "src", "--sha256", "abcd"]
+args = ["package", "source", "https://example.invalid/src.zip", "-o", "src", "--sha256", "abcd"]
 exit = 1
 stderr_contains = ["expected 64 hex digits"]
 absent = ["src"]
