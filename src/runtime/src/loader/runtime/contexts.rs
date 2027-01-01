@@ -115,6 +115,13 @@ impl RuntimeLoader<'_> {
         Some(assemblies)
     }
 
+    pub(crate) fn assembly_projections(
+        &self, context: ContextId,
+    ) -> Option<crate::loader::contexts::AssemblyProjections> {
+        self.state.context_registry.lock().assembly_projections(context)
+    }
+
+    #[cfg(test)]
     pub(crate) fn context_assemblies(&self, context: ContextId) -> Vec<AssemblyId> {
         self.state.context_registry.lock().context_assemblies(context)
     }

@@ -180,13 +180,20 @@ fn live_projections_have_identity_but_neither_slot_is_a_gc_root() {
     let root = ctx.heap().pin_root(context);
     let assembly = build_assembly(&ctx, aid).unwrap();
     let weak = ctx.heap().make_weak(&assembly).unwrap();
+    let listed = || {
+        let crate::object::Value::Array(array) = super::typed::lctx_assemblies(&ctx, &context).unwrap()
+            else { panic!("expected assembly array") };
+        let value = array.borrow().get_boxed(0);
+        value
+    };
+    assert_eq!(listed(), assembly);
     assert_eq!(build_assembly(&ctx, aid).unwrap(), assembly);
     ctx.heap().collect_full();
     assert!(ctx.heap().upgrade_weak(&weak).is_none());
     assert_eq!(build_loadcontext(&ctx, cid).unwrap(), context);
     assert_eq!(ctx.loader().context_diagnostics(cid), "Active");
 
-    let fresh = build_assembly(&ctx, aid).unwrap();
+    let fresh = listed();
     let pin = ctx.heap().pin_root(fresh);
     ctx.loader().unload_context(cid);
     ctx.heap().unpin_root(root);
