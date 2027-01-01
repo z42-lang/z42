@@ -142,10 +142,19 @@ impl crate::gc::Heap {
                 if pins.contains_key(&ptr) { unused.insert(ptr); }
             });
         }
+        // Candidates only disappear. Consecutive instances of one type need
+        // one lookup, but each object can have distinct native retention edges.
+        let mut previous = std::ptr::null();
         self.region_var.lock().iterate_alive_of(BlockType::Object, |h, _| {
             let obj = crate::object::ObjRef::from_var(h);
             let object = obj.borrow();
-            unused.remove(&(std::ptr::from_ref(&*object.type_desc) as usize));
+            if !unused.is_empty() {
+                let ptr = std::ptr::from_ref(&*object.type_desc);
+                if previous != ptr {
+                    unused.remove(&(ptr as usize));
+                    previous = ptr;
+                }
+            }
             snapshot.observe_live_object(&object);
         });
         // No surviving header borrows these descriptors. Active modules and external
