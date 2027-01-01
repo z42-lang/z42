@@ -1,0 +1,360 @@
+// 按引用返回、通用 ref 局部与 readonly struct 实例写入/取址安全检查辅助。
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.IR;
+using Z42.Symbols;
+using Z42.Syntax;
+
+internal sealed class RefLocalEntry {
+    public string  SlotName;
+    public Z42Type ElemType;
+    public bool    IsReturnSafe;
+    public int     HazardSeqAtBind;
+    public RefLocalEntry(string slotName, Z42Type elemType, bool isReturnSafe, int hazardSeq) {
+        this.SlotName = slotName;
+        this.ElemType = elemType;
+        this.IsReturnSafe = isReturnSafe;
+        this.HazardSeqAtBind = hazardSeq;
+    }
+}
+
+public static class RefReturnOps {
+    public static string LoadBuiltin  = "__ref_load";
+    public static string StoreBuiltin = "__ref_store";
+    internal static string SlotPrefix = "$refSlot_";
+
+    public static bool IsRefLoad(BoundExpr expr) {
+        return expr is BoundCall bc && bc.Kind == "free"
+            && bc.MethodName == RefReturnOps.LoadBuiltin && bc.ArgCount == 1;
+    }
+
+    public static BoundExpr UnwrapRefLoad(BoundExpr expr) {
+        return RefReturnOps.IsRefLoad(expr) ? (expr as BoundCall).Args[0] : expr;
+    }
+
+    public static bool IsRawRefValueExpr(BoundExpr expr) {
+        if (expr is BoundIdent id && id.Name.StartsWith(RefReturnOps.SlotPrefix)) { return true; }
+        return expr is BoundCall bc && bc.CalleeSig != null && bc.CalleeSig.IsRefReturn;
+    }
+
+    internal static BoundExpr MakeRefLoad(BoundExpr rawRef, Z42Type elemType, Span sp) {
+        BoundCall load = BoundCall.Free(RefReturnOps.LoadBuiltin, new BoundExpr[] { rawRef }, 1, null, sp);
+        load.Retype(elemType);
+        load.PreservesLocals = false;
+        return load;
+    }
+
+    internal static BoundExpr MakeRefStore(BoundExpr rawRef, BoundExpr val, Z42Type elemType, Span sp) {
+        BoundCall store = BoundCall.Free(RefReturnOps.StoreBuiltin, new BoundExpr[] { rawRef, val }, 2, null, sp);
+        store.Retype(elemType);
+        store.PreservesLocals = false;
+        return store;
+    }
+
+    internal static BoundExpr WrapCallIfRefReturn(BoundExpr expr) {
+        if (expr is BoundCall bc && bc.CalleeSig != null && bc.CalleeSig.IsRefReturn) {
+            return RefReturnOps.MakeRefLoad(bc, bc.Type(), bc.Span);
+        }
+        return expr;
+    }
+
+    // 类体内裸名字段在取址语境（ref _f / return ref _f）还原为显式 this._f，使发射层产出 LoadFieldAddr。
+    internal static BoundExpr RewriteBareFieldForRef(BoundExpr inner, TypeEnv env) {
+        if (!(inner is BoundIdent id) || env == null) { return inner; }
+        FieldSymbol fs = env.LookupVarBinding(id.Name) as FieldSymbol;
+        if (fs == null || fs.IsStatic) { return inner; }
+        Z42Type thisType = env.LookupVar("this");
+        if (thisType == null) { return inner; }
+        return new BoundMember(new BoundIdent("this", thisType, id.Span), id.Name, fs.FieldType, id.Span);
+    }
+
+    // Span<T> 元素取址脱糖：复用 ViewBinding.Store 提取底层数组与偏移，返回 BoundIndex(arr, off) 及前置准备语句。
+    internal static BoundExpr TryRewriteSpanLvalue(TypeChecker tc, Expr rawExpr, BoundExpr boundExpr,
+                                                   TypeEnv env, Span sp, ref BoundBlock outPrep) {
+        BoundExpr unwrapped = boundExpr is BoundConvert cv ? cv.E : boundExpr;
+        bool reverse = ViewBinding.Reverse(rawExpr);
+        BoundCall getter = unwrapped as BoundCall;
+        bool isSpanGet = !reverse && (rawExpr is IndexExpr) && getter != null && getter.Receiver != null
+            && getter.ArgCount == 1 && getter.MethodName == "get_Item"
+            && (getter.Receiver.Type() is Z42InstantiatedType sv) && sv.Def.Fqn() == "Std.Buffers.Span";
+        if (!reverse && !isSpanGet) { return boundExpr; }
+        TypeEnv local = env.PushScope();
+        var decl = new VarDeclStmt(NamedType.Synth("var", new TypeExpr[0], 0, sp), tc._expr._freshColl(), rawExpr, sp);
+        BoundBlock prep = null;
+        if (isSpanGet) {
+            Z42Type elem = ViewBinding.Element(getter.Receiver.Type());
+            tc.DefineLocal(local, decl.Name, elem, sp);
+            local.RefLocals = new StrMap();
+            local.HasRefLocals = true;
+            prep = ViewBinding.Store(tc, decl, getter.Receiver, getter.Args[0], elem, false, local);
+        } else {
+            prep = RefLocalBinder.Bind(tc, decl, local) as BoundBlock;
+        }
+        if (prep == null || prep.Count == 0 || local.RefLocals == null) { return boundExpr; }
+        BoundIndex slot = local.RefLocals.Get(decl.Name) as BoundIndex;
+        if (slot == null) { return boundExpr; }
+        outPrep = prep;
+        return slot;
+    }
+
+    // 判断写入或取址目标是否植根于当前结构体实例 `this` 的值存储（穿透嵌套 struct 字段与 [InlineArray]）。
+    internal static bool IsRootedInValueThis(BoundExpr target, TypeEnv env) {
+        BoundExpr cur = target;
+        while (cur != null) {
+            if (cur is BoundIdent id) {
+                if (id.Name == "this") { return true; }
+                FieldSymbol fs = env != null ? (env.LookupVarBinding(id.Name) as FieldSymbol) : null;
+                return fs != null && !fs.IsStatic;
+            }
+            if (cur is BoundMember bm) {
+                if (!GenericCallRet.IsStruct(bm.Target.Type())) { return false; }
+                cur = bm.Target;
+            } else if (cur is BoundIndex bi) {
+                Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
+                if (!Z42ClassType.TryGetInlineArray(bi.Target.Type(), ref iaDef, ref iaElem, ref iaLen)) { return false; }
+                cur = bi.Target;
+            } else {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    // 判断嵌套值类型路径（如 obj.ReadonlyStructField.X 或 obj.ReadonlyBuf[0]）是否穿过只读结构体字段。
+    internal static FieldSymbol FindReadonlyStructChainField(TypeChecker tc, BoundExpr target, TypeEnv env) {
+        BoundExpr cur = target;
+        while (cur != null) {
+            BoundExpr parent = null;
+            if (cur is BoundMember bm) { parent = bm.Target; }
+            else if (cur is BoundIndex bi) {
+                Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
+                if (Z42ClassType.TryGetInlineArray(bi.Target.Type(), ref iaDef, ref iaElem, ref iaLen)) {
+                    parent = bi.Target;
+                }
+            }
+            if (parent == null || !GenericCallRet.IsStruct(parent.Type())) { return null; }
+            FieldSymbol fs = RefReturnOps._fieldSymbolOfExpr(tc, parent, env);
+            if (fs != null && (fs.IsReadonly || (fs.IsProp && fs.IsPropNoSetter))) {
+                bool selfRoot = (parent is BoundIdent pid && fs == (env.LookupVarBinding(pid.Name) as FieldSymbol))
+                    || (parent is BoundMember pm && pm.Target is BoundIdent pr && pr.Name == "this");
+                bool ownCtor = !fs.IsImported && (fs.ContainingTypeName == "" || fs.ContainingTypeName == env.ClassName);
+                if (!(selfRoot && env.InCtor() && ownCtor)) { return fs; }
+            }
+            cur = parent;
+        }
+        return null;
+    }
+
+    private static FieldSymbol _fieldSymbolOfExpr(TypeChecker tc, BoundExpr expr, TypeEnv env) {
+        if (expr is BoundIdent id && env != null) {
+            return env.LookupVarBinding(id.Name) as FieldSymbol;
+        }
+        if (expr is BoundMember bm && env != null) {
+            Z42ClassType owner = ExprTyper.ReceiverClass(bm.Target.Type());
+            if (owner != null) { return tc._member._findField(env.Symbols, owner, bm.MemberName); }
+        }
+        if (expr is BoundStaticGet sg && env != null && env.Symbols != null) {
+            Z42ClassType sowner = sg.OwnerCt != null ? sg.OwnerCt : env.Symbols.GetClass(sg.ClassName);
+            if (sowner != null) { return sowner.Fields.Get(sg.FieldName) as FieldSymbol; }
+        }
+        return null;
+    }
+
+    // 校验 ref 实参 / ref 局部 / return ref 的可取址性、只读约束与（forReturn=true 时）逃逸安全性。
+    internal static bool CheckLvalueAndSafety(TypeChecker tc, BoundExpr rawInner, TypeEnv env, Span sp, bool forReturn) {
+        if (rawInner == null || rawInner is BoundError) { return false; }
+        if (AssignTyper.IsReadOnlySizeMember(rawInner)) {
+            tc._diags.Error(DiagnosticCodes.RefArgNotAddressable, "cannot take a reference to a read-only size member", sp);
+            return false;
+        }
+        if (env != null && env.InReadonlyMember && RefReturnOps.IsRootedInValueThis(rawInner, env)) {
+            tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "cannot take a writable reference to `this` or its fields inside a `readonly` member", sp);
+            return false;
+        }
+        FieldSymbol roChain = RefReturnOps.FindReadonlyStructChainField(tc, rawInner, env);
+        if (roChain != null) {
+            tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "cannot take a writable reference through readonly field `" + roChain.Name + "`", sp);
+            return false;
+        }
+        if (RefReturnOps.IsRawRefValueExpr(rawInner)) {
+            if (forReturn && !RefReturnOps.IsReturnSafeTarget(rawInner, env)) {
+                tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                    "cannot return a reference that may alias current stack frame storage", sp);
+                return false;
+            }
+            return true;
+        }
+        if (rawInner is BoundIdent id) { return RefReturnOps._checkIdentLvalue(tc, id, env, sp, forReturn); }
+        if (rawInner is BoundIndex bi) { return RefReturnOps._checkIndexLvalue(tc, bi, env, sp, forReturn); }
+        if (rawInner is BoundMember bm) { return RefReturnOps._checkMemberLvalue(tc, bm, env, sp, forReturn); }
+        tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+            "cannot pass this expression by reference; expected a writable variable, array/Span element, object field, or `ref`-returning call", sp);
+        return false;
+    }
+
+    private static bool _checkIdentLvalue(TypeChecker tc, BoundIdent id, TypeEnv env, Span sp, bool forReturn) {
+        if (env != null && env.IsConstName(id.Name)) {
+            tc._diags.Error(DiagnosticCodes.RefArgNotAddressable, "cannot take a reference to const `" + id.Name + "`", sp);
+            return false;
+        }
+        if (env != null && env.IsUsingResource(id.Name)) {
+            tc._diags.Error(DiagnosticCodes.MustDisposeViolation, "cannot take a reference to `using` resource `" + id.Name + "`", sp);
+            return false;
+        }
+        if (id.Name == "this") {
+            tc._diags.Error(DiagnosticCodes.RefArgNotAddressable, "cannot take a writable reference to `this`", sp);
+            return false;
+        }
+        if (forReturn && !RefReturnOps.IsCurrentFnRefParam(id.Name, env)) {
+            tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                "cannot return local variable or by-value parameter `" + id.Name + "` by reference", sp);
+            return false;
+        }
+        return true;
+    }
+
+    private static bool _checkIndexLvalue(TypeChecker tc, BoundIndex bi, TypeEnv env, Span sp, bool forReturn) {
+        if (bi.Target.Type() is Z42ArrayType) { return true; }
+        Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
+        if (Z42ClassType.TryGetInlineArray(bi.Target.Type(), ref iaDef, ref iaElem, ref iaLen)) {
+            if (forReturn && !RefReturnOps._isHeapBackedStructRoot(bi.Target, env)) {
+                tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                    "cannot return a reference to an inline array element stored in the current stack frame", sp);
+                return false;
+            }
+            return true;
+        }
+        tc._diags.Error(DiagnosticCodes.RefArgNotAddressable, "cannot take a reference to a non-ref indexer result", sp);
+        return false;
+    }
+
+    private static bool _checkMemberLvalue(TypeChecker tc, BoundMember bm, TypeEnv env, Span sp, bool forReturn) {
+        Z42ClassType rct = ExprTyper.ReceiverClass(bm.Target.Type());
+        if (rct == null || (bm.Target.Type() is Z42ArrayType)) {
+            tc._diags.Error(DiagnosticCodes.RefArgNotAddressable, "cannot take a reference to this member", sp);
+            return false;
+        }
+        if (rct.IsStruct) {
+            tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                "cannot pass a field of a value struct by reference; copy it into a local, pass the local with `ref`, then write the local back", sp);
+            return false;
+        }
+        FieldSymbol fs = tc._member._findField(env.Symbols, rct, bm.MemberName);
+        if ((fs != null && fs.IsProp) || rct.Methods.ContainsKey("get_" + bm.MemberName)) {
+            tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                "cannot pass a property by reference; copy it into a local, pass the local with `ref`, then write the local back", sp);
+            return false;
+        }
+        if (fs != null && fs.IsReadonly) {
+            bool selfField = bm.Target is BoundIdent sr && sr.Name == "this";
+            bool ownCtor = !fs.IsImported && (fs.ContainingTypeName == "" || fs.ContainingTypeName == env.ClassName);
+            if (!(selfField && env.InCtor() && ownCtor) || forReturn) {
+                tc._diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                    "cannot take a writable reference to readonly field `" + fs.Name + "`", sp);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    internal static bool IsReturnSafeTarget(BoundExpr rawInner, TypeEnv env) {
+        if (rawInner == null) { return false; }
+        if (rawInner is BoundIndex bi) {
+            if (bi.Target.Type() is Z42ArrayType) { return true; }
+            Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
+            if (Z42ClassType.TryGetInlineArray(bi.Target.Type(), ref iaDef, ref iaElem, ref iaLen)) {
+                return RefReturnOps._isHeapBackedStructRoot(bi.Target, env);
+            }
+            return false;
+        }
+        if (rawInner is BoundMember bm) {
+            Z42ClassType rct = ExprTyper.ReceiverClass(bm.Target.Type());
+            return rct != null && !rct.IsStruct && !(bm.Target.Type() is Z42ArrayType);
+        }
+        if (rawInner is BoundIdent id) {
+            if (id.Name.StartsWith(RefReturnOps.SlotPrefix)) {
+                return RefReturnOps._lookupSlotSafety(id.Name, env);
+            }
+            return RefReturnOps.IsCurrentFnRefParam(id.Name, env);
+        }
+        if (rawInner is BoundCall bc && bc.CalleeSig != null && bc.CalleeSig.IsRefReturn) {
+            for (int i = 0; i < bc.ArgCount; i = i + 1) {
+                if (bc.Args[i] is BoundRefArg ra) {
+                    if (ra.IsVarDecl || ra.IsDiscard || !RefReturnOps.IsReturnSafeTarget(ra.Inner, env)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static bool _isHeapBackedStructRoot(BoundExpr expr, TypeEnv env) {
+        BoundExpr cur = expr;
+        while (cur != null) {
+            if (cur is BoundIndex bi) {
+                if (bi.Target.Type() is Z42ArrayType) { return true; }
+                cur = bi.Target;
+            } else if (cur is BoundMember bm) {
+                Z42ClassType rct = ExprTyper.ReceiverClass(bm.Target.Type());
+                if (rct == null) { return false; }
+                if (!rct.IsStruct) { return true; }
+                cur = bm.Target;
+            } else if (cur is BoundIdent id && env != null) {
+                FieldSymbol fs = env.LookupVarBinding(id.Name) as FieldSymbol;
+                if (fs != null && !fs.IsStatic) {
+                    Z42Type thisT = env.LookupVar("this");
+                    Z42ClassType thisCt = ExprTyper.ReceiverClass(thisT);
+                    return thisCt != null && !thisCt.IsStruct;
+                }
+                if (RefReturnOps.IsRefLoad(cur)) {
+                    return RefReturnOps.IsReturnSafeTarget(RefReturnOps.UnwrapRefLoad(cur), env);
+                }
+                return RefReturnOps.IsCurrentFnRefParam(id.Name, env);
+            } else if (RefReturnOps.IsRefLoad(cur)) {
+                return RefReturnOps.IsReturnSafeTarget(RefReturnOps.UnwrapRefLoad(cur), env);
+            } else {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static bool _lookupSlotSafety(string slotName, TypeEnv env) {
+        TypeEnv scope = env;
+        while (scope != null && scope.HasRefLocals) {
+            if (scope.RefLocals != null) {
+                string[] keys = scope.RefLocals.Keys();
+                for (int i = 0; i < keys.Length; i = i + 1) {
+                    RefLocalEntry entry = scope.RefLocals.Get(keys[i]) as RefLocalEntry;
+                    if (entry != null && entry.SlotName == slotName) { return entry.IsReturnSafe; }
+                }
+            }
+            if (scope.IsFnBoundary) { break; }
+            scope = scope.Parent;
+        }
+        return false;
+    }
+
+    internal static bool IsCurrentFnRefParam(string name, TypeEnv env) {
+        if (env == null || env.EnclosingMethod == null) { return false; }
+        TypeEnv cur = env;
+        while (cur != null) {
+            if (cur.Vars.ContainsKey(name)) {
+                if (!cur.IsFnBoundary) { return false; }
+                break;
+            }
+            if (cur.IsFnBoundary) { return false; }
+            cur = cur.Parent;
+        }
+        MethodDecl md = env.EnclosingMethod;
+        for (int i = 0; i < md.ParamCount; i = i + 1) {
+            if (md.Params[i].Name == name) { return md.Params[i].IsRef; }
+        }
+        return false;
+    }
+}

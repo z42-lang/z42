@@ -602,8 +602,10 @@ pub(crate) fn translate_function(
     let hr_struct_copy_dynamic = imp_if!(F_STRUCT_COPY_DYN, helper_ids.struct_copy_dynamic);
     let hr_struct_field_get_prim = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_prim);
     let hr_struct_field_get_fast = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_fast);
+    let hr_struct_field_get_scalar = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_scalar);
     let hr_struct_field_set_prim = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_prim);
     let hr_struct_field_set_fast = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_fast);
+    let hr_struct_field_set_scalar = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_scalar);
     let hr_load_local_addr = imp_if!(F_LOAD_LOCAL_ADDR, helper_ids.load_local_addr);
     let hr_load_elem_addr = imp_if!(F_LOAD_ELEM_ADDR, helper_ids.load_elem_addr);
     let hr_load_field_addr = imp_if!(F_LOAD_FIELD_ADDR, helper_ids.load_field_addr);
@@ -1022,8 +1024,10 @@ pub(crate) fn translate_function(
                 hr_struct_copy_dynamic,
                 hr_struct_field_get_prim,
                 hr_struct_field_get_fast,
+                hr_struct_field_get_scalar,
                 hr_struct_field_set_prim,
                 hr_struct_field_set_fast,
+                hr_struct_field_set_scalar,
                 hr_load_local_addr,
                 hr_load_elem_addr,
                 hr_load_field_addr,

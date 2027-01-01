@@ -10,38 +10,39 @@ public sealed partial class StmtBinder {
             MethodDecl lmd = lf.Decl;
             TypeEnv lscope = env.PushScope();   // 体内可见同级/外层局部函数（递归/前向引用）+ 外层局部变量（L3 捕获）
             lscope.FnLocals = null;   // 同 _bindLambda：形参不登记进外层的表
+            lscope.EnclosingMethod = lmd;
+            lscope.InReadonlyMember = false;
             lscope.MarkFnBoundary();   // forbid-local-shadowing：局部函数是独立函数体，形参 / 体内局部可遮蔽外层名字（C# 8）
-            int lpi = 0;
-            while (lpi < lmd.ParamCount) {
-                Z42Type lpt = env.ResolveType(lmd.Params[lpi].Type);
-                if (lmd.Params[lpi].IsNoSuspend) {
-                    if (lpt is Z42FuncType) {
-                        lpt = Z42FuncType.AsNoSuspend(lpt as Z42FuncType);
-                    } else if (!(lpt is Z42UnknownType) && !(lpt is Z42ErrorType)) {
-                        this._tc._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
-                            "`[NoSuspend]` parameter attribute is only valid on delegate or function-typed parameters",
-                            lmd.Params[lpi].Span);
-                    }
-                }
-                MustDisposeCheck.CheckDisallowedSlot(this._tc._diags, env.Symbols, lpt, "parameter", lmd.Params[lpi].Name, lmd.Params[lpi].Type.Span);
-                lscope.DefineParam(lmd.Params[lpi].Name, lpt, lmd.Params[lpi].Span);
-                lpi = lpi + 1;
-            }
+            lscope.IsRefReturnContext = lmd.IsRefReturn;
+            this._defineLocalFnParams(lmd, env, lscope);
             // 捕获分析（复用 lambda 机制）：体内引用外层非参变量 → BoundCapturedIdent + 记 _lambdaCaps。
             bool savedActive = this._tc._lambdaActive; StrMap savedLocals = this._tc._lambdaLocals;
             BoundCapture[] savedCaps = this._tc._lambdaCaps; int savedCapCount = this._tc._lambdaCapCount;
             this._tc._lambdaActive = true;
             this._tc._lambdaLocals = new StrMap();
             lscope.FnLocals = this._tc._lambdaLocals;
-            lpi = 0;
-            while (lpi < lmd.ParamCount) { this._tc._lambdaLocals.Put(lmd.Params[lpi].Name, lscope.LookupVar(lmd.Params[lpi].Name)); lpi = lpi + 1; }
+            for (int lpi = 0; lpi < lmd.ParamCount; lpi = lpi + 1) {
+                this._tc._lambdaLocals.Put(lmd.Params[lpi].Name, lscope.LookupVar(lmd.Params[lpi].Name));
+            }
             this._tc._lambdaCaps = new BoundCapture[2]; this._tc._lambdaCapCount = 0;
             Z42Type lret = env.ResolveType(lmd.RetType);
+            if (lmd.IsRefReturn && (lret is Z42VoidType)) {
+                this._tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                    "local function `" + lmd.Name + "` cannot return `ref void`", lmd.Span);
+            }
             MustDisposeCheck.CheckContained(this._tc._diags, env.Symbols, lret, lmd.RetType.Span);
             FnAsyncFrame lfFrame = AsyncSemantics.BeginFnBody(this._tc, lmd.IsNoSuspend);
             BoundStmt lbody = this._bindStmt(lmd.Body, lscope, lret);
             AsyncSemantics.FinalizeLocalFn(this._tc, lfFrame, lmd, env);
+            if (lmd.IsRefReturn && lmd.MaySuspend && !lmd.IsNoSuspend) {
+                this._tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                    "suspending local function `" + lmd.Name + "` cannot return by reference (`ref`)", lmd.Span);
+            }
             BoundCapture[] lcaps = new BoundCapture[this._tc._lambdaCapCount];
+            if (lmd.IsRefReturn && this._tc._lambdaCapCount > 0) {
+                this._tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                    "`ref`-returning local function `" + lmd.Name + "` cannot capture outer variables", lf.Span);
+            }
             for (int lci = 0; lci < this._tc._lambdaCapCount; lci = lci + 1) {
                 BoundCapture capture = this._tc._lambdaCaps[lci];
                 lcaps[lci] = capture;
@@ -54,6 +55,23 @@ public sealed partial class StmtBinder {
             this._tc._lambdaCaps = savedCaps; this._tc._lambdaCapCount = savedCapCount;
             this._forwardCaptures(lcaps);
             return new BoundLocalFunction(lmd.Name, lmd, lbody, lcaps, lcapN, lf.Span);
+    }
+
+    private void _defineLocalFnParams(MethodDecl lmd, TypeEnv env, TypeEnv lscope) {
+        for (int lpi = 0; lpi < lmd.ParamCount; lpi = lpi + 1) {
+            Z42Type lpt = env.ResolveType(lmd.Params[lpi].Type);
+            if (lmd.Params[lpi].IsNoSuspend) {
+                if (lpt is Z42FuncType) {
+                    lpt = Z42FuncType.AsNoSuspend(lpt as Z42FuncType);
+                } else if (!(lpt is Z42UnknownType) && !(lpt is Z42ErrorType)) {
+                    this._tc._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                        "`[NoSuspend]` parameter attribute is only valid on delegate or function-typed parameters",
+                        lmd.Params[lpi].Span);
+                }
+            }
+            MustDisposeCheck.CheckDisallowedSlot(this._tc._diags, env.Symbols, lpt, "parameter", lmd.Params[lpi].Name, lmd.Params[lpi].Type.Span);
+            lscope.DefineParam(lmd.Params[lpi].Name, lpt, lmd.Params[lpi].Span);
+        }
     }
 
     // 内层创建时只取外层的当前值。写入标记属于各自的闭包，不能随名称透传。

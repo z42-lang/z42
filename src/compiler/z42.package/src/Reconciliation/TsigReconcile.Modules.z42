@@ -111,6 +111,7 @@ public static partial class TsigReconcile {
             // 由 `$RetNullable` 填的位——消费侧 `ImportedSymbolLoader._fillParamMeta` 是同一个漏斗）。
             methods[mi].RetIsNullable = IrIfaceNullable.Has(cd.Attrs, cd.AttrCount, mi, IrIfaceNullable.RetSlot);
             methods[mi].RefInfoKnown = IrIfaceRef.Has(cd.Attrs, cd.AttrCount, IrIfaceRef.SignatureSentinel, mi.ToString());
+            methods[mi].IsRefReturn = IrIfaceRef.Has(cd.Attrs, cd.AttrCount, IrIfaceRef.RetSentinel, mi.ToString());
             methods[mi].IsAsync = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceSentinel, mi.ToString());
             methods[mi].IsPassthroughAsync = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfacePassthroughSentinel, mi.ToString());
             methods[mi].RetIsAsyncDelegate = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceDelegateSentinel, IrAsync.EncodeSlot(mi, IrAsync.RetSlot));

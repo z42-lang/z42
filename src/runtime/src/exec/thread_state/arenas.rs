@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::object::{ArrayMode, ElemKind, PinnedViewData, RefKind, StructArrayElem, Value};
+use crate::object::{ElemKind, PinnedViewData, RefKind, StructArrayElem, Value};
 use crate::exec::call::struct_arena::{StructArena, StructSlotMut, StructSlotRef};
 use crate::exec::call::transient_arena::{StructView, TransientArena, TransientPayload};
 use super::{OwnerCell, ThreadExecState};
@@ -12,6 +12,9 @@ pub(super) struct FrameArenas {
     pub(super) stack: OwnerCell<crate::exec::call::stack_alloc::StackArena>,
     pub(super) structs: OwnerCell<StructArena>,
     pub(super) transient: OwnerCell<TransientArena>,
+    /// Owner-thread staging slot holding a validated `RefKind` across `pop_frame` when a
+    /// `ref`-returning function returns `Value::Ref` into its caller frame.
+    pub(super) pending_return_ref: OwnerCell<Option<RefKind>>,
 }
 
 impl FrameArenas {
@@ -20,12 +23,30 @@ impl FrameArenas {
             stack: OwnerCell::new(Default::default()),
             structs: OwnerCell::new(Default::default()),
             transient: OwnerCell::new(Default::default()),
+            pending_return_ref: OwnerCell::new(None),
         }
     }
 }
 
 impl ThreadExecState {
     // Owner-thread lock-free linear bump arenas; GC scans only while the owner is parked.
+
+    /// Stage a `RefKind` resolved before `pop_frame` so `take_pending_return_ref` can allocate it
+    /// in the caller frame's `TransientArena` immediately after `pop_frame`.
+    #[inline]
+    pub(in crate::exec) fn stage_pending_return_ref(&self, kind: RefKind) {
+        self.arenas.pending_return_ref.with_mut(|slot| *slot = Some(kind));
+    }
+
+    #[inline]
+    pub(in crate::exec) fn take_pending_return_ref(&self) -> Option<RefKind> {
+        self.arenas.pending_return_ref.with_mut(Option::take)
+    }
+
+    #[inline]
+    pub(in crate::exec) fn top_frame_struct_base(&self) -> u32 {
+        self.call_stack.with_frames(|frames| frames.last().map_or(0, |f| f.struct_base))
+    }
 
     /// Allocate a non-escaping object for the lifetime of its creating frame.
     #[cfg(test)]
@@ -70,7 +91,7 @@ impl ThreadExecState {
         Value::StackArray { idx, frame_id }
     }
 
-    /// Bump-allocate a filled non-escaping array directly in the linear value slab.
+    /// Bump-allocate a filled non-escaping array directly in the linear slab.
     #[inline]
     pub(in crate::exec) fn alloc_typed_stack_array_filled(
         &self,
@@ -90,7 +111,7 @@ impl ThreadExecState {
         Value::StackArray { idx, frame_id }
     }
 
-    /// Bump-allocate a non-escaping array from an iterator directly in the linear value slab.
+    /// Bump-allocate a non-escaping array from an iterator directly in the linear slab.
     #[inline]
     pub(in crate::exec) fn alloc_typed_stack_array_iter(
         &self,
@@ -128,15 +149,43 @@ impl ThreadExecState {
     }
 
     #[inline]
+    pub(in crate::exec) fn stack_array_len(&self, idx: u32, frame_id: u32) -> anyhow::Result<usize> {
+        self.arenas.stack.with(|a| a.arr_len(idx, frame_id))
+    }
+
+    #[inline]
+    pub(in crate::exec) fn stack_array_get(
+        &self,
+        idx: u32,
+        frame_id: u32,
+        pick_index: impl FnOnce(usize) -> anyhow::Result<usize, crate::exec::ops::object::OpError>,
+    ) -> anyhow::Result<anyhow::Result<Value, crate::exec::ops::object::OpError>> {
+        self.arenas.stack.with(|a| a.arr_get_with_len(idx, frame_id, pick_index))
+    }
+
+    #[inline]
+    pub(in crate::exec) fn stack_array_set(
+        &self,
+        idx: u32,
+        frame_id: u32,
+        val: Value,
+        pick_index: impl FnOnce(usize) -> anyhow::Result<usize, crate::exec::ops::object::OpError>,
+    ) -> anyhow::Result<anyhow::Result<(), crate::exec::ops::object::OpError>> {
+        self.arenas.stack.with_mut(|a| a.arr_set_with_len(idx, frame_id, val, pick_index))
+    }
+
+    #[cfg(test)]
+    #[inline]
     pub(in crate::exec) fn with_stack_array<R>(
         &self, idx: u32, frame_id: u32, f: impl FnOnce(&[Value]) -> R,
     ) -> anyhow::Result<R> {
         self.arenas.stack.with(|a| a.with_arr(idx, frame_id, f))
     }
 
+    #[cfg(test)]
     #[inline]
     pub(in crate::exec) fn with_stack_array_mut<R>(
-        &self, idx: u32, frame_id: u32, f: impl FnOnce(&mut [Value], ArrayMode) -> R,
+        &self, idx: u32, frame_id: u32, f: impl FnOnce(&mut [Value], crate::object::ArrayMode) -> R,
     ) -> anyhow::Result<R> {
         self.arenas.stack.with_mut(|a| a.with_arr_mut(idx, frame_id, f))
     }

@@ -191,7 +191,16 @@ pub(crate) unsafe fn resume_entry(
         return AbiExecOutcome::returned(boxed);
     }
 
-    outcome
+    unsafe {
+        finish_returning_outcome(
+            engine,
+            thread,
+            module,
+            frame_guard,
+            &frame.ref_writebacks,
+            outcome,
+        )
+    }
 }
 
 /// Fast internal interp -> interp direct call from caller registers (zero Core FFI).
@@ -331,22 +340,43 @@ unsafe fn exec_function_body_nested(
         Err(()) => return AbiExecOutcome::INTERNAL_ERROR,
     };
 
-    if !frame_guard.dbg_active {
+    let outcome = if !frame_guard.dbg_active {
         if let Some(program) = plan.program() {
             frame.inherited_sp = *packed_sp;
             let outcome = unsafe { program.execute(engine, thread, module, plan, frame, 0) };
             *packed_sp = frame.inherited_sp;
-            return outcome;
+            return unsafe {
+                finish_returning_outcome(
+                    engine,
+                    thread,
+                    module,
+                    frame_guard,
+                    &frame.ref_writebacks,
+                    outcome,
+                )
+            };
         }
-    }
-    if *packed_sp != 0 {
-        unsafe { bytecode::flush_packed_safepoint(engine, thread, *packed_sp) };
-        *packed_sp = 0;
-    }
-    if frame_guard.dbg_active {
-        unsafe { execute_blocks::<true>(engine, thread, module, plan, frame, 0, 0) }
-    } else {
+        if *packed_sp != 0 {
+            unsafe { bytecode::flush_packed_safepoint(engine, thread, *packed_sp) };
+            *packed_sp = 0;
+        }
         unsafe { execute_blocks::<false>(engine, thread, module, plan, frame, 0, 0) }
+    } else {
+        if *packed_sp != 0 {
+            unsafe { bytecode::flush_packed_safepoint(engine, thread, *packed_sp) };
+            *packed_sp = 0;
+        }
+        unsafe { execute_blocks::<true>(engine, thread, module, plan, frame, 0, 0) }
+    };
+    unsafe {
+        finish_returning_outcome(
+            engine,
+            thread,
+            module,
+            frame_guard,
+            &frame.ref_writebacks,
+            outcome,
+        )
     }
 }
 
@@ -450,13 +480,78 @@ unsafe fn exec_function_body(
     };
 
     unsafe { engine.services.check_safepoint(thread) };
-    if frame_guard.dbg_active {
+    let outcome = if frame_guard.dbg_active {
         unsafe { execute_blocks::<true>(engine, thread, module, plan, frame, 0, 0) }
     } else if let Some(program) = plan.program() {
         unsafe { program.execute(engine, thread, module, plan, frame, 0) }
     } else {
         unsafe { execute_blocks::<false>(engine, thread, module, plan, frame, 0, 0) }
+    };
+    unsafe {
+        finish_returning_outcome(
+            engine,
+            thread,
+            module,
+            frame_guard,
+            &frame.ref_writebacks,
+            outcome,
+        )
     }
+}
+
+#[inline(always)]
+unsafe fn finish_returning_outcome(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    frame_guard: FrameGuard,
+    writebacks: &[z42_abi::types::AbiRefWriteback],
+    outcome: AbiExecOutcome,
+) -> AbiExecOutcome {
+    if outcome.kind == AbiOutcomeKind::ReturnedValue && outcome.value.tag == value_tag::REF {
+        return unsafe {
+            promote_return_ref_cold(engine, thread, module, frame_guard, writebacks, outcome.value)
+        };
+    }
+    drop(frame_guard);
+    outcome
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn promote_return_ref_cold(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    frame_guard: FrameGuard,
+    writebacks: &[z42_abi::types::AbiRefWriteback],
+    ret_val: AbiValue,
+) -> AbiExecOutcome {
+    let idx = ret_val.payload as u32;
+    let mut ref_fid = (ret_val.payload >> 32) as u32;
+    let mut stage_req = z42_rs::engine::services::AbiRefOpReq::new(RefOpKind::StageReturn, &mut ref_fid);
+    stage_req.slot_or_idx = idx;
+    stage_req.name = z42_abi::types::AbiStr {
+        ptr: writebacks.as_ptr().cast::<u8>(),
+        len: writebacks.len(),
+    };
+    let st = unsafe {
+        (engine.services.structs.ref_op)(thread, module, &stage_req, core::ptr::null_mut())
+    };
+    drop(frame_guard);
+    if st != ComponentStatus::OK {
+        return AbiExecOutcome::INTERNAL_ERROR;
+    }
+    let mut promoted = AbiValue::NULL;
+    let finish_req =
+        z42_rs::engine::services::AbiRefOpReq::new(RefOpKind::FinishReturn, core::ptr::null_mut());
+    let st2 = unsafe {
+        (engine.services.structs.ref_op)(thread, module, &finish_req, &mut promoted)
+    };
+    if st2 != ComponentStatus::OK {
+        return AbiExecOutcome::INTERNAL_ERROR;
+    }
+    AbiExecOutcome::returned(promoted)
 }
 
 #[cfg_attr(not(debug_assertions), inline(always))]

@@ -1,0 +1,203 @@
+// IrStructParamAlias —— 只读 struct 按值传参的零拷贝别名替换（Opt.CopyProp）。
+//
+// 调用点默认按值传 struct 时会发射：
+//     %slot = struct_alloc T, size
+//     struct_copy %slot, %src [sizeB]
+//     ...
+//     %r = call @Callee(..., %slot, ...)
+// 当满足以下全部条件时，将调用实参直接改写为 `%src` 并删除 `%slot` 的分配与复制：
+//   1. `@Callee` 静态不挂起（调用期间本帧栈 arena 始终有效），且对应物理形参槽经 `IrStructReadOnlyTable` 证明只读；
+//   2. `%slot` 为单定义（`defs == 1`）且全函数仅被该 `struct_copy` 与本次 `call` 读取（`reads == 2`）；
+//   3. `%src` 未被 `LoadLocalAddr` 取址，且源自当前帧的独立 `StructAllocInstr` 或未重定义的非 `$ByRef` 形参
+//      （排除堆对象内联字段视图 / 数组元素视图，防止被调函数经堆引用修改 `%src`）；
+//   4. `copyIdx .. callIdx` 之间无修改 `%src` 的指令，且同一次调用中所有与 `%src` 同源的其它实参槽也都是只读形参。
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+public sealed class IrStructParamAlias {
+    public static void Run(IrModule m, StructReadOnlyTable roTable, NoSuspendTable noSuspend) {
+        if (m == null || roTable == null || noSuspend == null) { return; }
+        for (int fi = 0; fi < m.FuncCount; fi = fi + 1) {
+            IrFunction f = m.Functions[fi];
+            if (!IrMethodImpl.Has(f, IrMethodImpl.NoOptimization) && f.BlockCount > 0) {
+                IrStructParamAlias._runFunc(f, roTable, noSuspend);
+            }
+        }
+    }
+
+    private static void _runFunc(IrFunction f, StructReadOnlyTable roTable, NoSuspendTable noSuspend) {
+        int rc = f.MaxReg + 2;
+        int[] defs = IrRegCounts.DefsCap(f, rc);
+        int[] reads = IrRegCounts.Reads(f);
+        bool[] addrTaken = new bool[rc];
+        bool[] isLocalStruct = new bool[rc];
+        int[] copyOrigin = new int[rc];
+        for (int r = 0; r < rc; r = r + 1) { copyOrigin[r] = r; }
+        IrStructParamAlias._scanOrigins(f, defs, rc, addrTaken, isLocalStruct, copyOrigin);
+
+        for (int bi = 0; bi < f.BlockCount; bi = bi + 1) {
+            IrBlock blk = f.Blocks[bi];
+            bool removedAny = false;
+            for (int ii = 0; ii < blk.InstrCount; ii = ii + 1) {
+                if (blk.Instrs[ii] is CallInstr call && noSuspend.IsNoSuspend(call.Func)) {
+                    if (IrStructParamAlias._rewriteCall(f, blk, ii, call, roTable, defs, reads,
+                            addrTaken, isLocalStruct, copyOrigin, rc)) {
+                        removedAny = true;
+                    }
+                }
+            }
+            if (removedAny) {
+                int keep = 0;
+                for (int k = 0; k < blk.InstrCount; k = k + 1) {
+                    if (blk.Instrs[k] != null) { blk.Instrs[keep] = blk.Instrs[k]; keep = keep + 1; }
+                }
+                blk.InstrCount = keep;
+            }
+        }
+    }
+
+    private static void _scanOrigins(IrFunction f, int[] defs, int rc,
+                                     bool[] addrTaken, bool[] isLocalStruct, int[] copyOrigin) {
+        for (int bi = 0; bi < f.BlockCount; bi = bi + 1) {
+            IrBlock blk = f.Blocks[bi];
+            for (int ii = 0; ii < blk.InstrCount; ii = ii + 1) {
+                IrInstr ins = blk.Instrs[ii];
+                if (ins is LoadLocalAddrInstr la && la.Slot.Id >= 0 && la.Slot.Id < rc) {
+                    addrTaken[la.Slot.Id] = true;
+                } else if (ins is StructAllocInstr sa && sa.Dst.Id >= 0 && sa.Dst.Id < rc && defs[sa.Dst.Id] == 1) {
+                    isLocalStruct[sa.Dst.Id] = true;
+                } else if (ins is CopyInstr cp && cp.Dst.Id >= f.ParamCount && cp.Dst.Id < rc
+                           && defs[cp.Dst.Id] == 1 && cp.Src.Id >= 0 && cp.Src.Id < rc) {
+                    copyOrigin[cp.Dst.Id] = cp.Src.Id;
+                }
+            }
+        }
+        for (int r = 0; r < rc; r = r + 1) {
+            int cur = copyOrigin[r];
+            int steps = 0;
+            while (cur >= 0 && cur < rc && copyOrigin[cur] != cur && steps < 16) {
+                cur = copyOrigin[cur];
+                steps = steps + 1;
+            }
+            copyOrigin[r] = cur;
+        }
+    }
+
+    private static bool _rewriteCall(IrFunction f, IrBlock blk, int callIdx, CallInstr call,
+                                     StructReadOnlyTable roTable, int[] defs, int[] reads,
+                                     bool[] addrTaken, bool[] isLocalStruct, int[] copyOrigin, int rc) {
+        bool changed = false;
+        for (int p = 0; p < call.ArgCount; p = p + 1) {
+            if (!roTable.IsReadOnlyParam(call.Func, p)) { continue; }
+            int slotId = call.Args[p].Id;
+            if (slotId < f.ParamCount || slotId >= reads.Length || slotId >= rc) { continue; }
+            if (defs[slotId] != 1 || reads[slotId] != 2 || addrTaken[slotId]) { continue; }
+
+            int copyIdx = IrStructParamAlias._findCopy(blk, callIdx, slotId);
+            if (copyIdx <= 0) { continue; }
+            int allocIdx = IrStructParamAlias._findAlloc(blk, copyIdx, slotId);
+            if (allocIdx < 0) { continue; }
+
+            TypedReg src = (blk.Instrs[copyIdx] as StructCopyInstr).Src;
+            if (!IrStructParamAlias._isSafeSource(f, src.Id, defs, addrTaken, isLocalStruct, copyOrigin, rc)) {
+                continue;
+            }
+            int srcOrig = copyOrigin[src.Id];
+            if (!IrStructParamAlias._unmodifiedBetween(blk, copyIdx + 1, callIdx, srcOrig, copyOrigin, rc)) {
+                continue;
+            }
+            if (!IrStructParamAlias._noMutatingSiblingArg(call, p, srcOrig, roTable, blk, callIdx, copyOrigin, rc)) {
+                continue;
+            }
+
+            call.Args[p] = src;
+            blk.Instrs[allocIdx] = null;
+            blk.Instrs[copyIdx] = null;
+            changed = true;
+        }
+        return changed;
+    }
+
+    private static int _findCopy(IrBlock blk, int beforeIdx, int slotId) {
+        for (int i = beforeIdx - 1; i >= 0; i = i - 1) {
+            IrInstr ins = blk.Instrs[i];
+            if (ins is StructCopyInstr sc && sc.Dst.Id == slotId) { return i; }
+        }
+        return -1;
+    }
+
+    private static int _findAlloc(IrBlock blk, int beforeIdx, int slotId) {
+        for (int i = beforeIdx - 1; i >= 0; i = i - 1) {
+            IrInstr ins = blk.Instrs[i];
+            if (ins is StructAllocInstr sa && sa.Dst.Id == slotId) { return i; }
+        }
+        return -1;
+    }
+
+    private static bool _isSafeSource(IrFunction f, int srcId, int[] defs,
+                                      bool[] addrTaken, bool[] isLocalStruct, int[] copyOrigin, int rc) {
+        if (srcId < 0 || srcId >= rc) { return false; }
+        int orig = copyOrigin[srcId];
+        if (orig < 0 || orig >= rc || addrTaken[srcId] || addrTaken[orig]) { return false; }
+        if (orig < f.ParamCount) {
+            return defs[orig] == 0 && !IrStructParamAlias._isByRefParam(f, orig);
+        }
+        return isLocalStruct[orig];
+    }
+
+    private static bool _isByRefParam(IrFunction f, int physIdx) {
+        if (f.ParamAttrs == null || physIdx < 0 || physIdx >= f.ParamAttrsLen || physIdx >= f.ParamAttrs.Length) {
+            return false;
+        }
+        IrAttrRefList list = f.ParamAttrs[physIdx];
+        if (list == null || list.Items == null) { return false; }
+        for (int i = 0; i < list.Count && i < list.Items.Length; i = i + 1) {
+            if (list.Items[i] != null && list.Items[i].TypeName == IrParamDefault.ByRefSentinel) { return true; }
+        }
+        return false;
+    }
+
+    private static bool _unmodifiedBetween(IrBlock blk, int fromIdx, int toIdx,
+                                           int srcOrig, int[] copyOrigin, int rc) {
+        for (int i = fromIdx; i < toIdx; i = i + 1) {
+            IrInstr ins = blk.Instrs[i];
+            if (ins == null) { continue; }
+            bool touches = false;
+            int n = ins.ReadCount();
+            for (int k = 0; k < n; k = k + 1) {
+                TypedReg r = ins.ReadAt(k);
+                if (r != null && r.Id >= 0 && r.Id < rc && copyOrigin[r.Id] == srcOrig) { touches = true; break; }
+            }
+            if (!touches) { continue; }
+            if (ins is CopyInstr || ins is StructFieldGetPrimInstr) { continue; }
+            if (ins is StructCopyInstr sc) {
+                int dstOrig = sc.Dst.Id >= 0 && sc.Dst.Id < rc ? copyOrigin[sc.Dst.Id] : -1;
+                if (dstOrig != srcOrig) { continue; }
+            }
+            return false;
+        }
+        return true;
+    }
+
+    private static bool _noMutatingSiblingArg(CallInstr call, int skipIdx, int srcOrig,
+                                              StructReadOnlyTable roTable, IrBlock blk, int callIdx,
+                                              int[] copyOrigin, int rc) {
+        for (int q = 0; q < call.ArgCount; q = q + 1) {
+            if (q == skipIdx) { continue; }
+            int qid = call.Args[q].Id;
+            int qOrig = qid >= 0 && qid < rc ? copyOrigin[qid] : -1;
+            if (qOrig != srcOrig) {
+                int qCopy = IrStructParamAlias._findCopy(blk, callIdx, qid);
+                if (qCopy >= 0) {
+                    int sId = (blk.Instrs[qCopy] as StructCopyInstr).Src.Id;
+                    qOrig = sId >= 0 && sId < rc ? copyOrigin[sId] : -1;
+                }
+            }
+            if (qOrig == srcOrig && !roTable.IsReadOnlyParam(call.Func, q)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}

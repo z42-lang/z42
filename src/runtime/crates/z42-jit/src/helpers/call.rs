@@ -181,19 +181,36 @@ pub(crate) unsafe extern "C" fn jit_direct_call_post_cold(
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
     let fs = unsafe { &mut *rt.services.frame_stack_ptr(ctx) };
-    if fs.arena_seq != saved_seq {
-        unsafe { (rt.services.frame.pop_frame)(ctx) };
-    } else {
-        fs.len = fs_len;
-        fs.depth.store(fs_len, Ordering::Relaxed);
-    }
+    let mut pop = || {
+        if fs.arena_seq != saved_seq {
+            unsafe { (rt.services.frame.pop_frame)(ctx) };
+        } else {
+            fs.len = fs_len;
+            fs.depth.store(fs_len, Ordering::Relaxed);
+        }
+    };
     if rc == 0 {
+        let ret = unsafe { (*nf).ret };
+        if unsafe { (*nf).has_ret != 0 } && ret.tag == z42_abi::types::value_tag::REF {
+            return match unsafe {
+                crate::runtime::frame::promote_return_ref_straddling_pop(rt, ctx, nf, ret, pop)
+            } {
+                Ok(promoted) => {
+                    if dst != u32::MAX {
+                        unsafe { frame_regs_mut(frame)[dst as usize] = promoted };
+                    }
+                    0
+                }
+                Err(()) => crate::runtime::frame::JIT_STATUS_INTERNAL_ERROR,
+            };
+        }
+        pop();
         if dst != u32::MAX {
-            let ret = unsafe { (*nf).ret };
             unsafe { frame_regs_mut(frame)[dst as usize] = ret };
         }
         return 0;
     }
+    pop();
     if rc == crate::runtime::frame::JIT_STATUS_SUSPEND && dst != u32::MAX {
         let regs = unsafe { frame_regs_mut(frame) };
         if regs[dst as usize].tag != z42_abi::types::value_tag::STRUCT_REF {

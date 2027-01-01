@@ -146,6 +146,12 @@ public sealed partial class ClassDescBuilder {
                 cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, IrNativePlane.Sentinel, nativeSpec);
             }
         }
+        if (owner != null && owner.IsReadonlyStruct && !IrReadonlyStruct.Has(cd.Attrs, cd.Attrs.Length)) {
+            cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, IrReadonlyStruct.Sentinel, "");
+        }
+        if (owner != null && owner.InlineArrayLength > 0 && !IrInlineArray.Has(cd.Attrs, cd.Attrs.Length)) {
+            cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, IrInlineArray.Sentinel, owner.InlineArrayLength.ToString());
+        }
         cd.AttrCount = cd.Attrs.Length;
     }
 

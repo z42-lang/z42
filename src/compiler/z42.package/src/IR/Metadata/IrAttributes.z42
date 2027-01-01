@@ -156,3 +156,84 @@ public static class IrPureSummary {
         return IrAsync.Has(f, IrPureSummary.SpeculatableSentinel);
     }
 }
+
+public static class IrReadonlyStruct {
+    public static string Sentinel = "$ReadOnlyStruct";
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        return IrAsync.Has(attrs, count, IrReadonlyStruct.Sentinel);
+    }
+}
+
+public static class IrReadonlyMember {
+    public static string Sentinel = "$ReadOnlyMember";
+    public static bool Has(IrFunction f) {
+        return IrAsync.Has(f, IrReadonlyMember.Sentinel);
+    }
+}
+
+public static class IrRefReturn {
+    public static string Sentinel = "$RefReturn";
+    public static bool Has(IrFunction f) {
+        return IrAsync.Has(f, IrRefReturn.Sentinel);
+    }
+}
+
+public static class IrInlineArray {
+    public static string Sentinel = "$InlineArray";
+    public static string ElemPrefix = "$elem";
+
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        return IrInlineArray.Length(attrs, count) > 0;
+    }
+
+    public static int Length(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrInlineArray.Sentinel) {
+                string s = attrs[i].FactoryFunc;
+                if (s == null || s.Length == 0) { return 0; }
+                int v = (int)NumericLiteral.ParseInteger(s);
+                return v > 0 ? v : 0;
+            }
+            i = i + 1;
+        }
+        return 0;
+    }
+
+    public static bool IsSyntheticFieldName(string name) {
+        return name != null && name.StartsWith(IrInlineArray.ElemPrefix);
+    }
+}
+
+// 非虚具体非挂起函数的跨包只读 struct 物理形参摘要哨兵（FactoryFunc = "0,2" 逗号分隔物理参数下标）。
+public static class IrReadonlyParam {
+    public static string Sentinel = "$ReadOnlyParam";
+
+    public static string Spec(IrFunction f) {
+        if (f == null || f.Attrs == null) { return ""; }
+        int i = 0;
+        while (i < f.AttrCount && i < f.Attrs.Length) {
+            if (f.Attrs[i] != null && f.Attrs[i].TypeName == IrReadonlyParam.Sentinel) {
+                return f.Attrs[i].FactoryFunc != null ? f.Attrs[i].FactoryFunc : "";
+            }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    public static bool Contains(string spec, int physIdx) {
+        if (spec == null || spec.Length == 0 || physIdx < 0) { return false; }
+        string target = physIdx.ToString();
+        int n = spec.Length;
+        int start = 0;
+        while (start < n) {
+            int comma = start;
+            while (comma < n && spec.CharAt(comma) != ',') { comma = comma + 1; }
+            if (comma - start == target.Length && spec.Substring(start, comma - start) == target) {
+                return true;
+            }
+            start = comma + 1;
+        }
+        return false;
+    }
+}

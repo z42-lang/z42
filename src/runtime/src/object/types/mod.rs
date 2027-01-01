@@ -20,7 +20,7 @@ pub use layout::{
     STRUCT_REF_ARC_STRING, STRUCT_REF_GCREF,
 };
 pub(crate) use layout::{
-    is_prim_tag, prim_cell_width, synthesize_object_layout, tag_from_type_name,
+    is_prim_tag, prim_cell_width, resolve_prim_tag, synthesize_object_layout, tag_from_type_name,
 };
 pub use elem_type::{ElemType, ElemTypeInfo, TypeParamElem};
 pub use type_args::{TypeArgs, TypeArgsInfo};

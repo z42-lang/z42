@@ -21,6 +21,49 @@ internal static class LoopReuseSafety {
         return LoopReuseSafety._arrayReinitSafe(f, inLoop, allocBlk, allocIi, a.Dst.Id, constText, rc);   // C4-arr
     }
 
+    // 动态下标或未全量写覆的定长基元数组（1 <= len * elemBytes <= 4096）：外提至 pre-header 为堆数组并在原址发 `__array_zero` 清零。
+    public static bool CanReuseArrayWithZero(IrFunction f, LoopCfg cfg, ArrayNewInstr a, bool[] inLoop,
+                                             int allocBlk, int allocIi, bool[] defInLoop,
+                                             int[] defs, string[] constText, int rc) {
+        if (!a.StackAlloc || cfg == null) { return false; }
+        int elemBytes = LoopReuseSafety._primElemBytes(a.ElemName);
+        if (elemBytes <= 0) { return false; }
+        if (a.Size.Id < 0 || a.Size.Id >= rc || defInLoop[a.Size.Id]) { return false; }
+        string sizeText = LoopReuseSafety._constOf(constText, a.Size.Id, rc);
+        if (sizeText == null) { return false; }
+        long len = NumericLiteral.ParseInteger(sizeText);
+        if (len <= 0 || len * (long)elemBytes > 4096L) { return false; }
+        if (!LoopReuseSafety._iterationLocal(f, a.Dst.Id, defs, rc)) { return false; }
+        return LoopReuseSafety._allocDominatesLoopReads(f, cfg, inLoop, allocBlk, allocIi, a.Dst.Id, rc);
+    }
+
+    private static int _primElemBytes(string elemName) {
+        if (elemName == "bool" || elemName == "byte" || elemName == "sbyte") { return 1; }
+        if (elemName == "short" || elemName == "ushort" || elemName == "char") { return 2; }
+        if (elemName == "int" || elemName == "uint" || elemName == "float") { return 4; }
+        if (elemName == "long" || elemName == "ulong" || elemName == "double"
+            || elemName == "nint" || elemName == "nuint") { return 8; }
+        return 0;
+    }
+
+    private static bool _allocDominatesLoopReads(IrFunction f, LoopCfg cfg, bool[] inLoop,
+                                                 int allocBlk, int allocIi, int regId, int rc) {
+        IrBlock ab = f.Blocks[allocBlk];
+        for (int i = 0; i < allocIi; i = i + 1) {
+            if (LoopReuseSafety._reads(ab.Instrs[i], regId, rc)) { return false; }
+        }
+        for (int b = 0; b < f.BlockCount; b = b + 1) {
+            if (!inLoop[b] || b == allocBlk) { continue; }
+            IrBlock blk = f.Blocks[b];
+            for (int ii = 0; ii < blk.InstrCount; ii = ii + 1) {
+                if (LoopReuseSafety._reads(blk.Instrs[ii], regId, rc) && !IrLoopUtil.DomHas(cfg, b, allocBlk)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     // 数组字面量每轮在原址全量覆写 0..ElemCount-1，天然满足 C3（定长）与 C4（读前全写）；仅需非逃逸 + 迭代内局部 + 具体类型。
     public static bool CanReuseArrayLit(IrFunction f, ArrayNewLitInstr lit, int[] defs, int rc) {
         if (!lit.StackAlloc || lit.ElemCount <= 0 || lit.ElemCount > 64) { return false; }

@@ -80,7 +80,8 @@ public sealed partial class StubEmitter {
         // struct ⇒ 翻 `IsBlobStruct` 闸门（坑点 ⑤）之前它不是 blob、桩与调用点「N 对 N」巧合一致。
         // 形状：`%r = builtin nat(args…)`（Rust 侧产装箱 struct）→ `as_cast` 拆箱进帧 arena
         //      → `struct_copy` 写进调用方给的 sret 槽 → `ret`（void）。全用现有指令。
-        bool natRetStruct = !isVoid && this._g.Layouts != null && this._g.Layouts.IsBlobStruct(natRetName)
+        bool natRetStruct = !isVoid && !md.IsRefReturn && this._g.Layouts != null
+                            && this._g.Layouts.IsBlobStruct(natRetName)
                             && this._g.Layouts.StructSize(natRetName) > 0;
         if (natRetStruct) { return this._emitNativeStubSret(name, md, nat, isStatic, rawMem, natRetName, totalParams); }
         TypedReg[] args = new TypedReg[totalParams];

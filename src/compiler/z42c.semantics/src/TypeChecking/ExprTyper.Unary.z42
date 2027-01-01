@@ -25,6 +25,9 @@ public sealed partial class ExprTyper {
         if (ot is Z42ErrorType) {
             return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);
         }
+        if (writes && RefReturnOps.IsRefLoad(operand)) {
+            return this._bindRefLoadIncDec(u, operand, op, env);
+        }
         if (writes) {
             if (!this._assign.CheckWrite(operand, op, u.Span, env)) {
                 return new BoundUnary(u.Op, operand, new Z42ErrorType(), u.Span);
@@ -53,6 +56,33 @@ public sealed partial class ExprTyper {
             return new BoundUnary(u.Op, operand, ot, u.Span);
         }
         return this._bindBuiltinUnary(u, operand, op);
+    }
+
+    private BoundExpr _bindRefLoadIncDec(UnaryExpr u, BoundExpr loadTarget, string op, TypeEnv env) {
+        Z42Type elemType = loadTarget.Type();
+        BoundExpr rawRef = RefReturnOps.UnwrapRefLoad(loadTarget);
+        bool isPrefix = u.Op == "pre++" || u.Op == "pre--";
+        BoundStmt[] prep = new BoundStmt[3];
+        int n = 0;
+        BoundExpr refIdent = rawRef;
+        if (!(rawRef is BoundIdent rid && rid.Name.StartsWith(RefReturnOps.SlotPrefix))) {
+            string refTmp = this._freshColl();
+            prep[n++] = new BoundVarDeclStmt(refTmp, new Z42UnknownType(), rawRef, u.Span);
+            refIdent = new BoundIdent(refTmp, elemType, u.Span);
+        }
+        string oldTmp = this._freshColl();
+        prep[n++] = new BoundVarDeclStmt(oldTmp, elemType, RefReturnOps.MakeRefLoad(refIdent, elemType, u.Span), u.Span);
+        BoundIdent oldIdent = new BoundIdent(oldTmp, elemType, u.Span);
+        string binOp = op == "++" ? "+" : "-";
+        BoundExpr one = new BoundLitInt("1", Z42ClassType.Builtin("int"), u.Span);
+        BoundExpr next = this.BindBinaryBound(binOp, oldIdent, one, u.Span, env, true);
+        next = this._assign.FinishAssignedValue(next, elemType, u.Span, env);
+        BoundExpr store = RefReturnOps.MakeRefStore(refIdent, next, elemType, u.Span);
+        if (isPrefix) {
+            return new BoundSeqExpr(prep, n, store, elemType, u.Span);
+        }
+        prep[n++] = new BoundExprStmt(store, u.Span);
+        return new BoundSeqExpr(prep, n, oldIdent, elemType, u.Span);
     }
 
     private BoundExpr _bindBuiltinUnary(UnaryExpr u, BoundExpr operand, string op) {

@@ -316,8 +316,10 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     sym!("jit_struct_copy_dynamic", struct_ops::jit_struct_copy_dynamic);
     sym!("jit_struct_field_get_prim", struct_ops::jit_struct_field_get_prim);
     sym!("jit_struct_field_get_fast", services.structs.struct_field_get_cached_frame);
+    sym!("jit_struct_field_get_scalar", services.structs.struct_field_get_scalar_frame);
     sym!("jit_struct_field_set_prim", struct_ops::jit_struct_field_set_prim);
     sym!("jit_struct_field_set_fast", services.structs.struct_field_set_cached_frame);
+    sym!("jit_struct_field_set_scalar", services.structs.struct_field_set_scalar_frame);
     sym!("jit_load_local_addr", struct_ops::jit_load_local_addr);
     sym!("jit_load_elem_addr", struct_ops::jit_load_elem_addr);
     sym!("jit_load_field_addr", struct_ops::jit_load_field_addr);

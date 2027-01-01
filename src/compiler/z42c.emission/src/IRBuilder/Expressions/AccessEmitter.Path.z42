@@ -57,11 +57,26 @@ public sealed partial class AccessEmitter {
                 return this._fieldRoot(new TypedReg(0, IrType.Ref), this._ctx.OwnerClassName, index, remaining);
             }
         }
-        // 静态字段和数组元素要保留原存储。计算属性、擦除的引用叶子等从求值结果重新起算。
+        if (expr is BoundIndex bi && this._ee._isBlobStruct(bi.Type())) {
+            Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
+            if (Z42ClassType.TryGetInlineArray(bi.Target.Type(), ref iaDef, ref iaElem, ref iaLen)) {
+                int ck = AccessEmitter._tryConstInlineIndex(bi.Index, iaLen);
+                if (ck >= 0) {
+                    var path = this._structPath(bi.Target, remaining + 1);
+                    path.Append(ck);
+                    return path;
+                }
+                TypedReg liveRoot = this._emitInlineArrayLiveStructElem(bi);
+                return new StructFieldPath(liveRoot, this._ctx.QualifyLayout(this._ee._blobStructName(bi.Type())), remaining);
+            }
+        }
+        // 静态字段、按引用解引用和数组元素要保留原存储。计算属性、擦除的引用叶子等从求值结果重新起算。
         TypedReg root = null;
-        if (expr is BoundStaticGet st && !st.IsProp && this._ee._isBlobStruct(st.Type())) {
+        if (RefReturnOps.IsRefLoad(expr) && this._ee._isBlobStruct(expr.Type())) {
+            root = this._ee._emitRefLoad(RefReturnOps.UnwrapRefLoad(expr), expr.Type(), true);
+        } else if (expr is BoundStaticGet st && !st.IsProp && this._ee._isBlobStruct(st.Type())) {
             root = this._emitStaticGetRaw(st);
-        } else if (expr is BoundIndex idx && this._ee._isBlobStruct(idx.Type())) {
+        } else if (expr is BoundIndex idx && (idx.Target.Type() is Z42ArrayType) && this._ee._isBlobStruct(idx.Type())) {
             root = this._emitArrayElemHandle(idx);
         } else {
             root = this._ee.Emit(expr);

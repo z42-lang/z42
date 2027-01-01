@@ -206,6 +206,7 @@ public sealed partial class SymbolTable {
         this.ImportedStaticNoSuspend = new StrMap();
         this.ImportedStaticPure = new StrMap();
         this.ImportedStaticSpeculatable = new StrMap();
+        this.ImportedReadOnlyParams = new StrMap();
     }
 
     // unify-type-identity-fqn：**引用方所在的命名空间**（per-CU 视图私有，与 CurrentAliases 同性质）。
@@ -232,6 +233,7 @@ public sealed partial class SymbolTable {
     public StrMap ImportedStaticNoSuspend;
     public StrMap ImportedStaticPure;
     public StrMap ImportedStaticSpeculatable;
+    public StrMap ImportedReadOnlyParams;
 
     // 视图构造器：**不分配任何表**。共享字段全部指向 `parent` 的同一实例（并行段内只读），只有视图自有的
     // 字段（`CurrentAliases` / `EnclosingClass` / `_sortedClasses` / `_firstArity`）取初值。公开构造器只给**根表**
@@ -273,6 +275,7 @@ public sealed partial class SymbolTable {
         this.ImportedStaticNoSuspend = parent.ImportedStaticNoSuspend;
         this.ImportedStaticPure = parent.ImportedStaticPure;
         this.ImportedStaticSpeculatable = parent.ImportedStaticSpeculatable;
+        this.ImportedReadOnlyParams = parent.ImportedReadOnlyParams;
         this.CurrentAliases = null;
         this.EnclosingClass = "";
         this._sortedClasses = null;

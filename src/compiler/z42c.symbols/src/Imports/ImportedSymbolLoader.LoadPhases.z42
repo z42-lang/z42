@@ -132,6 +132,8 @@ public static partial class ImportedSymbolLoader {
                 // 种子 ABI 安全：IsRecord 不进 ExportedClass ctor 签名，默认 false、构造后赋值。
                 nct.IsRecord = cl.IsRecord;
                 nct.IsMustDispose = cl.IsMustDispose;
+                nct.IsReadonlyStruct = nct.IsStruct && cl.IsReadonlyStruct;
+                nct.InlineArrayLength = nct.IsStruct ? cl.InlineArrayLength : 0;
                 HandlerRegistry.ApplyStructLayoutSpec(nct, cl.StructLayoutSpec);
                 if (cl.NativePlaneSpec != null && cl.NativePlaneSpec != "") {
                     nct.HasNativePlane = true;
@@ -257,6 +259,7 @@ public static partial class ImportedSymbolLoader {
             if (fz.IsStaticNoSuspend) { r.StaticNoSuspend.Put(fzFqn, "1"); }
             if (fz.IsPureIr) { r.StaticPure.Put(fzFqn, "1"); }
             if (fz.IsSpeculatableIr) { r.StaticSpeculatable.Put(fzFqn, "1"); }
+            if (fz.ReadOnlyParamsIr != null && fz.ReadOnlyParamsIr != "") { r.ReadOnlyParams.Put(fzFqn, fz.ReadOnlyParamsIr); }
             if (!r.FunctionsByFqn.ContainsKey(fzFqn)) {
                 string[] ftps = ImportedSymbolLoader._tpsWith(new string[0], 0, fz.TypeParams);
                 int ftpc = ftps.Length;
@@ -269,6 +272,7 @@ public static partial class ImportedSymbolLoader {
                 ImportedSymbolLoader._fillAsyncMeta(sig, fz.Params, fz.ParamCount, fz.IsAsync, fz.RetIsAsyncDelegate, fz.RetIsNoSuspendDelegate);
                 sig.IsInferredAsync = fz.IsInferredAsync;
                 sig.IsNoSuspend = fz.IsNoSuspend;
+                sig.IsRefReturn = fz.IsRefReturn;
                 MethodSymbol fsym = new MethodSymbol(fzBase, "public", sig, false, "", false, null);
                 fsym.RequiredUnionTypes = fz.UnionTypes;
                 fsym.RegKey = fz.Name;
@@ -358,6 +362,7 @@ public static partial class ImportedSymbolLoader {
                         ImportedSymbolLoader._fillParamMeta(msig, mz.Params, mz.ParamCount, mz.RefInfoKnown, mz.RetIsNullable, mz.ReturnTupleNames);   // PR6
                         ImportedSymbolLoader._fillAsyncMeta(msig, mz.Params, mz.ParamCount, mz.IsAsync, mz.RetIsAsyncDelegate, mz.RetIsNoSuspendDelegate);
                         msig.IsNoSuspend = mz.IsNoSuspend;
+                        msig.IsRefReturn = mz.IsRefReturn;
                         // add-interface-satisfaction-check：`isStatic` 此前硬编码 `false`，
                         // 而 `mz.IsStatic` 明明就在手上 ⇒ 跨包看 `INumber.op_Add` 这类
                         // **static abstract** 接口成员会被当成实例方法。与 #523 修的四条

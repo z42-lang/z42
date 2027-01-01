@@ -1,0 +1,152 @@
+// `readonly struct`、`struct` 实例成员 `readonly` 修饰符与 `ref` 索引器访问器注册校验。
+namespace Z42.Symbols;
+
+using Z42.Core;
+using Z42.Syntax;
+
+public sealed partial class MemberCollector {
+
+    private void _checkFreeFunctionModifiers(MethodDecl m) {
+        if (Mod.Has(m.ModFlags, Mod.Readonly)) {
+            this._sc.Diags.Error(DiagnosticCodes.InvalidModifier,
+                "top-level function `" + m.Name + "` cannot be declared `readonly`", m.Span);
+        }
+    }
+
+    private void _checkInterfaceMemberModifiers(string ifaceName, Decl mem) {
+        bool hasRo = false;
+        if (mem is MethodDecl) {
+            hasRo = Mod.Has((mem as MethodDecl).ModFlags, Mod.Readonly);
+        } else if (mem is PropertyDecl) {
+            PropertyDecl pd = mem as PropertyDecl;
+            hasRo = Mod.Has(pd.ModFlags, Mod.Readonly) || Mod.Has(pd.GetModFlags, Mod.Readonly)
+                || Mod.Has(pd.SetModFlags, Mod.Readonly);
+        } else if (mem is IndexerDecl) {
+            IndexerDecl id = mem as IndexerDecl;
+            hasRo = Mod.Has(id.ModFlags, Mod.Readonly) || id.GetIsReadonly;
+        }
+        if (hasRo) {
+            this._sc.Diags.Error(DiagnosticCodes.InvalidModifier,
+                "`readonly` member modifier is only valid on instance members of a `struct`, not interface `"
+                + ifaceName + "`", mem.Span);
+        }
+    }
+
+    private void _applyClassFieldRules(Z42ClassType ct, FieldDecl fd, FieldSymbol fsym, Z42Type ft) {
+        if (!fsym.IsStatic && ct.InlineArrayLength > 0 && ct.InlineArrayElemType == null) {
+            ct.InlineArrayElemType = ft;
+        }
+        if (ct.IsReadonlyStruct && !fsym.IsStatic && !fsym.IsReadonly) {
+            this._sc.Diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                "instance field `" + ct.Name() + "." + fd.Name + "` in `readonly struct` must be declared `readonly`",
+                fd.Span);
+        }
+    }
+
+    private void _applyClassPropertyRules(Z42ClassType ct, PropertyDecl pd, FieldSymbol pfsym,
+                                          MethodSymbol getter, MethodSymbol setter) {
+        bool propRo = Mod.Has(pd.ModFlags, Mod.Readonly);
+        bool getRo = Mod.Has(pd.GetModFlags, Mod.Readonly);
+        bool setRo = Mod.Has(pd.SetModFlags, Mod.Readonly);
+        if (setRo) {
+            this._sc.Diags.Error(DiagnosticCodes.InvalidModifier,
+                "`readonly` cannot be applied to a `set` accessor", pd.Span);
+        }
+        if (propRo || getRo) {
+            if (!ct.IsStruct || pfsym.IsStatic) {
+                this._sc.Diags.Error(DiagnosticCodes.InvalidModifier,
+                    "`readonly` property modifier is only valid on non-static `struct` properties", pd.Span);
+            } else if (propRo && pd.HasSet && !pd.HasSetBody) {
+                this._sc.Diags.Error(DiagnosticCodes.InvalidModifier,
+                    "`readonly` cannot be applied to an auto-property with a `set` accessor", pd.Span);
+            }
+        }
+        if (ct.IsReadonlyStruct && !pfsym.IsStatic && pfsym.PropBackingName != "") {
+            if (pd.HasSet) {
+                this._sc.Diags.Error(DiagnosticCodes.ReadonlyAssignment,
+                    "auto-property `" + ct.Name() + "." + pd.Name + "` in `readonly struct` cannot declare a `set` accessor",
+                    pd.Span);
+            }
+            pfsym.IsReadonly = true;
+        }
+        if (ct.IsStruct && !pfsym.IsStatic) {
+            if (getter != null) {
+                getter.IsReadonlyMember = ct.IsReadonlyStruct || propRo || getRo || !pd.HasGetBody;
+            }
+            if (setter != null && (ct.IsReadonlyStruct || propRo)) {
+                setter.IsReadonlyMember = true;
+            }
+        }
+    }
+
+    private void _applyClassMethodRules(Z42ClassType ct, MethodDecl md, MethodSymbol msym) {
+        if (Mod.Has(md.ModFlags, Mod.Readonly)) {
+            if (!ct.IsStruct || msym.IsStatic || md.IsCtor) {
+                this._sc.Diags.Error(DiagnosticCodes.InvalidModifier,
+                    "`readonly` modifier is only valid on non-static `struct` methods and `get` accessors", md.Span);
+            }
+        }
+        if (ct.IsStruct && !msym.IsStatic && !md.IsCtor) {
+            msym.IsReadonlyMember = ct.IsReadonlyStruct || Mod.Has(md.ModFlags, Mod.Readonly);
+        }
+    }
+
+    private void _registerIndexerAccessors(Z42ClassType ct, Z42InterfaceType it, string ownerName,
+                                           string vis, bool isStatic, IndexerDecl id,
+                                           Z42Type[] idxPs, Z42Type idRet, bool iNoSusp) {
+        if (id.IsRefReturn) {
+            if (id.HasSet) {
+                this._sc.Diags.Error(DiagnosticCodes.RefArgModifierMissing,
+                    "a `ref`-returning indexer cannot declare a `set` accessor", id.Span);
+            }
+            if (idRet is Z42VoidType) {
+                this._sc.Diags.Error(DiagnosticCodes.RefArgModifierMissing,
+                    "`ref` indexer cannot return `void`", id.Span);
+            }
+        }
+        bool idRo = Mod.Has(id.ModFlags, Mod.Readonly);
+        if (ct != null) {
+            if ((idRo || id.GetIsReadonly) && (!ct.IsStruct || isStatic)) {
+                this._sc.Diags.Error(DiagnosticCodes.InvalidModifier,
+                    "`readonly` indexer modifier is only valid on non-static `struct` indexers", id.Span);
+            } else if (idRo && id.HasSet && !ct.IsReadonlyStruct) {
+                this._sc.Diags.Error(DiagnosticCodes.InvalidModifier,
+                    "`readonly` cannot be applied to an indexer with a `set` accessor; mark `readonly get` instead",
+                    id.Span);
+            }
+        }
+        if (id.HasGet) {
+            Z42Type[] getPs = new Z42Type[id.ParamCount];
+            bool[] getNull = new bool[id.ParamCount];
+            for (int q = 0; q < id.ParamCount; q++) {
+                getPs[q] = idxPs[q]; getNull[q] = (id.Params[q].Type is NullableType);
+            }
+            var gisig = new Z42FuncType(getPs, id.ParamCount, idRet);
+            gisig.ParamIsNullable = getNull; gisig.RetIsNullable = (id.RetType is NullableType);
+            gisig.IsNoSuspend = iNoSusp;
+            gisig.IsRefReturn = id.IsRefReturn && !(idRet is Z42VoidType);
+            var gsym = new MethodSymbol("get_Item", vis, gisig, isStatic, ownerName, false, null);
+            if (ct != null && ct.IsStruct && !isStatic) {
+                gsym.IsReadonlyMember = ct.IsReadonlyStruct || idRo || id.GetIsReadonly;
+            }
+            if (it != null) { it.AddDeclaredMethod("get_Item", gsym); }
+            else { ct.Methods.Put("get_Item", gsym); }
+        }
+        if (id.HasSet && !id.IsRefReturn) {
+            Z42Type[] setPs = new Z42Type[id.ParamCount + 1];
+            bool[] setNull = new bool[id.ParamCount + 1];
+            for (int q = 0; q < id.ParamCount; q++) {
+                setPs[q] = idxPs[q]; setNull[q] = (id.Params[q].Type is NullableType);
+            }
+            setPs[id.ParamCount] = idRet;
+            setNull[id.ParamCount] = (id.RetType is NullableType);
+            var sisig = new Z42FuncType(setPs, id.ParamCount + 1, new Z42VoidType());
+            sisig.ParamIsNullable = setNull;
+            sisig.IsNoSuspend = iNoSusp;
+            var ssym = new MethodSymbol("set_Item", vis, sisig, isStatic, ownerName, false, null);
+            if (ct != null && ct.IsReadonlyStruct && !isStatic) { ssym.IsReadonlyMember = true; }
+            if (it != null) { it.AddDeclaredMethod("set_Item", ssym); }
+            else { ct.Methods.Put("set_Item", ssym); }
+        }
+    }
+}

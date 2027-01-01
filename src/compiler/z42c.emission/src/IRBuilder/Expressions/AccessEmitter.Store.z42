@@ -186,6 +186,11 @@ public sealed partial class AccessEmitter {
     }
 
     private void _storeElement(BoundIndex element, TypedReg value) {
+        Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
+        if (Z42ClassType.TryGetInlineArray(element.Target.Type(), ref iaDef, ref iaElem, ref iaLen)) {
+            this._emitInlineArraySet(element, iaDef, iaLen, value);
+            return;
+        }
         Z42Type type = this._ctx.ConcreteUnionType(element.Type());
         string layout = PackedUnion.HasInlineStorage(type) ? "" : this._ee._arrayElementBlobName(element.Type());
         if (layout != "") {
@@ -198,5 +203,24 @@ public sealed partial class AccessEmitter {
         TypedReg array = this._ee._emitBefore(element.Target, element.Index);
         TypedReg index = this._ee.Emit(element.Index);
         this._ctx.Emit(new ArraySetInstr(array, index, value));
+    }
+
+    private void _emitInlineArraySet(BoundIndex element, Z42ClassType iaDef, int iaLen, TypedReg value) {
+        int ck = AccessEmitter._tryConstInlineIndex(element.Index, iaLen);
+        if (ck >= 0) {
+            string fname = ck == 0 ? iaDef.OwnFieldNames[0] : (IrInlineArray.ElemPrefix + ck.ToString());
+            this._emitBlobField(element.Target, fname, element.Type(), value);
+            return;
+        }
+        this._ee._blobStructName(element.Target.Type());
+        if (this._ee._isBlobStruct(element.Type())) { this._ee._blobStructName(element.Type()); }
+        var path = this._structPath(element.Target, 0);
+        TypedReg rootReg = this._ctx.Alloc(IrType.Str);
+        this._ctx.Emit(new ConstStrInstr(rootReg, this._ctx.Gen.Intern(path.Layout)));
+        TypedReg pathReg = this._emitOptStructPath(path.Indices);
+        TypedReg idxReg = this._ee.Emit(element.Index);
+        TypedReg voidDst = this._ctx.Alloc(IrType.Void);
+        this._ctx.Emit(new BuiltinInstr(voidDst, "__inline_array_set",
+            new TypedReg[] { path.Root, rootReg, pathReg, idxReg, value }, 5));
     }
 }

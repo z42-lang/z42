@@ -187,6 +187,9 @@ pub(crate) fn capture_frame(
                 }
                 RefKind::Array { gc_ref, idx } => (RefTarget::Element(idx), Value::Array(gc_ref)),
                 RefKind::Field { gc_ref, field_name } => (RefTarget::Field(field_name), Value::Object(gc_ref)),
+                RefKind::InlineElem { .. } => {
+                    anyhow::bail!("inline-array element ref cannot cross an async suspension point")
+                }
             };
             writebacks.push((r.reg, target));
             owners.push(owner);

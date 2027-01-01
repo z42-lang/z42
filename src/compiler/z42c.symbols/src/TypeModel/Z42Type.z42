@@ -222,6 +222,9 @@ public sealed class Z42ClassType : Z42Type {
     public string[] OwnExternFieldSpellings;
     public string[] OwnExternFieldVis;
     public int      OwnExternFieldCount;
+    public bool     IsReadonlyStruct;
+    public int      InlineArrayLength;
+    public Z42Type  InlineArrayElemType;
 
     public void AddOwnExternField(string name, string typeSpelling, string vis) {
         if (this.OwnExternFieldCount == this.OwnExternFieldNames.Length) {
@@ -298,6 +301,31 @@ public sealed class Z42ClassType : Z42Type {
         this.NativePlaneSpec = "";
         this.OwnExternFieldNames = new string[0]; this.OwnExternFieldSpellings = new string[0];
         this.OwnExternFieldVis = new string[0]; this.OwnExternFieldCount = 0;
+        this.IsReadonlyStruct = false;
+        this.InlineArrayLength = 0;
+        this.InlineArrayElemType = null;
+    }
+
+    public static bool TryGetInlineArray(Z42Type t, ref Z42ClassType outDef, ref Z42Type outElem, ref int outLen) {
+        if (t is Z42ClassType) {
+            Z42ClassType ct = t as Z42ClassType;
+            if (ct.IsStruct && ct.InlineArrayLength > 0 && ct.InlineArrayElemType != null) {
+                outDef = ct; outElem = ct.InlineArrayElemType; outLen = ct.InlineArrayLength;
+                return true;
+            }
+            return false;
+        }
+        if (t is Z42InstantiatedType) {
+            Z42InstantiatedType inst = t as Z42InstantiatedType;
+            Z42ClassType def = inst.Def;
+            if (def != null && def.IsStruct && def.InlineArrayLength > 0 && def.InlineArrayElemType != null) {
+                outDef = def;
+                outElem = TypeSubst.Apply(def.InlineArrayElemType, new ClassArgsMap(inst));
+                outLen = def.InlineArrayLength;
+                return true;
+            }
+        }
+        return false;
     }
 
     // unify-value-types Phase 1 阶段 3（消灭 Z42PrimType）：内建基元/string/object 的**轻量合成**
@@ -804,59 +832,5 @@ public class Z42InterfaceType : Z42Type {
         }
         if (a.Namespace != "" && b.Namespace != "") { return a.Fqn() == b.Fqn(); }
         return a.Name() == b.Name();
-    }
-}
-
-// 数组类型（1D）：T[]。不变（无协变）。
-public sealed class Z42ArrayType : Z42Type {
-    public Z42Type Elem;
-    public Z42ArrayType(Z42Type elem) { this.Elem = elem; }
-    public override string Name() { return this.Elem.Name() + "[]"; }
-    public override bool IsAssignableTo(Z42Type other) {
-        if (other is Z42ErrorType) { return true; }
-        if (other is Z42ArrayType) {
-            Z42ArrayType o = other as Z42ArrayType;
-            // 元素 unknown/error 任一侧吸收（镜像标量；imported 元素类型在字段位未解析时退化为 unknown，
-            // codegen 经 DepIndex 真实解析）。否则元素名规范等价（byte[]≡u8[] 等）。
-            if ((this.Elem is Z42UnknownType) || (this.Elem is Z42ErrorType)) { return true; }
-            if ((o.Elem is Z42UnknownType) || (o.Elem is Z42ErrorType)) { return true; }
-            if (this.Elem == o.Elem) { return true; }
-            // Array slots are writable. Compare nominal identity, including every
-            // generic argument and array rank, even when scalar values can convert.
-            string source = LayoutKey.Of(this.Elem);
-            string target = LayoutKey.Of(o.Elem);
-            if (source != "" && target != "") { return source == target; }
-            return this.Elem.CanonName() == o.Elem.CanonName();
-        }
-        return false;
-    }
-}
-
-public sealed class Z42VoidType : Z42Type {
-    public override string Name() { return "void"; }
-    public override bool IsAssignableTo(Z42Type other) {
-        if (other is Z42ErrorType) { return true; }
-        return other is Z42VoidType;
-    }
-}
-
-// 错误吸收哨兵：任何 → error、error → 任何，均 true（防止级联报错）。
-public sealed class Z42ErrorType : Z42Type {
-    public override string Name() { return "<error>"; }
-    public override bool IsAssignableTo(Z42Type other) { return true; }
-}
-
-public sealed class Z42UnknownType : Z42Type {
-    // 未解析的原始类型名：由 SymbolTable.ResolveTypeP 在 NamedType 未解析 fallthrough 时填入，
-    // 使 AccessChecker.CheckTypeRef 能报「undefined type: <name>」（E0443）。
-    // 空串 = 匿名 Unknown（var 无 init / 错误恢复），不触发 E0443（非「具名未定义类型」）。
-    public string UnresolvedName;
-    // 名称已解析但类型实参无效，不能当成缺失 using。
-    public string TypeArgumentError;
-    public Z42UnknownType() { this.UnresolvedName = ""; this.TypeArgumentError = ""; }
-    public override string Name() { return "<unknown>"; }
-    public override bool IsAssignableTo(Z42Type other) {
-        if (other is Z42ErrorType) { return true; }
-        return false;
     }
 }

@@ -46,7 +46,7 @@ public sealed partial class MemberResolver {
         var implicitCase = MemberResolver.ImplicitCase(call);
         if (implicitCase != null) { return this.BindImplicitCase(implicitCase, call, null, env); }
         BoundExpr res = this._bindCallCore(call, env);
-        return AsyncSemantics.FinishCall(this._tc, call, res, env);
+        return RefReturnOps.WrapCallIfRefReturn(AsyncSemantics.FinishCall(this._tc, call, res, env));
     }
 
     [Suppress("style.fnLinesHard", "78 body lines；拆分见 code-organization.md")]

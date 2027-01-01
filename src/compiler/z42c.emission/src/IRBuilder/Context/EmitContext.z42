@@ -61,6 +61,7 @@ public sealed partial class EmitContext {
     // 上面那组型参是不是**本函数自己的**（false = lifted lambda / 局部函数从外层继承来的名字）。
     // 只有自己的才在本帧 `method_type_args` 里有实参（`ExprEmitter._typeParamMarker`）。
     public bool MethodTpOwn;
+    public bool InReadonlyStructMember;
 
     public EmitContext(SymbolTable symbols, IrGen gen) {
         this._tlPath = null; this._tlBase = "";
@@ -68,6 +69,7 @@ public sealed partial class EmitContext {
         this.Locals = new StrMap();
         this.OwnerStructName = "";
         this.MethodTpNames = new string[0]; this.MethodTpCount = 0; this.MethodTpOwn = false;
+        this.InReadonlyStructMember = false;
         this.OwnerClassName = "";
         this.OwnerCt = null;
         this.RetIsStruct = false; this.RetStructSize = 0; this.SretReg = null;

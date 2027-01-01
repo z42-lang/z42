@@ -50,7 +50,7 @@
 | `src/Declarations/SymbolCollector.z42` | 声明收集（类/接口/枚举/函数/属性；各簇 pass） |
 | `src/Declarations/GlobalPrelude.z42` | `Global.z42` 双向契约校验（E0211/E0212/W0302）与 `global using`（命名空间 + 全限定包级类型别名）前端注入 |
 | `src/Imports/ImportedSymbolLoader*.z42` | 消费从 TYPE、SIGS 与 IMPL 重建的模块记录，建立[跨包符号表](../../../docs/internals/src/compiler/imported-symbols.md#符号表装载) |
-| `src/TypeModel/Z42Type.z42` | 语义类型层次（Prim/Class/Interface + Array/Void/Error/Unknown） |
+| `src/TypeModel/Z42Type.z42` / `Z42LeafTypes.z42` | 语义类型层次（Class/Interface/Instantiated + Array/Void/Error/Unknown） |
 | `src/TypeModel/Z42FuncType.z42` | 函数签名类型（形参 / 返回 + 跨包随签名搬运的逐参标注） |
 | `src/TypeModel/StructLayout*.z42` | `struct` 与 `class` 字节精确布局（`Sequential` / `CUnion` / `Explicit` / `Auto` 计算、缓存与读端查询面） |
 | `src/TypeModel/DispatchKeys.z42` | 派发键派生（MangleKey/TypeKey，定义与导入两侧共用） |

@@ -61,6 +61,7 @@ public sealed class ExportedMethod {
         this.IsNoSuspend = false; this.IsInferredAsync = false;
         this.RetIsNoSuspendDelegate = false; this.IsStaticNoSuspend = false;
         this.IsPureIr = false; this.IsSpeculatableIr = false;
+        this.IsReadonlyMember = false; this.IsRefReturn = false; this.ReadOnlyParamsIr = "";
     }
     public bool RefInfoKnown;   // record-ref-in-signature：本方法的 ref 信息是否写全了
                                 // （`$RefSig` 完备性标记）。假 = 旧包，**不知道**，非「全非 ref」。
@@ -77,6 +78,9 @@ public sealed class ExportedMethod {
     public bool IsStaticNoSuspend;
     public bool IsPureIr;
     public bool IsSpeculatableIr;
+    public bool IsReadonlyMember;
+    public bool IsRefReturn;
+    public string ReadOnlyParamsIr;
 }
 
 public sealed class ExportedField {
@@ -173,6 +177,8 @@ public sealed class ExportedClass {
     public bool             IsMustDispose;
     public string           StructLayoutSpec;
     public string           NativePlaneSpec;
+    public bool             IsReadonlyStruct;
+    public int              InlineArrayLength;
     public ExportedClass(string name, bool hasBase, string baseName,
                           ExportedField[] fields, int fieldCount,
                           ExportedMethod[] methods, int methodCount,
@@ -194,6 +200,8 @@ public sealed class ExportedClass {
         this.IsMustDispose = false;
         this.StructLayoutSpec = "";
         this.NativePlaneSpec = "";
+        this.IsReadonlyStruct = false;
+        this.InlineArrayLength = 0;
     }
 }
 
@@ -291,6 +299,7 @@ public sealed class ExportedFunc {
         this.IsNoSuspend = false; this.IsInferredAsync = false;
         this.RetIsNoSuspendDelegate = false; this.IsStaticNoSuspend = false;
         this.IsPureIr = false; this.IsSpeculatableIr = false;
+        this.IsRefReturn = false; this.ReadOnlyParamsIr = "";
     }
     public bool RefInfoKnown;   // record-ref-in-signature：本方法的 ref 信息是否写全了
                                 // （`$RefSig` 完备性标记）。假 = 旧包，**不知道**，非「全非 ref」。
@@ -306,6 +315,8 @@ public sealed class ExportedFunc {
     public bool IsStaticNoSuspend;
     public bool IsPureIr;
     public bool IsSpeculatableIr;
+    public bool IsRefReturn;
+    public string ReadOnlyParamsIr;
 }
 
 public sealed class ExportedDelegate {
