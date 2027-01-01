@@ -167,6 +167,11 @@ int _validateRunOptions(RunOptions opt) {
 }
 
 string _resolveRunTarget(RunOptions opt, ref int errCode) {
+    if (opt.App.ToLower().EndsWith(".zpkg") && !Directory.Exists(opt.App)) {
+        ConsoleError.WriteLine("z42 run: use z42 package unpack for .zpkg archives and run the .zbin entry point");
+        errCode = 2;
+        return "";
+    }
     if (opt.App.EndsWith(".z42")) {
         string sfManifest = _synthSingleFileManifest(opt.App);
         if (sfManifest.Length == 0) { errCode = 2; return ""; }

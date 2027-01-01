@@ -77,7 +77,7 @@ sealed class PlatformPayload {
         queue.AddRange(ZpkgReader.ReadDependencies(app));
         for (int i = 0; i < queue.Count; i++) {
             string name = queue[i];
-            if ((!name.EndsWith(".zbin")) || Path.GetFileName(name) != name || !DeploymentCopies.IsRelativePath(name)) {
+            if (!name.EndsWith(".zbin") || Path.GetFileName(name) != name || !DeploymentCopies.IsRelativePath(name)) {
                 throw new Exception("invalid package dependency: " + name);
             }
             if (!seen.Add(name)) { continue; }

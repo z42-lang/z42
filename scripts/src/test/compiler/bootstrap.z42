@@ -133,7 +133,7 @@ int _bootstrapCheck(string ridArg) {
 
 int _bcBuildIsolated(string vm, string driver, string compileLibs, string seedRun, string toml, string outDir, string name) {
     _resetDir(outDir);
-    string input = _bootstrapInputManifest(toml, outDir, compileLibs);
+    string input = _bootstrapInputManifest(toml, outDir, compileLibs, _seedExt(driver));
     int rc = _z42cProcSeed(vm, compileLibs, seedRun, driver, "interp")
         .Arg("build").Arg(input)
         .Arg("--release").Arg("--no-incremental").Arg("--output-dir").Arg(outDir)

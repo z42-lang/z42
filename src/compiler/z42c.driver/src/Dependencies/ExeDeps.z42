@@ -290,13 +290,13 @@ string[] _zpkgRefDirs(ProjectManifest pm, string projectDir) {
                 + " 不是可读的 packed zpkg（格式版本不符，或它是 indexed 布局的主文件）。");
             return null;
         }
-        if (Path.GetFileName(p) != dep + ".zbin" || info.IsExe) {
-            ConsoleError.WriteLine("z42c build: [dependencies] expected a library named " + dep + ".zbin");
-            return null;
-        }
         if (info.Name != dep) {
             ConsoleError.WriteLine("z42c build: [dependencies] `" + dep + "` 指向的 zpkg 里写的包名是 `"
                 + info.Name + "`——两者须一致。改清单里的 key，或指向正确的文件。");
+            return null;
+        }
+        if (Path.GetFileName(p) != dep + ".zbin" || info.IsExe) {
+            ConsoleError.WriteLine("z42c build: [dependencies] expected a library named " + dep + ".zbin");
             return null;
         }
         // deps-plugin-routing：插件包不进运行期解析域——它的目录**不**并入 libsDirs（NSPC / glob /

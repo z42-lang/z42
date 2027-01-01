@@ -64,7 +64,7 @@ impl LazyLoader {
         for (name, program, _) in dependencies {
             // Another explicit load may have registered it while the resolver ran.
             if !self.loaded_zpkgs.contains(&name) {
-                self.register_named_program(program.into(), Some(&name))?;
+                self.register_loaded_program(program)?;
                 self.mark_zpkg_loaded_both(&name);
             }
         }
@@ -171,7 +171,7 @@ impl LazyLoader {
                 self.search_dirs.push(dir);
             }
         }
-        self.register_named_program(module, Some(path))
+        self.register_loaded_program(module)
     }
 
     /// In-memory sibling of [`load_module_from_path`]: load a compiled decoded
@@ -195,12 +195,7 @@ impl LazyLoader {
     pub(in crate::loader) fn register_loaded_program(
         &mut self, input: impl Into<Registration>,
     ) -> Result<()> {
-        self.register_named_program(input.into(), None)
-    }
-
-    pub(in crate::loader) fn register_named_program(
-        &mut self, registration: Registration, path: Option<&str>,
-    ) -> Result<()> {
+        let registration = input.into();
         let decoded = &registration.program;
         if let (Some(contexts), Some(name)) = (&self.contexts, &decoded.package_name) {
             let registry = contexts.lock();

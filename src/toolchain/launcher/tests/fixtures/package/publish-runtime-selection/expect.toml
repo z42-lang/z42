@@ -145,7 +145,7 @@ args=["publish","{case}/binary/z42.toml","--no-build"]
 env={Z42_APPHOST_TEMPLATE="{apphost_template}"}
 exit=0
 exists=["binary/published/programs/selection.leaf.zbin"]
-absent=["binary/published/programs/selection.leaf.zbin"]
+absent=["binary/published/programs/selection.leaf.zpkg"]
 
 [[step]]
 tool="exec"

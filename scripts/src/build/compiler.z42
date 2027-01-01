@@ -206,7 +206,7 @@ int _prebuildOne(string vm, string driver, string toml, string name, string runL
         Directory.Create(compileLibs);
         File.Copy(Path.Join(stdlibFlat, "z42.core" + _seedExt(driver)), Path.Join(compileLibs, "z42.core" + _seedExt(driver)));
     }
-    string input = _bootstrapInputManifest(toml, tmp, compileLibs);
+    string input = _bootstrapInputManifest(toml, tmp, compileLibs, _seedExt(driver));
     int rc = _z42cBuildPackage(vm, driver, input, compileLibs, tmp, runLibs);
     string built = Path.Join(tmp, name + _seedExt(driver));
     if (!File.Exists(built)) {

@@ -913,8 +913,8 @@ fn zbin_registration_uses_declared_package_name_and_only_one_file_suffix() {
     let mut loader = LazyLoader::new(Vec::new(), 0, Vec::new(), Vec::new());
     let mut image = ll_inmem_program("Demo", Some("demo"), &[]);
     image.content_id = Some("hash".to_owned());
-    loader.register_named_program(image.into(), Some("/libs/renamed.zbin")).unwrap();
+    loader.register_loaded_program(image).unwrap();
     assert!(loader.loaded_zpkgs.contains("demo.zbin"));
-    assert!(!loader.loaded_zpkgs.contains("demo.zbin"));
+    assert!(!loader.loaded_zpkgs.contains("demo.zpkg"));
     assert_eq!(loader.package_identities["demo.zbin"].file, "demo.zbin");
 }

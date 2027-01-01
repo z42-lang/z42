@@ -48,6 +48,11 @@ exit = 0
 exists = ["graphics.zpkg"]
 
 [[step]]
+args = ["run", "graphics.zpkg"]
+exit = 2
+stderr_contains = ["z42 package unpack", ".zbin"]
+
+[[step]]
 args = ["package", "inspect", "graphics.zpkg"]
 exit = 0
 stdout_equals = "library graphics 1.0.0"

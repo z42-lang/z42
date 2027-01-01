@@ -134,7 +134,9 @@ void test_local_reference_must_be_unambiguous() {
     _rejectLocal("zpkg='abc',source='lib'");
     _rejectLocal("path='p',source='p'");
     _rejectLocal("source='p',zbin='foo.zbin'");
-    _rejectLocal("zbin='foo.zbin'");
+    _rejectLocal("zbin='foo.zpkg'");
+    _rejectLocal("source='foo.zpkg'");
+    _rejectLocal("path='foo.zpkg'");
     _rejectLocal("zbin=42");
     _rejectLocal("source='foo.zbin'");
     _rejectLocal("source=''");
