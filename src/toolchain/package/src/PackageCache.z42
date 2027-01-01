@@ -70,6 +70,19 @@ public static class PackageCache {
         return Path.Join(Path.Join(_root(), "restored"), id.ToLower());
     }
 
+    public static string[] Orphans() {
+        var ids = new List<string>();
+        string root = Path.Join(_root(), "restored");
+        if (Directory.Exists(root)) {
+            foreach (var id in Directory.Enumerate(root)) {
+                if (id.Length != 64 || id != id.ToLower()) { continue; }
+                try { CheckHex(id, 64); } catch (Exception e) { continue; }
+                if (Directory.Exists(LibraryDirectory(id)) && !File.Exists(_path(id))) { ids.Add(id); }
+            }
+        }
+        return ids.ToArray();
+    }
+
     public static void Remove(string id) {
         string path = _path(id);
         if (!File.Exists(path)) { throw new Exception("package is not cached"); }

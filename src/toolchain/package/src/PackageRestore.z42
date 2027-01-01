@@ -16,16 +16,24 @@ public sealed class PackageRestore {
     private HashSet<string> _done = new HashSet<string>();
     private Dictionary<string, DistributionManifest> _index = new Dictionary<string, DistributionManifest>();
     private bool _indexed;
+    private HashSet<string> _provided = new HashSet<string>();
+    private Dictionary<string, string> _required = new Dictionary<string, string>();
+    public List<string> Warnings = new List<string>();
 
     public PackageRestore(string stage, PackageTarget target) {
         this._stage = stage;
         this._target = target;
     }
 
-    public void Resolve(string digest) {
+    public void Resolve(string digest, string sdkLibs) {
         var root = PackageCache.Open(digest);
         this.Name = root.Manifest.Name;
-        this._visit(digest.ToLower(), root, 0);
+        this._visit(digest.ToLower(), root, 0, this.Name);
+        // A sibling package can supply a library, so check DEPS only after visiting the full graph.
+        foreach (var file in this._required.Keys()) {
+            if (this._provided.Contains(file) || File.Exists(Path.Join(sdkLibs, file))) { continue; }
+            throw new Exception("missing managed dependency: " + this._required[file] + " -> " + file);
+        }
     }
 
     private string _find(DistributionDependency dep) {
@@ -35,7 +43,10 @@ public sealed class PackageRestore {
             return id;
         }
         if (!this._indexed) {
-            foreach (var id in PackageCache.Ids()) { this._index[id] = PackageCache.Open(id).Manifest; }
+            foreach (var id in PackageCache.Ids()) {
+                try { this._index[id] = PackageCache.Open(id).Manifest; }
+                catch (Exception e) { this.Warnings.Add("skipping cached package " + id + ": " + e.Message); }
+            }
             this._indexed = true;
         }
         string found = "";
@@ -52,7 +63,7 @@ public sealed class PackageRestore {
         return found;
     }
 
-    private void _visit(string id, PackageArchive archive, int depth) {
+    private void _visit(string id, PackageArchive archive, int depth, string chain) {
         var m = archive.Manifest;
         if (depth > 128) { throw new Exception("package dependency depth exceeded"); }
         if (this._chosen.ContainsKey(m.Name)) {
@@ -64,14 +75,14 @@ public sealed class PackageRestore {
         string dir = Path.Join(this._stage, id);
         archive.Extract(dir);
         foreach (var dep in m.Dependencies) {
-            if (dep.Kind == "zbin") { this._library(dir, dep.Value, m); continue; }
+            if (dep.Kind == "zbin") { this._library(dir, dep.Value, m, chain); continue; }
             string child = this._find(dep);
             var package = PackageCache.Open(child);
             if (package.Manifest.Name != dep.Name) { throw new Exception("dependency name mismatch: " + dep.Name); }
-            this._visit(child, package, depth + 1);
+            this._visit(child, package, depth + 1, chain + " -> " + dep.Name);
         }
         foreach (var file in m.Managed) {
-            if (file.EndsWith(".zbin")) { this._library(dir, file, m); }
+            if (file.EndsWith(".zbin")) { this._library(dir, file, m, chain); }
         }
         if (this._target == null) { this._done.Add(id); return; }
         var native = this._target.Select(m);
@@ -83,7 +94,7 @@ public sealed class PackageRestore {
     }
 
     // Resolve by logical identity, even when the publisher renamed binaries or symbols.
-    private void _library(string dir, string path, DistributionManifest m) {
+    private void _library(string dir, string path, DistributionManifest m, string chain) {
         string source = Path.Join(dir, path);
         var info = ZpkgReader.Open(File.ReadAllBytes(source), source);
         if (info == null || info.IsExe || Path.GetFileName(info.Name) != info.Name) {
@@ -95,8 +106,14 @@ public sealed class PackageRestore {
             throw new Exception("conflicting managed library: " + info.Name);
         }
         this._libs[key] = source;
-        string ext = ".zbin";
-        this.Files.Add(new PackageFile(source, info.Name + ext, "managed", ""));
+        string library = info.Name + ".zbin";
+        this._provided.Add(library);
+        foreach (var file in ZpkgReader.ReadDependencies(info)) {
+            PackageArchive.CheckPath(file);
+            if (file.Contains("/") || !file.EndsWith(".zbin")) { throw new Exception("invalid managed dependency: " + file); }
+            if (!this._required.ContainsKey(file)) { this._required[file] = chain + " -> " + library; }
+        }
+        this.Files.Add(new PackageFile(source, library, "managed", ""));
         if (!info.Packed) {
             foreach (var rel in ZpkgReader.ReadIndexedZbcRels(info)) {
                 string member = Path.Join(Path.GetDirectoryName(source), rel);

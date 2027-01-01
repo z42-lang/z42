@@ -13,6 +13,7 @@ using Z42.Zbc;
 /// 本地分发包。只读清单列出的内容，不触发依赖下载或构建。
 public sealed class PackageArchive {
     public DistributionManifest Manifest;
+    public string ManifestText;
     private TarEntry[] _entries;
 
     private PackageArchive(TarEntry[] entries) {
@@ -20,14 +21,15 @@ public sealed class PackageArchive {
         var files = new Dictionary<string, TarEntry>();
         var seen = new Dictionary<string, bool>();
         foreach (var item in entries) {
-            _checkPath(item.Name);
+            CheckPath(item.Name);
             string key = item.Name.ToLower();
             if (seen.ContainsKey(key)) { throw new Exception("duplicate package file: " + item.Name); }
             seen[key] = true;
             files[item.Name] = item;
         }
         if (!files.ContainsKey("z42.toml")) { throw new Exception("missing root z42.toml"); }
-        this.Manifest = DistributionManifest.ParseText(Utf8.GetString(files["z42.toml"].Content));
+        this.ManifestText = Utf8.GetString(files["z42.toml"].Content);
+        this.Manifest = DistributionManifest.ParseText(this.ManifestText);
         if (this.Manifest.Role != "library" && (entries.Length < 2 || seen.ContainsKey("manifest.toml"))) {
             throw new Exception("expected system payload and one root z42.toml");
         }
@@ -59,7 +61,7 @@ public sealed class PackageArchive {
         _validateManaged(this.Manifest, files);
     }
 
-    private static void _checkPath(string name) {
+    internal static void CheckPath(string name) {
         if (name == "" || name.StartsWith("/") || name.EndsWith("/") || name.Contains("//") || name.Contains("\\") || name.Contains(":")) {
             throw new Exception("invalid package file: " + name);
         }
@@ -97,7 +99,7 @@ public sealed class PackageArchive {
             if (info == null || info.Name == "") { throw new Exception("invalid compiled package: " + p); }
             if (info.Packed) { continue; }
             foreach (string rel in ZpkgReader.ReadIndexedZbcRels(info)) {
-                _checkPath(rel);
+                CheckPath(rel);
                 string member = Path.Join(Path.GetDirectoryName(p), rel);
                 if (!files.ContainsKey(member)) { throw new Exception("missing indexed member: " + member); }
             }
@@ -128,7 +130,7 @@ public sealed class PackageArchive {
     public static PackageArchive Library(string path, ProjectManifest pm) {
         if (pm.Project.Kind != "lib" || pm.ExeCount != 0) { throw new Exception("expected a library project"); }
         string name = pm.Project.Name;
-        _checkPath(name);
+        CheckPath(name);
         if (Path.GetFileName(name) != name) { throw new Exception("invalid project name"); }
         string dir = Path.GetDirectoryName(BuildLayout.Absolute(path));
         string dist = BuildLayout.Resolve(pm, dir, true).DistDir;
@@ -145,7 +147,7 @@ public sealed class PackageArchive {
         }
         if (!info.Packed) {
             foreach (string rel in ZpkgReader.ReadIndexedZbcRels(info)) {
-                _checkPath(rel);
+                CheckPath(rel);
                 _member(Path.Join(dist, rel), rel, entries, files, ref total);
             }
         }
@@ -201,7 +203,7 @@ public sealed class PackageArchive {
         int total = manifest.Length;
         foreach (string name in names) {
             if (name == last) { continue; }
-            _checkPath(name);
+            CheckPath(name);
             string path = Path.Join(root, name);
             if (!File.Exists(path)) { throw new Exception("missing package file: " + name); }
             if (File.GetSize(path) > 268435456 - total) { throw new Exception("package exceeds 256 MiB"); }

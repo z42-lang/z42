@@ -29,6 +29,34 @@ void CheckLibraries() {
     if (!File.Exists(Path.Join(dir, "z42.core.zbin")) || !File.Exists(Path.Join(dir, "z42.core.zsym"))) {
         throw new Exception("logical library name or matching symbols missing");
     }
+    File.WriteAllText(Path.Join(dir, "z42.core.zsym"), "edited");
+    Package("remove").Arg(digest).Run().EnsureSuccess();
+    Check(Path.Join(dir, "z42.core.zsym"), "edited");
+    if (File.Exists(Path.Join(dir, "z42.core.zbin"))) { throw new Exception("stale library after remove"); }
+}
+
+void CheckDependencies() {
+    Directory.Create("mid");
+    File.Copy("middle-out/ncmid.zbin", "mid/renamed.zbin");
+    string manifest = "[package]\nname='bridge'\nversion='1.0.0'\n[managed]\nfiles=['renamed.zbin']\n";
+    File.WriteAllText("mid/z42.toml", manifest);
+    string id = Cache("mid");
+    var missing = Package("verify").Arg(id).Run();
+    if (missing.ExitCode == 0 || !missing.Stderr.Contains("bridge -> ncmid.zbin -> ncleaf.zbin")) {
+        throw new Exception("missing managed dependency chain: " + missing.Stderr);
+    }
+    if (Restore(id, "broken", "linux-x64").Run().ExitCode == 0 || Directory.Exists("broken")) {
+        throw new Exception("incomplete deployment");
+    }
+    File.WriteAllText("mid/z42.toml", manifest + "[dependencies]\nncleaf={zpkg='0.1.0'}\n");
+    File.Delete("mid.zpkg");
+    id = Cache("mid");
+    Package("verify").Arg(id).Run().EnsureSuccess();
+    if (Directory.Exists("cache/packages/restored/" + id)) { throw new Exception("verify wrote libraries"); }
+    string dir = Package("restore").Arg(id).Run().EnsureSuccess().Stdout.Trim();
+    File.Delete("cache/packages/" + id + ".zpkg");
+    Package("prune").Run().EnsureSuccess();
+    if (Directory.Exists(dir)) { throw new Exception("stale orphan after prune"); }
 }
 
 void PrepareProject() {
@@ -44,6 +72,7 @@ void PrepareProject() {
 void Main() {
     PrepareProject();
     CheckLibraries();
+    CheckDependencies();
     Directory.Create("leaf/ui/icons");
     File.WriteAllText("leaf/ui/icons/icon.txt", "icon");
     File.WriteAllText("leaf/z42.toml", "[package]\nname='theme'\nversion='1.0.0'\n[resources]\nimages=['ui/']\n");
@@ -63,7 +92,12 @@ void Main() {
         throw new Exception("missing dependency accepted");
     }
     Cache("leaf");
-    Restore(id, "phone", "android-arm64").Run().EnsureSuccess();
+    string corrupt = "0000000000000000000000000000000000000000000000000000000000000000";
+    File.WriteAllText("cache/packages/" + corrupt + ".zpkg", "damaged");
+    var verified = Package("verify").Arg(corrupt).Run();
+    if (verified.ExitCode == 0 || !verified.Stderr.Contains("checksum mismatch")) { throw new Exception("corrupt cache accepted"); }
+    var phone = Restore(id, "phone", "android-arm64").Run().EnsureSuccess();
+    if (!phone.Stderr.Contains(corrupt)) { throw new Exception("missing cache warning"); }
     Check("phone/app/src/main/assets/resources/images/ui/icons/icon.txt", "icon");
     Check("phone/app/src/main/jniLibs/arm64-v8a/lib.so", "new");
     var bad = Restore(id, "desktop", "linux-x64").Run();
