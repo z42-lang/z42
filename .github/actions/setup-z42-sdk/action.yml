@@ -48,9 +48,7 @@ runs:
         case "$RID" in windows-*) VM_BIN="$DEST/bin/z42vm.exe" ;; esac
         seed_src="nightly"
         seed_id=""
-        seed_ext=zbin
-        [ -f "$DEST/programs/z42c/z42c.driver.zbin" ] || seed_ext=zpkg
-        if [ -s "$DEST/seed-id.txt" ] && [ -f "$DEST/programs/z42c/z42c.driver.$seed_ext" ] && [ -f "$DEST/libs/z42.core.$seed_ext" ] && [ -f "$VM_BIN" ]; then
+        if [ -s "$DEST/seed-id.txt" ] && [ -f "$DEST/programs/z42c/z42c.driver.zbin" ] && [ -f "$DEST/libs/z42.core.zbin" ] && [ -f "$VM_BIN" ]; then
           case "$RID" in windows-*) ;; *) chmod +x "$DEST/z42" "$DEST"/bin/* 2>/dev/null || true ;; esac
           if [ -s "$DEST/seed-src.txt" ]; then seed_src="$(cat "$DEST/seed-src.txt")"; else seed_src="cached"; fi
           seed_id="$(cat "$DEST/seed-id.txt")"
@@ -72,7 +70,7 @@ runs:
           else
             sh "$PWD/scripts/install-z42.sh" --version nightly --dest "$DEST" --no-modify-path --archive "$1" || return
           fi
-          [ -f "$DEST/programs/z42c/z42c.driver.zbin" ] || [ -f "$DEST/programs/z42c/z42c.driver.zpkg" ]
+          [ -f "$DEST/programs/z42c/z42c.driver.zbin" ]
         }
 
         # Retry the download: publish-nightly updates the `nightly` release in place

@@ -17,9 +17,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 sdk="$root/.z42"
 vm="$sdk/bin/z42vm"
 [ -f "$vm.exe" ] && vm="$vm.exe"
-seed_ext=zbin
-[ -f "$sdk/programs/z42c/z42c.driver.zbin" ] || seed_ext=zpkg
-binary="$root/artifacts/xtask/xtask.$seed_ext"
+binary="$root/artifacts/xtask/xtask.zbin"
 
 [ -f "$vm" ] || { echo "::error::xtask shim: SDK not installed ($vm) — run the setup-z42-sdk / ci-bootstrap action first" >&2; exit 2; }
 case "$vm" in *.exe) ;; *) [ -x "$vm" ] || chmod +x "$vm" 2>/dev/null || true ;; esac
@@ -27,14 +25,14 @@ case "$vm" in *.exe) ;; *) [ -x "$vm" ] || chmod +x "$vm" 2>/dev/null || true ;;
 if [ ! -f "$binary" ]; then
   z42c="$sdk/bin/z42c"
   [ -f "$z42c.exe" ] && z42c="$z42c.exe"
-  driver="$sdk/programs/z42c/z42c.driver.$seed_ext"
+  driver="$sdk/programs/z42c/z42c.driver.zbin"
   if [ -f "$z42c" ]; then
     case "$z42c" in *.exe) ;; *) [ -x "$z42c" ] || chmod +x "$z42c" 2>/dev/null || true ;; esac
     ( cd "$root" && env -u Z42_LIBS -u Z42_HOME -u Z42_PORTABLE_VM "$z42c" build scripts/xtask.z42.toml --release --no-incremental )
   elif [ -f "$driver" ]; then
     ( cd "$root" && Z42_HOME="$sdk" Z42_LIBS="$sdk/libs" "$vm" "$driver" --mode interp -- build scripts/xtask.z42.toml --release --no-incremental )
   else
-    echo "::error::xtask shim: xtask.$seed_ext missing ($binary) and no z42c compiler in $sdk" >&2
+    echo "::error::xtask shim: xtask.zbin missing ($binary) and no z42c compiler in $sdk" >&2
     exit 2
   fi
   [ -f "$binary" ] || { echo "::error::xtask shim: failed to compile $binary" >&2; exit 2; }

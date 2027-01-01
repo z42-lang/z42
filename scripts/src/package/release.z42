@@ -436,8 +436,5 @@ Process _releasePackageCommand(string verb, string input, string output = "") {
     string launcher = Path.Join(sdk, Platform.IsWindows() ? "z42.exe" : "z42");
     var cmd = new Process(launcher).Arg("package").Arg(verb).Arg(input);
     if (output == "") { return cmd; }
-    // 种子过渡：nightly 包含 package -o 后删除帮助探测，固定传 -o。
-    var help = new Process(launcher).Arg("package").Arg(verb).Arg("--help").Run().EnsureSuccess();
-    if (help.Stdout.Contains("--output")) { cmd.Arg("-o"); }
-    return cmd.Arg(output);
+    return cmd.Arg("-o").Arg(output);
 }
