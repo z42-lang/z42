@@ -1,7 +1,5 @@
 namespace Z42.Distribution;
 
-using Std.Archive;
-using Std.Compression;
 using Std.Crypto;
 using Std.IO;
 using Std.Net.Http;
@@ -61,26 +59,11 @@ public static class ReleaseDownload {
         string stage = Path.Join(parent, ".z42-stage-" + suffix);
         string backup = Path.Join(parent, ".z42-previous-" + suffix);
         try {
-            if (asset.Archive.EndsWith(".zpkg")) {
-                PackageArchive.Decode(response.Body).ExtractComponent(stage, asset.Role);
-            } else {
-                Directory.Create(stage);
-                _extract(asset.Archive, response.Body, stage);
-            }
+            PackageArchive.Decode(response.Body).ExtractComponent(stage, asset.Role);
             if (validate != null) { validate(stage); }
             _replace(stage, destination, backup);
         } finally {
             if (Directory.Exists(stage)) { Directory.Delete(stage, true); }
-        }
-    }
-
-    static void _extract(string archive, byte[] body, string destination) {
-        if (archive.EndsWith(".zip")) {
-            Zip.ExtractAllTo(body, destination);
-        } else {
-            using (Stream input = Gzip.WrapRead(new MemoryStream(body))) {
-                Tar.ExtractStream(input, destination);
-            }
         }
     }
 
