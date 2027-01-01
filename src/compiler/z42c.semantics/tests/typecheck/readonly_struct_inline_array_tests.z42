@@ -1,0 +1,54 @@
+// Wave 4 语义诊断测试：readonly struct / readonly 成员 / [InlineArray(N)] / ref 返回逃逸。
+namespace Z42cSemanticsReadonlyInlineRefTests;
+
+using Z42.Semantics;
+using Std.Harness;
+
+[Test]
+void test_readonly_struct_and_member_diagnostics() {
+    Assert.Equal("E0415", SemanticDump.FirstErrorCode(
+        "readonly struct Bad { public int X; }"));
+    Assert.Equal("E0415", SemanticDump.FirstErrorCode(
+        "readonly struct BadProp { public int X { get; set; } }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(
+        "readonly struct Good { public readonly int X; public Good(int x) { this.X = x; } public int Get() { return this.X; } }"));
+
+    Assert.Equal("E0415", SemanticDump.FirstErrorCode(
+        "struct S { public int X; public readonly void Mut() { this.X = 1; } }"));
+    Assert.Equal("E0415", SemanticDump.FirstErrorCode(
+        "struct S { public int X; public readonly void Inc() { this.X++; } }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(
+        "struct S { public int X; public int Bump() { this.X++; return this.X; } public readonly int Safe() { return this.Bump(); } }"));
+}
+
+[Test]
+void test_inline_array_diagnostics() {
+    Assert.Equal("", SemanticDump.FirstErrorCode(
+        "[InlineArray(4)] struct Buf4 { int _e0; }"));
+    Assert.Equal("E0921", SemanticDump.FirstErrorCode(
+        "[InlineArray(0)] struct BadZero { int _e0; }"));
+    Assert.Equal("E0921", SemanticDump.FirstErrorCode(
+        "[InlineArray(-2)] struct BadNeg { int _e0; }"));
+    Assert.Equal("E0921", SemanticDump.FirstErrorCode(
+        "[InlineArray(4)] class BadClass { int _e0; }"));
+    Assert.Equal("E0922", SemanticDump.FirstErrorCode(
+        "[InlineArray(4)] struct BadEmpty { }"));
+    Assert.Equal("E0922", SemanticDump.FirstErrorCode(
+        "[InlineArray(4)] struct BadTwo { int _a; int _b; }"));
+    Assert.Equal("E0921", SemanticDump.FirstErrorCode(
+        "[InlineArray(4)] [StructLayout(LayoutKind.Explicit)] struct BadExplicit { [FieldOffset(0)] int _e0; }"));
+}
+
+[Test]
+void test_ref_return_escape_diagnostics() {
+    Assert.Equal("E0470", SemanticDump.FirstErrorCode(
+        "ref int BadLocal() { int v = 1; return ref v; }"));
+    Assert.Equal("E0470", SemanticDump.FirstErrorCode(
+        "ref int BadParam(int p) { return ref p; }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(
+        "ref int OkRefParam(ref int p) { return ref p; }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(
+        "ref int OkElem(int[] a, int i) { return ref a[i]; }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(
+        "class Box { public int V; } ref int OkField(Box b) { return ref b.V; }"));
+}

@@ -8,11 +8,52 @@ public sealed partial class StmtBinder {
     // 解构声明（模式匹配 B）：`T(x,y) = init;`。绑进**当前 env**（后续语句可见，同 is 语义，非 PushScope）。
     // 复用模式引擎 Bind（record/arity/字段类型校验 + 绑定注册）；再 CheckIrrefutable 静态保证不可失败。
     private BoundStmt _bindDeconstructDecl(DeconstructDeclStmt d, TypeEnv env) {
-            BoundExpr init = this._tc._expr._bindExpr(d.Init, env);
-            BoundPattern pat = this._tc._pattern.Bind(d.Pat, init.Type(), env);
-            this._tc._pattern.CheckIrrefutable(pat, init.Type(), d.Span);
-            this._warnDeconstructShadowsMember(pat, env, d.Span);   // W0701
-            return new BoundDeconstructDeclStmt(pat, init, d.Span);
+        BoundStmt refAssign = this._tryBindRefReturnCallAssign(d, env);
+        if (refAssign != null) { return refAssign; }
+        BoundExpr init = this._tc._expr._bindExpr(d.Init, env);
+        BoundPattern pat = this._tc._pattern.Bind(d.Pat, init.Type(), env);
+        this._tc._pattern.CheckIrrefutable(pat, init.Type(), d.Span);
+        this._warnDeconstructShadowsMember(pat, env, d.Span);   // W0701
+        return new BoundDeconstructDeclStmt(pat, init, d.Span);
+    }
+
+    // 当 `Foo(a, b) = rhs;` 的 `Foo` 在当前作用域不是类型（如函数名或 `obj.Method`）时，
+    // 按 `ref` 返回调用赋值改写为 `AssignExpr("=", CallExpr, rhs)`。
+    private BoundStmt _tryBindRefReturnCallAssign(DeconstructDeclStmt d, TypeEnv env) {
+        if (!(d.Pat is PositionalPattern pp) || !(pp.Type is NamedType nt) || nt.ArgCount != 0) { return null; }
+        Expr callee = StmtBinder._namedTypeToCallee(nt, env);
+        if (callee == null) { return null; }
+        Expr[] args = new Expr[pp.ElemCount];
+        for (int i = 0; i < pp.ElemCount; i = i + 1) {
+            Pattern el = pp.Elems[i];
+            if (el is NamePattern np && np.Bind.Length == 0 && np.Type is NamedType argNt && argNt.ArgCount == 0) {
+                args[i] = StmtBinder._dottedNameToExpr(argNt.Name, np.Span);
+            } else {
+                return null;
+            }
+        }
+        Expr call = new CallExpr(callee, args, pp.ElemCount, pp.Span);
+        BoundExpr bound = this._tc._expr._bindExpr(new AssignExpr("=", call, d.Init, d.Span), env);
+        return new BoundExprStmt(bound, d.Span);
+    }
+
+    private static Expr _namedTypeToCallee(NamedType nt, TypeEnv env) {
+        string name = nt.Name;
+        int dot = name.IndexOf('.');
+        string head = dot >= 0 ? name.Substring(0, dot) : name;
+        if (env.LookupVar(head) == null) {
+            if (env.Symbols.GetClass(name) != null || env.Symbols.GetInterface(name) != null) { return null; }
+        }
+        return StmtBinder._dottedNameToExpr(name, nt.Span);
+    }
+
+    private static Expr _dottedNameToExpr(string dotted, Span sp) {
+        string[] parts = dotted.Split(".");
+        Expr cur = new IdentExpr(parts[0], sp);
+        for (int i = 1; i < parts.Length; i = i + 1) {
+            cur = new MemberExpr(cur, parts[i], sp);
+        }
+        return cur;
     }
 
     // W0701：解构声明的绑定名遮蔽了当前类的字段 / 属性。

@@ -390,6 +390,11 @@ fn large_non_escaping_arrays_bypass_stack_arena_for_packed_heap() {
     let large = array_new(&vm, &Value::I64((cap + 1) as i64), TAG_I32, ElemType::intern("int"), false, None, None, Some(|| 1u32)).unwrap();
     assert!(matches!(large, Value::Array(_)));
 
+    let small_ref = array_new(&vm, &Value::I64(cap as i64), 0, ElemType::intern("object"), false, None, None, Some(|| 1u32)).unwrap();
+    assert!(matches!(small_ref, Value::StackArray { .. }));
+    let large_ref = array_new(&vm, &Value::I64((cap + 1) as i64), 0, ElemType::intern("object"), false, None, None, Some(|| 1u32)).unwrap();
+    assert!(matches!(large_ref, Value::Array(_)));
+
     let small_lit = array_new_lit(&vm, (0..cap).map(|i| Value::I64(i as i64)), ElemType::intern("int"), Some(|| 1u32)).unwrap();
     assert!(matches!(small_lit, Value::StackArray { .. }));
     let large_lit = array_new_lit(&vm, (0..(cap + 1)).map(|i| Value::I64(i as i64)), ElemType::intern("int"), Some(|| 1u32)).unwrap();

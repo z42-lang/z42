@@ -169,16 +169,15 @@ public sealed partial class InheritanceResolver {
                     bool retOk = (implRet is Z42UnknownType) || (implRet is Z42ErrorType)
                               || (wantRet is Z42UnknownType) || (wantRet is Z42ErrorType)
                               || DispatchKeys.TypeKey(implRet) == DispatchKeys.TypeKey(wantRet);
-                    if (!retOk && ((implRet is Z42ClassType) || (implRet is Z42InstantiatedType))) {
-                        string implName = implRet.Name();
-                        if (implRet is Z42InstantiatedType) { implName = (implRet as Z42InstantiatedType).Def.Name(); }
-                        retOk = table.IsSubclassOf(implName, wantRet.Name()) || table.Implements(implName, wantRet.Name());
-                    }
-                    // interface-assignability：实现方返回**接口**时的协变。上面那格的守卫只认
-                    // class / instantiated ⇒ 接口整个被排除在外：接口声明 `IBase Make()`、实现写
-                    // `IDerived Make()`（C# 里成立的返回协变）此前一律 E0412，实现方**怎么写都过不了**。
-                    if (!retOk && (implRet is Z42InterfaceType) && (wantRet is Z42InterfaceType)) {
-                        retOk = InterfaceClosure.IsInterfaceSubtype(table, implRet as Z42InterfaceType, wantRet as Z42InterfaceType);
+                    if (!ims.Signature.IsRefReturn) {
+                        if (!retOk && ((implRet is Z42ClassType) || (implRet is Z42InstantiatedType))) {
+                            string implName = implRet.Name();
+                            if (implRet is Z42InstantiatedType) { implName = (implRet as Z42InstantiatedType).Def.Name(); }
+                            retOk = table.IsSubclassOf(implName, wantRet.Name()) || table.Implements(implName, wantRet.Name());
+                        }
+                        if (!retOk && (implRet is Z42InterfaceType) && (wantRet is Z42InterfaceType)) {
+                            retOk = InterfaceClosure.IsInterfaceSubtype(table, implRet as Z42InterfaceType, wantRet as Z42InterfaceType);
+                        }
                     }
                     if (!retOk) {
                         this._sc.Diags.Error(DiagnosticCodes.InterfaceMismatch,
@@ -187,24 +186,8 @@ public sealed partial class InheritanceResolver {
                             + "` is not compatible with the interface's `" + wantRet.Name() + "`", cSpan);
                         return;
                     }
-                    // add-iface-return-bridge：返回类型**协变通过了，但两侧 ABI 未必一致**——这是
-                    // 「MangleKey 命中不代表契约兑现」的又一条，且此前**连诊断都没有**：实现返回值
-                    // 类型（struct）、接口声明返回引用型时，blob struct 走 sret（多一个隐藏物理参），
-                    // 而接口调用点按引用返回发码、不传该槽 ⇒ 编译期零诊断、运行期
-                    // `takes 2 physical argument(s), the call passes 1`。
-                    // 这里只**打标记**，真要不要桥接由 IrGen 用 `_isBlobStruct` 再判（标量 repr 的
-                    // struct 是自描述 Value，经接口返回今天本来就对，不能动）。
-                    // unify-blob-return-abi：**同一个根因的另外两副面孔**。接口声明的返回位是**型参**
-                    // （含 `Self`）时，调用点同样把它当引用槽、不传 sret：
-                    //   ·`static abstract Self op_Add(Self,Self)`（INumber）在**擦除的泛型体**里
-                    //     发接收者驱动 VCall（`this`+1 = 2 物理），而具体实现 2 形参 + sret = 3
-                    //     ⇒ `takes 3 physical argument(s), the call passes 2`（坑点 ④a）;
-                    //   ·`Self Copy()`（实例）经**接口收者**调用 ⇒ `takes 2 …, passes 1`。
-                    // 🔴 判据必须看**未代换**的声明 `ims.Signature.Ret`：`wantRet` 已完成签名代换，
-                    // 把 `Self` 换成实现类（= 那个 struct），单看它分不出「声明写的是 `Self`」与
-                    // 「声明写的就是这个具体 struct」—— 后者调用点**知道**要传 sret，桥接会把它打坏。
                     bool declRetTypeParam = (ims.Signature.Ret is Z42GenericParamType);
-                    if (InheritanceResolver._isStructTypeRef(implRet)
+                    if (!cm.Signature.IsRefReturn && InheritanceResolver._isStructTypeRef(implRet)
                         && (declRetTypeParam || !InheritanceResolver._isStructTypeRef(wantRet))) {
                         // 桥接的声明返回类型：型参位在调用点就是个引用槽 ⇒ `object`（装箱后的形态）。
                         cm.IfaceBridgeRet = declRetTypeParam ? "object" : wantRet.Name();
@@ -231,6 +214,12 @@ public sealed partial class InheritanceResolver {
         }
         if (refMismatch != null) {
             int i = InheritanceResolver._ifaceRefMismatch(ims.Signature, refMismatch.Signature);
+            if (i == ims.Signature.ParamCount) {
+                string expRet = ims.Signature.IsRefReturn ? "by reference (`ref`)" : "by value";
+                this._sc.Diags.Error(DiagnosticCodes.InterfaceMismatch,
+                    "`" + cName + "` implements `" + it.Name() + "` but `" + ims.Name + "` must return " + expRet, cSpan);
+                return;
+            }
             string expected = ims.Signature.IsRefParam(i) ? "by reference (`ref`)" : "by value";
             this._sc.Diags.Error(DiagnosticCodes.InterfaceMismatch,
                 "`" + cName + "` implements `" + it.Name() + "` but parameter " + (i + 1).ToString()
@@ -249,6 +238,7 @@ public sealed partial class InheritanceResolver {
     }
 
     private static int _ifaceRefMismatch(Z42FuncType contract, Z42FuncType implementation) {
+        if (contract.IsRefReturn != implementation.IsRefReturn) { return contract.ParamCount; }
         if (!contract.HasRefInfo() || !implementation.HasRefInfo()) { return -1; }
         int i = 0;
         while (i < contract.ParamCount) {

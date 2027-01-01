@@ -128,7 +128,11 @@ public sealed class DepUseCollector : IBoundExprVisitor<Unit, Unit>, IBoundStmtV
     public Unit VisitConvert(BoundConvert n, Unit d) { this._expr(n.E); return d; }
     public Unit VisitBox(BoundBox n, Unit d) { this._expr(n.E); return d; }
     public Unit VisitNew(BoundNew n, Unit d) { this._exprs(n.Args, n.ArgCount); return d; }
-    public Unit VisitRefArg(BoundRefArg n, Unit d) { this._expr(n.Inner); return d; }
+    public Unit VisitRefArg(BoundRefArg n, Unit d) {
+        if (n.PreludeCount > 0) { this._stmts(n.Prelude, n.PreludeCount); }
+        this._expr(n.Inner);
+        return d;
+    }
     public Unit VisitArrayNew(BoundArrayNew n, Unit d) { this._expr(n.Size); return d; }
     public Unit VisitArrayLit(BoundArrayLit n, Unit d) { this._exprs(n.Elems, n.ElemCount); return d; }
     public Unit VisitLambda(BoundLambda n, Unit d) {

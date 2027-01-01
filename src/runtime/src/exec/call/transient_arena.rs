@@ -173,6 +173,21 @@ impl TransientArena {
                 TransientPayload::Ref(RefKind::Field { gc_ref, .. }) => {
                     visit(&Value::Object(*gc_ref));
                 }
+                TransientPayload::Ref(RefKind::InlineElem { owner, .. }) => {
+                    use crate::object::InlineRefOwner;
+                    match owner {
+                        InlineRefOwner::HeapObject { gc_ref, is_boxed_struct: false } => {
+                            visit(&Value::Object(*gc_ref));
+                        }
+                        InlineRefOwner::HeapObject { gc_ref, is_boxed_struct: true } => {
+                            visit(&Value::BoxedStruct(*gc_ref));
+                        }
+                        InlineRefOwner::StructArray { gc_ref, .. } => {
+                            visit(&Value::Array(*gc_ref));
+                        }
+                        InlineRefOwner::FrameStruct { .. } | InlineRefOwner::StackObject { .. } => {}
+                    }
+                }
                 TransientPayload::Struct(StructView::Element(e)) => visit(&Value::Array(e.arr)),
                 TransientPayload::Struct(StructView::Inline { owner, .. }) => visit(owner),
                 TransientPayload::PinView { owner, .. } => visit(owner),

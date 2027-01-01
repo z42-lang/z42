@@ -57,6 +57,8 @@ public sealed class FunctionEmitter {
         this._ctx.ActiveNs = this._gen.ActiveNs; this._ctx.ActiveNsCount = this._gen.ActiveNsCount;  // path C
         this._ctx.LocalClasses = this._gen.LocalClasses;
         this._ctx.OwnerCt = owner;                                 // fqn-tables 5d：Owner*Name 的限定按它的声明 ns
+        this._ctx.InReadonlyStructMember = isInstance && !md.IsCtor && owner != null && owner.IsStruct
+            && (owner.IsReadonlyStruct || Mod.Has(md.ModFlags, Mod.Readonly));
         this._ctx.ClassTpNames = classTp;
         this._ctx.ClassTpCount = classTpCount;
         this._ctx.CurFnName = name;                               // lift 命名（port-z42c-closures）
@@ -134,6 +136,7 @@ public sealed class FunctionEmitter {
             : this._ctx.ConcreteUnionType(unionSignature.Ret);
         string name = unionSignature == null ? "" : this._specializedUnionSigName(type, md.Span);
         if (name == "") { name = this._sigTypeName(md.RetType, tp, tpc); }
+        if (md.IsRefReturn) { return name; }
         UnionStorageLayout union = UnionStorageLayout.WideFor(type);
         string layout = union == null ? this._blobStructNameT(type) : "";
         if (union == null && layout == "") { return name; }
@@ -506,15 +509,15 @@ public sealed class FunctionEmitter {
             fe.SeedMethodTp(this._ctx.MethodTpNames, this._ctx.MethodTpCount);
             IrFunction f = fe.EmitFunction(lifted, lfn.Decl, lfn.Body, false, false, null, new string[0], 0);
             if (lfn.Decl.IsNoSuspend) {
-                IrAttrRef[] fa = new IrAttrRef[1];
-                fa[0] = new IrAttrRef(IrAsync.NoSuspendSentinel, "");
-                f.Attrs = fa;
-                f.AttrCount = 1;
+                f.Attrs = ClassDescBuilder._appendAttrRef(f.Attrs != null ? f.Attrs : new IrAttrRef[0], IrAsync.NoSuspendSentinel, "");
+                f.AttrCount = f.Attrs.Length;
             } else if (lfn.Decl.MaySuspend) {
-                IrAttrRef[] fa = new IrAttrRef[1];
-                fa[0] = new IrAttrRef(IrAsync.InferredSentinel, "");
-                f.Attrs = fa;
-                f.AttrCount = 1;
+                f.Attrs = ClassDescBuilder._appendAttrRef(f.Attrs != null ? f.Attrs : new IrAttrRef[0], IrAsync.InferredSentinel, "");
+                f.AttrCount = f.Attrs.Length;
+            }
+            if (lfn.Decl.IsRefReturn) {
+                f.Attrs = ClassDescBuilder._appendAttrRef(f.Attrs != null ? f.Attrs : new IrAttrRef[0], IrRefReturn.Sentinel, "");
+                f.AttrCount = f.Attrs.Length;
             }
             this._gen.AddLifted(f);
             return;

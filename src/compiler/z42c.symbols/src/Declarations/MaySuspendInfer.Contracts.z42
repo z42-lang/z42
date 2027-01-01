@@ -26,6 +26,19 @@ public static partial class MaySuspendInfer {
                     if (target != null && (traitTy is Z42InterfaceType)) {
                         MaySuspendInfer._checkOneIfaceNoSuspend(sc, sv, target, imd.Span, traitTy as Z42InterfaceType, target);
                     }
+                    for (int m = 0; m < imd.MethodCount; m++) {
+                        MethodDecl im = MaySuspendInfer._unwrap(imd.Methods[m]) as MethodDecl;
+                        if (im != null && im.IsRefReturn && im.MaySuspend) {
+                            sc.Diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                                "`ref`-returning method `" + im.Name + "` cannot suspend", im.Span);
+                        }
+                    }
+                }
+            } else if (d is MethodDecl) {
+                MethodDecl fmd = d as MethodDecl;
+                if (fmd.IsRefReturn && fmd.MaySuspend) {
+                    sc.Diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                        "`ref`-returning function `" + fmd.Name + "` cannot suspend", fmd.Span);
                 }
             }
             i = i + 1;
@@ -38,8 +51,14 @@ public static partial class MaySuspendInfer {
             Decl m = MaySuspendInfer._unwrap(cd.Members[j]);
             if (m is MethodDecl) {
                 MethodDecl md = m as MethodDecl;
+                if (md.IsRefReturn && md.MaySuspend) {
+                    sc.Diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                        "`ref`-returning method `" + ct.Name() + "." + md.Name + "` cannot suspend", md.Span);
+                }
                 if (!md.IsCtor && md.RegKey != "" && (Mod.Has(md.ModFlags, Mod.Override) || Mod.Has(md.ModFlags, Mod.Sealed))) {
-                    MaySuspendInfer._checkBaseOverrideNoSuspend(sc, table, ct, ct.Methods.Get(md.RegKey) as MethodSymbol, md.Span);
+                    MethodSymbol msym = ct.Methods.Get(md.RegKey) as MethodSymbol;
+                    MaySuspendInfer._checkBaseOverrideNoSuspend(sc, table, ct, msym, md.Span);
+                    MaySuspendInfer._checkBaseOverrideRefReturn(sc, table, ct, msym, md.Span);
                 }
             } else if (m is PropertyDecl) {
                 PropertyDecl pd = m as PropertyDecl;
@@ -49,8 +68,16 @@ public static partial class MaySuspendInfer {
                 }
             } else if (m is IndexerDecl) {
                 IndexerDecl id = m as IndexerDecl;
+                if (id.IsRefReturn && id.GetMaySuspend) {
+                    sc.Diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                        "`ref`-returning indexer `" + ct.Name() + ".this[]` cannot suspend", id.Span);
+                }
                 if (Mod.Has(id.ModFlags, Mod.Override) || Mod.Has(id.ModFlags, Mod.Sealed)) {
-                    if (id.HasGet) { MaySuspendInfer._checkBaseOverrideNoSuspend(sc, table, ct, ct.Methods.Get("get_Item") as MethodSymbol, id.Span); }
+                    if (id.HasGet) {
+                        MethodSymbol gsym = ct.Methods.Get("get_Item") as MethodSymbol;
+                        MaySuspendInfer._checkBaseOverrideNoSuspend(sc, table, ct, gsym, id.Span);
+                        MaySuspendInfer._checkBaseOverrideRefReturn(sc, table, ct, gsym, id.Span);
+                    }
                     if (id.HasSet) { MaySuspendInfer._checkBaseOverrideNoSuspend(sc, table, ct, ct.Methods.Get("set_Item") as MethodSymbol, id.Span); }
                 }
             }
@@ -72,6 +99,17 @@ public static partial class MaySuspendInfer {
         if (baseSym != null && baseSym.Signature != null && baseSym.Signature.IsNoSuspend) {
             sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
                 "`" + ct.Name() + "." + localSym.Name + "` may suspend, violating `[NoSuspend]` contract on base method `" + baseSym.Name + "`",
+                sp);
+        }
+    }
+
+    private static void _checkBaseOverrideRefReturn(SymbolCollector sc, SymbolTable table, Z42ClassType ct, MethodSymbol localSym, Span sp) {
+        if (localSym == null || localSym.Signature == null) { return; }
+        MethodSymbol baseSym = MaySuspendInfer._findBaseMethod(table, ct, localSym);
+        if (baseSym != null && baseSym.Signature != null && baseSym.Signature.IsRefReturn != localSym.Signature.IsRefReturn) {
+            string exp = baseSym.Signature.IsRefReturn ? "by reference (`ref`)" : "by value";
+            sc.Diags.Error(DiagnosticCodes.RefArgModifierMissing,
+                "`" + ct.Name() + "." + localSym.Name + "` must return " + exp + " to match overridden base member",
                 sp);
         }
     }

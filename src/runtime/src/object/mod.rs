@@ -78,7 +78,8 @@ pub mod string;
 pub use value::{
     closure_data_of, decode_prim, encode_prim, format, prim_from_bits,
     prim_to_bits, prim_width, ref_word, tparam_cell,
-    ClosureData, InterfaceRef, PinSourceKind, PinnedViewData, RefKind, StructArrayElem, Value,
+    ClosureData, InlineRefOwner, InterfaceRef, PinSourceKind, PinnedViewData, RefKind,
+    StructArrayElem, Value,
 };
 pub(crate) use value::{is_ref_tag, struct_blob, value_kind_name, Cells};
 pub use types::{
@@ -93,7 +94,7 @@ pub use types::{
 };
 pub(crate) use types::{
     empty_struct_matches, generic_field_zero_overrides, is_prim_tag, named_struct_layout,
-    prim_cell_width, synthesize_object_layout, tag_from_type_name,
+    prim_cell_width, resolve_prim_tag, synthesize_object_layout, tag_from_type_name,
     type_args_from_name, MtaForwardShape, MtaForwardStep,
 };
 pub use header::{ArrRef, ObjRef, VarGcRef, WeakArrRef, WeakObjRef};

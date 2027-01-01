@@ -139,7 +139,7 @@ fn field_get_rare(ctx: &VmContext, recv: &Value, name: &str, ic: Option<&FieldIc
             result.or_else(|(td, slot)| materialize_empty_field(ctx, &td, slot))
         }
         Value::StackArray { idx, frame_id } => {
-            let len = ctx.exec().with_stack_array(*idx, *frame_id, |a| a.len())?;
+            let len = ctx.exec().stack_array_len(*idx, *frame_id)?;
             array_len_field(name, len)
         }
         Value::PinnedView { idx, frame_id } => {
@@ -226,19 +226,56 @@ pub(crate) fn load_named(ctx: &VmContext, gc: &crate::object::ObjRef, name: &str
     Ok(o.field_value(slot))
 }
 
-/// 经 `ref` 写字段：与 `FieldSet` 同一条写入 + 写屏障规则。
+/// 经 `ref` 写字段：与 `FieldSet` 同一条写入 + 写屏障规则；支持 inline struct 字段（`FieldCell::Struct`）
+/// 的整块值写入，以及把帧内 struct 装箱写入 `Ref` / `TypeParam` 字段。
 pub(crate) fn store_named(ctx: &VmContext, gc: &crate::object::ObjRef, name: &str, v: &Value) -> OpResult<()> {
-    let o = gc.borrow();
-    if !o.type_desc.field_index.contains_key(name) {
-        return Err(OpError::internal(format!(
-            "ref field `{name}` not found on type `{}`", o.type_desc.name)));
-    }
-    if let Some(Some(access)) = resolve(o, name, None) {
-        if access.cell == FieldCell::Struct && super::union_field::try_write_heap(ctx, gc, name, v)? {
+    let (slot, access, field_type_tag, owner_name) = {
+        let o = gc.borrow();
+        let slot = *o.type_desc.field_index.get(name).ok_or_else(|| OpError::internal(format!(
+            "ref field `{name}` not found on type `{}`", o.type_desc.name)))?;
+        let access = o.field_access_of(slot);
+        let tag = o.type_desc.fields.get(slot).map(|f| f.type_tag.clone()).unwrap_or_default();
+        (slot, access, tag, o.type_desc.name.clone())
+    };
+    let _ = slot;
+    let Some(access) = access else { return Ok(()) };
+    if access.cell == FieldCell::Struct {
+        if super::union_field::try_write_heap(ctx, gc, name, v)? {
             return Ok(());
         }
-        crate::object::store_field_access(ctx.heap(), gc, access, v)
-            .map_err(|_| OpError::field_store_rejected(name, v))?;
+        if access.width == 0 {
+            return Ok(());
+        }
+        let fq = crate::exec::ops::structs::qualify_field_type(ctx, &field_type_tag, &owner_name)
+            .ok_or_else(|| OpError::internal(format!("ref field `{name}`: unknown struct type `{field_type_tag}`")))?;
+        let layout = ctx
+            .loader()
+            .resolve_type(&fq)
+            .and_then(|td| td.struct_layout())
+            .ok_or_else(|| OpError::internal(format!("ref field `{name}`: missing struct layout for `{fq}`")))?;
+        let (bytes, refs) = match v {
+            Value::StructRef { idx, frame_id } => ctx.exec().with_struct_slot(*idx, *frame_id, |s| {
+                (s.bytes.to_vec(), s.refs.to_vec())
+            })?,
+            Value::StructRefHeap { idx, frame_id } => {
+                let (b, r, _, _) = crate::exec::ops::structs::snapshot_struct_view(ctx, *idx, *frame_id)?;
+                (b, r)
+            }
+            Value::BoxedStruct(b) => b.borrow().boxed_blob(),
+            other => return Err(OpError::field_store_rejected(name, other)),
+        };
+        crate::exec::ops::write_region(ctx, &Value::Object(*gc), access.offset as usize, &layout, &bytes, &refs)?;
+        return Ok(());
     }
+    let stored = match v {
+        Value::StructRef { idx, frame_id } => crate::exec::ops::box_struct_slot(ctx, *idx, *frame_id)?,
+        Value::StructRefHeap { idx, frame_id } => {
+            let (bytes, refs, _, tname) = crate::exec::ops::structs::snapshot_struct_view(ctx, *idx, *frame_id)?;
+            super::struct_leaf::box_struct_blob(ctx, &tname, &bytes, &refs)?
+        }
+        _ => *v,
+    };
+    crate::object::store_field_access(ctx.heap(), gc, access, &stored)
+        .map_err(|_| OpError::field_store_rejected(name, &stored))?;
     Ok(())
 }

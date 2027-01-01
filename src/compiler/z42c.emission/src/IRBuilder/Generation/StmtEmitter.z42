@@ -40,7 +40,8 @@ public sealed partial class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
             TypedReg r = this._fe._expr.Emit(v.Init);
             // 兄弟分支中同名局部的分配不一定执行过。每条声明独立绑定槽，
             // new 已产生新句柄，其余表达式按值复制。只有赋值才复用目标槽。
-            string bsn = this._fe._blobStructNameT(v.Init.Type());
+            string bsn = (v.VarType is Z42UnknownType || RefReturnOps.IsRawRefValueExpr(v.Init))
+                ? "" : this._fe._blobStructNameT(v.Init.Type());
             if (bsn != "") {
                 if (v.Init is BoundNew) {
                     this._fe._ctx.Locals.Put(v.Name, r);
@@ -142,7 +143,7 @@ public sealed partial class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
             // 否则 finally 若改到该局部会污染返回值。仅在 _finDepth>0 时插 Copy——无 finally
             // 路径字节不变（z42c 自身零 try/finally → 自举不动点不破）。
             if (this._fe._finDepth > 0) {
-                if (UnionCaseSymbol.UnionOf(ret.Value.Type()) != null) {
+                if (!ret.IsRef && UnionCaseSymbol.UnionOf(ret.Value.Type()) != null) {
                     rv = this._fe._expr._snapshotUnion(rv, ret.Value.Type());
                 } else {
                     TypedReg keep = this._fe._ctx.Alloc(rv.Type);

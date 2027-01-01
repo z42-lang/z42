@@ -6,7 +6,7 @@ using Z42.IR;
 using Z42.Syntax;
 using Z42.Core;
 
-public sealed class MemberCollector {
+public sealed partial class MemberCollector {
     private SymbolCollector _sc;   // hub 反向引用：共享辅助 + partial 状态 + 编排
     public MemberCollector(SymbolCollector sc) { this._sc = sc; }
 
@@ -32,6 +32,7 @@ public sealed class MemberCollector {
                 table.EnclosingClass = "";
             } else if (d is MethodDecl) {
                 MethodDecl m = d as MethodDecl;            // 顶层 func（IsFree）
+                this._checkFreeFunctionModifiers(m);
                 // report-crosspkg-duplicate-function：登记**本包**这份的来源（pkg="" = 本包）。
                 // `table` 此处已是 `WithScopeOf(cu)` 的视图 ⇒ ScopeNs 正是本 CU 的 ns。
                 // 有了它才判得出「本包遮蔽了导入包的同 FQN 自由函数」（E0606）。
@@ -131,6 +132,7 @@ public sealed class MemberCollector {
         int j = 0;
         while (j < c.MemberCount) {
             Decl mem = this._unwrapTypedMember(c.Members[j]);
+            this._checkInterfaceMemberModifiers(c.Name, mem);
             if (mem is AssocTypeDecl) {
                 AssocTypeDecl atd = mem as AssocTypeDecl;
                 if (atd.HasBound) {
@@ -184,28 +186,7 @@ public sealed class MemberCollector {
                     MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, idxPs[ipi], "indexer parameter", id.Params[ipi].Name, id.Params[ipi].Type.Span);
                     ipi = ipi + 1;
                 }
-                if (id.HasGet) {
-                    Z42Type[] getPs1 = new Z42Type[id.ParamCount];
-                    bool[] getNull = new bool[id.ParamCount];
-                    int qi0 = 0;
-                    while (qi0 < id.ParamCount) { getPs1[qi0] = idxPs[qi0]; getNull[qi0] = (id.Params[qi0].Type is NullableType); qi0 = qi0 + 1; }
-                    var gisig = new Z42FuncType(getPs1, id.ParamCount, idRet);
-                    gisig.ParamIsNullable = getNull; gisig.RetIsNullable = (id.RetType is NullableType);
-                    gisig.IsNoSuspend = iNoSusp;
-                    it.AddDeclaredMethod("get_Item", new MethodSymbol("get_Item", "public", gisig, false, c.Name, false, null));
-                }
-                if (id.HasSet) {
-                    Z42Type[] setPs1 = new Z42Type[id.ParamCount + 1];
-                    bool[] setNull = new bool[id.ParamCount + 1];
-                    int qi1 = 0;
-                    while (qi1 < id.ParamCount) { setPs1[qi1] = idxPs[qi1]; setNull[qi1] = (id.Params[qi1].Type is NullableType); qi1 = qi1 + 1; }
-                    setPs1[id.ParamCount] = idRet;
-                    setNull[id.ParamCount] = (id.RetType is NullableType);
-                    var sisig = new Z42FuncType(setPs1, id.ParamCount + 1, new Z42VoidType());
-                    sisig.ParamIsNullable = setNull;
-                    sisig.IsNoSuspend = iNoSusp;
-                    it.AddDeclaredMethod("set_Item", new MethodSymbol("set_Item", "public", sisig, false, c.Name, false, null));
-                }
+                this._registerIndexerAccessors(null, it, c.Name, "public", false, id, idxPs, idRet, iNoSusp);
             } else if (mem is FieldDecl) {
                 // add-interface-member-check：接口没有字段（静态/实例都没有）。此前 FieldDecl 被本循环
                 // **静默跳过**——`interface I { static int X; }` 编译通过但 X 无处可用。报 E0481。
@@ -330,6 +311,7 @@ public sealed class MemberCollector {
                 fsym.IsExtern = Mod.Has(fd.ModFlags, Mod.Extern);
                 if (fconst) { this._registerConstField(fd, fsym, table); }
                 MemberCollector._applyFieldDeclDirectives(c.Members[j], fd, fsym);
+                this._applyClassFieldRules(ct, fd, fsym, ft);
                 ct.Fields.Put(fd.Name, fsym);
 
                 // G18：实例字段记有序元数据（声明序 + TSIG 规范拼写）供 TSIG 继承字段展开；static 不入（C# 不继承合并 static）。
@@ -358,6 +340,7 @@ public sealed class MemberCollector {
                 pfsym.IsProp = true;
                 pfsym.PropBackingName = FieldSymbol.BackingNameFor(pd);
                 if (!pfstatic && pfsym.PropBackingName != "") {
+                    if (ct.InlineArrayLength > 0 && ct.InlineArrayElemType == null) { ct.InlineArrayElemType = pft; }
                     string pfsp = (pft is Z42UnknownType || pft is Z42ErrorType)
                         ? TypeNameResolver.TsigTypeName(pd.Type) : TypeNameResolver.SurfaceTypeName(pft);
                     ct.AddOwnField(pfsym.PropBackingName, pfsp, "private");
@@ -368,11 +351,13 @@ public sealed class MemberCollector {
                 string psetVis = this._sc._vis(pd.SetModFlags, pvis);
                 if (pd.SetMods != "") { pfsym.SetterVis = psetVis; }
                 if (pd.GetMods != "") { pfsym.GetterVis = pgetVis; }
+                MethodSymbol getter = null;
+                MethodSymbol setter = null;
                 if (pd.HasGet) {
                     var gsig0 = new Z42FuncType(new Z42Type[0], 0, pft);
                     gsig0.RetIsNullable = (pd.Type is NullableType);
                     gsig0.IsNoSuspend = pNoSusp;
-                    var getter = new MethodSymbol("get_" + pd.Name, pgetVis, gsig0, pfstatic, c.Name, false, null);
+                    getter = new MethodSymbol("get_" + pd.Name, pgetVis, gsig0, pfstatic, c.Name, false, null);
                     getter.Property = pd;
                     ct.Methods.Put(getter.Name, getter);
                 }
@@ -382,10 +367,11 @@ public sealed class MemberCollector {
                     bool[] snull0 = new bool[1]; snull0[0] = (pd.Type is NullableType);
                     ssig0.ParamIsNullable = snull0;
                     ssig0.IsNoSuspend = pNoSusp;
-                    var setter = new MethodSymbol("set_" + pd.Name, psetVis, ssig0, pfstatic, c.Name, false, null);
+                    setter = new MethodSymbol("set_" + pd.Name, psetVis, ssig0, pfstatic, c.Name, false, null);
                     setter.Property = pd;
                     ct.Methods.Put(setter.Name, setter);
                 }
+                this._applyClassPropertyRules(ct, pd, pfsym, getter, setter);
             } else if (mem is IndexerDecl) {
                 IndexerDecl id = mem as IndexerDecl;
                 bool iNoSusp = HandlerRegistry.ValidateNoSuspend(this._sc.Diags, c.Members[j]);
@@ -402,32 +388,12 @@ public sealed class MemberCollector {
                 }
                 bool idStatic = Mod.Has(id.ModFlags, Mod.Static);
                 string idvis = this._sc._vis(id.ModFlags, "private");
-                if (id.HasGet) {
-                    Z42Type[] getPs1 = new Z42Type[id.ParamCount];
-                    bool[] getNull = new bool[id.ParamCount];
-                    int qi0 = 0;
-                    while (qi0 < id.ParamCount) { getPs1[qi0] = cidxPs[qi0]; getNull[qi0] = (id.Params[qi0].Type is NullableType); qi0 = qi0 + 1; }
-                    var gisig = new Z42FuncType(getPs1, id.ParamCount, idRet);
-                    gisig.ParamIsNullable = getNull; gisig.RetIsNullable = (id.RetType is NullableType);
-                    gisig.IsNoSuspend = iNoSusp;
-                    ct.Methods.Put("get_Item", new MethodSymbol("get_Item", idvis, gisig, idStatic, c.Name, false, null));
-                }
-                if (id.HasSet) {
-                    Z42Type[] setPs1 = new Z42Type[id.ParamCount + 1];
-                    bool[] setNull = new bool[id.ParamCount + 1];
-                    int qi1 = 0;
-                    while (qi1 < id.ParamCount) { setPs1[qi1] = cidxPs[qi1]; setNull[qi1] = (id.Params[qi1].Type is NullableType); qi1 = qi1 + 1; }
-                    setPs1[id.ParamCount] = idRet;
-                    setNull[id.ParamCount] = (id.RetType is NullableType);
-                    var sisig = new Z42FuncType(setPs1, id.ParamCount + 1, new Z42VoidType());
-                    sisig.ParamIsNullable = setNull;
-                    sisig.IsNoSuspend = iNoSusp;
-                    ct.Methods.Put("set_Item", new MethodSymbol("set_Item", idvis, sisig, idStatic, c.Name, false, null));
-                }
+                this._registerIndexerAccessors(ct, null, c.Name, idvis, idStatic, id, cidxPs, idRet, iNoSusp);
             } else if (mem is MethodDecl) {
                 MethodDecl md = mem as MethodDecl;
                 bool mst = Mod.Has(md.ModFlags, Mod.Static);
                 MethodSymbol msym = this._sc._methodSymbol(table, md, c.Name, tp, tpc);
+                this._applyClassMethodRules(ct, md, msym);
                 if (HandlerRegistry.HasDeprecated(c.Members[j])) { msym.IsDeprecated = true; msym.DeprecationMsg = HandlerRegistry.DeprecatedMsg(c.Members[j]); }   // add-deprecated-directive：本地方法级
                 this._applyNoSuspendAttr(c.Members[j], md, msym, "method `" + c.Name + "." + md.Name + "`");
                 if (md.IsPartial) {

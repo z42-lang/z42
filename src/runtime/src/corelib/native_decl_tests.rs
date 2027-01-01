@@ -92,6 +92,13 @@ const UNDECLARED_ALLOWLIST: &[(&str, &str)] = &[
     ("__async_suspend", "compiler-emitted: await suspend barrier on direct async call"),
     ("__sync_await", "compiler-emitted: sync bridge on direct async call"),
     ("__sync_task", "compiler-emitted: sync bridge on Task handle"),
+    ("__ref_load", "compiler-emitted: dereference a Value::Ref from ref return or ref local"),
+    ("__ref_load_struct", "compiler-emitted: load struct snapshot or live view through Value::Ref"),
+    ("__ref_store", "compiler-emitted: store through a Value::Ref from ref return or ref local"),
+    ("__inline_array_get", "compiler-emitted: dynamic index read on [InlineArray(N)] struct"),
+    ("__inline_array_set", "compiler-emitted: dynamic index write on [InlineArray(N)] struct"),
+    ("__inline_array_addr", "compiler-emitted: dynamic element ref address on [InlineArray(N)] struct"),
+    ("__array_zero", "compiler-emitted: zero-fill loop-hoisted primitive array across iterations"),
     ("__task_wait_any_success", "bootstrap: Task.WhenAny in published seed SDKs"),
     ("__task_find_first_completed", "bootstrap: Task.WhenAny in published seed SDKs"),
     // 🪦 store-sync-values-in-heap 阶段 2 已落地：旧同步原语的 19 条豁免连同它们的

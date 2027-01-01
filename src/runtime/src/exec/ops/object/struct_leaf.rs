@@ -112,8 +112,25 @@ pub fn struct_field_get_val(
                     arr.struct_elem_prim(i, byte_off, prim_width(kind)?, kind)
                 }
             }
-            StructView::Inline { owner, offset, descriptor } =>
-                struct_field_get_val(ctx, &owner, inline_leaf_offset(offset, byte_off, kind, &descriptor)?, kind),
+            StructView::Inline { owner, offset, descriptor } => {
+                let eff = inline_leaf_offset(offset, byte_off, kind, &descriptor)?;
+                if let Value::Array(arr) = owner {
+                    let a = arr.borrow();
+                    let esz = a
+                        .struct_layout_ref()
+                        .map(|l| l.size)
+                        .filter(|&s| s > 0)
+                        .ok_or_else(|| anyhow::anyhow!("inline struct view array has no struct layout"))?;
+                    let i = eff as usize / esz;
+                    let sub_off = (eff as usize % esz) as u32;
+                    return if is_ref_tag(kind) {
+                        a.struct_elem_ref(i, sub_off)
+                    } else {
+                        a.struct_elem_prim(i, sub_off, prim_width(kind)?, kind)
+                    };
+                }
+                struct_field_get_val(ctx, &owner, eff, kind)
+            }
         },
         _ => {
             let (idx, fid) = as_struct_ref(base_val, "StructFieldGetPrim base")?;
@@ -147,8 +164,29 @@ pub fn struct_field_set_val(
         }
         Value::StructRefHeap { idx, frame_id } => match ctx.exec().struct_view(*idx, *frame_id)? {
             StructView::Element(e) => crate::object::store_struct_element_leaf(ctx.heap(), &e, byte_off, kind, v),
-            StructView::Inline { owner, offset, descriptor } =>
-                struct_field_set_val(ctx, &owner, inline_leaf_offset(offset, byte_off, kind, &descriptor)?, kind, v),
+            StructView::Inline { owner, offset, descriptor } => {
+                let eff = inline_leaf_offset(offset, byte_off, kind, &descriptor)?;
+                if let Value::Array(arr) = owner {
+                    let esz = arr
+                        .borrow()
+                        .struct_layout_ref()
+                        .map(|l| l.size)
+                        .filter(|&s| s > 0)
+                        .ok_or_else(|| anyhow::anyhow!("inline struct view array has no struct layout"))?;
+                    let elem = crate::object::StructArrayElem {
+                        arr,
+                        index: (eff as usize / esz) as u32,
+                    };
+                    return crate::object::store_struct_element_leaf(
+                        ctx.heap(),
+                        &elem,
+                        (eff as usize % esz) as u32,
+                        kind,
+                        v,
+                    );
+                }
+                struct_field_set_val(ctx, &owner, eff, kind, v)
+            }
         },
         _ => {
             let (idx, fid) = as_struct_ref(base_val, "StructFieldSetPrim base")?;

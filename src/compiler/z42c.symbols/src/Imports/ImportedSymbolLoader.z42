@@ -68,6 +68,7 @@ public sealed class ImportedSymbols {
     public StrMap StaticNoSuspend;
     public StrMap StaticPure;
     public StrMap StaticSpeculatable;
+    public StrMap ReadOnlyParams;
     public ImportedSymbols() {
         this.Constraints = new StrMap();
         this.ImplOrigins = new StrMap();
@@ -90,6 +91,7 @@ public sealed class ImportedSymbols {
         this.StaticNoSuspend = new StrMap();
         this.StaticPure = new StrMap();
         this.StaticSpeculatable = new StrMap();
+        this.ReadOnlyParams = new StrMap();
     }
 }
 
@@ -333,6 +335,7 @@ public static partial class ImportedSymbolLoader {
             if (m.IsStaticNoSuspend) { r.StaticNoSuspend.Put(fn, "1"); }
             if (m.IsPureIr) { r.StaticPure.Put(fn, "1"); }
             if (m.IsSpeculatableIr) { r.StaticSpeculatable.Put(fn, "1"); }
+            if (m.ReadOnlyParamsIr != null && m.ReadOnlyParamsIr != "") { r.ReadOnlyParams.Put(fn, m.ReadOnlyParamsIr); }
             i = i + 1;
         }
     }
@@ -394,13 +397,16 @@ public static partial class ImportedSymbolLoader {
                     if (me.IsStaticNoSuspend) { r.StaticNoSuspend.Put(me.ImplFunctionName, "1"); }
                     if (me.IsPureIr) { r.StaticPure.Put(me.ImplFunctionName, "1"); }
                     if (me.IsSpeculatableIr) { r.StaticSpeculatable.Put(me.ImplFunctionName, "1"); }
+                    if (me.ReadOnlyParamsIr != null && me.ReadOnlyParamsIr != "") { r.ReadOnlyParams.Put(me.ImplFunctionName, me.ReadOnlyParamsIr); }
                 }
                 ImportedSymbolLoader._fillParamMeta(sig, me.Params, me.ParamCount, me.RefInfoKnown, me.RetIsNullable, me.ReturnTupleNames);   // PR6：跨包默认值/ caller
                 ImportedSymbolLoader._fillAsyncMeta(sig, me.Params, me.ParamCount, me.IsAsync, me.RetIsAsyncDelegate, me.RetIsNoSuspendDelegate);
                 sig.IsInferredAsync = me.IsInferredAsync;
                 sig.IsNoSuspend = me.IsNoSuspend;
+                sig.IsRefReturn = me.IsRefReturn;
                 if (open) { sig = ImplTargets.NormalizeSignature(sig, classParams, ct); }
                 var sym = new MethodSymbol(me.Name, me.Visibility, sig, me.IsStatic, ct.Name(), false, null);
+                sym.IsReadonlyMember = me.IsReadonlyMember || (ct.IsReadonlyStruct && !me.IsStatic);
                 sym.IsSealed = me.IsSealed;   // impl-sealed-semantics-devirt：跨包方法级 sealed（override 强制）
                 sym.IsDeprecated = me.IsDeprecated; sym.DeprecationMsg = me.DeprecationMsg;   // add-deprecated-directive：跨包方法级弃用
                 sym.TypeParamCount = me.TypeParamCount;   // add-array-paired-sort：跨包方法级泛型形参个数，供 arity 重载过滤
@@ -568,8 +574,10 @@ private static string _fqTrimTypeArgs(string fq) {
                 MaySuspendInfer.ApplyIntrinsicNoSuspendCallbacks(ownerFqn, srcName, srcName == ct.Name(), sig);
                 sig.IsInferredAsync = m.IsInferredAsync;
                 sig.IsNoSuspend = m.IsNoSuspend;
+                sig.IsRefReturn = m.IsRefReturn;
                 var sym = new MethodSymbol(srcName, m.Visibility, sig, m.IsStatic, ct.Name(), false, null);
                 sym.RegKey = m.Name;
+                sym.IsReadonlyMember = m.IsReadonlyMember || (ct.IsReadonlyStruct && !m.IsStatic && srcName != ct.Name());
                 sym.RequiredUnionTypes = m.UnionTypes;
                 sym.IsSharedFloatStructEquals = m.IsSharedFloatStructEquals;
                 sym.IsSealed = m.IsSealed;   // impl-sealed-semantics-devirt：跨包方法级 sealed（override 强制）
@@ -627,6 +635,7 @@ private static string _fqTrimTypeArgs(string fq) {
                 }
                 ct.Fields.Put(fd.Name, fsym);
                 if (!fd.IsStatic) {
+                    if (ct.InlineArrayLength > 0 && ct.InlineArrayElemType == null) { ct.InlineArrayElemType = ft; }
                     Z42Type storage = fsym.FieldType;
                     string spelling = fd.TypeName;
                     // $union.X identifies the VM descriptor. StructLayout needs the

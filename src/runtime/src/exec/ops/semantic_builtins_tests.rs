@@ -19,13 +19,20 @@ fn semantic_builtin_table_owns_expected_compiler_intrinsics() {
         "__async_suspend",
         "__sync_await",
         "__sync_task",
+        "__ref_load",
+        "__ref_load_struct",
+        "__ref_store",
+        "__inline_array_get",
+        "__inline_array_set",
+        "__inline_array_addr",
+        "__array_zero",
     ] {
         assert!(
             names.contains(&expected),
             "missing compiler semantic builtin `{expected}` in exec::ops::semantic_builtins"
         );
     }
-    assert_eq!(names.len(), 14);
+    assert_eq!(names.len(), 21);
 }
 
 #[test]

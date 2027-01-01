@@ -18,7 +18,11 @@ pub(crate) use relayout::{adapt_imported_struct, erased_layout, erased_payload};
 
 #[path = "struct_region_copy.rs"]
 mod region_copy;
-pub(crate) use region_copy::copy_struct_region;
+pub(crate) use region_copy::{copy_struct_region, read_region, write_region};
+
+#[path = "inline_array.rs"]
+mod inline_array;
+pub(crate) use inline_array::{inline_array_addr, inline_array_get, inline_array_set};
 
 /// Allocate a zeroed struct blob stamped with the current activation id. The slot remembers
 /// the loaded type its layout came from, so boxing the value later need not look it up again.
@@ -236,7 +240,7 @@ fn copy_struct_source(
 
 
 /// Resolve a declared field spelling as-is, then under the owner namespace.
-pub(super) fn qualify_field_type(ctx: &VmContext, tag: &str, owner_fq: &str) -> Option<std::sync::Arc<str>> {
+pub(crate) fn qualify_field_type(ctx: &VmContext, tag: &str, owner_fq: &str) -> Option<std::sync::Arc<str>> {
     // 已经能直接查到（本来就是 FQ、或是基元）⇒ 原样。
     if ctx.loader().resolve_type(tag).is_some() {
         return Some(tag.into());

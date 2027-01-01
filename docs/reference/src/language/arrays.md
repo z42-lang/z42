@@ -37,14 +37,14 @@ int len = arr.Length;                // 长度（int）
 
 字符串和数组遵循相同的区间规则。直接切片得到独立的序列值。在视图上切片得到共享原始存储的子视图，复制视图也共享元素。小视图会保留整个源对象。
 
-| 写法 | 数组 `T[]` | 字符串 `string` |
-|---|---|---|
-| `source[1..^1]` | `T[]` | `string` |
-| `source.AsSpan()` | `Span<T>` | `ReadOnlySpan<char>` |
-| `source.AsReadOnlySpan()` | `ReadOnlySpan<T>` | `ReadOnlySpan<char>` |
-| `source.AsSpan()[1..^1]` | 可写子视图 | 只读子视图 |
+| 写法 | 数组 `T[]` | 列表 `List<T>` | 字符串 `string` |
+|---|---|---|---|
+| `source[1..^1]` | `T[]` | — | `string` |
+| `source.AsSpan()` | `Span<T>` | `Span<T>` | `ReadOnlySpan<char>` |
+| `source.AsReadOnlySpan()` | `ReadOnlySpan<T>` | `ReadOnlySpan<T>` | `ReadOnlySpan<char>` |
+| `source.AsSpan()[1..^1]` | 可写子视图 | 可写子视图 | 只读子视图 |
 
-两种入口都接受零个参数、`start` 或 `start, length`。字符串不可变，字符下标和长度按 Unicode 标量计算。
+两种入口都接受零个参数、`start` 或 `start, length`（`List<T>` 视图范围限定在 `[0, Count)`，列表扩容或结构性修改后不应继续依赖旧视图反映新后备数组）。字符串不可变，字符下标和长度按 Unicode 标量计算。
 显式类型位于 `Std.Buffers`。数组仍支持 `Array.AsSpan(a)` 和 `Array.AsReadOnlySpan(a)`。
 
 ```z42
@@ -225,10 +225,7 @@ Array.CopyRange(src, 0, boxes, 0, 2);   // 两个装箱的 Point
 Point p = (Point)boxes[1];              // (3, 4)
 ```
 
-**还不支持**：`Fill`、`Clear`、`Reverse`、`Resize`、`Sort`、`IndexOf` / `Contains` / `LastIndexOf`、
-`Find` 系列、`BinarySearch` 这些**泛型算法**在值 struct 数组上暂不可用（读写元素出错或得到错误结果）——
-需要时先用循环按下标逐个处理，或放进 `List<Point>`。只读元素的 `ForEach`、`Exists`、`TrueForAll`、
-`FindIndex` / `FindLastIndex`，以及把元素投影成非 struct 类型的 `ConvertAll` 可用。
+`Std.Array` 的全部静态泛型算法（`Fill`、`Clear`、`Reverse`、`Resize`、`Sort`、`BinarySearch`、`IndexOf`、`LastIndexOf`、`Contains`、`Find` / `FindLast` / `FindAll` / `FindIndex` / `FindLastIndex`、`Exists`、`TrueForAll`、`ConvertAll`、`ForEach`）均支持值 `struct[]`：新产出的数组保持具体值类型内联存储布局（如 `Point[]`），读写与原地置换均遵守值语义。
 
 ## 相关
 

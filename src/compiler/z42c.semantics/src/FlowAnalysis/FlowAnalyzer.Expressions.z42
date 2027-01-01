@@ -133,6 +133,7 @@ public sealed partial class FlowAnalyzer {
     }
 
     public Unit VisitRefArg(BoundRefArg r, Unit d) {
+        int i = 0; while (i < r.PreludeCount) { this._stmt(r.Prelude[i]); i = i + 1; }
         // `ref x`：取址即视为赋值（被取址的无 init 局部在声明处已回填 default(T)，
         // 见 simplify-ref-parameters）——不读、且标为已赋值。
         if (r.Inner is BoundIdent) { this._assigned.Put((r.Inner as BoundIdent).Name, "1"); }

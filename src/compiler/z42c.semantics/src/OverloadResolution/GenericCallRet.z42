@@ -21,7 +21,8 @@ internal static class GenericCallRet {
         } else {
             r = GenericCallRet._recvSubst(r, recv);
         }
-        if ((raw is Z42GenericParamType) && GenericCallRet.IsStruct(r)) {
+        if ((bc.CalleeSig == null || !bc.CalleeSig.IsRefReturn)
+            && (raw is Z42GenericParamType) && GenericCallRet.IsStruct(r)) {
             bc.Retype(new Z42UnknownType());
             return new BoundConvert(bc, r, bc.Span);
         }

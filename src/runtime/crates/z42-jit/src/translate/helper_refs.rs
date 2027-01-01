@@ -267,8 +267,10 @@ pub(super) struct DeclaredHelpers {
     pub(super) hr_struct_copy_dynamic: FuncRef,
     pub(super) hr_struct_field_get_prim: FuncRef,
     pub(super) hr_struct_field_get_fast: FuncRef,
+    pub(super) hr_struct_field_get_scalar: FuncRef,
     pub(super) hr_struct_field_set_prim: FuncRef,
     pub(super) hr_struct_field_set_fast: FuncRef,
+    pub(super) hr_struct_field_set_scalar: FuncRef,
     pub(super) hr_load_local_addr: FuncRef,
     pub(super) hr_load_elem_addr: FuncRef,
     pub(super) hr_load_field_addr: FuncRef,
@@ -435,6 +437,10 @@ impl DeclaredHelpers {
                 F_STRUCT_GET_PRIM,
                 helper_ids.struct_field_get_fast
             ),
+            hr_struct_field_get_scalar: imp_if!(
+                F_STRUCT_GET_PRIM,
+                helper_ids.struct_field_get_scalar
+            ),
             hr_struct_field_set_prim: imp_if!(
                 F_STRUCT_SET_PRIM,
                 helper_ids.struct_field_set_prim
@@ -442,6 +448,10 @@ impl DeclaredHelpers {
             hr_struct_field_set_fast: imp_if!(
                 F_STRUCT_SET_PRIM,
                 helper_ids.struct_field_set_fast
+            ),
+            hr_struct_field_set_scalar: imp_if!(
+                F_STRUCT_SET_PRIM,
+                helper_ids.struct_field_set_scalar
             ),
             hr_load_local_addr: imp_if!(F_LOAD_LOCAL_ADDR, helper_ids.load_local_addr),
             hr_load_elem_addr: imp_if!(F_LOAD_ELEM_ADDR, helper_ids.load_elem_addr),

@@ -333,10 +333,18 @@ public sealed partial class StructLayout {
             def.LayoutAlign = ct.LayoutAlign;
             def.LayoutSize  = ct.LayoutSize;
         }
-        for (int j = 0; j < ct.OwnFieldCount; j = j + 1) {
-            FieldSymbol fs = StructLayout._ownFieldSymbol(ct, j);
-            int expOff = (!ct.HasNativePlane && fs != null && fs.HasExplicitOffset) ? fs.ExplicitOffset : -1;
-            def.AddWithOffset(ct.OwnFieldNames[j], StructLayout._ownFieldType(ct, j, shortIdx), expOff);
+        if (ct.IsStruct && ct.InlineArrayLength > 0 && ct.OwnFieldCount == 1) {
+            string elemType = StructLayout._ownFieldType(ct, 0, shortIdx);
+            def.AddWithOffset(ct.OwnFieldNames[0], elemType, -1);
+            for (int ei = 1; ei < ct.InlineArrayLength; ei = ei + 1) {
+                def.AddWithOffset(IrInlineArray.ElemPrefix + ei.ToString(), elemType, -1);
+            }
+        } else {
+            for (int j = 0; j < ct.OwnFieldCount; j = j + 1) {
+                FieldSymbol fs = StructLayout._ownFieldSymbol(ct, j);
+                int expOff = (!ct.HasNativePlane && fs != null && fs.HasExplicitOffset) ? fs.ExplicitOffset : -1;
+                def.AddWithOffset(ct.OwnFieldNames[j], StructLayout._ownFieldType(ct, j, shortIdx), expOff);
+            }
         }
         def.TypeParamNames = ct.GenericParamNames;
         def.TpCount = ct.GenericParamCount;

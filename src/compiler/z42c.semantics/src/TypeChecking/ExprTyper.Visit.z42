@@ -42,7 +42,7 @@ public sealed partial class ExprTyper {
         if (this._tc.MethodCalls == null) { return this._tc._member._bindCall(n, env); }
         int before = this._tc._diags.Count();
         var result = this._tc._member._bindCall(n, env);
-        var inner = result;
+        var inner = RefReturnOps.UnwrapRefLoad(result);
         while (inner is BoundConvert) { inner = (inner as BoundConvert).E; }
         var call = inner as BoundCall;
         if (call == null) { return result; }

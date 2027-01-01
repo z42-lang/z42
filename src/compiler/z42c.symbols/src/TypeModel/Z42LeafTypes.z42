@@ -1,0 +1,57 @@
+// 数组与哨兵叶子类型（`Z42ArrayType` / `Z42VoidType` / `Z42ErrorType` / `Z42UnknownType`）。
+// 从 Z42Type.z42 分出（与 Z42FuncType.z42 同层）；基类约定见 Z42Type.z42。
+namespace Z42.Symbols;
+
+// 数组类型（1D）：T[]。不变（无协变）。
+public sealed class Z42ArrayType : Z42Type {
+    public Z42Type Elem;
+    public Z42ArrayType(Z42Type elem) { this.Elem = elem; }
+    public override string Name() { return this.Elem.Name() + "[]"; }
+    public override bool IsAssignableTo(Z42Type other) {
+        if (other is Z42ErrorType) { return true; }
+        if (other is Z42ArrayType) {
+            Z42ArrayType o = other as Z42ArrayType;
+            // 元素 unknown/error 任一侧吸收（镜像标量；imported 元素类型在字段位未解析时退化为 unknown，
+            // codegen 经 DepIndex 真实解析）。否则元素名规范等价（byte[]≡u8[] 等）。
+            if ((this.Elem is Z42UnknownType) || (this.Elem is Z42ErrorType)) { return true; }
+            if ((o.Elem is Z42UnknownType) || (o.Elem is Z42ErrorType)) { return true; }
+            if (this.Elem == o.Elem) { return true; }
+            // Array slots are writable. Compare nominal identity, including every
+            // generic argument and array rank, even when scalar values can convert.
+            string source = LayoutKey.Of(this.Elem);
+            string target = LayoutKey.Of(o.Elem);
+            if (source != "" && target != "") { return source == target; }
+            return this.Elem.CanonName() == o.Elem.CanonName();
+        }
+        return false;
+    }
+}
+
+public sealed class Z42VoidType : Z42Type {
+    public override string Name() { return "void"; }
+    public override bool IsAssignableTo(Z42Type other) {
+        if (other is Z42ErrorType) { return true; }
+        return other is Z42VoidType;
+    }
+}
+
+// 错误吸收哨兵：任何 → error、error → 任何，均 true（防止级联报错）。
+public sealed class Z42ErrorType : Z42Type {
+    public override string Name() { return "<error>"; }
+    public override bool IsAssignableTo(Z42Type other) { return true; }
+}
+
+public sealed class Z42UnknownType : Z42Type {
+    // 未解析的原始类型名：由 SymbolTable.ResolveTypeP 在 NamedType 未解析 fallthrough 时填入，
+    // 使 AccessChecker.CheckTypeRef 能报「undefined type: <name>」（E0443）。
+    // 空串 = 匿名 Unknown（var 无 init / 错误恢复），不触发 E0443（非「具名未定义类型」）。
+    public string UnresolvedName;
+    // 名称已解析但类型实参无效，不能当成缺失 using。
+    public string TypeArgumentError;
+    public Z42UnknownType() { this.UnresolvedName = ""; this.TypeArgumentError = ""; }
+    public override string Name() { return "<unknown>"; }
+    public override bool IsAssignableTo(Z42Type other) {
+        if (other is Z42ErrorType) { return true; }
+        return false;
+    }
+}

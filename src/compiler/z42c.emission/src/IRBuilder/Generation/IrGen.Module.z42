@@ -191,7 +191,8 @@ public sealed partial class IrGen {
         StrMap extNoSusp = this._symbols != null ? this._symbols.ImportedStaticNoSuspend : null;
         StrMap extPure = this._symbols != null ? this._symbols.ImportedStaticPure : null;
         StrMap extSpec = this._symbols != null ? this._symbols.ImportedStaticSpeculatable : null;
-        IrOptPipeline.Run(irm, optSet, extNoSusp, extPure, extSpec);
+        StrMap extRoParams = this._symbols != null ? this._symbols.ImportedReadOnlyParams : null;
+        IrOptPipeline.Run(irm, optSet, extNoSusp, extPure, extSpec, extRoParams);
         return irm;
     }
 }

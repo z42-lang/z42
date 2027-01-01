@@ -82,6 +82,8 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
                 return this._call._emitNew(fresh, destination);
             }
             if (e is BoundCall call && call.UnionCase == null
+                && call.MethodName != RefReturnOps.LoadBuiltin && call.MethodName != RefReturnOps.StoreBuiltin
+                && (call.CalleeSig == null || !call.CalleeSig.IsRefReturn)
                 && (call.Kind == "free" || call.Kind == "static")) {
                 return this._call._emitNamedCall(call, destination);
             }
@@ -163,10 +165,20 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     internal TypedReg _tryEmitPtrIntrinsicCall(BoundCall c) { return this._access._tryEmitPtrIntrinsicCall(c); }
 
     internal TypedReg _emitStructReceiver(BoundExpr receiver, bool projectFields = true) {
+        if (RefReturnOps.IsRefLoad(receiver) && this._isBlobStruct(receiver.Type())) {
+            return this._emitRefLoad(RefReturnOps.UnwrapRefLoad(receiver), receiver.Type(), true);
+        }
         // An array element used as a receiver names the element's storage.
         // Ordinary array reads still produce independent values.
-        if (receiver is BoundIndex) {
-            return this._access._emitArrayElemHandle(receiver as BoundIndex);
+        if (receiver is BoundIndex bi) {
+            if (bi.Target.Type() is Z42ArrayType) {
+                return this._access._emitArrayElemHandle(bi);
+            }
+            Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
+            if (Z42ClassType.TryGetInlineArray(bi.Target.Type(), ref iaDef, ref iaElem, ref iaLen)
+                && this._isBlobStruct(bi.Type())) {
+                return this._access._emitInlineArrayLiveStructElem(bi);
+            }
         }
         if (projectFields && this._access._isInlineClassReceiver(receiver)) {
             return this._access._emitInlineStructReceiver(receiver);
@@ -331,6 +343,9 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     public TypedReg VisitBox(BoundBox n, Unit d) { return this._top._emitBox(n); }
     public TypedReg VisitNew(BoundNew n, Unit d) { return this._call._emitNew(n); }
     public TypedReg VisitRefArg(BoundRefArg ra, Unit d) {
+        if (ra.PreludeCount > 0) {
+            for (int pi = 0; pi < ra.PreludeCount; pi = pi + 1) { this._fn.EmitStmt(ra.Prelude[pi]); }
+        }
         // `out var n` 内联声明：先为 n 分配槽寄存器 + 登记 Locals（调用后读 n 命中），
         // 镜像 C#（%1=n; load_local_addr %1）。这条路一直是对的，保持不动。
         if (ra.IsVarDecl && !this._ctx.Locals.ContainsKey(ra.VarName)) {

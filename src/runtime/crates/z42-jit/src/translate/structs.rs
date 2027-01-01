@@ -85,7 +85,51 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let b = self.ri(base);
                 let k = self.builder.ins().iconst(types::I8, kind as i64);
                 let cp = self.builder.ins().iconst(self.ptr, cache_ptr as i64);
-                if !cache_ptr.is_null() {
+                if !cache_ptr.is_null() && self.is_promoted(dst) {
+                    let slot = self.builder.create_sized_stack_slot(
+                        cranelift_codegen::ir::StackSlotData::new(
+                            cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+                            8,
+                            3,
+                        ),
+                    );
+                    let slot_addr = self.builder.ins().stack_addr(self.ptr, slot, 0);
+                    let fast = self.builder.ins().call(
+                        self.hr_struct_field_get_scalar,
+                        &[self.frame_val, self.ctx_val, b, k, cp, slot_addr],
+                    );
+                    let fast_rc = self.builder.inst_results(fast)[0];
+                    let hit = self.builder.ins().icmp_imm_s(IntCC::Equal, fast_rc, 0);
+                    let hit_blk = self.builder.create_block();
+                    let slow_blk = self.builder.create_block();
+                    self.builder.set_cold_block(slow_blk);
+                    let done_blk = self.builder.create_block();
+                    self.builder.ins().brif(hit, hit_blk, &[], slow_blk, &[]);
+                    self.builder.switch_to_block(hit_blk);
+                    let load_ty = if is_typed(self.reg_types, dst, IrType::F64) {
+                        types::F64
+                    } else {
+                        types::I64
+                    };
+                    let val = self
+                        .builder
+                        .ins()
+                        .load(load_ty, MemFlagsData::trusted(), slot_addr, 0);
+                    write_promoted(self.builder, self.reg_types, dst, val);
+                    self.builder.ins().jump(done_blk, &[]);
+                    self.builder.switch_to_block(slow_blk);
+                    let (rp, rl) = self.span_val(root_type);
+                    let (pp, pl) = self.path_span_val(path);
+                    let inst = self.builder.ins().call(
+                        self.hr_struct_field_get_prim,
+                        &[self.frame_val, self.ctx_val, d, b, rp, rl, pp, pl, k, cp],
+                    );
+                    let ret = self.builder.inst_results(inst)[0];
+                    self.check(ret);
+                    self.reload_promoted_dst(dst);
+                    self.builder.ins().jump(done_blk, &[]);
+                    self.builder.switch_to_block(done_blk);
+                } else if !cache_ptr.is_null() {
                     let fast = self.builder.ins().call(
                         self.hr_struct_field_get_fast,
                         &[self.frame_val, self.ctx_val, d, b, k, cp],
@@ -107,6 +151,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                     self.builder.ins().jump(done_blk, &[]);
                     self.builder.switch_to_block(done_blk);
+                    self.reload_promoted_dst(dst);
                 } else {
                     let (rp, rl) = self.span_val(root_type);
                     let (pp, pl) = self.path_span_val(path);
@@ -116,8 +161,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     );
                     let ret = self.builder.inst_results(inst)[0];
                     self.check(ret);
+                    self.reload_promoted_dst(dst);
                 }
-                self.reload_promoted_dst(dst);
             }
             IrInsn::StructFieldSetPrim { base, val, site } => {
                 let IrAuxSite::StructFieldPrim {
@@ -130,15 +175,21 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     return Err("tr_structs: invalid StructFieldSetPrim site".to_string());
                 };
                 self.spill_promoted_reg(base);
-                self.spill_promoted_reg(val);
                 let b = self.ri(base);
-                let v = self.ri(val);
                 let k = self.builder.ins().iconst(types::I8, kind as i64);
                 let cp = self.builder.ins().iconst(self.ptr, cache_ptr as i64);
-                if !cache_ptr.is_null() {
+                if !cache_ptr.is_null() && self.is_promoted(val) {
+                    let promoted_val = read_promoted(self.builder, val);
+                    let raw_bits = if self.builder.func.dfg.value_type(promoted_val) == types::F64 {
+                        self.builder
+                            .ins()
+                            .bitcast(types::I64, MemFlagsData::new(), promoted_val)
+                    } else {
+                        promoted_val
+                    };
                     let fast = self.builder.ins().call(
-                        self.hr_struct_field_set_fast,
-                        &[self.frame_val, self.ctx_val, b, v, k, cp],
+                        self.hr_struct_field_set_scalar,
+                        &[self.frame_val, self.ctx_val, b, raw_bits, k, cp],
                     );
                     let fast_rc = self.builder.inst_results(fast)[0];
                     let hit = self.builder.ins().icmp_imm_s(IntCC::Equal, fast_rc, 0);
@@ -147,6 +198,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let done_blk = self.builder.create_block();
                     self.builder.ins().brif(hit, done_blk, &[], slow_blk, &[]);
                     self.builder.switch_to_block(slow_blk);
+                    self.spill_promoted_reg(val);
+                    let v = self.ri(val);
                     let (rp, rl) = self.span_val(root_type);
                     let (pp, pl) = self.path_span_val(path);
                     let inst = self.builder.ins().call(
@@ -158,14 +211,40 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.builder.ins().jump(done_blk, &[]);
                     self.builder.switch_to_block(done_blk);
                 } else {
-                    let (rp, rl) = self.span_val(root_type);
-                    let (pp, pl) = self.path_span_val(path);
-                    let inst = self.builder.ins().call(
-                        self.hr_struct_field_set_prim,
-                        &[self.frame_val, self.ctx_val, b, rp, rl, pp, pl, k, cp, v],
-                    );
-                    let ret = self.builder.inst_results(inst)[0];
-                    self.check(ret);
+                    self.spill_promoted_reg(val);
+                    let v = self.ri(val);
+                    if !cache_ptr.is_null() {
+                        let fast = self.builder.ins().call(
+                            self.hr_struct_field_set_fast,
+                            &[self.frame_val, self.ctx_val, b, v, k, cp],
+                        );
+                        let fast_rc = self.builder.inst_results(fast)[0];
+                        let hit = self.builder.ins().icmp_imm_s(IntCC::Equal, fast_rc, 0);
+                        let slow_blk = self.builder.create_block();
+                        self.builder.set_cold_block(slow_blk);
+                        let done_blk = self.builder.create_block();
+                        self.builder.ins().brif(hit, done_blk, &[], slow_blk, &[]);
+                        self.builder.switch_to_block(slow_blk);
+                        let (rp, rl) = self.span_val(root_type);
+                        let (pp, pl) = self.path_span_val(path);
+                        let inst = self.builder.ins().call(
+                            self.hr_struct_field_set_prim,
+                            &[self.frame_val, self.ctx_val, b, rp, rl, pp, pl, k, cp, v],
+                        );
+                        let ret = self.builder.inst_results(inst)[0];
+                        self.check(ret);
+                        self.builder.ins().jump(done_blk, &[]);
+                        self.builder.switch_to_block(done_blk);
+                    } else {
+                        let (rp, rl) = self.span_val(root_type);
+                        let (pp, pl) = self.path_span_val(path);
+                        let inst = self.builder.ins().call(
+                            self.hr_struct_field_set_prim,
+                            &[self.frame_val, self.ctx_val, b, rp, rl, pp, pl, k, cp, v],
+                        );
+                        let ret = self.builder.inst_results(inst)[0];
+                        self.check(ret);
+                    }
                 }
             }
             IrInsn::DefaultOf { dst, param_index } => {

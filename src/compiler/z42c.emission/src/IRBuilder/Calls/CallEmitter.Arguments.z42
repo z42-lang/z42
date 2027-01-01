@@ -13,9 +13,10 @@ public sealed partial class CallEmitter {
         }
         return args;
     }
-    internal TypedReg _emitIndirectCall(TypedReg callee, TypedReg[] args, int count, Z42Type retType) {
-        if (!this._ee._isBlobStruct(retType)) {
-            TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(retType));
+    internal TypedReg _emitIndirectCall(TypedReg callee, TypedReg[] args, int count, Z42Type retType,
+                                        bool isRefReturn = false) {
+        if (isRefReturn || !this._ee._isBlobStruct(retType)) {
+            TypedReg dst = this._ctx.Alloc(isRefReturn ? IrType.Unknown : this._ctx.ToIrType(retType));
             this._ctx.Emit(new CallIndirectInstr(dst, callee, args, count));
             return dst;
         }
@@ -31,15 +32,16 @@ public sealed partial class CallEmitter {
 
     // A-use：发射 Call，返回 blob 值 struct 时走 **sret**——caller 预留返回 blob 作末尾隐藏参数，callee
     // `return s`→StructCopy 进去；结果=该 handle。recv=实例接收者句柄（null=静态/自由）；args 已 copy-in。
-    private TypedReg _emitCallSretAware(string fq, TypedReg recv, TypedReg[] args, int argCount, Z42Type retType) {
-        return this._emitCallSretAwareG(fq, recv, args, argCount, retType, new string[0], 0);
+    private TypedReg _emitCallSretAware(string fq, TypedReg recv, TypedReg[] args, int argCount, Z42Type retType,
+                                        bool isRefReturn = false) {
+        return this._emitCallSretAwareG(fq, recv, args, argCount, retType, new string[0], 0, null, isRefReturn);
     }
     // add-generic-methods：带方法类型实参的变体（mta = FQ 名数组，写入 CallInstr.MethodTypeArgs）。
     private TypedReg _emitCallSretAwareG(string fq, TypedReg recv, TypedReg[] args, int argCount, Z42Type retType,
-                                         string[] mta, int mtaCount, TypedReg destination = null) {
+                                         string[] mta, int mtaCount, TypedReg destination = null, bool isRefReturn = false) {
         retType = this._ctx.ConcreteUnionType(retType);
         bool hasRecv = recv != null;
-        bool retStruct = this._ee._isBlobStruct(retType);
+        bool retStruct = !isRefReturn && this._ee._isBlobStruct(retType);
         int total = argCount + (hasRecv ? 1 : 0) + (retStruct ? 1 : 0);
         TypedReg[] full = new TypedReg[total];
         int k = 0;
@@ -53,7 +55,7 @@ public sealed partial class CallEmitter {
             retHandle = forward ? destination : this._allocReturnSlot(retType, "");
             full[k] = retHandle; k = k + 1;
         }
-        int dtag = retStruct ? IrType.Void : this._ctx.ToIrType(retType);
+        int dtag = retStruct ? IrType.Void : (isRefReturn ? IrType.Unknown : this._ctx.ToIrType(retType));
         TypedReg dst = this._ctx.Alloc(dtag);
         CallInstr ci = new CallInstr(dst, fq, full, total);
         if (mtaCount > 0) { ci.MethodTypeArgs = mta; ci.MethodTypeArgCount = mtaCount; }

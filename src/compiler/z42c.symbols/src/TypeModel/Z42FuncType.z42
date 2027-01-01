@@ -24,6 +24,7 @@ public sealed class Z42FuncType : Z42Type {
         this.ParamIsNullable = new bool[0]; this.RetIsNullable = false;
         this.IsAsync = false;
         this.DelegateTypeParamCount = 0;
+        this.IsRefReturn = false;
     }
     // record-ref-in-signature：ref 信息是否**写全了**，由填充点显式置真。
     // 本地方法签名由 AST 填；导入方法签名读取 `$RefSig` 或 `$IfaceRefSig`。
@@ -85,6 +86,7 @@ public sealed class Z42FuncType : Z42Type {
         r.IsAsync = this.IsAsync;
         r.IsInferredAsync = this.IsInferredAsync;
         r.IsNoSuspend = this.IsNoSuspend;
+        r.IsRefReturn = this.IsRefReturn;
         r.DelegateTypeParamNames = this.DelegateTypeParamNames;
         r.DelegateTypeParamCount = this.DelegateTypeParamCount;
         r.DeclVis = this.DeclVis; r.DeclFile = this.DeclFile; r.DeclNs = this.DeclNs;
@@ -197,4 +199,5 @@ public sealed class Z42FuncType : Z42Type {
     public bool IsAsync;
     public bool IsInferredAsync;
     public bool IsNoSuspend;
+    public bool IsRefReturn;
 }

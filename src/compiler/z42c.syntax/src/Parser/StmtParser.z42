@@ -292,9 +292,16 @@ public sealed class StmtParser {
             this._p._advance();
             return new ReturnStmt(false, new NullLitExpr(sp), sp);
         }
+        bool isRef = false;
+        if (this._p._peek().Kind == TokenKind.Ref) {
+            this._p._advance();
+            isRef = true;
+        }
         Expr v = this._p._exprP._parseExpr(0);
         this._p._expectSemi();
-        return new ReturnStmt(true, v, sp);
+        ReturnStmt rs = new ReturnStmt(true, v, sp);
+        rs.IsRef = isRef;
+        return rs;
     }
 
     internal Stmt _parseIf() {
@@ -437,6 +444,10 @@ public sealed class StmtParser {
             start = start + 1;
             hadPrefix = true;
         }
+        if (this._p._peekAt(start).Kind == TokenKind.Ref) {
+            start = start + 1;
+            hadPrefix = true;
+        }
         int k = this._p._peekAt(start).Kind;
         int o = 0 - 1;
         if (hadPrefix && k == TokenKind.LParen) {
@@ -499,12 +510,15 @@ public sealed class StmtParser {
                 "`async` cannot be used on function declarations — functions suspend transparently; use `async` only at fork sites (`async Call(...)` / `async { ... }`)",
                 asp);
         }
+        bool isRefRet = false;
+        if (this._p._peek().Kind == TokenKind.Ref) { this._p._advance(); isRefRet = true; }
         TypeExpr type = this._p._typeP._parseType();
         string name = this._p._peek().Text;
         if (this._p._peek().Kind == TokenKind.Identifier) { this._p._advance(); }
         else { this._p._diags.Error(DiagnosticCodes.ExpectedToken, "expected local function name", this._p._peek().Span); }
         TypeParamList tps = this._p._typeP._parseTypeParams();
         MethodDecl md = this._p._memberP._parseMethodTail("", true, false, type, name, tps, sp) as MethodDecl;
+        if (md != null) { md.IsRefReturn = isRefRet; }
         if (attrs != null && md != null) {
             int ai = 0;
             while (ai < attrs.Count) {
@@ -543,7 +557,7 @@ public sealed class StmtParser {
         int at = this._p._peekAt(o).Kind;
         // 属性带类型：`T { ... } =`
         if (at == TokenKind.LBrace) { return this._braceBalancedThenEq(o); }
-        return at == TokenKind.LParen && this._parenBalancedThenEq(o);
+        return at == TokenKind.LParen && this._parenBalancedThenEq(o) && this._isPositionalDeconstructArgs(o);
     }
 
     // 从 o 处的 `(` 起配平圆括号（支持嵌套元组 `((a,b),c)`），匹配 `)` 后须见 `=`。遇 `;`/`{`/Eof 提前否决
@@ -551,6 +565,25 @@ public sealed class StmtParser {
     private bool _parenBalancedThenEq(int o) {
         int after = this._p._afterParens(o);
         return after > 0 && this._p._peekAt(after).Kind == TokenKind.Eq;
+    }
+
+    // `T(...) = e;` 位置解构声明与 `ref` 返回调用赋值 `F(a, 1) = e;` 消歧：
+    // 空参数 `F() = e;`、字面量、`ref`/`new`/`this`/`base`、下标与运算符实参必定是调用赋值。
+    private bool _isPositionalDeconstructArgs(int o) {
+        int after = this._p._afterParens(o);
+        if (after <= o + 2) { return false; }
+        for (int i = o + 1; i < after - 1; i = i + 1) {
+            int k = this._p._peekAt(i).Kind;
+            if (k == TokenKind.IntLiteral || k == TokenKind.FloatLiteral || k == TokenKind.StringLiteral
+                || k == TokenKind.CharLiteral || k == TokenKind.True || k == TokenKind.False
+                || k == TokenKind.Null || k == TokenKind.Ref || k == TokenKind.Out
+                || k == TokenKind.New || k == TokenKind.LBracket || k == TokenKind.Plus || k == TokenKind.Minus
+                || k == TokenKind.Star || k == TokenKind.Slash || k == TokenKind.Percent
+                || k == TokenKind.PlusPlus || k == TokenKind.MinusMinus) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // 从 o 处的 `{` 起配平大括号（支持嵌套属性子模式 `{A:{B:x}}`），匹配 `}` 后须见 `=`。

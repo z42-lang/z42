@@ -203,4 +203,41 @@ public static class StructLayoutDirective {
         }
         return false;
     }
+
+    public static bool IsInlineArrayDirective(string name) {
+        return name == "InlineArray" || name == "InlineArrayAttribute"
+            || name == "Std.Runtime.InlineArray" || name == "Std.Runtime.InlineArrayAttribute"
+            || name == "Std.Runtime.CompilerServices.InlineArray"
+            || name == "Std.Runtime.CompilerServices.InlineArrayAttribute";
+    }
+
+    public static bool TryReadInlineArray(Decl raw, ref int length, ref Span span) {
+        if (!(raw is AttributedDecl)) { return false; }
+        AttributedDecl ad = raw as AttributedDecl;
+        for (int a = 0; a < ad.AttrCount; a++) {
+            Attr at = ad.Attrs[a];
+            if (!StructLayoutDirective.IsInlineArrayDirective(at.Name)) { continue; }
+            if (StructLayoutDirective._parseInlineArrayAttr(at, ref length) == "") {
+                span = at.Span;
+                return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    internal static string _parseInlineArrayAttr(Attr at, ref int length) {
+        if (at.TypeArgCount > 0) {
+            return "`[InlineArray]` does not take type arguments";
+        }
+        if (at.ArgCount != 1 || (at.Args[0] is AssignExpr)) {
+            return "`[InlineArray]` requires a single positive integer length argument";
+        }
+        long val = 0;
+        if (!StructLayoutDirective.TryEvalLayoutInt(at.Args[0], ref val) || val < 1L || val > 65536L) {
+            return "`[InlineArray]` length must be an integer constant between 1 and 65536";
+        }
+        length = (int)val;
+        return "";
+    }
 }

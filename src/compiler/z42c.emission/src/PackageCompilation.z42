@@ -106,10 +106,15 @@ public sealed class PackageCompilation {
         } else {
             this._results[i] = CuCompile._compileCu(cu, this._files[i], this, this._bindings[i]);
             if (this._results[i] != null && this._results[i].Module != null) {
-                IrNoSuspendTable.ComputeAndStamp(this._results[i].Module, this.Symbols.ImportedStaticNoSuspend);
+                NoSuspendTable noSusp = IrNoSuspendTable.ComputeAndStamp(
+                    this._results[i].Module, this.Symbols.ImportedStaticNoSuspend);
                 if (Opt.Has(this.OptSet, Opt.PureCall)) {
                     IrPureFunctionTable.ComputeAndStamp(this._results[i].Module,
                         this.Symbols.ImportedStaticPure, this.Symbols.ImportedStaticSpeculatable);
+                }
+                if (Opt.Has(this.OptSet, Opt.CopyProp)) {
+                    IrStructReadOnlyTable.ComputeAndStamp(this._results[i].Module, noSusp,
+                        this.Symbols.ImportedReadOnlyParams);
                 }
             }
         }
@@ -123,12 +128,15 @@ public sealed class PackageCompilation {
         StrMap safe = new StrMap();
         StrMap pure = new StrMap();
         StrMap spec = new StrMap();
+        StrMap roParams = new StrMap();
         for (int fi = 0; fi < mod.FuncCount; fi++) {
             IrFunction fn = mod.Functions[fi];
             if (fn.BlockCount > 0) {
                 if (IrAsync.IsStaticNoSuspendSig(fn, IrAsync.MaySuspend(fn), false, false)) { safe.Put(fn.Name, "1"); }
                 if ((fn.MethodFlags & 3) == 0 && IrPureSummary.IsPure(fn)) { pure.Put(fn.Name, "1"); }
                 if ((fn.MethodFlags & 3) == 0 && IrPureSummary.IsSpeculatable(fn)) { spec.Put(fn.Name, "1"); }
+                string roSpec = (fn.MethodFlags & 3) == 0 ? IrReadonlyParam.Spec(fn) : "";
+                if (roSpec != "") { roParams.Put(fn.Name, new StrBox(roSpec)); }
             }
         }
         string nsPrefix = exp.Namespace == "" || exp.Namespace == "main" ? "" : (exp.Namespace + ".");
@@ -147,6 +155,10 @@ public sealed class PackageCompilation {
                     em.IsPureIr = true;
                 }
                 if (!em.IsVirtual && !em.IsAbstract && spec.ContainsKey(fnName)) { em.IsSpeculatableIr = true; }
+                if (!em.IsVirtual && !em.IsAbstract && roParams.ContainsKey(fnName)) {
+                    em.ImplFunctionName = fnName;
+                    em.ReadOnlyParamsIr = (roParams.Get(fnName) as StrBox).Value;
+                }
             }
         }
         for (int k = 0; k < exp.FunctionCount; k++) {
@@ -155,6 +167,7 @@ public sealed class PackageCompilation {
             if (safe.ContainsKey(fnName)) { ef.IsStaticNoSuspend = true; }
             if (pure.ContainsKey(fnName)) { ef.IsPureIr = true; }
             if (spec.ContainsKey(fnName)) { ef.IsSpeculatableIr = true; }
+            if (roParams.ContainsKey(fnName)) { ef.ReadOnlyParamsIr = (roParams.Get(fnName) as StrBox).Value; }
         }
     }
 
