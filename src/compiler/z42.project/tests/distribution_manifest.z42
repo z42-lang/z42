@@ -20,7 +20,6 @@ void test_self_contained_package_needs_no_dependencies() {
     var m = DistributionManifest.ParseText(_header() + "[managed]\nfiles=['lib/graphics.zbin','lib/codec.zbin']");
     Assert.Equal(2, m.Managed.Length);
     Assert.Equal("lib/codec.zbin", m.Managed[1]);
-    Assert.Equal(0, m.Dependencies.Length);
     Assert.Equal("library", m.Role);
 }
 
@@ -47,20 +46,14 @@ void test_managed_roles() {
 }
 
 [Test]
-void test_resources_and_dependencies() {
+void test_resources_and_source() {
     var m = DistributionManifest.ParseText(_header()
         + "[source]\ngit='https://example.org/gui.git'\nrev='abc'\n"
-        + "[resources]\nicons=['data/','logo.png']\n"
-        + "[dependencies]\njson={zpkg='1.2.0'}\nmath={source='github:org/math',rev='def'}\ncore={zbin='lib/core.zbin'}");
+        + "[resources]\nicons=['data/','logo.png']");
     Assert.Equal("abc", m.SourceRevision);
     Assert.Equal("icons", m.Resources[0].Name);
     Assert.Equal("data/", m.Resources[0].Paths[0]);
-    Assert.Equal(3, m.Dependencies.Length);
-    foreach (var dep in m.Dependencies) {
-        if (dep.Name == "math") { Assert.Equal("source", dep.Kind); Assert.Equal("def", dep.Revision); }
-        if (dep.Name == "core") { Assert.Equal("lib/core.zbin", dep.Value); }
-        if (dep.Name == "json") { Assert.Equal("zpkg", dep.Kind); }
-    }
+    _reject(_header() + "[managed]\nfiles=['a.zbin']\n[dependencies]\njson={zpkg='1.2.0'}");
 }
 
 [Test]

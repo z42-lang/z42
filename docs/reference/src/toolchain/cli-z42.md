@@ -667,7 +667,7 @@ z42 export ios: bundle_id required — add [platform.ios] bundle_id in ./z42.tom
 
 每个 `package` 子命令最多接受一个位置参数，用来指定输入。`pack`、`unpack`、`extract` 和 `source` 需要用 `-o` 或 `--output` 指定输出文件或目录。`restore` 仅在部署到目标目录时需要输出选项。
 
-对于没有显式依赖和原生文件的普通类库，先构建，再把工程清单路径交给打包命令。
+对于没有原生文件的普通类库，先构建，再把工程清单路径交给打包命令。
 
 ```sh
 z42 build graphics/z42.toml --release
@@ -679,7 +679,7 @@ z42 package inspect graphics.zpkg
 `z42.toml`。编译库在包内使用 `.zbin`，原构建文件保持不变。若有同名调试符号，
 构建标识必须匹配。Indexed 库只携带索引引用的 `.zbc`。更新源码后请先重新构建。
 
-要发布依赖、原生文件、资源或源码地址，将已编译的库和分发清单放在同一暂存目录，
+要随包提供其他库、原生文件、资源或源码地址，将已编译的库和分发清单放在同一暂存目录，
 给 `pack` 传入目录路径。例如 `stage/z42.toml` 的内容如下。
 
 ```toml
@@ -699,7 +699,7 @@ images = ["icons/"]
 
 路径相对于暂存目录，按原路径入包。目录名可自选，只有根清单固定为 `z42.toml`。
 托管库和 Native 文件逐项列出，资源可列单个文件或以 `/` 结尾的目录，递归收录目录内的文件。
-不支持通配符或路径重映射。需要改变包内路径时，先将文件复制到对应位置。
+不支持通配符。按上述相对路径准备文件时，目录如下。
 
 ```text
 stage/
@@ -722,12 +722,35 @@ z42 package restore "$id" -o host --rid linux-x64
 `host/payload/graphics.zsym`、`host/payload/native/libgraphics.so` 和
 `host/payload/resources/images/icons/logo.png`。其他平台见下方的部署表。
 
+如果工程中的目录和归档不同，可以将路径字符串替换为 `{ from, to }`。下面的写法产生同样的包内布局。
+
+```toml
+[package]
+name = "graphics"
+version = "1.0.0"
+
+[managed]
+files = [
+    { from = "dist/graphics.zbin", to = "lib/graphics.zbin" },
+    { from = "dist/graphics.zsym", to = "lib/graphics.zsym" }
+]
+
+[native.linux-x64]
+files = [{ from = "build/libgraphics.so", to = "native/linux-x64/libgraphics.so" }]
+
+[resources]
+images = [{ from = "assets/icons/", to = "icons/" }]
+```
+
+`from` 相对打包目录，`to` 相对包根目录，两者都不能向上跳转。资源目录两端都要以 `/` 结尾。
+同一目标不能对应多个来源。打包时只将目标路径写入包内清单，工程里的原文件保持不变。
+
 `pack` 生成 TAR + Zstd 分发包，`inspect` 校验并输出角色、包名、版本，加 `--verbose` 还会显示归档字节数和原始清单。`unpack` 写入新目录。
 输出目录必须尚不存在。只有显式使用 `pack --replace` 才可替换已有归档。解压后的 Tar 上限为 256 MiB。三个命令都不下载依赖或执行构建。
 `.zpkg` 是分发归档，解包后可运行带入口的 `.zbin`。
 
 普通库省略 `role` 时按 `library` 处理。`managed.files` 逐项列出编译文件、发布用 `.zbc`
-和可选的 `.zsym`，只收录声明的文件及资源目录。自包含库无需 `[dependencies]`。
+和可选的 `.zsym`，只收录声明的文件及资源目录。库分发清单不接受 `[dependencies]`。
 系统组件使用 `[package].role` 指明 `runtime`、`workload` 或 `editor`，
 打包时收录暂存目录的全部文件，请使用专用暂存目录。
 对于已组装的组件目录，`pack` 也可直接读取声明角色的 `manifest.toml`，
@@ -758,7 +781,7 @@ z42 package prune
 ```
 
 `list` 显示名称、版本和完整摘要。同名同版本、内容不同的包可以共存。
-`verify` 离线校验摘要、归档和托管依赖，不写入恢复目录，也不选择平台。按版本或源码查找时跳过损坏的缓存并报告摘要，直接指定损坏的摘要会失败。
+`verify` 离线校验摘要、归档和托管依赖，不写入恢复目录，也不选择平台。查找依赖库时跳过损坏的缓存并报告摘要，直接指定损坏的摘要会失败。
 `extract` 离线解包，`extract` 和 `source` 都要求目标目录尚不存在。
 
 `remove` 删除指定归档，并清理其恢复目录中有部署记录且内容未改动的文件。
@@ -789,10 +812,13 @@ z42 package restore "$id" -o host --rid linux-x64 --libc glibc --libc-version 2.
 z42 package restore "$id" -o android-project --rid android-arm64
 ```
 
-`[dependencies]` 的 `zpkg` 值是精确版本或 `sha256:<摘要>`。版本相同而内容不同的缓存需用摘要消除歧义。
-`source` 和 `rev` 对应已缓存库的 Git 来源和提交，需事先独立构建并缓存这个库。
-`zbin` 指向归档内的编译文件。恢复时检查每个 `.zbin` 的 `DEPS`，所需的库必须由本次恢复的依赖树或 SDK `libs/` 提供。
-缺包、缺库、同名冲突或循环依赖会在写入目标前报错。
+工程清单的 `[dependencies]` 仍可使用 `zpkg`、`source` 或 `zbin`。打包工程时只选取本库的发布文件。
+恢复和校验从每个托管库的 `DEPS` 读取所需库名。先找同包库和 SDK 的 `libs/`，再按库内部名称查找缓存归档，
+递归处理找到的库。包名和归档内的文件名都可以与库名不同。部署时一并处理这些归档的资源和原生文件。
+
+`DEPS` 没有版本和下载地址。缺少库时先用 `package add` 缓存提供该库的包。
+多个归档提供同一个所需库时，移除多余归档或用独立的 `Z42_CACHE_DIR`。
+缺库和歧义都会在写入目标前报错。纯资源包没有托管引用，需要单独部署。
 
 `[native.<os-arch>]` 的候选整组选取。指定了 `abi`、`libc` 的候选要求
 `--abi`、`--libc` 匹配，`min_os` 和 `min_libc` 需要 `--os-version` 和 `--libc-version`

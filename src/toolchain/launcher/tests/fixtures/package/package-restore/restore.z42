@@ -48,12 +48,16 @@ void CheckDependencies() {
     if (Restore(id, "broken", "linux-x64").Run().ExitCode == 0 || Directory.Exists("broken")) {
         throw new Exception("incomplete deployment");
     }
-    File.WriteAllText("mid/z42.toml", manifest + "[dependencies]\nncleaf={zpkg='0.1.0'}\n");
-    File.Delete("mid.zpkg");
-    id = Cache("mid");
+    Directory.Create("leaf/assets/icons");
+    File.Copy("vendor/ncleaf.zbin", "leaf/alias.zbin");
+    File.WriteAllText("leaf/assets/icons/icon.txt", "icon");
+    File.WriteAllText("leaf/z42.toml", "[package]\nname='theme'\nversion='1.0.0'\n"
+        + "[managed]\nfiles=['alias.zbin']\n[resources]\nimages=[{from='assets/',to='ui/'}]\n");
+    Cache("leaf");
     Package("verify").Arg(id).Run().EnsureSuccess();
     if (Directory.Exists("cache/packages/restored/" + id)) { throw new Exception("verify wrote libraries"); }
     string dir = Package("restore").Arg(id).Run().EnsureSuccess().Stdout.Trim();
+    if (!File.Exists(Path.Join(dir, "ncleaf.zbin"))) { throw new Exception("missing inferred library"); }
     File.Delete("cache/packages/" + id + ".zpkg");
     Package("prune").Run().EnsureSuccess();
     if (Directory.Exists(dir)) { throw new Exception("stale orphan after prune"); }
@@ -66,32 +70,42 @@ void PrepareProject() {
     Directory.Create("app");
     File.WriteAllText("app/z42.toml", "[project]\nname='sample'\nversion='0.1.0'\nkind='exe'\n[sources]\ninclude=['main.z42']\n"
         + "[dependencies]\nncleaf={zpkg='sha256:" + digest + "'}\n");
-    File.WriteAllText("app/main.z42", "using NcLeaf;\nusing Std.IO;\nvoid Main() { Console.WriteLine(new Deep().Who()); }\n");
+    File.WriteAllText("app/main.z42", "using NcLeaf;\nusing Std.IO;\nvoid RejectMapping(string entries, string reason) {
+    Directory.Create("invalid");
+    File.WriteAllText("invalid/z42.toml", "[package]\nname='bad'\nversion='1.0.0'\n[resources]\nimages=[" + entries + "]\n");
+    var result = Package("pack").Arg("invalid").Arg("-o").Arg("invalid.zpkg").Run();
+    if (result.ExitCode == 0 || !result.Stderr.Contains(reason) || File.Exists("invalid.zpkg")) {
+        throw new Exception("unexpected mapping result: " + result.Stderr);
+    }
 }
 
 void Main() {
-    PrepareProject();
+    RejectMapping("{from='../data',to='logo'}", "invalid package path");
+    RejectMapping("{from='data',to='../logo'}", "invalid package path");
+    RejectMapping("{from='data/',to='logo'}", "directory mapping");
+    RejectMapping("'logo',{from='data',to='logo'}", "conflicting package inputs"); Console.WriteLine(new Deep().Who()); }\n");
+}
+
+void Main() {
     CheckLibraries();
     CheckDependencies();
-    Directory.Create("leaf/ui/icons");
-    File.WriteAllText("leaf/ui/icons/icon.txt", "icon");
-    File.WriteAllText("leaf/z42.toml", "[package]\nname='theme'\nversion='1.0.0'\n[resources]\nimages=['ui/']\n");
     Directory.Create("root/new");
+    File.Copy("middle-out/ncmid.zbin", "root/input.zbin");
     Directory.Create("root/old");
     File.WriteAllText("root/new/lib.so", "new");
     File.WriteAllText("root/old/lib.so", "old");
     File.WriteAllText("root/old/other.so", "other");
     File.WriteAllText("root/z42.toml", "[package]\nname='demo'\nversion='1.0.0'\n"
-        + "[dependencies]\ntheme={zpkg='1.0.0'}\n"
+        + "[managed]\nfiles=[{from='input.zbin',to='lib/renamed.zbin'}]\n"
         + "[[native.linux-x64]]\nlibc='glibc'\nmin_libc='2.9'\nfiles=['old/lib.so','old/other.so']\n"
-        + "[[native.linux-x64]]\nlibc='glibc'\nmin_libc='2.28'\nfiles=['new/lib.so']\n"
-        + "[native.android-arm64]\nfiles=['new/lib.so']\n");
+        + "[[native.linux-x64]]\nlibc='glibc'\nmin_libc='2.28'\nfiles=[{from='new/lib.so',to='native/lib.so'}]\n"
+        + "[native.android-arm64]\nfiles=[{from='new/lib.so',to='native/lib.so'}]\n");
     string id = Cache("root");
-    var missing = Restore(id, "phone", "android-arm64").Run();
-    if (missing.ExitCode == 0 || !missing.Stderr.Contains("missing cached dependency") || Directory.Exists("phone")) {
-        throw new Exception("missing dependency accepted");
-    }
-    Cache("leaf");
+    Package("unpack").Arg("root.zpkg").Arg("-o").Arg("mapped").Run().EnsureSuccess();
+    Check("mapped/native/lib.so", "new");
+    string manifest = File.ReadAllText("mapped/z42.toml");
+    if (!File.Exists("mapped/lib/renamed.zbin") || manifest.Contains("input.zbin") || manifest.Contains("new/lib.so")
+        || manifest.Contains("dependencies") || manifest.Contains("from")) { throw new Exception("pack inputs leaked"); }
     string corrupt = "0000000000000000000000000000000000000000000000000000000000000000";
     File.WriteAllText("cache/packages/" + corrupt + ".zpkg", "damaged");
     var verified = Package("verify").Arg(corrupt).Run();
@@ -111,5 +125,10 @@ void Main() {
     Check(icon, "edit");
     Check("desktop/payload/native/lib.so", "new");
     if (File.Exists("desktop/payload/native/other.so")) { throw new Exception("mixed native variants"); }
+    PrepareProject();
+    var ambiguous = Package("verify").Arg(id).Run();
+    if (ambiguous.ExitCode == 0 || !ambiguous.Stderr.Contains("ambiguous cached dependency")) {
+        throw new Exception("ambiguous library accepted");
+    }
     Console.WriteLine("package restore passed");
 }

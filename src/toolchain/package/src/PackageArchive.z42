@@ -14,6 +14,7 @@ using Z42.Zbc;
 public sealed class PackageArchive {
     public DistributionManifest Manifest;
     public string ManifestText;
+    internal List<string> Libraries = new List<string>();
     private TarEntry[] _entries;
 
     private PackageArchive(TarEntry[] entries) {
@@ -58,7 +59,7 @@ public sealed class PackageArchive {
                 parent = Path.GetDirectoryName(parent);
             }
         }
-        _validateManaged(this.Manifest, files);
+        this._validateManaged(this.Manifest, files);
     }
 
     internal static void CheckPath(string name) {
@@ -78,13 +79,12 @@ public sealed class PackageArchive {
     private static List<string> _paths(DistributionManifest m) {
         var paths = new List<string>();
         foreach (string p in m.Managed) { paths.Add(p); }
-        foreach (var dep in m.Dependencies) { if (dep.Kind == "zbin") { paths.Add(dep.Value); } }
         foreach (var group in m.Resources) { foreach (string p in group.Paths) { paths.Add(p); } }
         foreach (var target in m.Native) { foreach (string p in target.Files) { paths.Add(p); } }
         return paths;
     }
 
-    private static void _validateManaged(DistributionManifest m, Dictionary<string, TarEntry> files) {
+    private void _validateManaged(DistributionManifest m, Dictionary<string, TarEntry> files) {
         var binaries = new List<string>();
         foreach (string p in m.Managed) {
             if (p.EndsWith(".zbc")) {
@@ -93,10 +93,10 @@ public sealed class PackageArchive {
                 if (ZsymReader.Read(files[p].Content) == null) { throw new Exception("invalid symbols: " + p); }
             } else { binaries.Add(p); }
         }
-        foreach (var dep in m.Dependencies) { if (dep.Kind == "zbin") { binaries.Add(dep.Value); } }
         foreach (string p in binaries) {
             var info = ZpkgReader.Open(files[p].Content, p);
             if (info == null || info.Name == "") { throw new Exception("invalid compiled package: " + p); }
+            if (!info.IsExe) { this.Libraries.Add(info.Name + ".zbin"); }
             if (info.Packed) { continue; }
             foreach (string rel in ZpkgReader.ReadIndexedZbcRels(info)) {
                 CheckPath(rel);
@@ -120,8 +120,8 @@ public sealed class PackageArchive {
     // Pack only the selected release output. A workspace dist may contain unrelated projects.
     private static PackageArchive _project(string path) {
         var pm = ManifestLoader.Load(path);
-        if (pm.NativeCount != 0 || pm.DepCount != 0) {
-            throw new Exception("use a distribution directory for native files or explicit dependencies");
+        if (pm.NativeCount != 0) {
+            throw new Exception("use a distribution directory for native files");
         }
         return PackageArchive.Library(path, pm);
     }
@@ -181,7 +181,11 @@ public sealed class PackageArchive {
         if (File.Exists(root) && root.EndsWith(".toml")) { return _project(root); }
         string input = File.Exists(Path.Join(root, "z42.toml")) ? "z42.toml" : "manifest.toml";
         byte[] manifest = File.ReadAllBytes(Path.Join(root, input));
-        var m = DistributionManifest.ParseText(Utf8.GetString(manifest));
+        var layout = new PackageLayout();
+        string normalized = layout.Normalize(Utf8.GetString(manifest));
+        var m = DistributionManifest.ParseText(normalized);
+        if (m.Role == "library") { manifest = Utf8.GetBytes(normalized); }
+        var sources = new Dictionary<string, string>();
         if (input != "z42.toml" && m.Role == "library") { throw new Exception("library requires z42.toml"); }
         var names = new List<string>();
         if (m.Role != "library") {
@@ -190,10 +194,18 @@ public sealed class PackageArchive {
             }
         }
         foreach (string p in _paths(m)) {
-            if (!p.EndsWith("/")) { names.Add(p); continue; }
-            string dir = Path.Join(root, p);
+            string source = layout.Source(p);
+            if (!p.EndsWith("/")) {
+                PackageLayout.Record(sources, p, source);
+                names.Add(p);
+                continue;
+            }
+            string dir = Path.Join(root, source);
             foreach (string sub in Directory.EnumerateRecursive(dir)) {
-                if (!Directory.Exists(Path.Join(dir, sub))) { names.Add(p + sub.Replace("\\", "/")); }
+                if (Directory.Exists(Path.Join(dir, sub))) { continue; }
+                string suffix = sub.Replace("\\", "/");
+                PackageLayout.Record(sources, p + suffix, source + suffix);
+                names.Add(p + suffix);
             }
         }
         names.Sort();
@@ -204,7 +216,7 @@ public sealed class PackageArchive {
         foreach (string name in names) {
             if (name == last) { continue; }
             CheckPath(name);
-            string path = Path.Join(root, name);
+            string path = Path.Join(root, m.Role == "library" ? sources[name] : name);
             if (!File.Exists(path)) { throw new Exception("missing package file: " + name); }
             if (File.GetSize(path) > 268435456 - total) { throw new Exception("package exceeds 256 MiB"); }
             byte[] data = File.ReadAllBytes(path);

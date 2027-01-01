@@ -9,7 +9,6 @@ public sealed class DistributionManifest {
     public string Version = "";
     public string[] Managed = new string[0];
     public DistributionResource[] Resources = new DistributionResource[0];
-    public DistributionDependency[] Dependencies = new DistributionDependency[0];
     public DistributionNative[] Native = new DistributionNative[0];
     public string SourceGit = "";
     public string SourceRevision = "";
@@ -30,7 +29,7 @@ public sealed class DistributionManifest {
             return m;
         }
         if (m.Role != "library") { throw new TomlException("unknown package role: " + m.Role); }
-        _keys(root, "root", "package/source/dependencies/managed/resources/native");
+        _keys(root, "root", "package/source/managed/resources/native");
         _keys(pkg, "package", "name/version/role");
         TomlValue row = null;
         if (root.TryGet("managed", ref row)) {
@@ -48,7 +47,6 @@ public sealed class DistributionManifest {
             }
         }
         if (root.TryGet("native", ref row)) { m.Native = _nativeRows(row); }
-        if (root.TryGet("dependencies", ref row)) { m.Dependencies = _dependencies(row); }
         if (root.TryGet("source", ref row)) {
             _keys(row, "source", "git/rev/url/sha256");
             if (row.Keys().Length != 2) { throw new TomlException("source requires git + rev or url + sha256"); }
@@ -127,34 +125,6 @@ public sealed class DistributionManifest {
         return paths;
     }
 
-    private static DistributionDependency[] _dependencies(TomlValue row) {
-        if (!row.IsTable()) { throw new TomlException("expected [dependencies]"); }
-        string[] names = row.Keys();
-        var deps = new DistributionDependency[names.Length];
-        for (int i = 0; i < names.Length; i++) {
-            string name = names[i];
-            var entry = row.Get(name);
-            if (name.Trim() == "" || name.Contains(":")) { throw new TomlException("invalid dependency " + name); }
-            _keys(entry, name, "zpkg/source/zbin/rev");
-            string kind = "";
-            foreach (string key in entry.Keys()) {
-                if (key == "rev") { continue; }
-                if (kind != "") { throw new TomlException("multiple dependency sources: " + name); }
-                kind = key;
-            }
-            if (kind == "") { throw new TomlException("missing dependency source: " + name); }
-            string value = _required(entry, kind);
-            string rev = _optional(entry, "rev");
-            if (kind == "zbin") {
-                _path(value, false);
-                if (!value.EndsWith(".zbin")) { throw new TomlException("expected .zbin: " + name); }
-            }
-            if ((kind == "source") != (rev != "")) { throw new TomlException("only source requires rev: " + name); }
-            deps[i] = new DistributionDependency(name, kind, value, rev);
-        }
-        return deps;
-    }
-
     private static bool _validTarget(string tag) {
         int split = -1;
         for (int i = 0; i < tag.Length; i++) {
@@ -204,16 +174,6 @@ public sealed class DistributionResource {
     public string Name;
     public string[] Paths;
     public DistributionResource(string name, string[] paths) { this.Name = name; this.Paths = paths; }
-}
-
-public sealed class DistributionDependency {
-    public string Name;
-    public string Kind;
-    public string Value;
-    public string Revision;
-    public DistributionDependency(string name, string kind, string value, string revision) {
-        this.Name = name; this.Kind = kind; this.Value = value; this.Revision = revision;
-    }
 }
 
 public sealed class DistributionNative {

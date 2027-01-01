@@ -9,9 +9,10 @@
 | 文件 | 职责 |
 |---|---|
 | `src/PackageArchive.z42` | 收集清单声明的内容，读写和校验 TAR + Zstd 分发包 |
+| `src/PackageLayout.z42` | 将打包输入的 `from` 和 `to` 转换为包内相对路径 |
 | `src/PackageCache.z42` | 按 SHA-256 缓存、列出、重新校验和移除库分发包 |
 | `src/PackageTarget.z42` | 按目标平台、ABI 和版本选择完整的 Native 文件组 |
-| `src/PackageRestore.z42` | 从缓存恢复依赖闭包和资源，拒绝环、歧义和冲突 |
+| `src/PackageRestore.z42` | 按 `.zbin` 的 DEPS 从缓存恢复库和资源，拒绝歧义和冲突 |
 | `src/PackageSource.z42` | 独立获取固定 Git 提交或校验源码归档 |
 | `src/ReleaseIndex.z42` | 读取指定发行版的索引，查询三类资产 |
 | `src/ReleaseDownload.z42` | SDK 发行标签、HTTP 获取、摘要校验、解包和安装替换 |
