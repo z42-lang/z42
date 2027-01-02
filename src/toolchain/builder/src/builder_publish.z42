@@ -25,6 +25,10 @@ using Z42.Project;   // ManifestLocator —— 「工程清单在哪」的单一
 
 // Entry from builder_cli dispatch (`z42b publish <toml> [--rid <rid>] [--output <dir>]`).
 int _cmdPublishZ42b(PublishCommand r) {
+    if (r.Trim.Length > 0 && !r.SelfContained) {
+        ConsoleError.WriteLine("z42b publish: --trim requires --self-contained");
+        return 2;
+    }
     string rid = r.Rid == "host" ? _hostRid() : r.Rid;
     if (rid.Length == 0) {
         ConsoleError.WriteLine("z42b publish: --rid required (run via `z42 publish` to default to host)");

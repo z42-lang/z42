@@ -1,0 +1,11 @@
+[project]
+name = "trim.app"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[sources]
+include = ["main.z42"]
+
+[platform.desktop]
+link = "static"

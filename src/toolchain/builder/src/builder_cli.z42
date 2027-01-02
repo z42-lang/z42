@@ -167,6 +167,8 @@ sealed class BuildCommand : Command {
 }
 
 sealed class PublishCommand : Command {
+    [Option(description: "self-contained library trimming: off, report, safe or strict")]
+    public string Trim = "";
     [Argument(name: "project", description: "<project.z42.toml>")]
     public string Project = "";
 

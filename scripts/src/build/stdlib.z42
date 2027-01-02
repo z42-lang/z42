@@ -9,6 +9,8 @@
 // 冷自举：本代码跑在 xtask.zbin 里，xtask 及其 stdlib 须已存在——冷自举先下 nightly 种子、先建 xtask
 // （.github/actions/ci-bootstrap），步骤 1 再把种子落进树内布局。
 namespace Z42Xtask;
+using Std.Crypto;
+using Std.Encoding;
 
 // 把各成员 dist/*.zbin + *.zsym hard-link 汇聚到 flat view（VM 单目录查找点）。
 // 不写 namespace index（VM 扫目录读 NSPC，嵌入解析器读 zpkg NSPC）。
@@ -22,6 +24,16 @@ void _assembleStdlibFlatView(string root, string profile) {
         _linkAll(srcDir, flatDir, "*.zbin");
         _linkAll(srcDir, flatDir, "*.zsym");
     }
+    // Bind eligibility to these exact bytes. Adding a workspace member does not opt it in.
+    string catalog = "[package]\n";
+    foreach (var name in new string[]{ "z42.cli", "z42.harness", "z42.regex", "z42.toml", "z42.yaml" }) {
+        string path = Path.Join(flatDir, name + ".zbin");
+        if (File.Exists(path)) {
+            string hash = Hex.Encode(Blake3.HashLen(File.ReadAllBytes(path), 16));
+            catalog = catalog + "\"" + name + "\" = \"" + hash + "\"\n";
+        }
+    }
+    File.WriteAllText(Path.Join(flatDir, "z42-trim-v1.toml"), catalog);
 }
 
 // `build stdlib` 命令入口（同时被 build compiler / 多个 test stage 直接调用）。
