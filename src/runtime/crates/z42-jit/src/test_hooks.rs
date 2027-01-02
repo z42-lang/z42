@@ -90,6 +90,15 @@ pub unsafe fn slot_probe(engine: EngineHandle, fn_id: usize) -> (u32, bool) {
     rt.slot_probe(fn_id)
 }
 
+/// Return how many Tier-0 baseline code slabs have been unmapped after Tier-2 upgrades.
+///
+/// # Safety
+/// `engine` must be a live `EngineHandle` returned by `z42-jit`'s `create_engine`.
+pub unsafe fn tier0_reclaimed_slabs(engine: EngineHandle) -> usize {
+    let rt = unsafe { &*engine.cast::<JitRuntime>() };
+    rt.tier0_pool.stats().reclaimed_slabs
+}
+
 /// True iff slot `fn_id` already has a finalized native entry.
 ///
 /// # Safety

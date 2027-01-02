@@ -56,11 +56,14 @@ pub(crate) struct JitRuntime {
     pub(crate) services: ServiceBundle,
     pub(crate) module: ModuleHandle,
     pub(super) compiler_cfg: IrCompilerConfig,
+    pub(crate) tier0_pool: std::sync::Arc<crate::baseline::Tier0CodePool>,
+    baseline_helpers: crate::baseline::BaselineHelpers,
     pub(super) tier2: OnceLock<Option<Tier2Worker>>,
     pub(super) tier2_threshold: AtomicU32,
     pub(super) slots: SparseSegTable<JitSlot>,
     lazy: Mutex<LazyCompiler>,
     pub(crate) jit_threshold: u32,
+    eager_tier1: bool,
     pub(crate) interp_tierup: u32,
     osr_entries: Mutex<HashMap<(usize, usize), FnEntry>>,
     pub(crate) osr_threshold: u32,
@@ -142,6 +145,16 @@ impl NativeEngineRuntime for JitRuntime {
     unsafe fn sample_tier2_at_safepoint(&self, ctx: ThreadHandle) {
         unsafe { JitRuntime::sample_tier2_at_safepoint(self, ctx) };
     }
+
+    #[inline(always)]
+    fn enter_tier0_exec(&self) {
+        self.tier0_pool.enter_exec_raw();
+    }
+
+    #[inline(always)]
+    fn exit_tier0_exec(&self) {
+        self.tier0_pool.exit_exec_raw();
+    }
 }
 
 impl Drop for JitRuntime {
@@ -161,23 +174,28 @@ impl JitRuntime {
         config: AbiTierConfig,
     ) -> Result<Self, String> {
         let symbols = helpers::helper_symbols::<Self>(&services);
+        let baseline_helpers = crate::baseline::BaselineHelpers::from_services(&services);
         let compiler_cfg = IrCompilerConfig {
             profile: config.profile,
             debug_promote: config.debug_promote,
             _reserved: [0; 6],
         };
         let compiler = LazyCompiler::setup(services.layout, &symbols, compiler_cfg)?;
+        let eager_tier1 = config.threshold == 0;
         let jit_threshold = config.threshold.max(1);
         let tier2_threshold = jit_threshold.saturating_mul(DEFAULT_TIER2_MULTIPLIER);
         Ok(Self {
             services,
             module,
             compiler_cfg,
+            tier0_pool: std::sync::Arc::new(crate::baseline::Tier0CodePool::new()),
+            baseline_helpers,
             tier2: OnceLock::new(),
             tier2_threshold: AtomicU32::new(tier2_threshold),
             slots: SparseSegTable::new(),
             lazy: Mutex::new(compiler),
             jit_threshold,
+            eager_tier1,
             interp_tierup: config.interp_tierup,
             osr_entries: Mutex::new(HashMap::new()),
             osr_threshold: config.osr_threshold.max(1),
@@ -186,6 +204,11 @@ impl JitRuntime {
             #[cfg(feature = "test-hooks")]
             busy_deferrals_count: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    #[inline(always)]
+    pub(crate) fn enter_tier0_exec(&self) -> crate::baseline::Tier0ExecGuard<'_> {
+        self.tier0_pool.enter_exec()
     }
 
     #[inline]
@@ -275,6 +298,43 @@ impl JitRuntime {
         if prep_st != ComponentStatus::OK {
             slot.state.store(SLOT_REJECTED, Ordering::Relaxed);
             return None;
+        }
+
+        // Fast path: single-pass Tier 0 baseline JIT for tiered compilation (`thr > 0`).
+        // Eligible functions compile directly into reclaimable Tier 0 slabs without acquiring
+        // Cranelift's lock, and upgrade to Tier 2 (`opt_level = "speed"`) on hotness,
+        // reclaiming Tier 0 slab memory upon upgrade. Explicit eager compiles (`thr == 0`)
+        // continue directly to Cranelift Tier 1.
+        #[cfg(feature = "test-hooks")]
+        let allow_tier0 =
+            thr > 0 && !self.eager_tier1 && !self.busy_deferrals_enabled.load(Ordering::Relaxed);
+        #[cfg(not(feature = "test-hooks"))]
+        let allow_tier0 = thr > 0 && !self.eager_tier1;
+        if allow_tier0 {
+            #[cfg(feature = "test-hooks")]
+            let t0_start = std::time::Instant::now();
+            if let Some(entry) = self.try_compile_tier0(ctx, id, func, &info) {
+                let compiled_fresh = match slot.entry.set(entry) {
+                    Ok(()) => true,
+                    Err(dup) => {
+                        if let Some(slab_id) = dup.code.take_tier0_slab_id() {
+                            self.tier0_pool
+                                .release(crate::baseline::Tier0CodeHandle::from_slab_id(slab_id));
+                        }
+                        false
+                    }
+                };
+                if compiled_fresh {
+                    unsafe { (self.services.dispatch.notify_compiled)(ctx, func) };
+                }
+                #[cfg(feature = "test-hooks")]
+                crate::test_hooks::record_first_touch(crate::test_hooks::FirstTouch {
+                    prepare: t0_start.duration_since(preparing),
+                    wait: std::time::Duration::ZERO,
+                    compile: compiled_fresh.then(|| t0_start.elapsed()),
+                });
+                return slot.entry.get();
+            }
         }
 
         #[cfg(feature = "test-hooks")]
@@ -789,6 +849,73 @@ fn empty_func_info(unresolved: u32) -> AbiJitFuncInfo {
     }
 }
 
+use z42_rs::engine::native::frame::IrFuncMeta;
+
+impl JitRuntime {
+    fn try_compile_tier0(
+        &self,
+        ctx: ThreadHandle,
+        id: usize,
+        func: FuncHandle,
+        info: &AbiJitFuncInfo,
+    ) -> Option<FnEntry> {
+        let mut lowered = AbiLoweredIr {
+            handle: core::ptr::null_mut(),
+            ir: IrFunction::EMPTY,
+        };
+        let st = unsafe { (self.services.dispatch.lower_for_jit)(ctx, self.module, func, &mut lowered) };
+        if st != ComponentStatus::OK {
+            if !lowered.handle.is_null() {
+                unsafe { (self.services.dispatch.drop_lowered_ir)(lowered.handle) };
+            }
+            return None;
+        }
+        let t0 = std::time::Instant::now();
+        let compiled = crate::baseline::compile_tier0(
+            &self.tier0_pool,
+            &lowered.ir,
+            &self.services.layout,
+            &self.baseline_helpers,
+        );
+        let meta = match compiled {
+            Ok(Some(_)) => Some(IrFuncMeta::extract(&lowered.ir, None)),
+            _ => None,
+        };
+        if !lowered.handle.is_null() {
+            unsafe { (self.services.dispatch.drop_lowered_ir)(lowered.handle) };
+        }
+        let (Ok(Some((rx_ptr, handle))), Some(meta)) = (compiled, meta) else {
+            return None;
+        };
+        // Conservative all-ones GC root mask: Tier 0 keeps every register tagged in `frame.regs`.
+        unsafe { (self.services.frame.set_jit_gc_root_mask)(func, u64::MAX, u64::MAX) };
+        unsafe {
+            (self.services.frame.record_compile_stats)(ctx, 1, t0.elapsed().as_micros() as u64);
+        }
+        let forward =
+            (info.forward_token != self.services.layout.unresolved_token).then_some(info.forward_token);
+        Some(FnEntry {
+            code: FnCodeSlot::new_tier0(rx_ptr, handle.slab_id()),
+            fn_id: u32::try_from(id).unwrap_or(u32::MAX),
+            max_reg: info.max_reg as usize,
+            param_count: info.param_count as usize,
+            func,
+            forward,
+            has_direct_field_reader: info.has_direct_field_reader != 0,
+            scalar_leaf: meta.scalar_leaf,
+            field_expr: meta.field_expr,
+            guarded_append: meta.guarded_append,
+            guarded_index_get: meta.guarded_index_get,
+            guarded_field_get: meta.guarded_field_get,
+            guarded_key_get: meta.guarded_key_get,
+            core_vcall: meta.core_vcall || forward.is_some() || info.has_direct_field_reader != 0,
+            has_async_builtin: meta.has_async_builtin,
+            call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
+            barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
+        })
+    }
+}
+
 fn compile_under_lock(
     services: &ServiceBundle,
     module: ModuleHandle,
@@ -818,58 +945,7 @@ fn compile_under_lock(
     if st != ComponentStatus::OK {
         return Err(format!("lower_for_jit failed: status {}", st.0));
     }
-    let core_vcall = lowered.ir.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD != 0;
-    let has_async_builtin = z42_rs::engine::native::ref_args::ir_has_async_builtin(&lowered.ir);
-    let scalar_leaf = if osr_entry.is_none() {
-        z42_rs::engine::scalar::ScalarIntLeaf::from_vcall_ir(&lowered.ir)
-    } else {
-        None
-    };
-    let field_expr = if osr_entry.is_none() && scalar_leaf.is_none() {
-        z42_rs::engine::scalar::VCallFieldExpr::from_vcall_ir(&lowered.ir)
-    } else {
-        None
-    };
-    let guarded_append = osr_entry
-        .is_none()
-        .then(|| {
-            z42_rs::engine::append::GuardedAppend::from_ir(
-                &lowered.ir,
-                lowered.ir.max_reg.saturating_add(1),
-            )
-        })
-        .flatten()
-        .map(std::sync::Arc::new);
-    let guarded_index_get = osr_entry
-        .is_none()
-        .then(|| {
-            z42_rs::engine::index_get::GuardedIndexGet::from_ir(
-                &lowered.ir,
-                lowered.ir.max_reg.saturating_add(1),
-            )
-        })
-        .flatten()
-        .map(std::sync::Arc::new);
-    let guarded_field_get = osr_entry
-        .is_none()
-        .then(|| {
-            z42_rs::engine::guarded_field::GuardedFieldGet::from_ir(
-                &lowered.ir,
-                lowered.ir.max_reg.saturating_add(1),
-            )
-        })
-        .flatten()
-        .map(std::sync::Arc::new);
-    let guarded_key_get = osr_entry
-        .is_none()
-        .then(|| {
-            z42_rs::engine::guarded_key::GuardedKeyGet::from_ir(
-                &lowered.ir,
-                lowered.ir.max_reg.saturating_add(1),
-            )
-        })
-        .flatten()
-        .map(std::sync::Arc::new);
+    let meta = IrFuncMeta::extract(&lowered.ir, osr_entry);
     let res = compiler.compile_fn_with_mask(&lowered.ir, osr_entry);
     if !lowered.handle.is_null() {
         unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
@@ -880,14 +956,14 @@ fn compile_under_lock(
         }
         (
             ptr,
-            core_vcall,
-            has_async_builtin,
-            scalar_leaf,
-            field_expr,
-            guarded_append,
-            guarded_index_get,
-            guarded_field_get,
-            guarded_key_get,
+            meta.core_vcall,
+            meta.has_async_builtin,
+            meta.scalar_leaf,
+            meta.field_expr,
+            meta.guarded_append,
+            meta.guarded_index_get,
+            meta.guarded_field_get,
+            meta.guarded_key_get,
         )
     })
 }

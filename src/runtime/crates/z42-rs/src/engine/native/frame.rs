@@ -341,7 +341,7 @@ pub unsafe fn frame_recv0(frame: *const NativeFrame) -> *const AbiValue {
 pub struct FnCodeSlot {
     ptr: core::sync::atomic::AtomicPtr<u8>,
     tier: core::sync::atomic::AtomicU8,
-    ic_patch: std::sync::Mutex<(u8, Vec<usize>)>,
+    ic_patch: std::sync::Mutex<(u8, Vec<usize>, Option<u32>)>,
 }
 
 impl FnCodeSlot {
@@ -349,8 +349,26 @@ impl FnCodeSlot {
         std::sync::Arc::new(Self {
             ptr: core::sync::atomic::AtomicPtr::new(ptr.cast_mut()),
             tier: core::sync::atomic::AtomicU8::new(initial_tier),
-            ic_patch: std::sync::Mutex::new((initial_tier, Vec::new())),
+            ic_patch: std::sync::Mutex::new((initial_tier, Vec::new(), None)),
         })
+    }
+
+    pub fn new_tier0(ptr: *const u8, tier0_slab_id: u32) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            ptr: core::sync::atomic::AtomicPtr::new(ptr.cast_mut()),
+            tier: core::sync::atomic::AtomicU8::new(0),
+            ic_patch: std::sync::Mutex::new((0, Vec::new(), Some(tier0_slab_id))),
+        })
+    }
+
+    /// Take the owned Tier 0 slab id (used if a concurrent `OnceLock::set` race drops a
+    /// duplicate entry so its Tier 0 slab refcount is immediately returned to `Tier0CodePool`).
+    pub fn take_tier0_slab_id(&self) -> Option<u32> {
+        let mut guard = match self.ic_patch.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        guard.2.take()
     }
 
     #[inline(always)]
@@ -364,7 +382,12 @@ impl FnCodeSlot {
     }
 
     /// Publish `self`'s current code pointer into an inline IC slot (`JitDirectCallIc` /
-    /// `JitVCallDirectIc`) and register `target` for live atomic patching if still at Tier 1.
+    /// `JitVCallDirectIc`) and register `target` for live atomic patching if below Tier 2.
+    ///
+    /// Tier 0 pointers are intentionally not published into direct-call ICs so that every
+    /// Tier 0 invocation passes through `call_entry` under `Tier0ExecGuard`, allowing safe
+    /// slab reclamation as soon as Tier 2 replaces Tier 0. The IC slot is still registered
+    /// so `upgrade_tier2` patches it immediately when Tier 2 finishes.
     pub fn bind_ic_code_ptr(&self, target: &core::sync::atomic::AtomicPtr<u8>) {
         use core::sync::atomic::Ordering;
         if self.tier() >= 2 {
@@ -375,8 +398,10 @@ impl FnCodeSlot {
             Ok(g) => g,
             Err(p) => p.into_inner(),
         };
-        let cur = self.ptr.load(Ordering::Relaxed);
-        target.store(cur, Ordering::Release);
+        if guard.0 >= 1 {
+            let cur = self.ptr.load(Ordering::Relaxed);
+            target.store(cur, Ordering::Release);
+        }
         if guard.0 < 2 {
             let addr = core::ptr::from_ref(target) as usize;
             if !guard.1.contains(&addr) {
@@ -385,12 +410,13 @@ impl FnCodeSlot {
         }
     }
 
-    /// Atomically replace Tier-1 code with Tier-2 `opt_level = "speed"` code and patch all
-    /// registered inline direct-call IC slots.
+    /// Atomically replace Tier 0 / Tier 1 code with Tier 2 `opt_level = "speed"` code, patch
+    /// all registered inline direct-call IC slots, and return any retired Tier 0 slab id
+    /// so the caller can release it back to its Tier 0 code pool.
     ///
     /// # Safety
     /// `new_ptr` must be a finalized executable `JitFn` entry with identical ABI and lifetime >= `self`.
-    pub unsafe fn upgrade_tier2(&self, new_ptr: *const u8) {
+    pub unsafe fn upgrade_tier2(&self, new_ptr: *const u8) -> Option<u32> {
         use core::sync::atomic::{AtomicPtr, Ordering};
         let mut guard = match self.ic_patch.lock() {
             Ok(g) => g,
@@ -405,6 +431,7 @@ impl FnCodeSlot {
             slot.store(patched, Ordering::Release);
         }
         guard.1 = Vec::new();
+        guard.2.take()
     }
 }
 
@@ -492,6 +519,66 @@ impl ResumeEntry {
             .iter()
             .position(|&(b, i)| b == resume_block && i == resume_instr)
             .and_then(|idx| i32::try_from(idx).ok())
+    }
+}
+
+/// Fast-path metadata extracted once from lowered IR for both Tier 0 and Tier 1 entries.
+pub struct IrFuncMeta {
+    pub core_vcall: bool,
+    pub has_async_builtin: bool,
+    pub scalar_leaf: Option<ScalarIntLeaf>,
+    pub field_expr: Option<crate::engine::scalar::VCallFieldExpr>,
+    pub guarded_append: Option<std::sync::Arc<crate::engine::append::GuardedAppend>>,
+    pub guarded_index_get: Option<std::sync::Arc<crate::engine::index_get::GuardedIndexGet>>,
+    pub guarded_field_get: Option<std::sync::Arc<crate::engine::guarded_field::GuardedFieldGet>>,
+    pub guarded_key_get: Option<std::sync::Arc<crate::engine::guarded_key::GuardedKeyGet>>,
+}
+
+impl IrFuncMeta {
+    pub fn extract(ir: &crate::engine::ir::IrFunction, osr_entry: Option<usize>) -> Self {
+        let core_vcall = ir.method_flags & crate::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD != 0;
+        let has_async_builtin = super::ref_args::ir_has_async_builtin(ir);
+        let scalar_leaf = if osr_entry.is_none() {
+            ScalarIntLeaf::from_vcall_ir(ir)
+        } else {
+            None
+        };
+        let field_expr = if osr_entry.is_none() && scalar_leaf.is_none() {
+            crate::engine::scalar::VCallFieldExpr::from_vcall_ir(ir)
+        } else {
+            None
+        };
+        let max_regs = ir.max_reg.saturating_add(1);
+        let guarded_append = osr_entry
+            .is_none()
+            .then(|| crate::engine::append::GuardedAppend::from_ir(ir, max_regs))
+            .flatten()
+            .map(std::sync::Arc::new);
+        let guarded_index_get = osr_entry
+            .is_none()
+            .then(|| crate::engine::index_get::GuardedIndexGet::from_ir(ir, max_regs))
+            .flatten()
+            .map(std::sync::Arc::new);
+        let guarded_field_get = osr_entry
+            .is_none()
+            .then(|| crate::engine::guarded_field::GuardedFieldGet::from_ir(ir, max_regs))
+            .flatten()
+            .map(std::sync::Arc::new);
+        let guarded_key_get = osr_entry
+            .is_none()
+            .then(|| crate::engine::guarded_key::GuardedKeyGet::from_ir(ir, max_regs))
+            .flatten()
+            .map(std::sync::Arc::new);
+        Self {
+            core_vcall,
+            has_async_builtin,
+            scalar_leaf,
+            field_expr,
+            guarded_append,
+            guarded_index_get,
+            guarded_field_get,
+            guarded_key_get,
+        }
     }
 }
 
@@ -817,9 +904,21 @@ pub unsafe fn call_entry<R: NativeEngineRuntime>(
     entry: &FnEntry,
     frame: &mut NativeFrame,
 ) -> NativeOutcome {
-    if entry.tier() == 1 && entry.fn_id != u32::MAX {
+    let tier = entry.tier();
+    if tier < 2 && entry.fn_id != u32::MAX {
         rt.note_tier2_hotness(ctx, entry.fn_id as usize, 1);
     }
+    struct Tier0ExecScope<'a, R: NativeEngineRuntime>(&'a R);
+    impl<R: NativeEngineRuntime> Drop for Tier0ExecScope<'_, R> {
+        #[inline(always)]
+        fn drop(&mut self) {
+            self.0.exit_tier0_exec();
+        }
+    }
+    let _t0_guard = (tier == 0).then(|| {
+        rt.enter_tier0_exec();
+        Tier0ExecScope(rt)
+    });
     let n = entry.param_count.min(frame.regs.len);
     if !frame.regs.ptr.is_null() {
         for i in 0..n {

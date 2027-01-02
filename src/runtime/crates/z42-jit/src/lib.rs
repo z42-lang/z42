@@ -24,6 +24,19 @@ mod code_slab;
     any(target_arch = "x86_64", target_arch = "aarch64"),
     any(
         target_os = "linux",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android",
+        all(target_os = "ios", target_abi = "sim")
+    )
+))]
+mod baseline;
+
+#[cfg(all(
+    feature = "jit",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    any(
+        target_os = "linux",
         target_os = "android",
         target_os = "macos",
         target_os = "windows"

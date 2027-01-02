@@ -61,4 +61,12 @@ pub trait NativeEngineRuntime: Sync + Sized + 'static {
     /// `ctx` must be a live Core `VmContext` on a VM where `Self` is installed.
     #[inline(always)]
     unsafe fn sample_tier2_at_safepoint(&self, _ctx: ThreadHandle) {}
+
+    /// Enter a Tier 0 baseline-JIT execution scope (used for quiescent-point slab reclamation).
+    #[inline(always)]
+    fn enter_tier0_exec(&self) {}
+
+    /// Exit a Tier 0 baseline-JIT execution scope and reclaim retired slabs when quiescent.
+    #[inline(always)]
+    fn exit_tier0_exec(&self) {}
 }

@@ -339,3 +339,35 @@ void test_file_read_lines_reopens_for_each_pass() {
         if (File.Exists(path)) File.Delete(path);
     }
 }
+
+IEnumerable<int> _infiniteInts(int start) {
+    int n = start;
+    while (true) {
+        yield return n;
+        n++;
+    }
+}
+
+[Test]
+void test_lazy_yield_combinators_on_infinite_stream() {
+    int[] slice = new Sequence<int>(_infiniteInts(1))
+        .Skip(2)
+        .SkipWhile((int x) => x < 5)
+        .TakeWhile((int x) => x < 9)
+        .ToArray();
+    Assert.Equal(4, slice.Length);
+    Assert.Equal(5, slice[0]);
+    Assert.Equal(6, slice[1]);
+    Assert.Equal(7, slice[2]);
+    Assert.Equal(8, slice[3]);
+
+    int[] combined = Sequence<int>.Repeat(7, 2)
+        .Concat(Sequence<int>.FromArray(new int[] { 1, 2 }))
+        .SelectMany<int>((int x) => Sequence<int>.Repeat(x, 2))
+        .ToArray();
+    Assert.Equal(8, combined.Length);
+    Assert.Equal(7, combined[0]);
+    Assert.Equal(7, combined[3]);
+    Assert.Equal(1, combined[4]);
+    Assert.Equal(2, combined[7]);
+}

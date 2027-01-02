@@ -15,7 +15,7 @@ foreach (string s in names)      { /* ... */ }   // 也可以写显式类型
 - 直接遍历整数[范围](control-flow.md#foreach)时，`foreach (var i in 0..n)` 和显式 `int` 循环会编译为计数循环。先把范围保存到变量再遍历时，使用枚举器。`0..n` 不包含 `n`，`0..=n` 包含 `n`。
 - 循环体里可以用 `break` / `continue`。
 - 非 `ref` 的 `foreach` 迭代变量为只读，循环体内重新赋值报编译错误（需要原地修改请使用 `foreach (ref var x in ...)`）。
-- 返回 `IEnumerable<T>` 或 `IEnumerator<T>` 的函数/方法支持 `yield return expr;` 与 `yield break;` 生成器语法。
+- 返回 `IEnumerable<T>` 或 `IEnumerator<T>` 的函数/方法支持 `yield return expr;` 与 `yield break;` 惰性状态机生成器：调用时不立即执行函数体，每次 `MoveNext()` 按需推进到下一个 `yield return`（支持无限序列），`IEnumerable<T>` 每次 `GetEnumerator()` 产生独立枚举状态，提前 `break` / `Dispose()` 或异常退出时自动执行活动中的 `using` / `finally` 清理块。
 
 ## 原地更新数组
 

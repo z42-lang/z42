@@ -1,0 +1,299 @@
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.Symbols;
+using Z42.Syntax;
+
+internal sealed partial class YieldStateMachine {
+    private void _lowerStmt(Stmt s) {
+        if (s == null) { return; }
+        if (s is ReturnStmt r) { this._lowerReturn(r); return; }
+        if (s is VarDeclStmt v) { this._hoistVar(v); return; }
+        if (s is BreakStmt && this._loopDepth > 0) {
+            this._emitBreakOrCont(this._breakStack[this._loopDepth - 1], s.Span);
+            return;
+        }
+        if (s is ContinueStmt && this._loopDepth > 0) {
+            this._emitBreakOrCont(this._contStack[this._loopDepth - 1], s.Span);
+            return;
+        }
+        if (!YieldLower.ContainsYield(s) && !(this._loopDepth > 0 && YieldStateMachine._hasUnboundJump(s))) {
+            this._emit(s);
+            return;
+        }
+        if (s is BlockStmt b) { this._lowerBlock(b); return; }
+        if (s is IfStmt f) { this._lowerIf(f); return; }
+        if (s is WhileStmt w) { this._lowerWhile(w); return; }
+        if (s is DoWhileStmt dw) { this._lowerDoWhile(dw); return; }
+        if (s is ForStmt fr) { this._lowerFor(fr); return; }
+        if (s is ForeachStmt fe) { this._lowerForeach(fe); return; }
+        if (s is UsingStmt u) { this._lowerUsing(u, u.Body); return; }
+        if (s is TryCatchStmt ts) { this._lowerTry(ts); return; }
+        this._emit(s);
+    }
+
+    private void _emitBreakOrCont(int targetState, Span sp) {
+        for (int i = this._finDepth - 1; i >= 0; i--) {
+            if (this._finStack[i].LoopDepth >= this._loopDepth) {
+                this._emit(this._finStack[i].Body);
+            }
+        }
+        this._emitGoto(targetState, sp);
+    }
+
+    private void _lowerReturn(ReturnStmt r) {
+        if (r.YieldKind == 1) {
+            int nextState = this._allocState();
+            Expr curSlot = new IndexExpr(new IdentExpr("$__cur", r.Span), new Expr[] { new IntLitExpr("0", r.Span) }, 1, r.Span);
+            this._emit(new ExprStmt(new AssignExpr("=", curSlot, r.Value, r.Span), r.Span));
+            this._emit(this._setStateStmt(nextState, r.Span));
+            this._emit(new ReturnStmt(true, new BoolLitExpr(true, r.Span), r.Span));
+            this._cur = nextState;
+            return;
+        }
+        if (r.YieldKind == 2) {
+            for (int i = this._finDepth - 1; i >= 0; i--) {
+                this._emit(this._finStack[i].Body);
+            }
+            this._emitEnd(r.Span);
+            this._cur = this._allocState();
+            return;
+        }
+        this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
+            "cannot use `return` inside an iterator method; use `yield break` instead", r.Span);
+        this._emitEnd(r.Span);
+    }
+
+    private void _hoistVar(VarDeclStmt v) {
+        Span sp = v.Span;
+        Z42Type vt = this._resolveVarType(v);
+        if (!this._hoistedNames.ContainsKey(v.Name)) {
+            this._hoistedNames.Put(v.Name, vt);
+            this._probeEnv.Define(v.Name, vt);
+            TypeExpr te = new ResolvedTypeExpr(vt, sp);
+            Stmt decl = new VarDeclStmt(te, v.Name, new DefaultExpr(te, sp), sp);
+            if (this._hoistedCount == this._hoisted.Length) {
+                Stmt[] nb = new Stmt[this._hoisted.Length * 2];
+                Array.Copy(this._hoisted, nb, this._hoistedCount);
+                this._hoisted = nb;
+            }
+            this._hoisted[this._hoistedCount] = decl;
+            this._hoistedCount = this._hoistedCount + 1;
+        }
+        if (v.Init != null) {
+            this._emit(new ExprStmt(new AssignExpr("=", new IdentExpr(v.Name, sp), v.Init, sp), sp));
+        }
+    }
+
+    private Z42Type _resolveVarType(VarDeclStmt v) {
+        bool isVar = (v.Type is NamedType) && (v.Type as NamedType).Name == "var";
+        if (!isVar) { return this._probeEnv.ResolveType(v.Type); }
+        if (v.Init == null) { return new Z42UnknownType(); }
+        int mark = this._tc._diags.Count();
+        BoundExpr probe = this._tc._expr._bindExpr(v.Init, this._probeEnv);
+        this._tc._diags.TruncateTo(mark);
+        return probe.Type();
+    }
+
+    private void _lowerBlock(BlockStmt b) {
+        for (int i = 0; i < b.Count; i++) {
+            if (b.Stmts[i] is UsingStmt su && su.IsScoped) {
+                int restN = b.Count - i - 1;
+                Stmt[] restArr = new Stmt[restN];
+                for (int r = 0; r < restN; r++) { restArr[r] = b.Stmts[i + 1 + r]; }
+                this._lowerUsing(su, new BlockStmt(restArr, restN, su.Span));
+                return;
+            }
+            this._lowerStmt(b.Stmts[i]);
+        }
+    }
+
+    private void _lowerIf(IfStmt f) {
+        int thenS = this._allocState();
+        int joinS = this._allocState();
+        int elseS = f.HasElse ? this._allocState() : joinS;
+        Stmt goThen = new BlockStmt(new Stmt[] { this._setStateStmt(thenS, f.Span), new ContinueStmt(f.Span) }, 2, f.Span);
+        Stmt goElse = new BlockStmt(new Stmt[] { this._setStateStmt(elseS, f.Span), new ContinueStmt(f.Span) }, 2, f.Span);
+        this._emit(new IfStmt(f.Cond, goThen, true, goElse, f.Span));
+        this._cur = thenS;
+        this._lowerStmt(f.Then);
+        this._emitGoto(joinS, f.Span);
+        if (f.HasElse) {
+            this._cur = elseS;
+            this._lowerStmt(f.Else);
+            this._emitGoto(joinS, f.Span);
+        }
+        this._cur = joinS;
+    }
+
+    private void _lowerWhile(WhileStmt w) {
+        int headS = this._allocState();
+        int bodyS = this._allocState();
+        int exitS = this._allocState();
+        this._emitGoto(headS, w.Span);
+        this._cur = headS;
+        Stmt goBody = new BlockStmt(new Stmt[] { this._setStateStmt(bodyS, w.Span), new ContinueStmt(w.Span) }, 2, w.Span);
+        Stmt goExit = new BlockStmt(new Stmt[] { this._setStateStmt(exitS, w.Span), new ContinueStmt(w.Span) }, 2, w.Span);
+        this._emit(new IfStmt(w.Cond, goBody, true, goExit, w.Span));
+        this._pushLoop(exitS, headS);
+        this._cur = bodyS;
+        this._lowerStmt(w.Body);
+        this._emitGoto(headS, w.Span);
+        this._popLoop();
+        this._cur = exitS;
+    }
+
+    private void _lowerDoWhile(DoWhileStmt dw) {
+        int bodyS = this._allocState();
+        int condS = this._allocState();
+        int exitS = this._allocState();
+        this._emitGoto(bodyS, dw.Span);
+        this._pushLoop(exitS, condS);
+        this._cur = bodyS;
+        this._lowerStmt(dw.Body);
+        this._emitGoto(condS, dw.Span);
+        this._popLoop();
+        this._cur = condS;
+        Stmt goBody = new BlockStmt(new Stmt[] { this._setStateStmt(bodyS, dw.Span), new ContinueStmt(dw.Span) }, 2, dw.Span);
+        Stmt goExit = new BlockStmt(new Stmt[] { this._setStateStmt(exitS, dw.Span), new ContinueStmt(dw.Span) }, 2, dw.Span);
+        this._emit(new IfStmt(dw.Cond, goBody, true, goExit, dw.Span));
+        this._cur = exitS;
+    }
+
+    private void _lowerFor(ForStmt fr) {
+        if (fr.HasInit) { this._lowerStmt(fr.Init); }
+        int condS = this._allocState();
+        int bodyS = this._allocState();
+        int incrS = this._allocState();
+        int exitS = this._allocState();
+        this._emitGoto(condS, fr.Span);
+        this._cur = condS;
+        if (fr.HasCond) {
+            Stmt goBody = new BlockStmt(new Stmt[] { this._setStateStmt(bodyS, fr.Span), new ContinueStmt(fr.Span) }, 2, fr.Span);
+            Stmt goExit = new BlockStmt(new Stmt[] { this._setStateStmt(exitS, fr.Span), new ContinueStmt(fr.Span) }, 2, fr.Span);
+            this._emit(new IfStmt(fr.Cond, goBody, true, goExit, fr.Span));
+        } else {
+            this._emitGoto(bodyS, fr.Span);
+        }
+        this._pushLoop(exitS, incrS);
+        this._cur = bodyS;
+        this._lowerStmt(fr.Body);
+        this._emitGoto(incrS, fr.Span);
+        this._popLoop();
+        this._cur = incrS;
+        if (fr.HasIncr) { this._emit(new ExprStmt(fr.Incr, fr.Span)); }
+        this._emitGoto(condS, fr.Span);
+        this._cur = exitS;
+    }
+
+    private void _lowerForeach(ForeachStmt fe) {
+        Span sp = fe.Span;
+        int mark = this._tc._diags.Count();
+        BoundExpr iterProbe = this._tc._expr._bindExpr(fe.Iter, this._probeEnv);
+        this._tc._diags.TruncateTo(mark);
+        Z42Type ct0 = iterProbe.Type();
+        ForeachPlan plan = ForeachProtocol.Resolve(this._probeEnv.Symbols, ct0);
+        int id = this._tmpSeq;
+        this._tmpSeq = this._tmpSeq + 1;
+        if ((ct0 is Z42ArrayType) || plan.Path == ForeachPlan.Index) {
+            this._lowerForeachIndexed(fe, plan, ct0 is Z42ArrayType, id, sp);
+            return;
+        }
+        string eName = "$__ye_" + id.ToString();
+        TypeExpr varTy = new NamedType("var", new TypeExpr[0], 0, sp);
+        Expr getEnum = new CallExpr(new MemberExpr(fe.Iter, ProtocolNames.GetEnumerator, sp), new Expr[0], 0, sp);
+        Expr moveNext = new CallExpr(new MemberExpr(new IdentExpr(eName, sp), ProtocolNames.MoveNext, sp), new Expr[0], 0, sp);
+        Expr curGet = new MemberExpr(new IdentExpr(eName, sp), ProtocolNames.Current, sp);
+        Stmt declX = new VarDeclStmt(fe.Type, fe.Name, curGet, sp);
+        Stmt loop = new WhileStmt(moveNext, new BlockStmt(new Stmt[] { declX, fe.Body }, 2, sp), sp);
+        if (plan.Disposable) {
+            UsingStmt u = new UsingStmt(true, varTy, eName, getEnum, false, loop, sp);
+            this._lowerUsing(u, loop);
+        } else {
+            this._hoistVar(new VarDeclStmt(varTy, eName, getEnum, sp));
+            this._lowerStmt(loop);
+        }
+    }
+
+    private void _lowerForeachIndexed(ForeachStmt fe, ForeachPlan plan, bool isArray, int id, Span sp) {
+        string cName = "$__yc_" + id.ToString();
+        string iName = "$__yi_" + id.ToString();
+        this._hoistVar(new VarDeclStmt(new NamedType("var", new TypeExpr[0], 0, sp), cName, fe.Iter, sp));
+        Expr countExpr;
+        if (isArray) {
+            countExpr = new MemberExpr(new IdentExpr(cName, sp), "Length", sp);
+        } else {
+            string m = plan.CountMember;
+            bool prop = !plan.CountIsField && m.StartsWith(ProtocolNames.GetterPrefix);
+            if (prop) { m = m.Substring(ProtocolNames.GetterPrefix.Length); }
+            countExpr = new MemberExpr(new IdentExpr(cName, sp), m, sp);
+            if (!prop && !plan.CountIsField) { countExpr = new CallExpr(countExpr, new Expr[0], 0, sp); }
+        }
+        Stmt init = new VarDeclStmt(new NamedType("int", new TypeExpr[0], 0, sp), iName, new IntLitExpr("0", sp), sp);
+        Expr cond = new BinaryExpr("<", new IdentExpr(iName, sp), countExpr, sp);
+        Expr incr = new AssignExpr("=", new IdentExpr(iName, sp),
+            new BinaryExpr("+", new IdentExpr(iName, sp), new IntLitExpr("1", sp), sp), sp);
+        Expr read = new IndexExpr(new IdentExpr(cName, sp), new Expr[] { new IdentExpr(iName, sp) }, 1, sp);
+        Stmt bind = new VarDeclStmt(fe.Type, fe.Name, read, sp);
+        ForStmt fr = new ForStmt(true, init, true, cond, true, incr, new BlockStmt(new Stmt[] { bind, fe.Body }, 2, sp), sp);
+        this._lowerFor(fr);
+    }
+
+    private void _lowerUsing(UsingStmt u, Stmt body) {
+        Span sp = u.Span;
+        int id = this._tmpSeq;
+        this._tmpSeq = this._tmpSeq + 1;
+        string rName = (u.HasDecl && u.Name != "_" && u.Name != "") ? u.Name : ("$__yu_" + id.ToString());
+        TypeExpr rTy = u.HasDecl ? u.Type : new NamedType("var", new TypeExpr[0], 0, sp);
+        VarDeclStmt decl = new VarDeclStmt(rTy, rName, u.Init, sp);
+        Z42Type rt = this._resolveVarType(decl);
+        this._hoistVar(decl);
+        Expr dispCall = new CallExpr(new MemberExpr(new IdentExpr(rName, sp), ProtocolNames.Dispose, sp), new Expr[0], 0, sp);
+        Stmt dispBlk = new BlockStmt(new Stmt[] { new ExprStmt(dispCall, sp) }, 1, sp);
+        Stmt fin = dispBlk;
+        if (!TypeFacts.IsNonNullableValueType(rt)) {
+            Expr notNull = new BinaryExpr("!=", new IdentExpr(rName, sp), new NullLitExpr(sp), sp);
+            fin = new IfStmt(notNull, dispBlk, false, new BlockStmt(new Stmt[0], 0, sp), sp);
+        }
+        TryCatchStmt ts = new TryCatchStmt(body, new CatchClause[0], 0, true, fin, sp);
+        this._lowerTry(ts);
+    }
+
+    private void _lowerTry(TryCatchStmt ts) {
+        Span sp = ts.Span;
+        if (!ts.HasFinally) {
+            this._lowerStmt(ts.TryBody);
+            return;
+        }
+        int entryS = this._allocState();
+        this._emitGoto(entryS, sp);
+        this._cur = entryS;
+        YieldFinallyEntry fe = this._pushFinally(entryS, ts.Finally);
+        this._lowerStmt(ts.TryBody);
+        int endS = this._stateCount - 1;
+        this._popFinally(fe, endS);
+        int afterS = this._allocState();
+        this._emitGoto(afterS, sp);
+        this._cur = afterS;
+        this._emit(ts.Finally);
+    }
+
+    private static bool _hasUnboundJump(Stmt s) {
+        if (s == null || s is LocalFunctionStmt || s is WhileStmt || s is DoWhileStmt || s is ForStmt || s is ForeachStmt || s is SwitchStmt) {
+            return false;
+        }
+        if (s is BreakStmt || s is ContinueStmt) { return true; }
+        if (s is BlockStmt b) {
+            for (int i = 0; i < b.Count; i++) {
+                if (YieldStateMachine._hasUnboundJump(b.Stmts[i])) { return true; }
+            }
+            return false;
+        }
+        if (s is IfStmt f) {
+            return YieldStateMachine._hasUnboundJump(f.Then) || (f.HasElse && YieldStateMachine._hasUnboundJump(f.Else));
+        }
+        if (s is UsingStmt u) { return YieldStateMachine._hasUnboundJump(u.Body); }
+        if (s is TryCatchStmt ts) { return YieldStateMachine._hasUnboundJump(ts.TryBody); }
+        return false;
+    }
+}
