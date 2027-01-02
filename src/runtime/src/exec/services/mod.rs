@@ -360,6 +360,39 @@ pub(super) fn reg_ref(regs: &[Value], r: u32) -> anyhow::Result<&Value> {
         .ok_or_else(|| anyhow::anyhow!("undefined register %{r}"))
 }
 
+/// Snapshot registers before a shared call can reenter the VM. Constructors
+/// reserve the receiver with Null and replace it after allocation.
+#[inline]
+fn with_shared_args<R>(
+    regs: &[Value],
+    indices: &[u32],
+    receiver: Option<Value>,
+    invoke: impl FnOnce(&mut [Value]) -> R,
+) -> Result<R, u32> {
+    const INLINE: usize = 5;
+    let first = usize::from(receiver.is_some());
+    let len = indices.len() + first;
+    if len == 0 {
+        return Ok(invoke(&mut []));
+    }
+    let mut local;
+    let mut heap;
+    let args = if len <= INLINE {
+        local = [Value::Null; INLINE];
+        &mut local[..len]
+    } else {
+        heap = vec![Value::Null; len];
+        heap.as_mut_slice()
+    };
+    if let Some(value) = receiver {
+        args[0] = value;
+    }
+    for (dst, &index) in args[first..].iter_mut().zip(indices) {
+        *dst = *regs.get(index as usize).ok_or(index)?;
+    }
+    Ok(invoke(args))
+}
+
 /// Map a `ComponentStatus` into the compact `u8` return code used by direct-bound `*_frame`
 /// helpers (`0 = ok, 1 = thrown, 2 = suspended, 4 = fatal/raw internal error`).
 #[inline(always)]

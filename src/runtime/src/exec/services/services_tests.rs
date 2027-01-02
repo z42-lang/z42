@@ -13,6 +13,61 @@ use z42_rs::engine::services::{
 use z42_abi::types::{type_tag, value_tag, AbiOpaqueSpan, AbiStr, AbiValue};
 
 #[test]
+fn shared_args_preserve_order_aliases_and_receiver_on_both_storage_paths() {
+    let regs = [Value::I64(17), Value::I64(23)];
+    for n in [0, 1, 4, 5, 6, 16] {
+        let indices: Vec<_> = [1, 0, 1].into_iter().cycle().take(n).collect();
+        for receiver in [None, Some(Value::I64(42)), Some(Value::Null)] {
+            with_shared_args(&regs, &indices, receiver, |args| {
+                let expected: Vec<_> = receiver.into_iter().chain(indices.iter().map(|&i| regs[i as usize])).collect();
+                assert_eq!(args, expected.as_slice());
+                args.fill(Value::Null);
+            }).unwrap();
+            assert_eq!(regs, [Value::I64(17), Value::I64(23)]);
+        }
+        let mut invalid = indices;
+        invalid.push(9);
+        for receiver in [None, Some(Value::Null)] {
+            let result = with_shared_args(&regs, &invalid, receiver, |_| panic!("invalid register reached callee"));
+            assert_eq!(result, Err::<(), _>(9));
+        }
+    }
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_shared_args() {
+    use std::hint::black_box;
+    let regs: Vec<_> = (0..16).map(Value::I64).collect();
+    let order: Vec<u32> = (0..16).rev().collect();
+    for n in [0, 1, 4, 8, 16] {
+        let indices = &order[..n];
+        for kind in ["direct", "virtual", "ctor"] {
+            let start = std::time::Instant::now();
+            for _ in 0..20000 {
+                let regs = black_box(regs.as_slice());
+                let indices = black_box(indices);
+                match kind {
+                    "direct" => with_shared_args(regs, indices, None, |args| {
+                        black_box(&*args);
+                    }).unwrap(),
+                    "virtual" => with_shared_args(regs, indices, Some(Value::I64(42)), |args| {
+                        black_box(&*args);
+                    }).unwrap(),
+                    _ => with_shared_args(regs, indices, Some(Value::Null), |args| {
+                        black_box(&args[1..]);
+                        args[0] = Value::I64(42);
+                        black_box(&*args);
+                    }).unwrap(),
+                }
+            }
+            // Picoseconds per argument snapshot, excluding the actual call.
+            println!("args_{kind}_{n} {}", start.elapsed().as_nanos() / 20);
+        }
+    }
+}
+
+#[test]
 fn abi_value_matches_core_value_discriminants_and_payloads() {
     assert_eq!(val_to_abi(Value::I64(-123456789)), AbiValue::from_i64(-123456789));
     assert_eq!(val_to_abi(Value::F64(3.25)), AbiValue::from_f64(3.25));
