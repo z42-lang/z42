@@ -1,5 +1,7 @@
 using Std.IO;
 using Std.Json;
+using Std.Toml;
+using Std.Yaml;
 
 class Order {
     public int Id { get; set; }
@@ -7,5 +9,7 @@ class Order {
 
 void Main() {
     var order = JsonSerializer.Deserialize<Order>("{\"Id\":42}");
-    Console.WriteLine(order.Id);
+    var toml = TomlValue.Parse("n = 20");
+    var yaml = YamlValue.Parse("n: 22");
+    Console.WriteLine(order.Id + toml.Get("n").AsLong() + yaml.Get("n").AsInt());
 }

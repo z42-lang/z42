@@ -49,7 +49,6 @@ internal sealed class SignatureEntry {
 public static partial class ZbcReader {
 
     // 顶层：zbc 字节 → IrModule；任何不符（magic/pin/未知 opcode/截断）→ null。
-    [Suppress("style.fnLinesHard", "69 body lines；拆分见 code-organization.md")]
     public static IrModule Read(byte[] data) {
         ZpkgSection[] dir = ZbcReader._readDirectory(data);
         if (dir == null) { return null; }
@@ -57,10 +56,15 @@ public static partial class ZbcReader {
         string nspc = ZbcReader._readNspc(data, dir);
         string[] pool = ZbcReader._readStrs(data, dir);
         if (pool == null) { return null; }
-        IrClassDesc[] classes = ZbcReader._readType(data, dir, pool);
-        int classCount = classes.Length;
         SignatureEntry[] sigs = ZbcReader._readSigs(data, dir, pool);
         if (sigs == null) { return null; }
+        return ZbcReader.DecodeModule(data, dir, nspc, pool, sigs, false);
+    }
+
+    internal static IrModule DecodeModule(byte[] data, ZpkgSection[] dir, string nspc,
+                                          string[] pool, SignatureEntry[] sigs, bool packed) {
+        IrClassDesc[] classes = ZbcReader._readType(data, dir, pool);
+        int classCount = classes.Length;
         int fnCount = sigs.Length;
 
         // token 解析表（SIGS/TYPE 插入序，镜像 TokenAllocator.FromModule）。
@@ -80,12 +84,49 @@ public static partial class ZbcReader {
         i = 0;
         while (i < fnCount) { ZbcInstructionReader.Retype(fns[i]); i = i + 1; }
 
-        // 模块池重建（ConstStr 首现序）+ ConstStr.Idx 全局 STRS → 1-based 模块池。
+        if (packed) { return ZbcReader._packedPool(nspc, pool, classes, fns); }
+        return ZbcReader._restorePool(nspc, pool, classes, fns);
+    }
+
+    // Optimized block order can differ from literal interning order. For a packed
+    // rewrite keep the original STRS order, discarding other modules' literals.
+    private static IrModule _packedPool(string ns, string[] pool, IrClassDesc[] classes, IrFunction[] fns) {
+        var refs = new Std.Collections.List<ConstStrInstr>();
+        int[] remap = new int[pool.Length];
+        foreach (var f in fns) {
+            for (int i = 0; i < f.BlockCount; i++) {
+                var block = f.Blocks[i];
+                for (int j = 0; j < block.InstrCount; j++) {
+                    if (block.Instrs[j] is ConstStrInstr) {
+                        var str = block.Instrs[j] as ConstStrInstr;
+                        refs.Add(str);
+                        remap[str.Idx] = 1;
+                    }
+                }
+            }
+        }
+        string[] literals = new string[refs.Count + 1];
+        literals[0] = "";
+        int count = 1;
+        for (int i = 0; i < pool.Length; i++) {
+            if (remap[i] == 0) { continue; }
+            remap[i] = count;
+            literals[count] = pool[i];
+            count++;
+        }
+        foreach (var str in refs) { str.Idx = remap[str.Idx]; }
+        return new IrModule(ns, literals, count, classes, classes.Length, fns, fns.Length);
+    }
+
+    // 模块池重建（ConstStr 首现序）+ ConstStr.Idx 全局 STRS → 1-based 模块池。
+    private static IrModule _restorePool(string nspc, string[] pool, IrClassDesc[] classes, IrFunction[] fns) {
+        int fnCount = fns.Length;
+        int classCount = classes.Length;
         string[] localPool = new string[8];
         localPool[0] = "";
         int localN = 1;
         int[] strsToLocal = new int[pool.Length];
-        i = 0;
+        int i = 0;
         while (i < pool.Length) { strsToLocal[i] = 0 - 1; i = i + 1; }
         i = 0;
         while (i < fnCount) {

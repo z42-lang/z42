@@ -95,7 +95,7 @@ public static class ManifestKeys {
         TomlValue trim = null;
         if (!pub.TryGet("trim", ref trim)) { return; }
         if (!trim.IsTable()) { a.Add("[publish.trim] must be a table"); return; }
-        a.Check(trim, "[publish.trim]", "mode/closed_world/keep");
+        a.Check(trim, "[publish.trim]", "mode/closed_world/keep/members");
         TomlValue v = null;
         if (trim.TryGet("mode", ref v)) {
             string mode = v.IsString() ? v.AsString() : "";
@@ -104,6 +104,7 @@ public static class ManifestKeys {
             }
         }
         if (trim.TryGet("closed_world", ref v) && !v.IsBool()) { a.Add("[publish.trim] closed_world must be boolean"); }
+        if (trim.TryGet("members", ref v) && !v.IsBool()) { a.Add("[publish.trim] members must be boolean"); }
         if (trim.TryGet("keep", ref v)) {
             if (!v.IsArray()) { a.Add("[publish.trim] keep must be an array"); return; }
             for (int i = 0; i < v.Length(); i++) {

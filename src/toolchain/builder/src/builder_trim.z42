@@ -20,6 +20,9 @@ sealed class LibraryTrim {
     private Dictionary<string, byte[]> _inputs = new Dictionary<string, byte[]>();
     private string _blocked = "";
     private List<string> _omitted = new List<string>();
+    private MemberTrim _members;
+    private Dictionary<string, byte[]> _rewrites = new Dictionary<string, byte[]>();
+    private Dictionary<string, JsonValue> _details = new Dictionary<string, JsonValue>();
 
     public LibraryTrim(TomlValue manifest, string option) {
         this._settings = TomlValue.OfTable();
@@ -39,11 +42,12 @@ sealed class LibraryTrim {
             throw new Exception("--trim expects off, report, safe or strict");
         }
         foreach (var key in this._settings.Keys()) {
-            if (key != "mode" && key != "closed_world" && key != "keep") {
+            if (key != "mode" && key != "closed_world" && key != "keep" && key != "members") {
                 throw new Exception("unknown publish.trim setting: " + key);
             }
         }
         if (this._settings.TryGet("closed_world", ref v)) { this._closed = v.AsBool(); }
+        if (this._settings.TryGet("members", ref v) && v.AsBool()) { this._members = new MemberTrim(); }
     }
 
     private void _root(string file, string why) {
@@ -66,6 +70,7 @@ sealed class LibraryTrim {
 
     // Removing an optional provider can change available! even without a DEPS edge.
     private void _checkProbes(string file, ZpkgInfo info) {
+        if (this._members != null) { this._members.Packages[file] = info; }
         for (int i = 0; i < info.PoolCount; i++) {
             if (info.Pool[i] == "__sym_available") {
                 this._block("availability probe in " + file);
@@ -86,8 +91,15 @@ sealed class LibraryTrim {
             return TomlValue.OfTable();
         }
         TomlValue packages = null;
-        if (!TomlValue.Parse(File.ReadAllText(path)).TryGet("package", ref packages) || !packages.IsTable()) {
+        var catalog = TomlValue.Parse(File.ReadAllText(path));
+        if (!catalog.TryGet("package", ref packages) || !packages.IsTable()) {
             throw new Exception("invalid SDK eligibility catalog: " + path);
+        }
+        if (this._members != null) {
+            TomlValue pins = null;
+            if (!catalog.TryGet("members", ref pins) || !pins.IsTable()) {
+                this._block("missing SDK member eligibility: " + path);
+            } else { this._members.Pins = pins; }
         }
         return packages;
     }
@@ -121,6 +133,7 @@ sealed class LibraryTrim {
                 string file = keep.At(i).AsString() + ".zbin";
                 if (!this._inputs.ContainsKey(file)) { throw new Exception("unknown trim keep package: " + file); }
                 this._root(file, "explicit");
+                if (this._members != null) { this._members.Keep.Add(file); }
             }
         }
         if (!this._closed) { this._block("dynamic roots unknown: declare publish.trim.closed_world and keep"); }
@@ -132,6 +145,27 @@ sealed class LibraryTrim {
                 }
                 this._root(file, from);
             }
+        }
+    }
+
+    private void _planMembers(string[] paths) {
+        if (this._members == null || this._blocked.Length > 0) { return; }
+        foreach (var path in paths) {
+            string file = Path.GetFileName(path);
+            if (!this._why.ContainsKey(file)) { continue; }
+            byte[] rewritten = null;
+            try { rewritten = this._members.Select(file); }
+            catch (Exception e) { this._block(e.Message); return; }
+            if (this._members.Reason.Length == 0) { continue; }
+            var detail = JsonValue.OfObject();
+            detail.Set("reason", JsonValue.OfString(this._members.Reason));
+            if (rewritten != null) {
+                this._rewrites[file] = rewritten;
+                detail.Set("type", JsonValue.OfString(this._members.Removed));
+                detail.Set("methods", JsonValue.OfLong(this._members.Methods));
+                detail.Set("candidate_bytes", JsonValue.OfLong(this._inputs[file].Length - rewritten.Length));
+            }
+            this._details[file] = detail;
         }
     }
 
@@ -150,6 +184,7 @@ sealed class LibraryTrim {
         foreach (var path in files) { this._library(path, catalog); }
         if (!this._inputs.ContainsKey("z42.core.zbin")) { throw new Exception("missing z42.core.zbin"); }
         this._mark();
+        this._planMembers(files);
         JsonValue report = JsonValue.OfObject();
         JsonValue packages = JsonValue.OfArray();
         long total = 0;
@@ -161,7 +196,14 @@ sealed class LibraryTrim {
             bool live = this._why.ContainsKey(file);
             bool drop = !live && this.Mode != "report" && this._blocked.Length == 0;
             if (!live) { candidates = candidates + bytes.Length; }
+            bool rewrite = this._rewrites.ContainsKey(file);
+            if (rewrite) { candidates = candidates + bytes.Length - this._rewrites[file].Length; }
+            bool apply = rewrite && this.Mode != "report" && this._blocked.Length == 0;
             if (drop) { omitted = omitted + bytes.Length; this._omitted.Add(file); }
+            else if (apply) {
+                copies.AddRewrite(file, path, bytes, this._rewrites[file]);
+                omitted = omitted + bytes.Length - this._rewrites[file].Length;
+            }
             else { copies.Add(file, path, bytes); }
             total = total + bytes.Length;
             var item = JsonValue.OfObject();
@@ -169,6 +211,11 @@ sealed class LibraryTrim {
             item.Set("bytes", JsonValue.OfLong(bytes.Length));
             item.Set("reason", JsonValue.OfString(live ? this._why[file] : "unreachable"));
             item.Set("omitted", JsonValue.OfBool(drop));
+            if (this._details.ContainsKey(file)) {
+                var detail = this._details[file];
+                detail.Set("applied", JsonValue.OfBool(apply));
+                item.Set("members", detail);
+            }
             packages.Add(item);
         }
         copies.ValidateRetirement(this._omitted.ToArray());

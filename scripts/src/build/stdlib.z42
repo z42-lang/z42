@@ -33,6 +33,15 @@ void _assembleStdlibFlatView(string root, string profile) {
             catalog = catalog + "\"" + name + "\" = \"" + hash + "\"\n";
         }
     }
+    // Eligibility to rewrite a retained package never grants permission to drop it.
+    catalog = catalog + "\n[members]\n";
+    foreach (var name in new string[]{ "z42.json", "z42.toml", "z42.yaml" }) {
+        string path = Path.Join(flatDir, name + ".zbin");
+        if (File.Exists(path)) {
+            string hash = Hex.Encode(Blake3.HashLen(File.ReadAllBytes(path), 16));
+            catalog = catalog + "\"" + name + "\" = \"" + hash + "\"\n";
+        }
+    }
     File.WriteAllText(Path.Join(flatDir, "z42-trim-v1.toml"), catalog);
 }
 
