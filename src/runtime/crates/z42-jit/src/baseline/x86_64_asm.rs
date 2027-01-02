@@ -49,6 +49,8 @@ pub(super) enum Cond {
     Ne = 0x5, // !=
     Be = 0x6, // unsigned <=
     A = 0x7,  // unsigned >
+    P = 0xA,  // parity (unordered / NaN)
+    Np = 0xB, // not parity (ordered)
     L = 0xC,  // signed <
     Ge = 0xD, // signed >=
     Le = 0xE, // signed <=
@@ -390,6 +392,75 @@ impl Asm {
     pub(super) fn setcc_eax(&mut self, cc: Cond) {
         self.buf.extend_from_slice(&[0x0F, 0x90 | (cc as u8), 0xC0]);
         self.buf.extend_from_slice(&[0x0F, 0xB6, 0xC0]);
+    }
+
+    /// `setcc cl; movzx ecx, cl`.
+    pub(super) fn setcc_ecx(&mut self, cc: Cond) {
+        self.buf.extend_from_slice(&[0x0F, 0x90 | (cc as u8), 0xC1]);
+        self.buf.extend_from_slice(&[0x0F, 0xB6, 0xC9]);
+    }
+
+    /// `shl dst64, cl` (hardware masks `cl` by 63).
+    pub(super) fn shl_r64_cl(&mut self, dst: Reg) {
+        self.rex(true, 0, 0, dst.hi());
+        self.buf.push(0xD3);
+        self.modrm_reg(4, dst.low3());
+    }
+
+    /// `sar dst64, cl` (arithmetic right shift, hardware masks `cl` by 63).
+    pub(super) fn sar_r64_cl(&mut self, dst: Reg) {
+        self.rex(true, 0, 0, dst.hi());
+        self.buf.push(0xD3);
+        self.modrm_reg(7, dst.low3());
+    }
+
+    /// `movsd xmm(dst), [base + disp]` (`dst` in `0..8`).
+    pub(super) fn movsd_xmm_mem(&mut self, xmm: u8, base: Reg, disp: i32) {
+        debug_assert!(xmm < 8);
+        self.buf.push(0xF2);
+        if base.hi() != 0 {
+            self.buf.push(0x41);
+        }
+        self.buf.extend_from_slice(&[0x0F, 0x10]);
+        self.modrm_mem(xmm, base, disp);
+    }
+
+    /// `movsd [base + disp], xmm(src)` (`src` in `0..8`).
+    pub(super) fn movsd_mem_xmm(&mut self, base: Reg, disp: i32, xmm: u8) {
+        debug_assert!(xmm < 8);
+        self.buf.push(0xF2);
+        if base.hi() != 0 {
+            self.buf.push(0x41);
+        }
+        self.buf.extend_from_slice(&[0x0F, 0x11]);
+        self.modrm_mem(xmm, base, disp);
+    }
+
+    /// `addsd xmm0, xmm1`.
+    pub(super) fn addsd_xmm0_xmm1(&mut self) {
+        self.buf.extend_from_slice(&[0xF2, 0x0F, 0x58, 0xC1]);
+    }
+
+    /// `subsd xmm0, xmm1`.
+    pub(super) fn subsd_xmm0_xmm1(&mut self) {
+        self.buf.extend_from_slice(&[0xF2, 0x0F, 0x5C, 0xC1]);
+    }
+
+    /// `mulsd xmm0, xmm1`.
+    pub(super) fn mulsd_xmm0_xmm1(&mut self) {
+        self.buf.extend_from_slice(&[0xF2, 0x0F, 0x59, 0xC1]);
+    }
+
+    /// `divsd xmm0, xmm1`.
+    pub(super) fn divsd_xmm0_xmm1(&mut self) {
+        self.buf.extend_from_slice(&[0xF2, 0x0F, 0x5E, 0xC1]);
+    }
+
+    /// `ucomisd xmm(lhs), xmm(rhs)` (`lhs, rhs` in `0..8`).
+    pub(super) fn ucomisd(&mut self, lhs: u8, rhs: u8) {
+        debug_assert!(lhs < 8 && rhs < 8);
+        self.buf
+            .extend_from_slice(&[0x66, 0x0F, 0x2E, 0xC0 | (lhs << 3) | rhs]);
     }
 
     /// `jmp label` (32-bit relative).

@@ -242,4 +242,37 @@ fn aarch64_asm_encodes_core_opcodes_and_patches_branches() {
             0xD65F_03C0, // ret
         ]
     );
+
+    let mut fp = Asm::with_capacity(40);
+    fp.lslv_r64(Reg::X9, Reg::X9, Reg::X10);
+    fp.asrv_r64(Reg::X9, Reg::X9, Reg::X10);
+    fp.ldr_d(0, Reg::X21, 8);
+    fp.ldr_d(1, Reg::X21, 24);
+    fp.fadd_d(0, 0, 1);
+    fp.fsub_d(0, 0, 1);
+    fp.fmul_d(0, 0, 1);
+    fp.fdiv_d(0, 0, 1);
+    fp.fneg_d(0, 0);
+    fp.fcmp_d(0, 1);
+    fp.cset(Reg::X9, Cond::Mi);
+    fp.str_d(0, Reg::X21, 40);
+
+    let fpcode = fp.finish().expect("finish fp/shift");
+    assert_eq!(
+        words(&fpcode),
+        vec![
+            0x9ACA_2129, // lslv x9, x9, x10
+            0x9ACA_2929, // asrv x9, x9, x10
+            0xFD40_06A0, // ldr d0, [x21, #8]
+            0xFD40_0EA1, // ldr d1, [x21, #24]
+            0x1E61_2800, // fadd d0, d0, d1
+            0x1E61_3800, // fsub d0, d0, d1
+            0x1E61_0800, // fmul d0, d0, d1
+            0x1E61_1800, // fdiv d0, d0, d1
+            0x1E61_4000, // fneg d0, d0
+            0x1E61_2000, // fcmp d0, d1
+            0x9A9F_57E9, // cset x9, mi
+            0xFD00_16A0, // str d0, [x21, #40]
+        ]
+    );
 }
