@@ -1,15 +1,13 @@
-# 部署模型：把一个 app 交出去的五条轴
+# 桌面应用部署模型
 
 > 代码：`src/toolchain/builder/src/builder_publish.z42`、`src/toolchain/workload/desktop/`
 >
 > `[platform.desktop]` 有哪些键 → [`z42.toml` 参考](https://z42-lang.github.io/z42/reference/toolchain/z42-toml.html)；
 > 谁产出这些形态 → [平台发布与导出](platform-export.md)。
 
-一个 z42 应用要跑起来，需要三样东西就位：**z42vm**（执行 zbc）、**app 自身与私有依赖的 zpkg**、
-**stdlib**。部署就是决定这三样从哪来、怎么打包、如何被应用找到。这页把这些选择拆成五条尽量正交的轴，
-并说明哪几处物理上必然耦合。**加新的 publish 形态、判断某个组合合不合法时以这页为坐标系。**
+发布器分别决定运行时供给、链接、宿主、文件布局、裁剪、预编译和执行模式。应用包始终携带运行时所需的元数据。
 
-## 五条轴
+## 发布选项
 
 | 轴 | 取值 | 决定什么 |
 |---|---|---|
@@ -17,10 +15,9 @@
 | **B 运行时链接**（仅 A=self-contained） | `static` / `dynamic` | libz42 静态链入 exe，还是旁挂共享库 |
 | **C 宿主形态** | `zpkg` / `apphost` | 裸 zpkg（经 launcher 跑）还是原生启动器 exe |
 | **D 文件合并** | `loose` / `single-file` | 目录多文件，还是单个物理文件 |
-| **E 执行模式** | `interp` / `jit` / `aot` | 字节码怎么执行 / 是否编到原生机器码 |
-
-对标 .NET 的部署模型（framework-dependent / self-contained / apphost / single-file / NativeAOT），
-取其正交经验，避免冗余选项。
+| **E 执行模式** | `full-interp` / `full-jit` / `full-aot` / `aot-jit` / `aot-interp` | 运行时可使用哪些引擎 |
+| 类库裁剪 | `off` / `report` / `safe` / `strict` | 哪些受发布器管理的包和成员可以省略 |
+| 预编译 | `publish.aot.enabled` | 是否为最终包生成本机镜像 |
 
 ### A — 运行时供给
 
@@ -38,15 +35,15 @@
 | stdlib | 目标机 SDK 的 `libs/` | 随包的 `libs/` |
 | 怎么跑 app | 子进程跑 `z42vm <zpkg>` 并等待，转发退出码（子进程被信号杀死时为 1） | 进程内调 `z42_host_run_app` |
 
-embed apphost（以及 `dynamic` 时的 `libz42.<dyn>`）由 desktop workload 提供；
+本机动态发布默认取同一 SDK 的 `bin/apphost-embed`、`native/`、`libs/`。运行时和标准库随应用目录部署，操作系统依赖仍由目标系统提供。
 开发流也可经工程 `[build] hooks` 现场产出（注册 `embed-apphost-<link>` / `embed-libs` /
 `embed-dylib` 三类 Output；z42b 此时传 `Target.Mode = "publish-self-contained"`，hook 据此只在需要时才编），
 或用 `Z42_EMBED_*` 环境变量直接指定。`embed-libs` 必须是**只有 stdlib** 的目录（本仓 = stdlib flat）——
-它整个随包进 `libs/`。
+发布器会校验最终保留的每个包及其 DEPS 闭包，关闭裁剪时校验全部包。缺少核心库或传递依赖会在部署前失败。
 
 ### B — 运行时链接
 
-`[platform.desktop] link` = `static`（默认，libz42 静态链入 exe）或 `dynamic`
+`[platform.desktop] link` = `static`（libz42 静态链入 exe）或 `dynamic`（桌面默认）
 （旁挂 `libz42.<dyn>`，运行时加载）。取值只对 self-contained 有意义——
 shared 供给下 vm 是外部进程，这条轴不存在。非法取值直接报错退出。
 
@@ -73,27 +70,11 @@ shared 供给下 vm 是外部进程，这条轴不存在。非法取值直接报
 
 ### E — 执行模式
 
-宿主支持 JIT 时默认使用 JIT，否则使用解释器。启动时可用 `z42 run --mode interp`、`z42 run --mode jit` 或 `Z42_MODE` 选择。工程清单拒绝声明执行模式。
+`publish.aot.enabled` 只控制原生镜像生成。构建器先计算部署闭包，执行[白名单裁剪](z42b.md#桌面自包含发布的类库裁剪)，再按最终包的字节生成同名 `.aot.so`、`.aot.dylib` 或 `.aot.dll`。应用私有文件和 SDK 文件独立管理。框架依赖模式仅编译应用与私有包，外部标准库的原生覆盖由运行时提供。重新发布时按回执撤回上次生成的镜像。
 
-**AOT 终局会塌缩 A/C/D**——一个纯 native 二进制天然自包含、单文件、无 vm/zpkg。
-所以它不与 A–D 并列，而是「编译到另一种产物形态」。
+`publish.runtime.mode` 写入目标包同名的运行配置，保留其他配置。开启预编译且未显式选择模式时采用 `aot-interp`。`full-aot` 发布通过 `--aot-require-native` 检查每个随包镜像。动态运行时始终需要解释器组件作为基础引擎，按执行模式补充 JIT 和 AOT 组件。
 
-> **「native」在 z42 有两层含义，别混**：
-> - **native 宿主**（C=apphost、A=self-contained）：产物是原生可执行文件，但**应用代码仍是 zbc**，
->   由内嵌或外部 z42vm 解释 / JIT 执行。apphost 是原生启动器，不是「原生化的应用」。
-> - **native 编译**（E=aot）：把**应用代码本身**编成原生机器码，不再有 zbc、不需要 vm。
->
-> 二者正交。别把「打出了个 exe」当成「AOT 了」。
-
-## 轴之间的耦合
-
-正交是目标，物理约束下有三处必然耦合：
-
-1. **裸 zpkg（C=zpkg）⟹ shared（A=shared）**：没有原生宿主就只能靠外部 vm / launcher。
-2. **single-file（D）⟹ apphost（C=apphost）**：得先有原生 exe 才能把 zpkg 嵌进去。
-3. **aot（E）塌缩 A + C + D**：独立 native 二进制自然自包含、单文件、无独立 vm/zpkg。
-
-除此之外 A×B×C×D 的其余组合都合法且独立可选。
+`z42_host_initialize_desktop` 以当前可执行文件所在目录为根，仅从根目录读取 `app.zbin` 和可选的 `app.runtimeconfig.toml`，从 `libs/` 读取托管依赖，找不到依赖即失败。桌面解析器提供受信任的包路径，原生加载器按路径查找并校验相邻镜像。一般内存解析器默认不提供路径。运行时组件搜索目录限定为应用根目录，私有原生库还可来自 `libs/`。
 
 ## 现状
 
@@ -107,7 +88,7 @@ shared 供给下 vm 是外部进程，这条轴不存在。非法取值直接报
 | D | loose | ✅ | publish 目录布局 + 私有依赖 colocate |
 | D | single-file | 🔴 规划 | 需运行时支持内嵌 bundle 解析 |
 | E | interp / jit | ✅ | z42vm |
-| E | aot | 🟡 运行时已就绪 | `z42vm --compile-aot` + `--mode aot`（旁挂动态库 / 静态归档，仍携带 `.zpkg` 元数据；`z42 publish` 封装与零 VM 单文件见 [AOT 机制](../runtime/aot.md)） |
+| E | aot | 本机动态侧车 | `z42 publish --aot` 保留 `.zbin` 元数据，见 [AOT 机制](../runtime/aot.md) |
 
 ## apphost 是怎么做出来的
 
@@ -148,6 +129,6 @@ z42b 内联而不复用 workload 的那份，是因为 z42b 兼作 stdlib 的测
 
 - **apphost 不读 `<app>.runtimeconfig.toml` 以外的东西**，也不经 launcher——
   它只做「找 vm + 跑 app」。要 launcher 那一层的解析就用 `z42 run`。
-- **single-file 与 `z42 publish` 的 AOT 自动化尚未接入**（运行时已支持 `z42vm --compile-aot` 与 `--mode aot`），见现状表。
+- 单文件仍在规划中。桌面发布生成 AOT 共享镜像时要求本机 RID 和支持动态加载的宿主。
 - **跨平台产 apphost 的签名缺口**：patch 本身跨平台可行，
   但 macOS 目标的 ad-hoc 签名只能在 macOS host 上做。

@@ -58,12 +58,8 @@ sealed class LibraryTrim {
     }
 
     public void Observe(string file, ZpkgInfo info) {
-        if (this.Mode == "off") {
-            this._edges[file] = new string[0];
-            return;
-        }
         if (!info.HasSection("DEPS")) { throw new Exception("missing DEPS: " + file); }
-        this._checkProbes(file, info);
+        if (this.Mode != "off") { this._checkProbes(file, info); }
         this._edges[file] = ZpkgReader.ReadDependencies(info);
         this._root(file, "application/private");
     }
@@ -114,7 +110,7 @@ sealed class LibraryTrim {
             throw new Exception("invalid trim input: " + path);
         }
         _pubRequireEmbeddedPackage(info, path);
-        this._checkProbes(file, info);
+        if (this.Mode != "off") { this._checkProbes(file, info); }
         this._edges[file] = ZpkgReader.ReadDependencies(info);
         TomlValue pin = null;
         if (file == "z42.core.zbin") { this._root(file, "runtime"); }
@@ -127,7 +123,7 @@ sealed class LibraryTrim {
 
     private void _mark() {
         TomlValue keep = null;
-        if (this._settings.TryGet("keep", ref keep)) {
+        if (this.Mode != "off" && this._settings.TryGet("keep", ref keep)) {
             if (!keep.IsArray()) { throw new Exception("publish.trim.keep requires package names"); }
             for (int i = 0; i < keep.Length(); i++) {
                 string file = keep.At(i).AsString() + ".zbin";
@@ -136,13 +132,21 @@ sealed class LibraryTrim {
                 if (this._members != null) { this._members.Keep.Add(file); }
             }
         }
-        if (!this._closed) { this._block("dynamic roots unknown: declare publish.trim.closed_world and keep"); }
+        if (this.Mode != "off" && !this._closed) { this._block("dynamic roots unknown: declare publish.trim.closed_world and keep"); }
+        this._walk();
+    }
+
+    private void _checkDependency(string from, string file) {
+        if (!this._edges.ContainsKey(file)) {
+            throw new Exception("missing self-contained dependency: " + from + " -> " + file);
+        }
+    }
+
+    private void _walk() {
         for (int i = 0; i < this._queue.Count; i++) {
             string from = this._queue[i];
             foreach (var file in this._edges[from]) {
-                if (!this._edges.ContainsKey(file)) {
-                    throw new Exception("missing trim dependency: " + from + " -> " + file);
-                }
+                this._checkDependency(from, file);
                 this._root(file, from);
             }
         }
@@ -169,22 +173,61 @@ sealed class LibraryTrim {
         }
     }
 
+    public string[] Deployed() {
+        var files = new List<string>();
+        foreach (var file in this._edges.Keys()) {
+            if (!this._omitted.Contains(file)) { files.Add(file); }
+        }
+        return files.ToArray();
+    }
+
+    // Framework packages are owned by the installed runtime. Only the private
+    // DEPS closure is staged. All its members currently lack private trim pins.
+    public string PlanFramework() {
+        if (this.Mode == "off") { return ""; }
+        if (!this._closed) { this._block("dynamic roots unknown: declare publish.trim.closed_world and keep"); }
+        var report = JsonValue.OfObject();
+        report.Set("mode", JsonValue.OfString(this.Mode));
+        report.Set("scope", JsonValue.OfString("private"));
+        report.Set("blocked", JsonValue.OfString(this._blocked));
+        report.Set("omitted_bytes", JsonValue.OfLong(0));
+        var packages = JsonValue.OfArray();
+        foreach (var file in this._edges.Keys()) {
+            var item = JsonValue.OfObject();
+            item.Set("file", JsonValue.OfString(file));
+            item.Set("reason", JsonValue.OfString(this._why[file]));
+            item.Set("omitted", JsonValue.OfBool(false));
+            packages.Add(item);
+        }
+        report.Set("packages", packages);
+        return JsonValue.Stringify(report);
+    }
+
     public string Plan(string dir, DeploymentCopies copies) {
         string[] files = Path.Glob(dir, "*.zbin");
         Array.Sort(files);
-        if (this.Mode == "off") {
-            foreach (var path in files) {
-                string file = Path.GetFileName(path);
-                // The untrimmed layout resolves deployed private packages first.
-                if (!this._edges.ContainsKey(file)) { copies.Add(file, path, File.ReadAllBytes(path)); }
-            }
-            return "";
+        TomlValue catalog = this.Mode == "off" ? TomlValue.OfTable() : this._catalog(dir);
+        foreach (var path in files) {
+            string file = Path.GetFileName(path);
+            if (this.Mode == "off" && this._edges.ContainsKey(file)) { continue; }
+            this._library(path, catalog);
         }
-        TomlValue catalog = this._catalog(dir);
-        foreach (var path in files) { this._library(path, catalog); }
         if (!this._inputs.ContainsKey("z42.core.zbin")) { throw new Exception("missing z42.core.zbin"); }
         this._mark();
+        if (this.Mode == "off") {
+            foreach (var file in this._inputs.Keys()) { copies.Add(file, Path.Join(dir, file), this._inputs[file]); }
+            return "";
+        }
         this._planMembers(files);
+        if (this.Mode == "report" || this._blocked.Length > 0) {
+            foreach (var from in this._inputs.Keys()) {
+                foreach (var file in this._edges[from]) { this._checkDependency(from, file); }
+            }
+        }
+        return this._report(files, copies);
+    }
+
+    private string _report(string[] files, DeploymentCopies copies) {
         JsonValue report = JsonValue.OfObject();
         JsonValue packages = JsonValue.OfArray();
         long total = 0;

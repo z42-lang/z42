@@ -145,10 +145,10 @@ pub(crate) fn prepare_startup(
             &mut initially_loaded_zpkgs,
         )?;
         for (name, program, byte_size) in resolved {
+            program_paths.push(resolver.local_package_path(&name));
             loaded_for_replay.push((name, byte_size));
             eager_impl_pairs.extend(program.impl_pairs.iter().cloned());
             programs.push(program);
-            program_paths.push(None);
         }
     } else if let Some(prelude) = load_prelude(
         fs,
@@ -206,7 +206,8 @@ pub(crate) fn prepare_startup(
         .map(|content_hash| AotEntryPackage {
             source_path: source_path
                 .and_then(|p| fs.local_path(p))
-                .map(std::path::Path::to_path_buf),
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| file_resolver.as_deref()?.local_package_path(logical_name?)),
             package_name: entry_program.package_name.clone(),
             content_hash,
         });

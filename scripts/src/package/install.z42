@@ -68,6 +68,7 @@ void _sdkRemovePublishReceipts(string sdkDir) {
 }
 
 int _pkgInstallComponent(string root, _PkgComponent comp, string pkgDir, _PkgInstallCtx ctx) {
+    if (comp.kind == "desktop-embed") { return _pkgEmbedHost(root, comp, pkgDir, ctx); }
     if (comp.kind == "cargo-bin" && comp.runtimePack.Length > 0) { return _pkgInstallLauncher(root, comp, ctx, pkgDir); }
     if (comp.kind == "runtime-library") {
         string native = Path.Join(pkgDir, comp.dest);
@@ -84,6 +85,24 @@ int _pkgInstallComponent(string root, _PkgComponent comp, string pkgDir, _PkgIns
     ConsoleError.WriteLine("error: packages.toml component '" + comp.name + "' kind '" + comp.kind
         + "' cannot be installed into a package here (apphost-stub belongs to the desktop workload)");
     return 1;
+}
+
+// Link once during SDK assembly. The template runs beside the deployed Core.
+int _pkgEmbedHost(string root, _PkgComponent comp, string pkgDir, _PkgInstallCtx ctx) {
+    string dest = Path.Join(pkgDir, comp.dest + (Platform.IsWindows() ? ".exe" : ""));
+    string native = Path.Join(pkgDir, "native");
+    var cc = _componentCCompiler(root, ctx.Rid).Arg(Path.Join(root, comp.project)).Arg("-o").Arg(dest);
+    if (Platform.IsWindows()) {
+        cc.Arg(Path.Join(ctx.CargoOut, _rtImportLibName(root, "z42")));
+    } else {
+        cc.Arg("-L").Arg(native).Arg("-lz42");
+        if (!Platform.IsMacOS()) { cc.Arg("-Wl,-rpath,$ORIGIN"); }
+    }
+    int rc = _exec(cc);
+    if (rc != 0 || !Platform.IsMacOS()) { return rc; }
+    rc = _componentRelocateImports(dest, native);
+    if (rc != 0) { return rc; }
+    return _exec(new Process("codesign").Arg("--force").Arg("--sign").Arg("-").Arg(dest));
 }
 
 int _pkgInstallZpkg(string root, _PkgComponent comp, string pkgDir) {

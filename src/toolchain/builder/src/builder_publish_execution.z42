@@ -1,0 +1,66 @@
+namespace Z42Builder;
+
+using Std.Toml;
+using Z42.Build;
+using Z42.Project;
+
+// Deployment decides which packages belong to the app. Execution and trimming
+// are independent choices over that set, with explicit CLI overrides.
+void _pubSettings(PublishCommand r, TomlValue toml, string rid) {
+    if (r.SelfContained && r.FrameworkDependent) { throw new Exception("choose --self-contained or --framework-dependent"); }
+    if (r.Aot && r.NoAot) { throw new Exception("choose --aot or --no-aot"); }
+    // --no-build still needs the same publish schema as z42c build.
+    foreach (var error in ManifestKeys.AuditProject(toml).Unknown()) {
+        if (error.Contains("[publish]") || error.Contains("[publish.")) { throw new Exception(error); }
+    }
+    TomlValue publish = null;
+    TomlValue v = null;
+    TomlValue table = null;
+    if (toml.TryGet("publish", ref publish)) {
+        if (!r.SelfContained && !r.FrameworkDependent && publish.TryGet("self_contained", ref v)) {
+            r.SelfContained = v.AsBool();
+        }
+        if (!r.Aot && !r.NoAot && publish.TryGet("aot", ref table) && table.TryGet("enabled", ref v)) {
+            r.Aot = v.AsBool();
+        }
+        if (publish.TryGet("runtime", ref table) && table.TryGet("mode", ref v)) {
+            r.ExecutionMode = v.AsString();
+        }
+    }
+    string mode = r.ExecutionMode;
+    if (mode == "full-aot" && !r.Aot) { throw new Exception("full-aot requires publish.aot.enabled or --aot"); }
+    if (r.Aot && rid != _hostRid()) { throw new Exception("desktop AOT shared images require the host RID"); }
+    if (r.Aot && mode.Length == 0) { r.ExecutionMode = "aot-interp"; }
+    var trim = new LibraryTrim(toml, r.Trim);
+    r.Trim = trim.Mode;
+}
+
+// Compile exactly the final deployment bytes, including any rewritten members.
+// Never glob a shared output directory or generate images next to SDK inputs.
+void _pubNativeImages(PublishCommand r, string rid, string app, string libs, string project, LibraryTrim trim) {
+    string root = Path.GetDirectoryName(app);
+    var images = new DeploymentCopies(root, project, ".z42-publish-aot-");
+    if (!r.Aot) { images.Apply(); return; }
+    string vm = _builderWorkerVm();
+    string suffix = rid.StartsWith("windows-") ? ".dll" : (rid.StartsWith("macos-") ? ".dylib" : ".so");
+    string staging = Directory.CreateTempDir("z42-aot-");
+    try {
+        foreach (var file in trim.Deployed()) {
+            bool entry = file == project + ".zbin";
+            string source = entry ? app : Path.Join(libs, file);
+            string name = Path.GetFileNameWithoutExtension(source) + ".aot" + suffix;
+            string rel = !entry && r.SelfContained ? "libs/" + name : name;
+            string output = Path.Join(staging, rel);
+            Directory.Create(Path.GetDirectoryName(output));
+            var cmd = new Process(vm).Arg("--compile-aot");
+            if (r.ExecutionMode == "full-aot") { cmd.Arg("--aot-require-native"); }
+            if (r.SelfContained) { cmd.Env("Z42_LIBS", BuildLayout.Absolute(libs)); }
+            if (_execInherit(cmd.Arg("--output").Arg(output).Arg(source)) != 0 || !File.Exists(output)) {
+                throw new Exception("AOT compilation failed for " + source);
+            }
+            images.Add(rel, output, File.ReadAllBytes(output));
+        }
+        images.Validate();
+        images.Apply();
+    } finally { Directory.Delete(staging, true); }
+}

@@ -156,8 +156,8 @@ bool _deploymentOptions(DeploymentRequest r, string cat, bool publish) {
     bool mobile = cat == "android" || cat == "ios";
     string error = _sdkOptionError(cat, r.SdkVer, r.BaseUrl);
     if (error.Length > 0) { ConsoleError.WriteLine((publish ? "z42 publish: " : "z42 export: ") + error); return false; }
-    if (r.Trim.Length > 0 && (!r.SelfContained || cat != "desktop" || r.ProjectDir.Length > 0)) {
-        error = "--trim requires desktop --self-contained";
+    if ((r.Trim.Length > 0 || r.Aot || r.NoAot || r.FrameworkDependent) && (cat != "desktop" || r.ProjectDir.Length > 0)) {
+        error = "desktop deployment options require a desktop application";
     }
     else if (publish && r.ProjectDir.Length > 0 &&
         (r.SelfContained || r.Entry.Length > 0 || r.AppId.Length > 0 || r.BundleId.Length > 0)) {
@@ -214,17 +214,23 @@ void _cmdPublish(DeploymentRequest r) {
         Environment.Exit(1); return;
     }
     string stub = _desktopApphostStub(rid);
-    string[] fargv = _publishForwardArgv(tomlPath, rid, output, r.NoBuild, r.SelfContained, r.Bin, r.Trim);
+    string[] fargv = _publishForwardArgv(tomlPath, rid, output, r);
     Environment.Exit(_forwardZ42b(fargv, "Z42_APPHOST_TEMPLATE", stub));
 }
 
-string[] _publishForwardArgv(string tomlPath, string rid, string output, bool noBuild,
-                             bool selfContained, string bin, string trim) {
+string[] _publishForwardArgv(string tomlPath, string rid, string output, DeploymentRequest r) {
+    bool noBuild = r.NoBuild;
+    bool selfContained = r.SelfContained;
+    string bin = r.Bin;
+    string trim = r.Trim;
     bool hasOut = output.Length > 0;
     int n = 4 + (bin.Length > 0 ? 2 : 0) + (hasOut ? 2 : 0) + (noBuild ? 1 : 0) + (selfContained ? 1 : 0);
-    string[] a = new string[n + (trim.Length > 0 ? 2 : 0)];
+    string[] a = new string[n + (trim.Length > 0 ? 2 : 0) + (r.Aot ? 1 : 0) + (r.NoAot ? 1 : 0) + (r.FrameworkDependent ? 1 : 0)];
     a[0] = "publish"; a[1] = tomlPath; a[2] = "--rid"; a[3] = rid;
     int k = 4;
+    if (r.Aot) { a[k] = "--aot"; k = k + 1; }
+    if (r.NoAot) { a[k] = "--no-aot"; k = k + 1; }
+    if (r.FrameworkDependent) { a[k] = "--framework-dependent"; k = k + 1; }
     if (trim.Length > 0) { a[k] = "--trim"; a[k + 1] = trim; k = k + 2; }
     if (bin.Length > 0) { a[k] = "--bin"; a[k + 1] = bin; k = k + 2; }
     if (hasOut) { a[k] = "--output"; a[k + 1] = output; k = k + 2; }

@@ -74,6 +74,24 @@ pub unsafe extern "C" fn z42_host_initialize(
 }
 
 #[unsafe(no_mangle)]
+/// # Safety
+/// out_host must point to writable handle storage.
+pub unsafe extern "C" fn z42_host_initialize_desktop(out_host: *mut *mut Z42Host) -> Z42HostStatus {
+    guard(|| {
+        if out_host.is_null() {
+            return set_error(Z42HostStatus::BadConfig, "desktop host: missing output handle");
+        }
+        unsafe { *out_host = ptr::null_mut() };
+        let config = match super::desktop::configuration() {
+            Ok(config) => config,
+            Err(error) => return set_error(Z42HostStatus::BadConfig, format!("{error:#}")),
+        };
+        respond("z42_host_initialize_desktop", session::initialize(config, Default::default()),
+            |token| unsafe { *out_host = token as *mut Z42Host })
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_host_shutdown(host: *mut Z42Host) -> Z42HostStatus {
     guard(|| {
         if host.is_null() {

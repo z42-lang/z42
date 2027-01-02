@@ -6,6 +6,10 @@ using Z42.Project;
 
 int _pubDesktopSelfContained(PublishCommand r, TomlValue toml, string tomlPath, string projName, string rid) {
     string link = _pubPlatform(toml, "desktop", "link", PlatformSet.DefaultLink("desktop"));
+    if ((r.Aot || r.ExecutionMode.Contains("aot")) && link == "static") {
+        ConsoleError.WriteLine("desktop AOT sidecars require [platform.desktop] link = dynamic");
+        return 2;
+    }
     if (link != "static" && link != "dynamic") {
         ConsoleError.WriteLine("z42b publish: [platform.desktop] link must be static|dynamic (got '" + link + "')");
         return 2;
@@ -13,11 +17,7 @@ int _pubDesktopSelfContained(PublishCommand r, TomlValue toml, string tomlPath, 
     string host     = Environment.GetEnvironmentVariable("Z42_EMBED_APPHOST", "");
     string libsSrc  = Environment.GetEnvironmentVariable("Z42_EMBED_LIBS", "");
     string dylibSrc = Environment.GetEnvironmentVariable("Z42_EMBED_DYLIB", "");
-    // Auto-provision from the project's [build] hooks when env is unset — the
-    // hook builds + registers the embed apphost (per link) + stdlib libs
-    // (+ dynamic libz42), mirroring the spawn path's apphost-stub. So
-    // `z42 publish --self-contained` works out-of-box in this repo (dev) and via
-    // the desktop workload (user), no manual env.
+    // Explicit development inputs take precedence over project hooks and SDK defaults.
     if (host.Length == 0 || libsSrc.Length == 0 || (link == "dynamic" && dylibSrc.Length == 0)) {
         Output[] hookOuts = _pubRunHooks(toml, tomlPath, projName, rid);
         if (hookOuts == null) { return 1; }   // 声明了 hooks 却失败：诊断已打印（fail-build-on-hooks-error）
@@ -25,9 +25,18 @@ int _pubDesktopSelfContained(PublishCommand r, TomlValue toml, string tomlPath, 
         if (libsSrc.Length == 0) { libsSrc = _pubFindOutput(hookOuts, "embed-libs"); }
         if (link == "dynamic" && dylibSrc.Length == 0) { dylibSrc = _pubFindOutput(hookOuts, "embed-dylib"); }
     }
+    // Use one SDK for all three default inputs. Never pick host files for a foreign RID.
+    if (link == "dynamic" && rid == _hostRid() && host.Length == 0 && libsSrc.Length == 0 && dylibSrc.Length == 0) {
+        string bin = Path.GetDirectoryName(_builderWorkerVm());
+        string sdk = Path.GetDirectoryName(bin);
+        host = Path.Join(bin, rid.StartsWith("windows-") ? "apphost-embed.exe" : "apphost-embed");
+        libsSrc = Path.Join(sdk, "libs");
+        string core = _pubNativeFileName("z42", rid);
+        dylibSrc = Path.Join(Path.Join(sdk, "native"), core);
+    }
     if (host.Length == 0 || !File.Exists(host)) {
-        ConsoleError.WriteLine("z42b publish --self-contained: embed apphost not available (ships with the desktop workload).");
-        ConsoleError.WriteLine("       run: z42 workload install desktop   (dev: set Z42_EMBED_APPHOST)");
+        ConsoleError.WriteLine("z42b publish --self-contained: embed apphost not available for " + rid + "/" + link);
+        ConsoleError.WriteLine("       use a matching SDK or supply Z42_EMBED_APPHOST and the runtime inputs");
         return 1;
     }
     if (libsSrc.Length == 0 || !Directory.Exists(libsSrc)) {
@@ -54,12 +63,12 @@ int _pubEmbedPayload(PublishCommand r, TomlValue toml, string tomlPath, string p
     DeploymentCopies runtimePlan;
     try {
         var policy = ComponentPolicy.ForProject(ManifestLoader.Load(tomlPath), false);
-        runtimePlan = _pubRuntimePlan(policy, link == "dynamic" ? Path.GetDirectoryName(dylibSrc) : "", appDir, rid);
+        runtimePlan = _pubRuntimePlan(policy, link == "dynamic" ? Path.GetDirectoryName(dylibSrc) : "", appDir, rid, r.ExecutionMode);
     } catch (Exception error) {
         ConsoleError.WriteLine("z42 publish: " + error.Message);
         return 1;
     }
-    DeploymentCopies appPlan = _pubPlanApp(zpkgSrc, Path.Join(appDir, "app.zbin"));
+    DeploymentCopies appPlan = _pubPlanApp(zpkgSrc, Path.Join(appDir, "app.zbin"), r.ExecutionMode);
     string libsOut = Path.Join(appDir, "libs");
     DeploymentCopies depsPlan = null;
     string report = "";
@@ -72,30 +81,41 @@ int _pubEmbedPayload(PublishCommand r, TomlValue toml, string tomlPath, string p
         depsPlan = _pubPlanDistDeps(distDir, projName, libsOut, "", true, trim);
         if (depsPlan == null) { throw new Exception("self-contained libs must be separate from dist"); }
         report = trim.Plan(libsSrc, depsPlan);
+        if (projName != "app") {
+            foreach (var file in trim.Deployed()) {
+                if (file == "app.zbin") { throw new Exception("dependency conflicts with desktop entry: app.zbin"); }
+            }
+        }
     }
     catch (Exception e) {
         ConsoleError.WriteLine("z42b publish: " + e.Message);
         return 1;
     }
-    _pubValidatePayload(appPlan, depsPlan);
-    Directory.Create(appDir);
-
-    // exe = prebuilt embed apphost; app.zbin + libs/ beside it
-    string exe = _pubInstallEmbeddedApp(isWin, projName, appDir, host, libsOut, appPlan, depsPlan);
+    string exe = "";
+    string staging = Directory.CreateTempDir("z42-native-");
+    try {
+        _pubStageNative(tomlPath, toml, staging, rid, depsPlan);
+        _pubValidatePayload(appPlan, depsPlan);
+        Directory.Create(appDir);
+        exe = _pubInstallEmbeddedApp(isWin, projName, appDir, host, libsOut, appPlan, depsPlan);
+    } finally { Directory.Delete(staging, true); }
     trim.Verify(libsOut);
     runtimePlan.Apply();
+    _pubNativeImages(r, rid, Path.Join(appDir, "app.zbin"), libsOut, projName, trim);
     if (report.Length > 0) { Console.WriteLine(report); }
     Console.WriteLine("z42 publish (" + rid + ", self-contained/" + link + ") → " + appDir);
     Console.WriteLine("✅ self-contained app ready: " + exe);
     return 0;
 }
 
-DeploymentCopies _pubRuntimePlan(ComponentPolicy policy, string source, string appDir, string rid) {
+DeploymentCopies _pubRuntimePlan(ComponentPolicy policy, string source, string appDir, string rid, string mode) {
     string prefix = rid.StartsWith("windows-") ? "" : "lib";
     string suffix = rid.StartsWith("windows-") ? ".dll" : (rid.StartsWith("macos-") ? ".dylib" : ".so");
     var plan = new DeploymentCopies(appDir, "runtime", ".z42-diagnostics-");
     if (source.Length > 0) {
-        foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_compression", "z42_crypto" }) {
+        foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_aot", "z42_compression", "z42_crypto" }) {
+            if (stem == "z42_aot" && !mode.Contains("aot")) { continue; }
+            if (stem == "z42_jit" && mode.Length > 0 && !mode.Contains("jit")) { continue; }
             string name = prefix + stem + suffix;
             string file = Path.Join(source, name);
             if (!File.Exists(file)) { throw new Exception("runtime dependency missing: " + file); }

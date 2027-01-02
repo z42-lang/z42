@@ -264,6 +264,28 @@ incremental = true     # 启用增量编译，默认 true
 
 ---
 
+### 桌面发布设置
+
+```toml
+[publish]
+self_contained = true
+
+[publish.aot]
+enabled = true
+
+[publish.runtime]
+mode = "full-aot"
+
+[platform.desktop]
+link = "dynamic"
+```
+
+`self_contained` 默认关闭。开启后随应用提供 z42 运行时与标准库，部署单位为整个目录。`publish.aot.enabled` 默认关闭。开启后发布器先完成裁剪，再为应用及随应用交付的每个包生成原生侧车，并保留包元数据。命令行选项优先于清单。两项均可与下方的裁剪选项分别组合。
+
+`publish.runtime.mode` 选择启动方式。省略时，开启 AOT 的发布默认采用 `aot-interp`，其他发布沿用已有运行配置与宿主默认值。`full-interp` 与 `full-jit` 分别选择解释器与 JIT。`aot-interp` 和 `aot-jit` 在缺少原生代码时允许相应后备执行。`full-aot` 要求开启 AOT 并对每个发布包检查原生覆盖，运行时禁止回退。框架依赖应用的外部标准库镜像由目标机负责。
+
+发布器生成共享库形式的 AOT 侧车，要求本机 RID、可用的本机链接器，以及自包含时的动态宿主。单文件打包尚未提供。
+
 ### 标准库裁剪
 
 桌面自包含应用可在清单中设置发布策略。以下示例假设宿主按名称使用正则库，已核对所有动态入口。

@@ -25,10 +25,6 @@ using Z42.Project;   // ManifestLocator —— 「工程清单在哪」的单一
 
 // Entry from builder_cli dispatch (`z42b publish <toml> [--rid <rid>] [--output <dir>]`).
 int _cmdPublishZ42b(PublishCommand r) {
-    if (r.Trim.Length > 0 && !r.SelfContained) {
-        ConsoleError.WriteLine("z42b publish: --trim requires --self-contained");
-        return 2;
-    }
     string rid = r.Rid == "host" ? _hostRid() : r.Rid;
     if (rid.Length == 0) {
         ConsoleError.WriteLine("z42b publish: --rid required (run via `z42 publish` to default to host)");
@@ -39,7 +35,8 @@ int _cmdPublishZ42b(PublishCommand r) {
             + " deployable belongs to `z42 publish` — z42b only publishes desktop apphosts.");
         return 2;
     }
-    return _pubDesktop(r, rid);
+    try { return _pubDesktop(r, rid); }
+    catch (Exception e) { ConsoleError.WriteLine("z42b publish: " + e.Message); return 1; }
 }
 
 // desktop apphost publish for `rid`. Emits <root>/<bin> (apphost) + optional
@@ -56,6 +53,8 @@ int _pubDesktop(PublishCommand r, string rid) {
         return 1;
     }
     TomlValue toml = TomlValue.Parse(File.ReadAllText(tomlPath));
+    try { _pubSettings(r, toml, rid); }
+    catch (Exception e) { ConsoleError.WriteLine("z42b publish: " + e.Message); return 2; }
     string projName = _pubTomlStr(toml, "project", "name", "");
     if (projName.Length == 0) {
         ConsoleError.WriteLine("z42b publish: [project].name missing in " + tomlPath);
@@ -112,7 +111,7 @@ int _pubDesktop(PublishCommand r, string rid) {
     bool noBuild = reuse;
     bool isWin = rid.StartsWith("windows-");
     if (exeNames.Length > 1 && chosen.Length == 0) {
-        return _pubAll(exeNames, tomlPath, toml, noBuild, root, rid, stub);
+        return _pubAll(exeNames, tomlPath, toml, noBuild, root, rid, stub, r);
     }
 
     // build-always: ensure the zpkg is built AND current (z42c decides via its incremental cache).
@@ -132,7 +131,7 @@ int _pubDesktop(PublishCommand r, string rid) {
     }
 
     if (payloadRel.Length == 0) { payloadRel = projName + ".zbin"; }
-    string appZpkg = _pubStage(zpkgSrc, Path.Join(root, payloadRel), projName, tomlPath, toml, rid);
+    string appZpkg = _pubStage(zpkgSrc, Path.Join(root, payloadRel), projName, tomlPath, toml, rid, r);
 
     string outDir = Path.GetDirectoryName(outPath);
     if (outDir.Length > 0) { Directory.Create(outDir); }
@@ -143,17 +142,6 @@ int _pubDesktop(PublishCommand r, string rid) {
     return 0;
 }
 
-// Self-contained desktop publish (embed-workload-publish): copy the PREBUILT
-// embed apphost + stage app.zbin + libs so the app embeds the z42 runtime
-// (runs in-process via z42_host_run_app), no external z42vm. `link` (static |
-// dynamic, from [platform.desktop] link) selects which prebuilt host; dynamic
-// also ships libz42.<dyn> beside the exe. The embed apphost + stdlib + (dynamic)
-// shared lib are provisioned by the desktop workload; this repo's dev flow
-// supplies them via env (Z42_EMBED_APPHOST / Z42_EMBED_LIBS / Z42_EMBED_DYLIB),
-// mirroring the spawn stub's Z42_APPHOST_TEMPLATE.
-//
-// Output app dir layout: <appDir>/{<projName>[.exe], app.zbin, libs/*.zbin
-// [, libz42.<dyn>]}. The embed apphost resolves these relative to its own path.
 // ── helpers (minimal toml/path set, mirrored from launcher; Decision 4) ─────────
 
 // rid → platform category (desktop / ios / android / wasm); "" if unknown.
@@ -242,37 +230,39 @@ string _pubOutput(PublishCommand r, string tomlPath, string rid) {
     return BuildLayout.DeploymentDir(ManifestLoader.Load(tomlPath), tomlPath, rid, true, r.Output);
 }
 
-string _pubStage(string source, string target, string name, string manifest, TomlValue toml, string rid) {
+string _pubStage(string source, string target, string name, string manifest, TomlValue toml, string rid, PublishCommand r) {
     string cwd = Environment.GetCurrentDirectory();
     string src = Path.Normalize(Path.IsRooted(source) ? source : Path.Join(cwd, source));
     string dst = Path.Normalize(Path.IsRooted(target) ? target : Path.Join(cwd, target));
-    if (src == dst) { return src; }
+    if (src == dst) {
+        if (r.ExecutionMode.Length > 0 || r.Trim != "off") { throw new Exception("publish options require output separate from dist"); }
+        return src;
+    }
     string dist = Path.GetDirectoryName(src);
     string dir = Path.GetDirectoryName(dst);
     Directory.Create(dir);
-    DeploymentCopies app = _pubPlanApp(src, dst);
-    DeploymentCopies deps = _pubPlanDistDeps(dist, name, dir, Path.GetFileName(dst));
+    var trim = new LibraryTrim(toml, r.Trim);
+    DeploymentCopies app = _pubPlanApp(src, dst, r.ExecutionMode);
+    DeploymentCopies deps = _pubPlanDistDeps(dist, name, dir, Path.GetFileName(dst), false, r.Aot || r.Trim != "off" ? trim : null);
+    if (deps == null && (r.Aot || r.Trim != "off")) { throw new Exception("publish options require output separate from dist"); }
+    string report = trim.PlanFramework();
     string staging = Directory.CreateTempDir("z42-native-");
     try {
-        if (_pubBundleProjectNativeDeps(manifest, toml, staging, rid) != 0) {
-            throw new Exception("native dependency preparation failed for " + rid);
-        }
-        foreach (var file in Directory.Enumerate(staging)) {
-            string path = Path.Join(staging, file);
-            if (_pubIsNativeLib(file) && File.Exists(path)) { deps.Add(file, path, File.ReadAllBytes(path)); }
-        }
+        _pubStageNative(manifest, toml, staging, rid, deps);
         _pubApplyPayload(app, deps);
     } finally { Directory.Delete(staging, true); }
     _pubVerifyPayload(dist, dir, name, Path.GetFileName(dst));
+    _pubNativeImages(r, rid, dst, dir, name, trim);
+    if (report.Length > 0) { Console.WriteLine(report); }
     return dst;
 }
 
-int _pubAll(string[] names, string manifest, TomlValue toml, bool reuse, string root, string rid, string stub) {
+int _pubAll(string[] names, string manifest, TomlValue toml, bool reuse, string root, string rid, string stub, PublishCommand r) {
     for (int i = 0; i < names.Length; i++) {
         string name = names[i];
         string src = _pubEnsureBuilt(manifest, toml, name, reuse || i > 0);
         if (src.Length == 0) { return 1; }
-        string app = _pubStage(src, Path.Join(root, name + ".zbin"), name, manifest, toml, rid);
+        string app = _pubStage(src, Path.Join(root, name + ".zbin"), name, manifest, toml, rid, r);
         string output = Path.Join(root, rid.StartsWith("windows-") ? name + ".exe" : name);
         int rc = _pubProduceApphost(app, output, stub, rid);
         if (rc != 0) { return rc; }
@@ -572,6 +562,7 @@ string _pubNativeFileName(string name, string rid) {
 
 // Native dynamic lib by platform suffix (add-native-dep-config). Flat colocated file.
 bool _pubIsNativeLib(string name) {
+    if (name.EndsWith(".aot.dylib") || name.EndsWith(".aot.so") || name.EndsWith(".aot.dll")) { return false; }
     return name.EndsWith(".dylib") || name.EndsWith(".so") || name.EndsWith(".dll");
 }
 

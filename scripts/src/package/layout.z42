@@ -48,6 +48,8 @@ void _plSdk(string root, _PkgLayout L, string rid) {
         if (component.kind == "cargo-bin" && component.runtimePack.Length > 0) {
             L.HasFile(component.dest + (rid.StartsWith("windows-") ? ".exe" : ""));
             _plComponentLibraries(L, rid, component.runtimePack);
+        } else if (component.kind == "desktop-embed") {
+            L.HasFile(component.dest + (rid.StartsWith("windows-") ? ".exe" : ""));
         } else if (component.kind == "runtime-library") {
             string file = _rtToolFile(root, component.library, rid);
             if (component.dest == "native") { _plDesktopLibrary(L, file); }

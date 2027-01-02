@@ -40,7 +40,7 @@
 #    runtime 包（docs/internals/src/devinfra/packaging.md §1）。
 [package.sdk]
 artifact = "z42-sdk-{version}-{rid}"
-include  = ["z42vm", "stdlib", "z42c", "launcher", "z42b", "z42d", "z42i", "desktop-debugger", "docs", "package"]
+include  = ["z42vm", "stdlib", "z42c", "launcher", "z42b", "z42d", "z42i", "desktop-debugger", "docs", "package", "desktop-embed"]
 manifest = "auto"
 
 # ── 可嵌入运行时：只含 native + stdlib，纯粹给嵌入场景用。
@@ -107,6 +107,11 @@ kind = "cargo-bin"
 project = "src/runtime/Cargo.toml"
 dest = "bin/z42vm"
 runtime_pack = "desktop_dynamic"
+
+[component.desktop-embed]
+kind = "desktop-embed"
+project = "src/toolchain/workload/desktop/shell/apphost_embed.c"
+dest = "bin/apphost-embed"
 
 [component.desktop-debugger]
 kind = "runtime-library"

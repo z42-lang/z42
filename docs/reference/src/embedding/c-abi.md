@@ -130,6 +130,14 @@ Z42Error z42_host_last_error(Z42HostRef host);
 
 ## 生命周期 API
 
+### `z42_host_initialize_desktop`
+
+```c
+Z42HostStatus z42_host_initialize_desktop(Z42HostRef* out_host);
+```
+
+供自包含桌面应用使用。会话以当前可执行文件为定位基准，读取同目录的 `app.runtimeconfig.toml` 选择执行模式。以 `app.zbin` 为逻辑名调用 `z42_host_run_app`，依赖从 `libs/` 加载。允许在各包旁加载本机 AOT 代码，只应运行可信的发布目录。会话关闭方式与普通初始化相同。
+
 ### `z42_host_initialize`
 
 ```c
