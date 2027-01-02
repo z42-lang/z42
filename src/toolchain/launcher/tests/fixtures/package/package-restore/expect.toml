@@ -2,6 +2,22 @@ desc = "按 zbin 依赖恢复传递资源并规范打包路径，选择完整的
 tags = ["launcher"]
 
 [[step]]
+tool = "z42c"
+args = ["build", "{case}/indexed/z42.toml", "--output-dir", "{case}/indexed/dist"]
+exit = 0
+exists = ["indexed/dist/ncleaf.zbin", "indexed/dist/src/lib.zbc"]
+
+[[step]]
+args = ["package", "pack", "indexed/z42.toml", "-o", "indexed.zpkg"]
+exit = 0
+
+[[step]]
+args = ["package", "unpack", "indexed.zpkg", "-o", "indexed-copy"]
+exit = 0
+same_bytes = [["indexed/dist/ncleaf.zbin", "indexed-copy/lib/ncleaf.zbin"], ["indexed/dist/src/lib.zbc", "indexed-copy/lib/src/lib.zbc"]]
+absent = ["indexed-copy/dist", "indexed-copy/src/lib.z42"]
+
+[[step]]
 args = ["package", "pack", "leafsrc/z42.toml", "-o", "missing.zpkg"]
 exit = 1
 stderr_contains = ["missing release library"]

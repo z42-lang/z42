@@ -1,0 +1,12 @@
+[project]
+name = "ncleaf"
+version = "0.1.0"
+kind = "lib"
+pack = false
+
+[sources]
+include = ["src/lib.z42"]
+
+[package.managed]
+from = "dist/"
+to = "lib/"
