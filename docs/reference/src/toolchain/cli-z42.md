@@ -523,7 +523,7 @@ z42 publish graphics/z42.toml -o vendor
 
 该命令只发布主库自身，包括 Indexed 布局所需的 `.zbc`。
 其他依赖需另行提供。发布目录中被手动修改的同名文件会保留并报告冲突。
-需要携带原生文件、资源和依赖描述时，使用 `z42 package pack` 生成分发包。
+需要携带原生文件和资源时，使用 `z42 package pack` 生成分发包。托管依赖由编译文件提供。
 
 | 旗标 | 作用 |
 |---|---|
@@ -665,15 +665,21 @@ z42 export ios: bundle_id required — add [platform.ios] bundle_id in ./z42.tom
 
 ## `z42 package pack|inspect|unpack`
 
-每个 `package` 子命令最多接受一个位置参数，用来指定输入。`pack`、`unpack`、`extract` 和 `source` 需要用 `-o` 或 `--output` 指定输出文件或目录。`restore` 仅在部署到目标目录时需要输出选项。
+每个 `package` 子命令最多接受一个位置参数，用来指定输入。写入归档的 `pack`、`unpack`、`extract` 和 `source` 需要用 `-o` 或 `--output` 指定输出文件或目录。`restore` 仅在部署到目标目录时需要输出选项。
 
 对于没有原生文件的普通类库，先构建，再把工程清单路径交给打包命令。
 
 ```sh
 z42 build graphics/z42.toml --release
+z42 package pack graphics/z42.toml --dry-run
 z42 package pack graphics/z42.toml -o graphics.zpkg
-z42 package inspect graphics.zpkg
+z42 package inspect graphics.zpkg --files --verbose
 ```
+
+`pack --dry-run` 在内存中生成归档，显示压缩后字节数、每个文件的原始字节数、来源到包内路径的映射和最终清单。
+预览无需 `-o`，即使提供输出路径和 `--replace` 也不会写入文件。
+`inspect --files` 列出归档内所有文件的字节数和路径，包括清单与资源目录中的文件。
+加上 `--verbose` 可同时核对归档大小和清单。打包来源路径只在本地预览中显示。
 
 命令按工程的 Release 配置定位已构建的类库，校验名称和版本，在包内生成一份
 `z42.toml`。编译库在包内使用 `.zbin`，原构建文件保持不变。若有同名调试符号，
@@ -798,7 +804,7 @@ z42 package pack workload-dir -o workload.zpkg --replace
 z42 package unpack workload.zpkg -o installed-workload --role workload
 ```
 
-## `z42 package add|list|verify|extract|source|remove|prune`
+## `z42 package add|list|verify|tree|extract|source|remove|prune`
 
 `add` 接受本地库分发包或 HTTP(S) 地址，包括 GitHub Release 的附件链接。
 远程下载必须用 `--sha256` 指定来自可信发布者的 64 位十六进制摘要。本地文件也可指定摘要。
@@ -808,6 +814,7 @@ z42 package unpack workload.zpkg -o installed-workload --role workload
 id=$(z42 package add graphics.zpkg)
 z42 package list
 z42 package verify "$id"
+z42 package tree "$id"
 z42 package extract "$id" -o offline-copy
 z42 package remove "$id"
 z42 package prune
@@ -815,6 +822,9 @@ z42 package prune
 
 `list` 显示名称、版本和完整摘要。同名同版本、内容不同的包可以共存。
 `verify` 离线校验摘要、归档和托管依赖，不写入恢复目录，也不选择平台。查找依赖库时跳过损坏的缓存并报告摘要，直接指定损坏的摘要会失败。
+`tree` 使用相同的离线解析规则，以缩进显示每个托管库的依赖。外部库标出提供它的包名、版本和 SHA-256，
+SDK 库标为 `[SDK]`，已展开的库再次出现时标为 `(already shown)`。纯资源包只显示根包。
+解析失败时命令返回非零状态。若多个缓存包提供同一个所需库，错误信息列出依赖链和各候选包的完整身份。
 `extract` 离线解包，`extract` 和 `source` 都要求目标目录尚不存在。
 
 `remove` 删除指定归档，并清理其恢复目录中有部署记录且内容未改动的文件。

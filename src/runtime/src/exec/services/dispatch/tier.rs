@@ -217,10 +217,12 @@ pub(super) unsafe extern "C" fn invoke_cold_call(
         if !std::ptr::eq(linked, callee) || indices.len() != callee.param_count {
             return ComponentStatus::INVALID_ARGUMENT;
         }
-        let Some(values) = indices.iter().map(|&i| regs.get(i as usize).copied()).collect::<Option<Vec<_>>>() else {
+        let Ok(result) = crate::exec::services::with_shared_args(regs, indices, None, |values| {
+            crate::exec::ops::shared_call::invoke(ctx, call, guard, values)
+        }) else {
             return ComponentStatus::INVALID_ARGUMENT;
         };
-        return match crate::exec::ops::shared_call::invoke(ctx, call, guard, &values) {
+        return match result {
             Ok(outcome) => {
                 *out_outcome = encode_outcome(outcome);
                 ComponentStatus::OK

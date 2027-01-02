@@ -62,7 +62,8 @@
 {{#include ../../../../examples/practice/packages/run.console:pack}}
 ```
 
-打开 `contents/z42.toml`，可以看到 `[package]` 里的名称和版本，以及 `[managed]` 里的文件列表。包内没有应用入口，不能用 `z42 run greeting.zpkg` 启动它。再次练习时请换用新的输出文件和解包目录。
+打包前可用 `z42 package pack greeting/z42.toml --dry-run` 预览文件来源和目标路径。打包后用 `z42 package inspect greeting.zpkg --files` 核对文件列表。
+打开 `contents/z42.toml`，可以看到 `[package]` 里的名称和版本，以及 `[package.managed]` 里的文件列表。包内没有应用入口，不能用 `z42 run greeting.zpkg` 启动它。再次练习时请换用新的输出文件和解包目录。
 
 ## 按摘要引用分发包
 
@@ -76,6 +77,7 @@
 
 ```sh
 id=$(z42 package add greeting.zpkg)
+z42 package tree "$id"
 z42 package restore "$id"
 cat > app/cached.z42.toml <<EOF
 [project]

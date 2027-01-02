@@ -88,9 +88,11 @@ fn execute(
 /// Construction always publishes a heap instance with the defining type's
 /// identity. An escape hint from the caller cannot describe a foreign body.
 pub(crate) fn construct(
-    ctx: &VmContext, caller: &Module, class: &str, ctor: &str, known: bool, args: &[Value],
+    ctx: &VmContext, caller: &Module, class: &str, ctor: &str, known: bool, call: &mut [Value],
 ) -> anyhow::Result<ExecOutcome> {
     use crate::object::{ReflectedTypeKey, TypeArgs};
+    let (receiver, args) = call.split_first_mut()
+        .ok_or_else(|| anyhow::anyhow!("Missing shared constructor receiver slot"))?;
     let private_dispatch::SharedConstructor { target, class: td, row } = private_dispatch::shared_constructor(caller, class, ctor, args.len(), known)
         .map_err(anyhow::Error::msg)?;
     let mut pins = ctx.exec().scoped_roots();
@@ -107,11 +109,9 @@ pub(crate) fn construct(
     }
     if let Some(row) = row {
         pins.pin(obj);
-        let mut call = Vec::with_capacity(args.len() + 1);
-        call.push(obj);
-        call.extend_from_slice(args);
+        *receiver = obj;
         let _sync = ctx.exec().enter_no_suspend();
-        match execute(ctx, target, row, &call)? {
+        match execute(ctx, target, row, call)? {
             ExecOutcome::Returned(_) => {}
             other => return Ok(other),
         }

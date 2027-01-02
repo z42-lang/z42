@@ -60,9 +60,14 @@ PackageRestore _resolvePackage(string stage, string id, PackageTarget target) {
     return closure;
 }
 
-void _verifyPackage(string id) {
+void _verifyPackage(string id, bool tree) {
     string stage = Directory.CreateTempDir("z42-verify-");
-    try { _resolvePackage(stage, id, null); }
+    try {
+        var closure = _resolvePackage(stage, id, null);
+        if (tree) {
+            foreach (var line in closure.Tree()) { Console.WriteLine(line); }
+        }
+    }
     finally { Directory.Delete(stage, true); }
 }
 
