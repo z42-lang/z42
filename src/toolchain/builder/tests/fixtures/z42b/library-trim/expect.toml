@@ -8,31 +8,33 @@ exit = 0
 args = ["publish", "z42.toml", "--no-build", "--rid", "{rid}", "--self-contained", "-o", "{case}/out"]
 env = { Z42_EMBED_APPHOST = "{vm}", Z42_EMBED_LIBS = "{stdlib}" }
 exit = 0
-stdout_contains = ['"mode":"report"', '"omitted_bytes":0']
+stdout_contains = ['"mode":"report"', '"omitted_bytes":0', '"type":"Std.Toml.TomlSerializer"']
 exists = ["out/libs/z42.yaml.zbin", "out/libs/z42.regex.zbin"]
+same_bytes = [["{stdlib}/z42.toml.zbin", "out/libs/z42.toml.zbin"]]
 
 [[step]]
 args = ["publish", "z42.toml", "--no-build", "--rid", "{rid}", "--self-contained", "--trim", "strict", "-o", "{case}/out"]
 env = { Z42_EMBED_APPHOST = "{vm}", Z42_EMBED_LIBS = "{stdlib}" }
 exit = 0
-stdout_contains = ['"reason":"explicit"', '"omitted":true']
+stdout_contains = ['"reason":"explicit"', '"omitted":true', '"type":"Std.Yaml.YamlSerializer"', '"applied":true', '"reason":"referenced by trim.app.zbin"']
 exists = ["out/libs/z42.core.zbin", "out/libs/z42.json.zbin", "out/libs/z42.regex.zbin"]
-absent = ["out/libs/z42.yaml.zbin"]
-same_bytes = [["artifacts/release/dist/trim.app.zbin", "out/app.zbin"]]
+absent = ["out/libs/z42.cli.zbin"]
+same_bytes = [["artifacts/release/dist/trim.app.zbin", "out/app.zbin"], ["{stdlib}/z42.json.zbin", "out/libs/z42.json.zbin"]]
+diff_bytes = [["{stdlib}/z42.toml.zbin", "out/libs/z42.toml.zbin"], ["{stdlib}/z42.yaml.zbin", "out/libs/z42.yaml.zbin"]]
 
 [[step]]
 tool = "run"
 target = "out/app.zbin"
 libs = "out/libs"
 exit = 0
-stdout_equals = "42"
+stdout_equals = "84"
 
 [[step]]
 args = ["publish", "open.z42.toml", "--no-build", "--rid", "{rid}", "--self-contained", "--trim", "strict", "-o", "{case}/out"]
 env = { Z42_EMBED_APPHOST = "{vm}", Z42_EMBED_LIBS = "{stdlib}" }
 exit = 1
 stderr_contains = ["dynamic roots unknown"]
-absent = ["out/libs/z42.yaml.zbin"]
+absent = ["out/libs/z42.cli.zbin"]
 
 [[step]]
 args = ["publish", "open.z42.toml", "--no-build", "--rid", "{rid}", "--self-contained", "--trim", "safe", "-o", "{case}/open"]
@@ -46,8 +48,24 @@ args = ["publish", "z42.toml", "--no-build", "--rid", "{rid}", "--self-contained
 env = { Z42_EMBED_APPHOST = "{vm}", Z42_EMBED_LIBS = "{stdlib}" }
 exit = 0
 exists = ["out/libs/z42.yaml.zbin"]
+same_bytes = [["{stdlib}/z42.toml.zbin", "out/libs/z42.toml.zbin"], ["{stdlib}/z42.yaml.zbin", "out/libs/z42.yaml.zbin"]]
 
 [[step]]
 args = ["publish", "z42.toml", "--rid", "{rid}", "--trim", "safe"]
 exit = 2
 stderr_contains = ["--trim requires --self-contained"]
+
+[[step]]
+args = ["publish", "dom.z42.toml", "--rid", "{rid}", "--self-contained", "-o", "{case}/dom"]
+env = { Z42_EMBED_APPHOST = "{vm}", Z42_EMBED_LIBS = "{stdlib}" }
+exit = 0
+stdout_contains = ['"type":"Std.Json.JsonSerializer"', '"applied":true']
+same_bytes = [["{stdlib}/z42.toml.zbin", "dom/libs/z42.toml.zbin"]]
+diff_bytes = [["{stdlib}/z42.json.zbin", "dom/libs/z42.json.zbin"]]
+
+[[step]]
+tool = "run"
+target = "dom/app.zbin"
+libs = "dom/libs"
+exit = 0
+stdout_equals = "42"

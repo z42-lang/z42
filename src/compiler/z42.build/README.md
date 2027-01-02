@@ -17,6 +17,7 @@ z42 项目「编译 → 发布」管线的**框架库**（全 z42 实现）。�
 - `WorkloadBase` / `BuildHooks` —— workload 与项目的继承扩展点
 - `IPipelineContext` —— 相位与外界交互的唯一契约
 - `DeploymentCopies.Validate()` —— 只读检查计划源文件内容及其他项目归属冲突；不创建输出目录，不替代 Apply 写入时的复检。
+- `DeploymentCopies.AddRewrite()` —— 保存重写结果快照，按原始输入复检源文件，按新内容维护部署回执。
 - `DeploymentCopies` —— 按路径、内容指纹及项目归属同步复制文件，保留外部修改和其他项目使用的文件；同一归属记录空间中不同项目的同路径内容冲突会在写入前拒绝
 - `Blake3Memo` —— 以原生 Murmur3-128 为键记住文件字节的 BLAKE3-128（部署收据 / 选择记录 / indexed 主文件要的摘要）；可落进缓存目录（`blake3-memo.key`），读回校验不经它
 - `PackageScheduler` / `PackageWorker` —— 显式图的有界隔离进程运行器与确定日志收尾

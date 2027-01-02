@@ -256,10 +256,10 @@ void test_workspace_unknown_keys_collected() {
 void test_publish_trim_contract() {
     string head = "[project]\nname = 'demo'\nversion = '1.0.0'\n[publish.trim]\n";
     foreach (var mode in new string[]{ "off", "report", "safe", "strict" }) {
-        var m = ManifestLoader.ParseText(head + "mode = '" + mode + "'\nclosed_world = true\nkeep = ['z42.regex']\n");
+        var m = ManifestLoader.ParseText(head + "mode = '" + mode + "'\nclosed_world = true\nmembers = true\nkeep = ['z42.regex']\n");
         Assert.Equal(0, m.UnknownKeys.Length);
     }
-    foreach (var bad in new string[]{ "mode = 'force'", "keep = ['']", "keep = 'z42.regex'", "closed_world = 'yes'", "allow = ['z42.core']" }) {
+    foreach (var bad in new string[]{ "mode = 'force'", "keep = ['']", "keep = 'z42.regex'", "closed_world = 'yes'", "members = 'yes'", "allow = ['z42.core']" }) {
         var m = ManifestLoader.ParseText(head + bad + "\n");
         Assert.Equal(1, m.UnknownKeys.Length);
         Assert.True(m.UnknownKeys[0].Contains("publish.trim"));

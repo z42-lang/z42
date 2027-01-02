@@ -1,0 +1,9 @@
+using Std.IO;
+using Std.Json;
+using Std.Toml;
+
+void Main() {
+    var json = JsonValue.Parse("{\"n\":22}");
+    var toml = TomlValue.Parse("n = 20");
+    Console.WriteLine(json.Get("n").AsLong() + toml.Get("n").AsLong());
+}
