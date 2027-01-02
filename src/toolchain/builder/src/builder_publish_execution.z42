@@ -9,39 +9,25 @@ using Z42.Project;
 void _pubSettings(PublishCommand r, TomlValue toml, string rid) {
     if (r.SelfContained && r.FrameworkDependent) { throw new Exception("choose --self-contained or --framework-dependent"); }
     if (r.Aot && r.NoAot) { throw new Exception("choose --aot or --no-aot"); }
+    // --no-build still needs the same publish schema as z42c build.
+    foreach (var error in ManifestKeys.AuditProject(toml).Unknown()) {
+        if (error.Contains("[publish]") || error.Contains("[publish.")) { throw new Exception(error); }
+    }
     TomlValue publish = null;
     TomlValue v = null;
     TomlValue table = null;
     if (toml.TryGet("publish", ref publish)) {
-        if (!publish.IsTable()) { throw new Exception("expected [publish]"); }
-        if (publish.TryGet("self_contained", ref v)) {
-            bool embedded = v.AsBool();
-            if (!r.SelfContained && !r.FrameworkDependent) { r.SelfContained = embedded; }
+        if (!r.SelfContained && !r.FrameworkDependent && publish.TryGet("self_contained", ref v)) {
+            r.SelfContained = v.AsBool();
         }
-        if (publish.TryGet("aot", ref table)) {
-            if (!table.IsTable()) { throw new Exception("expected [publish.aot]"); }
-            foreach (var key in table.Keys()) {
-                if (key != "enabled") { throw new Exception("unknown publish.aot setting: " + key); }
-            }
-            if (table.TryGet("enabled", ref v)) {
-                bool enabled = v.AsBool();
-                if (!r.Aot && !r.NoAot) { r.Aot = enabled; }
-            }
+        if (!r.Aot && !r.NoAot && publish.TryGet("aot", ref table) && table.TryGet("enabled", ref v)) {
+            r.Aot = v.AsBool();
         }
-        if (publish.TryGet("runtime", ref table)) {
-            if (!table.IsTable()) { throw new Exception("expected [publish.runtime]"); }
-            foreach (var key in table.Keys()) {
-                if (key != "mode") { throw new Exception("unknown publish.runtime setting: " + key); }
-            }
-            if (table.TryGet("mode", ref v)) {
-                r.ExecutionMode = v.AsString();
-                if (r.ExecutionMode.Length == 0) { throw new Exception("empty publish.runtime.mode"); }
-            }
+        if (publish.TryGet("runtime", ref table) && table.TryGet("mode", ref v)) {
+            r.ExecutionMode = v.AsString();
         }
     }
     string mode = r.ExecutionMode;
-    if (mode.Length > 0 && mode != "full-interp" && mode != "full-jit" && mode != "full-aot"
-        && mode != "aot-jit" && mode != "aot-interp") { throw new Exception("invalid publish.runtime.mode: " + mode); }
     if (mode == "full-aot" && !r.Aot) { throw new Exception("full-aot requires publish.aot.enabled or --aot"); }
     if (r.Aot && rid != _hostRid()) { throw new Exception("desktop AOT shared images require the host RID"); }
     if (r.Aot && mode.Length == 0) { r.ExecutionMode = "aot-interp"; }

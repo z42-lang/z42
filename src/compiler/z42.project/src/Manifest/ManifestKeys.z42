@@ -91,7 +91,31 @@ public static class ManifestKeys {
         TomlValue pub = null;
         if (!root.TryGet("publish", ref pub)) { return; }
         if (!pub.IsTable()) { a.Add("[publish] must be a table"); return; }
-        a.Check(pub, "[publish]", "trim");
+        a.Check(pub, "[publish]", "self_contained/trim/aot/runtime");
+        TomlValue setting = null;
+        TomlValue section = null;
+        if (pub.TryGet("self_contained", ref setting) && !setting.IsBool()) {
+            a.Add("[publish] self_contained must be boolean");
+        }
+        if (pub.TryGet("aot", ref section)) {
+            if (!section.IsTable()) { a.Add("[publish.aot] must be a table"); }
+            else {
+                a.Check(section, "[publish.aot]", "enabled");
+                if (section.TryGet("enabled", ref setting) && !setting.IsBool()) { a.Add("[publish.aot] enabled must be boolean"); }
+            }
+        }
+        if (pub.TryGet("runtime", ref section)) {
+            if (!section.IsTable()) { a.Add("[publish.runtime] must be a table"); }
+            else {
+                a.Check(section, "[publish.runtime]", "mode");
+                if (section.TryGet("mode", ref setting)) {
+                    string name = setting.IsString() ? setting.AsString() : "";
+                    if (name != "full-jit" && name != "full-interp" && name != "full-aot" && name != "aot-jit" && name != "aot-interp") {
+                        a.Add("[publish.runtime] invalid publish.runtime.mode");
+                    }
+                }
+            }
+        }
         TomlValue trim = null;
         if (!pub.TryGet("trim", ref trim)) { return; }
         if (!trim.IsTable()) { a.Add("[publish.trim] must be a table"); return; }
