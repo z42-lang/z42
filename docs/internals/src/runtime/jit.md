@@ -23,7 +23,7 @@ VmCore（每 VM 一份，所有线程共享）
         └── OptimizingTier                            // Core 侧纯 C ABI 句柄，析构时调 destroy_engine
             └── z42-jit::JitRuntime                   // 后端拥有代码与槽位，随 VmCore 一起释放
                 ├── services: ServiceBundle           // 6 张 Core 域服务表副本 + VmLayout
-                ├── slots: SparseSegTable<JitSlot>    // 按 FnId 索引（Untried | Rejected | Compiled）
+                ├── slots: SparseSegTable<JitSlot>    // 按 FnId 索引（Untried | Tiering | Rejected | Compiled）
                 ├── module: ModuleHandle              // 入口模块句柄
                 ├── lazy: Mutex<LazyCompiler>         // 持有 Cranelift JITModule 与代码页
                 ├── jit_threshold / osr_threshold
@@ -71,9 +71,18 @@ flowchart TD
     S -- 是 --> I[返回 None → 调用方解释执行]
     S -- 否 --> T{tiered: ++count < 阈值?}
     T -- 是（冷） --> I
-    T -- 否 --> C{fn_of&#40;id&#41;<br/>jit_unsupported?}
+    T -- 分层达阈值 --> P{取得槽位编译权?}
+    P -- 否 --> Q{已有入口?}
+    Q -- 是 --> R
+    Q -- 否 --> I
+    P -- 是且入口仍空 --> C{prepare_jit_unit 失败?}
+    P -- 已有入口 --> R
+    T -- 显式立即编译 --> C
     C -- 是（interp-only 指令） --> X[state = Rejected] --> I
-    C -- 否 --> L[lock&#40;lazy&#41;]
+    C -- 否 --> G{分层且 Tier 0 编译成功?}
+    G -- 是 --> R
+    G -- 否 --> L[获取 Cranelift 锁]
+    L -- 分层遇忙 --> Q
     L --> D{双重检查<br/>entry 仍空?}
     D -- 他线程已编 --> U[unlock → entry.get&#40;&#41;]
     D -- 仍空 --> E[compile_fn&#58; declare+translate+finalize<br/>get_finalized_function → FnEntry]
@@ -92,9 +101,18 @@ fn resolve_fn_by_id_thr(&self, ctx, id, thr) -> Option<&FnEntry> {
     let slot = self.slots.get_or_init(id)?;
     if slot.state == Rejected { return None; }                  // 负缓存
     if thr > 0 && slot.count.fetch_add(1) + 1 < thr { return None; } // 冷 → interp
+    let _attempt;
+    if thr > 0 {
+        let Some(owner) = try_claim(slot) else { return slot.entry.get(); };
+        _attempt = owner;
+        if let Some(e) = slot.entry.get() { return Some(e); }
+    }
     let info = prepare_jit_unit(ctx, module, func);             // 锁外：可能加载包
     if info.unsupported != 0 { slot.state = Rejected; return None; }
-    let mut guard = self.lazy.lock();                           // 只有编译拿锁
+    if tier0_allowed(thr) && try_compile_and_publish_tier0(slot, info) {
+        return slot.entry.get();
+    }
+    let mut guard = if thr > 0 { self.lazy.try_lock_or_defer()? } else { self.lazy.lock() };
     if slot.entry.get().is_none() {                             // 双重检查
         let ir = lower_for_jit(ctx, module, func);              // 锁内只读降级
         match guard.compile_fn(&ir, None) {
@@ -123,7 +141,11 @@ fn resolve_fn_by_id_thr(&self, ctx, id, thr) -> Option<&FnEntry> {
 VM 的每条线程都跑 JIT 代码：主线程和 `__thread_spawn` 的 worker（`VmContext::new_with_core`）共用 `VmCore.exec.engines`，
 各自以自己的 `VmContext` 作上下文参数。
 
-- **编译**：在调用线程上、`Mutex<LazyCompiler>` 锁内进行，`OnceLock` 双重检查 → 同一函数只 `define` 一次、
+- **分层编译**在准备函数前用 CAS 将该槽的 `SLOT_UNTRIED` 改为 `SLOT_TIERING`，成功后再查入口。
+  同槽的并发或递归请求直接读取入口，未发布就先解释执行。不同槽可并行生成 Tier 0 代码。
+  `TieredAttempt` 离开作用域时只撤销 `SLOT_TIERING`，保留永久拒绝状态；遇忙退出后允许重试。
+  显式立即编译不参与该竞争，仍由 `OnceLock` 决定发布者，未发布的 Tier 0 代码交还代码池。
+- **Cranelift 编译**在调用线程上、`Mutex<LazyCompiler>` 锁内进行，分层调用遇锁忙时回退。`OnceLock` 双重检查 → 同一函数只 `define` 一次、
   无数据竞争。等锁的线程**不 park**：调用方可能在 resolve 期间手握只在 Rust 局部变量里的值（`jit_obj_new` 刚分配、
   ctor 还没跑的实例），park 期间跑的回收看不到它。持锁方在锁内不到 safepoint、不等回收——Core 降级器只探查已加载的东西
   （`exec/ir_lower/lookup.rs`），可能加载包或运行初始化器的 token 解析与 `chained_forward` 查找都在锁外由 `DispatchService::prepare_jit_unit` 完成——
@@ -134,7 +156,7 @@ VM 的每条线程都跑 JIT 代码：主线程和 `__thread_spawn` 的 worker�
   编译组件的 `JITModule` 由 VM 侧的编译锁串行访问。
 - **计数**：`count` Relaxed 累加，多线程一起计；丢一次增量只会晚一次升层。编译计数记在**编译线程**的计数器分片上，
   总数看 `counters_snapshot`。
-- **负缓存**：`state` 用 Relaxed 读写；竞争中的读者偶尔没看到刚写下的 Rejected，只会把（确定性的）判定再做一遍。
+- **负缓存**用 Relaxed 读写拒绝标记，槽位编译权的交接用 Release 和 Acquire。
 - **OSR 缓存**：在编译锁内再查一次、编完在锁内写入（锁序：编译锁 → `osr_entries`），同一 `(id, K)` 只编一次。
 - **调用点缓存**：`method_tokens` / `VCallIc` / `FieldIc` / `ObjNewSite` 位于 `Function.resolved` 中与解释器共享；
   JIT 专用的编译期驻留缓存（`vcall_leaf_pics` / `append_ics` / `type_check_ics`）由 `LazyCompiler` 持有、原子发布，
@@ -154,7 +176,7 @@ VM 的每条线程都跑 JIT 代码：主线程和 `__thread_spawn` 的 worker�
 | by-name 表 | 无，冷路径经 `id_by_name` 路由回 by-id | 消除第二套内部可变结构 |
 | 计数器 | `jit_methods_compiled` = **实际编译数** | 更真实；`JitModuleCompiled` 事件仍每模块一次（报模块规模 + setup 耗时） |
 | 上下文参数 | **运行线程自己的 `VmContext`**；共享 JIT 状态放 `VmCore.exec.engines` | 任何线程都能跑原生码，不经共享的单一 `vm_ctx` 指针；热字段按偏移读，少一次间接 |
-| 编译在哪 | 调用线程、编译锁内 | 批量和后台调度见 [JIT 设计](jit-design.md#runtime-jit-background-compilation-批量或后台编译) |
+| 编译在哪 | 首次编译在调用线程，Tier 0 不取 Cranelift 编译锁 | 批量和后台调度见 [JIT 设计](jit-design.md#runtime-jit-background-compilation-批量或后台编译) |
 
 ## 覆盖不变（与 interp 的关系）
 

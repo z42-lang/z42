@@ -22,8 +22,9 @@ use super::tier2::{Tier2Worker, TIER2_DONE, TIER2_IDLE};
 use z42_rs::engine::seg_table::SparseSegTable;
 use super::services::ServiceBundle;
 
-const SLOT_UNTRIED: u8 = 0;
-const SLOT_REJECTED: u8 = 1;
+mod attempt;
+use attempt::{TieredAttempt, SLOT_REJECTED, SLOT_UNTRIED};
+
 const DEFAULT_TIER2_MULTIPLIER: u32 = 48;
 
 pub(crate) struct JitSlot {
@@ -199,10 +200,20 @@ impl JitRuntime {
         if slot.state.load(Ordering::Relaxed) == SLOT_REJECTED {
             return None;
         }
+        let _attempt;
         if thr > 0 {
             let n = slot.count.fetch_add(1, Ordering::Relaxed) + 1;
             if n < thr {
                 return None;
+            }
+            // Tier 0 bypasses the Cranelift lock. Claim only this slot and
+            // recheck publication in case the previous owner just finished.
+            let Some(owner) = TieredAttempt::try_claim(&slot.state) else {
+                return slot.entry.get();
+            };
+            _attempt = owner;
+            if let Some(e) = slot.entry.get() {
+                return Some(e);
             }
         }
 
