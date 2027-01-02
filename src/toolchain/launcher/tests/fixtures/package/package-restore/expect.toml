@@ -83,6 +83,12 @@ exit = 0
 exists = ["middle-out/ncmid.zbin"]
 
 [[step]]
+args = ["package", "pack", "middle/z42.toml", "--dry-run"]
+exit = 0
+stdout_contains = ["ncmid.zbin -> lib/ncmid.zbin", "readme.txt -> meta/readme.txt", "[package.managed]"]
+absent = ["bridge.zpkg"]
+
+[[step]]
 args = ["package", "pack", "middle/z42.toml", "-o", "bridge.zpkg"]
 exit = 0
 
