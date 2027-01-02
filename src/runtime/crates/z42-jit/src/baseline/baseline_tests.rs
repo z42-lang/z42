@@ -4,6 +4,21 @@ use std::sync::Arc;
 
 use super::pool::Tier0CodePool;
 
+struct ExecGuard<'a>(&'a Tier0CodePool);
+
+impl Drop for ExecGuard<'_> {
+    fn drop(&mut self) {
+        self.0.exit_exec_raw();
+    }
+}
+
+impl Tier0CodePool {
+    fn enter_exec(&self) -> ExecGuard<'_> {
+        self.enter_exec_raw();
+        ExecGuard(self)
+    }
+}
+
 fn emit_ret_const(val: u32) -> Vec<u8> {
     #[cfg(target_arch = "x86_64")]
     {
@@ -255,6 +270,7 @@ fn aarch64_asm_encodes_core_opcodes_and_patches_branches() {
     fp.fneg_d(0, 0);
     fp.fcmp_d(0, 1);
     fp.cset(Reg::X9, Cond::Mi);
+    fp.scvtf_d_x(0, Reg::X9);
     fp.str_d(0, Reg::X21, 40);
 
     let fpcode = fp.finish().expect("finish fp/shift");
@@ -272,7 +288,26 @@ fn aarch64_asm_encodes_core_opcodes_and_patches_branches() {
             0x1E61_4000, // fneg d0, d0
             0x1E61_2000, // fcmp d0, d1
             0x9A9F_57E9, // cset x9, mi
+            0x9E62_0120, // scvtf d0, x9
             0xFD00_16A0, // str d0, [x21, #40]
+        ]
+    );
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn x86_64_asm_encodes_cvtsi2sd() {
+    use super::x86_64_asm::{Asm, Reg};
+
+    let mut asm = Asm::with_capacity(16);
+    asm.cvtsi2sd_xmm0_r64(Reg::Rax);
+    asm.cvtsi2sd_xmm0_r64(Reg::R9);
+    let code = asm.finish().expect("finish cvtsi2sd");
+    assert_eq!(
+        code,
+        vec![
+            0xF2, 0x48, 0x0F, 0x2A, 0xC0, // cvtsi2sd xmm0, rax
+            0xF2, 0x49, 0x0F, 0x2A, 0xC1, // cvtsi2sd xmm0, r9
         ]
     );
 }

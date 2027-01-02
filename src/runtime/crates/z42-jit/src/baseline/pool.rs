@@ -59,8 +59,8 @@ struct PoolState {
 /// Thread-safe Tier-0 baseline JIT code allocator with safe slab reclamation.
 ///
 /// Safety invariant: Tier-0 functions are never published into direct-call ICs
-/// and are entered exclusively through [`Tier0ExecGuard`], which increments
-/// `active_execs` before loading/invoking the Tier-0 pointer and decrements it
+/// and are entered exclusively through [`Self::enter_exec_raw`] / [`Self::exit_exec_raw`],
+/// which increments `active_execs` before loading/invoking the Tier-0 pointer and decrements it
 /// on every exit path. When a Tier-0 slab's `live_fns` drops to zero (after all
 /// functions in that slab upgrade to Tier 2), it moves to `retired`; the retired
 /// slabs are unmapped (`Drop` -> `munmap` / `UnmapViewOfFile`) as soon as
@@ -84,12 +84,6 @@ impl Tier0CodePool {
             }),
             active_execs: AtomicUsize::new(0),
         }
-    }
-
-    #[inline(always)]
-    pub(crate) fn enter_exec(&self) -> Tier0ExecGuard<'_> {
-        self.enter_exec_raw();
-        Tier0ExecGuard { pool: self }
     }
 
     #[inline(always)]
@@ -249,19 +243,6 @@ impl Tier0CodePool {
             retired_slabs: guard.retired.len(),
             reclaimed_slabs: guard.reclaimed_slabs,
             reclaimed_bytes: guard.reclaimed_bytes,
-        }
-    }
-}
-
-pub(crate) struct Tier0ExecGuard<'a> {
-    pool: &'a Tier0CodePool,
-}
-
-impl Drop for Tier0ExecGuard<'_> {
-    #[inline(always)]
-    fn drop(&mut self) {
-        if self.pool.active_execs.fetch_sub(1, Ordering::Release) == 1 {
-            self.pool.try_reclaim_retired();
         }
     }
 }

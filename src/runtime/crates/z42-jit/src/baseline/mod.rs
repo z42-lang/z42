@@ -48,7 +48,6 @@ mod pool {
     }
 
     pub(crate) struct Tier0CodePool;
-    pub(crate) struct Tier0ExecGuard<'a>(std::marker::PhantomData<&'a Tier0CodePool>);
 
     #[cfg(feature = "test-hooks")]
     pub(crate) struct Tier0PoolStats {
@@ -58,10 +57,6 @@ mod pool {
     impl Tier0CodePool {
         pub(crate) fn new() -> Self {
             Self
-        }
-
-        pub(crate) fn enter_exec(&self) -> Tier0ExecGuard<'_> {
-            Tier0ExecGuard(std::marker::PhantomData)
         }
 
         #[inline(always)]
@@ -158,7 +153,7 @@ mod aarch64_helpers;
 ))]
 mod baseline_tests;
 
-pub(crate) use pool::{Tier0CodeHandle, Tier0CodePool, Tier0ExecGuard};
+pub(crate) use pool::{Tier0CodeHandle, Tier0CodePool};
 
 use z42_rs::engine::ir::{IrAuxSite, IrFunction, IrInsn};
 use z42_rs::engine::layout::VmLayout;

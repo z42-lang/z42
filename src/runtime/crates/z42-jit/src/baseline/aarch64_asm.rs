@@ -413,6 +413,12 @@ impl Asm {
         self.emit32(0x1E60_2000 | (u32::from(dm) << 16) | (u32::from(dn) << 5));
     }
 
+    /// `scvtf dd, rn` (64-bit signed integer to f64).
+    pub(super) fn scvtf_d_x(&mut self, dd: u8, rn: Reg) {
+        debug_assert!(dd < 32);
+        self.emit32(0x9E62_0000 | ((rn as u32) << 5) | u32::from(dd));
+    }
+
     // ── Branches & Calls ──────────────────────────────────────────────────────
 
     pub(super) fn b(&mut self, label: Label) {
