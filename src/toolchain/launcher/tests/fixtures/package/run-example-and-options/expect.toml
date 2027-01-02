@@ -74,11 +74,11 @@ args = ["run", "{case}/ws/apps/beta", "--bin", "wrong"]
 exit = 2
 stderr_contains = ["does not match project `beta`"]
 
-# 12. 帮助文案仅列出 interp|jit（不再包含 aot）
+# 12. run 帮助文案列出五种执行模式，repl 仅列出 interp|jit
 [[step]]
 args = ["run", "--help"]
 exit = 0
-stdout_contains = ["--example <name>", "-p, --package <member>", "--release", "--mode <interp|jit>"]
+stdout_contains = ["--example <name>", "-p, --package <member>", "--release", "--mode <mode>", "full-interp|full-jit|full-aot|aot-jit|aot-interp"]
 stdout_not_contains = ["interp|jit|aot"]
 
 [[step]]
