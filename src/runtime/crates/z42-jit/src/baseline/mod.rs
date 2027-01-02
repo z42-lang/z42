@@ -15,7 +15,20 @@ pub(crate) mod pool;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod pool {
     #[derive(Debug)]
-    pub(crate) enum Tier0CodeHandle {}
+    pub(crate) struct Tier0CodeHandle;
+
+    impl Tier0CodeHandle {
+        #[inline]
+        pub(crate) fn slab_id(&self) -> u32 {
+            0
+        }
+
+        #[inline]
+        pub(crate) fn from_slab_id(_slab_id: u32) -> Self {
+            Self
+        }
+    }
+
     pub(crate) struct Tier0CodePool;
     pub(crate) struct Tier0ExecGuard<'a>(std::marker::PhantomData<&'a Tier0CodePool>);
 
@@ -33,9 +46,13 @@ mod pool {
             Tier0ExecGuard(std::marker::PhantomData)
         }
 
-        pub(crate) fn release(&self, handle: Tier0CodeHandle) {
-            match handle {}
-        }
+        #[inline(always)]
+        pub(crate) fn enter_exec_raw(&self) {}
+
+        #[inline(always)]
+        pub(crate) fn exit_exec_raw(&self) {}
+
+        pub(crate) fn release(&self, _handle: Tier0CodeHandle) {}
 
         #[cfg(feature = "test-hooks")]
         pub(crate) fn stats(&self) -> Tier0PoolStats {
