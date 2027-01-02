@@ -23,7 +23,7 @@ use z42_rs::engine::layout::VmLayout;
 
 use super::aarch64_asm::{Asm, Cond, Label, Reg};
 use super::BaselineHelpers;
-use crate::runtime::frame::JIT_STATUS_SUSPEND;
+use z42_rs::engine::native::frame::JIT_STATUS_SUSPEND;
 
 /// Stack frame size (16B aligned): 32B outgoing stack args (args 9..12) + 48B saved regs.
 const FRAME_BYTES: u16 = 80;
