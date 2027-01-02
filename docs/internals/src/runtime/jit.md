@@ -124,7 +124,14 @@ fn resolve_fn_by_id_thr(&self, ctx, id, thr) -> Option<&FnEntry> {
 }
 ```
 
-**入口函数**无调用者触发，故 `OptimizingEngineApi::invoke_entry` 在执行前显式 `resolve_fn_by_id` 先编它。`exec::engine::install_optimizing_tier` 保证每 VM 一个 JIT（已装则复用，换模块则报错）。
+**入口函数**无调用者触发，故 `OptimizingEngineApi::invoke_entry` 在执行前显式解析并编译它：分层模式下（`jit_threshold > 0`）优先走 Tier 0 单遍基线编译，显式 `threshold == 0` 立即模式直接走 Cranelift Tier 1。`exec::engine::install_optimizing_tier` 保证每 VM 一个 JIT（已装则复用，换模块则报错）。
+
+## Tier 0 单遍基线 JIT 与代码页回收
+
+分层编译模式下，支持的目标平台（x86_64 SysV / Windows x64 与 AArch64 Linux / macOS / Android）通过 `crates/z42-jit/src/baseline/` 在不获取 Cranelift 编译锁的前提下以单遍线性发射生成原生码：
+
+- **指令覆盖与内联**：支持常规控制流、`try`/`catch`/`finally` 异常表冷区着陆垫、常量/拷贝、静态类型化 `I32`/`I64`/`F64` 算术/比较（含 IEEE-754 `NaN` 语义）与整数移位内联，其余 VM 操作经共享 `vm_ops::emit_vm_insn` 分发至 C helper。
+- **可回收 16 KiB 代码池（`Tier0CodePool`）**：Tier 0 机器码不向直接调用 IC 暴露指针，所有执行入口均经 `Tier0ExecGuard` 维护活跃执行计数；当后台 `Tier2Worker` 将热点函数升级为 Cranelift Tier 2（`opt_level = "speed"`）并发布精确 `gc_root_mask` 后，归还旧的 `Tier0CodeHandle`，待对应 slab 活跃函数数归零且无在途 Tier 0 执行时在锁外 `munmap` / `UnmapViewOfFile` 回收。
 
 ## 为什么「编译时运行中的调用者不崩」
 
