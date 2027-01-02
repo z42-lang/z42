@@ -56,6 +56,24 @@ impl Default for JitSlot {
     }
 }
 
+/// OSR code belongs to the VM-lifetime Cranelift compiler. Unlike a normal
+/// entry it is never tiered or patched, so hits need no shared code slot.
+#[derive(Clone, Copy)]
+pub(crate) struct OsrEntry {
+    code: core::ptr::NonNull<u8>,
+    func: FuncHandle,
+    max_reg: usize,
+}
+
+impl OsrEntry {
+    pub(super) fn code_ptr(self) -> *const u8 {
+        self.code.as_ptr()
+    }
+}
+
+// Absent = untried, present None = permanently rejected.
+type OsrCache = HashMap<(usize, usize), Option<OsrEntry>>;
+
 pub(crate) struct JitRuntime {
     pub(crate) services: ServiceBundle,
     pub(crate) module: ModuleHandle,
@@ -69,7 +87,7 @@ pub(crate) struct JitRuntime {
     pub(crate) jit_threshold: u32,
     eager_tier1: bool,
     pub(crate) interp_tierup: u32,
-    osr_entries: Mutex<HashMap<(usize, usize), FnEntry>>,
+    osr_entries: Mutex<OsrCache>,
     pub(crate) osr_threshold: u32,
     #[cfg(feature = "test-hooks")]
     busy_deferrals_enabled: std::sync::atomic::AtomicBool,
@@ -186,7 +204,7 @@ impl JitRuntime {
         }
     }
 
-    fn lock_osr(&self) -> MutexGuard<'_, HashMap<(usize, usize), FnEntry>> {
+    fn lock_osr(&self) -> MutexGuard<'_, OsrCache> {
         match self.osr_entries.lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
@@ -388,17 +406,14 @@ impl JitRuntime {
         slot.entry.get()
     }
 
-    pub(crate) fn resolve_osr_entry(&self, ctx: ThreadHandle, id: usize, k: usize) -> Option<FnEntry> {
-        let cached = |map: &HashMap<(usize, usize), FnEntry>| {
-            map.get(&(id, k)).map(|e| {
-                if e.is_rejected() {
-                    None
-                } else {
-                    #[cfg(feature = "test-hooks")]
-                    crate::test_hooks::bump_osr_cache_hit();
-                    Some(e.clone())
-                }
-            })
+    pub(crate) fn resolve_osr_entry(&self, ctx: ThreadHandle, id: usize, k: usize) -> Option<OsrEntry> {
+        let cached = |map: &OsrCache| {
+            let hit = map.get(&(id, k)).copied();
+            #[cfg(feature = "test-hooks")]
+            if matches!(hit, Some(Some(_))) {
+                crate::test_hooks::bump_osr_cache_hit();
+            }
+            hit
         };
         if let Some(hit) = cached(&self.lock_osr()) {
             return hit;
@@ -408,9 +423,10 @@ impl JitRuntime {
         let prep_st = unsafe {
             (self.services.dispatch.prepare_jit_unit)(ctx, self.module, func, &mut info)
         };
-        let compiled = if prep_st != ComponentStatus::OK {
-            FnEntry::rejected()
-        } else {
+        if prep_st != ComponentStatus::OK {
+            return *self.lock_osr().entry((id, k)).or_insert(None);
+        }
+        {
             #[cfg(feature = "test-hooks")]
             let allow_defer = self.busy_deferrals_enabled.load(Ordering::Relaxed);
             #[cfg(not(feature = "test-hooks"))]
@@ -441,7 +457,7 @@ impl JitRuntime {
                 Some(k),
                 None,
             ) {
-                Ok((code_ptr, _, has_async_builtin, _, _, _, _, _, _)) => {
+                Ok((code_ptr, ..)) => {
                     unsafe {
                         (self.services.frame.record_compile_stats)(
                             ctx,
@@ -449,43 +465,19 @@ impl JitRuntime {
                             t0.elapsed().as_micros() as u64,
                         );
                     }
-                    FnEntry {
-                        code: FnCodeSlot::new(code_ptr, 2),
-                        fn_id: u32::MAX,
+                    core::ptr::NonNull::new(code_ptr.cast_mut()).map(|code| OsrEntry {
+                        code,
                         max_reg: info.max_reg as usize,
-                        param_count: info.param_count as usize,
                         func,
-                        forward: None,
-                        has_direct_field_reader: false,
-                        scalar_leaf: None,
-                        field_expr: None,
-                        guarded_append: None,
-                        guarded_index_get: None,
-                        guarded_field_get: None,
-                        guarded_key_get: None,
-                        core_vcall: true,
-                        has_async_builtin,
-                        call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
-                        barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
-                    }
+                    })
                 }
-                Err(_) => FnEntry::rejected(),
+                Err(_) => None,
             };
+            // Publish before releasing the compiler lock so a waiting caller
+            // cannot pass its second lookup and recompile this header.
+            let published = *self.lock_osr().entry((id, k)).or_insert(e);
             drop(guard);
-            let mut map = self.lock_osr();
-            let entry = map.entry((id, k)).or_insert(e);
-            return if entry.is_rejected() {
-                None
-            } else {
-                Some(entry.clone())
-            };
-        };
-        let mut map = self.lock_osr();
-        let entry = map.entry((id, k)).or_insert(compiled);
-        if entry.is_rejected() {
-            None
-        } else {
-            Some(entry.clone())
+            published
         }
     }
 

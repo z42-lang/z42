@@ -27,7 +27,7 @@ VmCore（每 VM 一份，所有线程共享）
                 ├── module: ModuleHandle              // 入口模块句柄
                 ├── lazy: Mutex<LazyCompiler>         // 持有 Cranelift JITModule 与代码页
                 ├── jit_threshold / osr_threshold
-                └── osr_entries: Mutex<HashMap<(id, K), FnEntry>>
+                └── osr_entries: Mutex<HashMap<(id, K), Option<OsrEntry>>>
 
 VmContext（每线程一份）
 ├── exec.jit_head: JitHead (#[repr(C)])               // 生成码按偏移读

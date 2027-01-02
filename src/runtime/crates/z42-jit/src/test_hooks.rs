@@ -185,7 +185,7 @@ pub unsafe fn id_of_func(engine: EngineHandle, ctx: ThreadHandle, func: FuncHand
     rt.id_of_func(ctx, func)
 }
 
-/// Verify the OSR negative-cache sentinel (`FnEntry::rejected`) has a null code pointer.
+/// Verify the general function-entry rejection sentinel (`FnEntry::rejected`) has a null code pointer.
 pub fn rejected_entry_is_null() -> bool {
     let r = FnEntry::rejected();
     r.is_rejected() && r.code_ptr().is_null()

@@ -860,13 +860,7 @@ fn tier0_invoke_entry_f64_nan_and_shift_semantics() {
     );
 }
 
-#[test]
-fn tier0_long_loop_triggers_in_place_osr_and_returns_exact_sum() {
-    use super::test_support::call_fn;
-    use crate::exec::outcome::ExecOutcome;
-    use crate::object::Value;
-    use crate::zpkg::ir::BasicBlock;
-
+fn tier0_sum_module() -> Module {
     let blk = |label: &str, instructions: Vec<Instruction>, terminator: Terminator| BasicBlock {
         label: label.to_owned().into(),
         instructions,
@@ -917,6 +911,16 @@ fn tier0_long_loop_triggers_in_place_osr_and_returns_exact_sum() {
 
     let mut module = module_of("M", vec![sum_to]);
     crate::loader::build_block_indices(&mut module);
+    module
+}
+
+#[test]
+fn tier0_long_loop_triggers_in_place_osr_and_returns_exact_sum() {
+    use super::test_support::call_fn;
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
+
+    let module = tier0_sum_module();
     let vm = VmContext::new();
     install_with_thresholds(&vm, &module, 1, 0, 512);
     let eng = engine_handle(&vm);
@@ -954,3 +958,82 @@ fn tier0_long_loop_triggers_in_place_osr_and_returns_exact_sum() {
 
 
 
+
+#[test]
+#[cfg(any(
+    all(target_arch = "x86_64", any(target_os = "linux", target_os = "macos", target_os = "windows")),
+    all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))
+))]
+fn tier0_osr_credits_the_vm_safepoint_interval() {
+    use super::test_support::call_fn;
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
+
+    let mut entries = Vec::new();
+    // Frequent polls must not make a short loop hot. A single long interval
+    // can already cross the threshold. Use a fresh VM and slot for each case.
+    for (stride, threshold, n) in [(1, 512, 32), (64, 512, 200), (64, 512, 600), (2048, 1800, 2500)] {
+        let module = tier0_sum_module();
+        let mut settings = crate::config::RuntimeConfig::from_getter(|_| None);
+        settings.safepoint_throttle = stride;
+        let vm = crate::vm::jit_test_context(settings);
+        install_with_thresholds(&vm, &module, 1, 0, threshold);
+        let eng = engine_handle(&vm);
+        unsafe { z42_jit::test_hooks::set_tier2_threshold(eng, 0) };
+        let out = call_fn(&vm, &module, &module.functions[0], &[Value::I64(n)]).expect("sum_to");
+        assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == n * (n + 1) / 2));
+        assert_eq!(unsafe { z42_jit::test_hooks::entry_tier(eng, 0) }, 0);
+        entries.push(unsafe { z42_jit::test_hooks::osr_entry_count(eng) });
+    }
+    assert_eq!(entries, [0, 0, 1, 1]);
+}
+
+#[test]
+#[ignore = "manual OSR cache hit microbenchmark"]
+fn osr_cache_hit_profile() {
+    use super::test_support::resolve_osr;
+    let module = tier0_sum_module();
+    let vm = VmContext::new();
+    install_with_threshold(&vm, &module, 1);
+    assert!(resolve_osr(&vm, 0, 1));
+    let start = std::time::Instant::now();
+    for _ in 0..200_000 {
+        assert!(std::hint::black_box(resolve_osr(&vm, 0, 1)));
+    }
+    eprintln!("osr_hit_ns={}", start.elapsed().as_nanos() as f64 / 200_000.0);
+    assert_eq!(compiled_count(&vm), 1);
+}
+
+#[test]
+fn concurrent_osr_requests_publish_one_entry() {
+    use super::test_support::resolve_osr;
+    let module = tier0_sum_module();
+    let vm = VmContext::new();
+    install_with_threshold(&vm, &module, 1);
+    let gate = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            let core = vm.core_arc();
+            let start = &gate;
+            scope.spawn(move || {
+                let worker = VmContext::new_with_core(core);
+                start.wait();
+                assert!(resolve_osr(&worker, 0, 1));
+            });
+        }
+    });
+    assert!(resolve_osr(&vm, 0, 1));
+    assert_eq!(compiled_count(&vm), 1);
+}
+
+#[test]
+fn rejected_osr_header_is_cached_without_compiling() {
+    let module = module_of("M", vec![interp_only_fn("unsupported")]);
+    let vm = VmContext::new();
+    install_with_threshold(&vm, &module, 1);
+    for _ in 0..2 {
+        assert!(!super::test_support::resolve_osr(&vm, 0, 0));
+        assert_eq!(unsafe { z42_jit::test_hooks::osr_entry_count(engine_handle(&vm)) }, 1);
+    }
+    assert_eq!(compiled_count(&vm), 0);
+}

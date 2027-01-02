@@ -406,12 +406,23 @@ impl super::state::JitRuntime {
         }
         let id = self.id_of_func(ctx, top_func)?;
         let slot = self.slots.get(id)?;
-        // Each safepoint slow-path firing corresponds to ~1024 back-edge iterations.
-        const SAFEPOINT_STRIDE: u32 = 1024;
-        let prev = slot
-            .tier0_osr_hits
-            .fetch_add(SAFEPOINT_STRIDE, Ordering::Relaxed);
-        if prev.saturating_add(SAFEPOINT_STRIDE) < self.osr_threshold {
+        // Core just reloaded the per-thread countdown. This is a sample, not
+        // an exact back-edge count: entries and other loops share the timer.
+        // SAFETY: the live context and aligned AtomicU32 offset are the same
+        // pair used by both Tier 0 emitters. A forced poll can shorten it.
+        let countdown = unsafe {
+            &*ctx.cast::<u8>()
+                .offset(self.services.layout.vm_safepoint_skip_offset as isize)
+                .cast::<std::sync::atomic::AtomicU32>()
+        };
+        let stride = countdown.load(Ordering::Relaxed).max(1);
+        // Once hot, keep retrying without wrapping the counter or writing it again.
+        let previous = slot.tier0_osr_hits.try_update(
+            Ordering::Relaxed, Ordering::Relaxed, |hits| {
+                (hits < self.osr_threshold).then(|| hits.saturating_add(stride))
+            },
+        );
+        if matches!(previous, Ok(hits) if hits.saturating_add(stride) < self.osr_threshold) {
             return None;
         }
         let osr_entry = self.resolve_osr_entry(ctx, id, target_block)?;
