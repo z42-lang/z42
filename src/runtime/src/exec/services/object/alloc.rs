@@ -463,7 +463,7 @@ pub(super) unsafe extern "C" fn obj_new_interp(
         let res = if lazy {
             Some(invoke_from_jit_or_baseline(ctx, module, unsafe { &*func }, id, args, &[]))
         } else {
-            try_invoke_optimizing(ctx, id, &args, &[])
+            try_invoke_optimizing(ctx, module, id, &args, &[])
         };
         if let Some(res) = res {
             let rc = ctor_outcome_rc(ctx, module, res);

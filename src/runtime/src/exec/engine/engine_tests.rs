@@ -424,6 +424,45 @@ mod collectible_alc_jit_tests {
     }
 
     #[test]
+    fn private_tier_never_dispatches_a_host_row_to_the_plugin() {
+        for install_root in [false, true] {
+            let host = private_add_module("Host", 7);
+            let ctx = jit_context(1, 0);
+            let engines = &ctx.core().exec().engines;
+            if install_root {
+                install_optimizing_tier(&ctx, &host, engines.jit_config().unwrap()).unwrap();
+            }
+            let root = current_tier(&ctx).map(std::ptr::from_ref);
+            let id = AssemblyId(17);
+            let mut plugin = private_add_module("Plugin", 37);
+            Arc::get_mut(&mut plugin).unwrap().prepare_private_statics(id);
+            let plans = engines.private_plans(id, &plugin).unwrap();
+            let jit = plans.optimizing_tier(engines, &ctx).unwrap();
+            let call = |module: &Module, args| returned(crate::exec::services::invoke_from_jit_or_baseline(
+                &ctx, module, &module.functions[0], Some(0), args, &[],
+            ));
+            let args = [Value::I64(5)];
+            ctx.exec().with_execution_context(Some((id, &plans)), Some(jit), || {
+                assert_eq!(call(&plugin, CallArgs::Values(&args)), Value::I64(42));
+                assert_eq!(call(&host, CallArgs::Values(&args)), Value::I64(12));
+                let receiver = CallArgs::Receiver { receiver: args[0], regs: &[], indices: &[] };
+                assert_eq!(call(&host, receiver), Value::I64(12));
+                assert_eq!(ctx.counters().jit_methods_compiled.load(Ordering::Relaxed),
+                    1 + u64::from(install_root));
+                let foreign = private_add_module("Unrelated", 1);
+                assert!(crate::exec::services::try_invoke_optimizing(
+                    &ctx, &foreign, Some(0), &CallArgs::Values(&args), &[],
+                ).is_none());
+                assert_eq!(ctx.exec().private_assembly(), id);
+                assert!(std::ptr::eq(current_tier(&ctx).unwrap(), jit));
+                assert_eq!(call(&plugin, CallArgs::Values(&args)), Value::I64(42));
+            });
+            assert_eq!(current_tier(&ctx).map(std::ptr::from_ref), root);
+            assert_eq!(ctx.exec().private_assembly(), AssemblyId(0));
+        }
+    }
+
+    #[test]
     fn private_native_callbacks_resolve_the_active_module_before_the_host() {
         let ctx = VmContext::with_module(module(false));
         // SAFETY: the JIT factory is linked into this test binary.
