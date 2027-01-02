@@ -157,6 +157,10 @@ typedef char Z42HostStatusMustBe32Bits[(sizeof(Z42HostStatus) == sizeof(int32_t)
 Z42HostStatus z42_host_initialize(const Z42HostConfig* cfg,
                                   Z42HostRef* out_host);
 
+/* Self-contained desktop layout relative to the current executable.
+ * Run app.zbin with z42_host_run_app. Only libs/ supplies dependencies. */
+Z42HostStatus z42_host_initialize_desktop(Z42HostRef* out_host);
+
 #ifdef Z42_STATIC_DEBUG
 /* Portable static Core supplies this API. Register the debugger
  * factory and select interpreter mode. Set all breakpoints before loading.

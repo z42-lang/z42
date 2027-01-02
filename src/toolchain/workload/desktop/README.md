@@ -33,7 +33,7 @@ Linux Runtime 的 glibc 最低版本为 x64 2.34、arm64 2.39。C 宿主动态�
 
 组件用法、状态码和生命周期见 [嵌入 C ABI](../../../../docs/reference/src/embedding/c-abi.md)。
 
-生成的内嵌启动器在自己的目录和 `libs/` 中查找启动文件。`shell/app_files.h` 将这些查找封装为 FileResolver，并以逻辑文件名调用 `z42_host_run_app`。
+生成的内嵌启动器调用 `z42_host_initialize_desktop`，从可执行文件目录读取主包，在 `libs/` 中读取依赖，再用 `z42_host_run_app` 启动。`shell/app_files.h` 为测试宿主提供通用回调。
 
 ## 如何测试验证
 

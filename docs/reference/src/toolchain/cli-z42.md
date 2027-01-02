@@ -532,7 +532,9 @@ z42 publish graphics/z42.toml -o vendor
 | `--project-dir <dir>` | 显式选择已导出的可信工程，必须与应用名称和 RID 一致，发布目录与工程目录相互独立 |
 | `--no-build` | 直接部署已构建的 zpkg（默认先编译，只重建改动过的） |
 | `--self-contained` | 随应用交付 z42 运行时，由 `[platform.desktop] link` 选择静态链接或附带动态运行库。 |
-| `--trim off\|report\|safe\|strict` | 仅适用于桌面 `--self-contained` 应用。覆盖清单中的标准库裁剪策略。 |
+| `--framework-dependent` | 使用目标机安装的运行时，覆盖清单的自包含设置。 |
+| `--trim off\|report\|safe\|strict` | 覆盖桌面应用的裁剪策略。仅处理随应用发布的包。 |
+| `--aot` / `--no-aot` | 为本机桌面应用生成或停止生成原生侧车。默认关闭，独立于裁剪。 |
 
 例如 `z42 publish --rid host --project-dir ide -o release` 会在本机用 CMake 构建工程的 `app` 目标，输出启动器与 `payload/`，运行时需要 PATH 上的 z42。Android 和 iOS 会使用指定工程内的 Gradle 或 Xcode 配置。这些原生构建会执行工程脚本，请只选择可信目录。发布前会刷新工程中的应用包为 Release 版本。Web 只从工程读取 `index.html` 和 `index.js`，应用包、依赖和默认 Wasm 模块由发布流程准备。额外静态资源需自行复制。选择工程时不能同时使用 `--entry`、`--bundle-id`、`--app-id` 或 `--self-contained`。
 
@@ -547,6 +549,16 @@ z42 publish graphics/z42.toml -o vendor
 | `ios-arm64` | macOS 上生成 Xcode 归档。选择 `--format ipa` 时需在 `<output_dir>/projects/ExportOptions.plist` 提供签名导出选项 |
 
 `--self-contained` 输出一个应用目录，包括可执行文件、`app.zbin` 和 `libs/`。动态链接时还包含运行时动态库与其依赖。应用有配置侧车时，发布目录中的文件名为 `app.runtimeconfig.toml`。输出根依次取 `--output`、`[platform.desktop].publish_dir`、`<output_dir>/publish/<rid>`。
+
+把整个目录复制到相同操作系统和架构的机器上即可启动，无需安装 z42。系统动态库仍由目标机提供。动态宿主由同版 SDK 提供，静态宿主需由工程钩子或开发环境提供。自包含发布要求主包、私有包和标准库都采用 packed 格式，即使关闭裁剪也检查依赖是否齐全。请为两种部署方式分别指定输出目录。
+
+```sh
+z42 publish --self-contained --trim off --no-aot -o out/portable
+z42 publish --self-contained --trim safe --aot -o out/portable-aot
+z42 publish --framework-dependent --aot -o out/shared
+```
+
+框架依赖发布只分析私有依赖闭包，报告中 `scope` 为 `private`。当前私有包没有成员裁剪资格，省略量为零。已安装的共享库由运行时维护。执行模式和原生侧车的约束见[桌面发布设置](z42-toml.md#桌面发布设置)。
 
 自包含发布需要目标 RID 的嵌入式 apphost 和配套标准库。通过工程的 `[build]` 钩子登记这些产物，或把宿主与标准库目录分别传给 `Z42_EMBED_APPHOST` 和 `Z42_EMBED_LIBS`。使用 `[platform.desktop] link = "dynamic"` 时，还须通过钩子或 `Z42_EMBED_DYLIB` 提供运行时动态库。
 

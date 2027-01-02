@@ -11,6 +11,10 @@ using Z42.Project;
 
 // A library has no apphost. Use the same checked output set as project packaging.
 int _publishLibrary(DeploymentRequest r, ProjectManifest pm, string manifest, string output) {
+    if (r.Aot || r.NoAot || r.FrameworkDependent || r.Trim.Length > 0) {
+        ConsoleError.WriteLine("z42 publish: desktop deployment options require an executable");
+        return 2;
+    }
     if (r.Bin.Length > 0 || r.SelfContained) {
         ConsoleError.WriteLine("z42 publish: --bin and --self-contained require an executable");
         return 2;

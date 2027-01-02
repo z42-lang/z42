@@ -10,6 +10,15 @@ include = ["dom.z42"]
 [platform.desktop]
 link = "static"
 
+[publish]
+self_contained = true
+
+[publish.aot]
+enabled = true
+
+[publish.runtime]
+mode = "full-interp"
+
 [publish.trim]
 mode = "safe"
 closed_world = true

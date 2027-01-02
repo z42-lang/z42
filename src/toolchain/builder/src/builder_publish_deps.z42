@@ -4,6 +4,17 @@ using Std.Collections;
 using Z42.Build;
 using Z42.IR;
 using Z42.Binary;
+using Std.Toml;
+
+void _pubStageNative(string manifest, TomlValue toml, string staging, string rid, DeploymentCopies deps) {
+    if (_pubBundleProjectNativeDeps(manifest, toml, staging, rid) != 0) {
+        throw new Exception("native dependency preparation failed for " + rid);
+    }
+    foreach (var file in Directory.Enumerate(staging)) {
+        string path = Path.Join(staging, file);
+        if (_pubIsNativeLib(file) && File.Exists(path)) { deps.Add(file, path, File.ReadAllBytes(path)); }
+    }
+}
 
 // dist supplies deployment bytes, not package membership: it may be shared by
 // independent applications. Follow only the main package's managed closure.

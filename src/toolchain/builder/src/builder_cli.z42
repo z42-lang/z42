@@ -167,7 +167,14 @@ sealed class BuildCommand : Command {
 }
 
 sealed class PublishCommand : Command {
-    [Option(description: "self-contained library trimming: off, report, safe or strict")]
+    [Option(description: "use a separately installed runtime")]
+    public bool FrameworkDependent = false;
+    [Option(description: "compile native sidecars for desktop application packages")]
+    public bool Aot = false;
+    [Option(description: "disable publish-time AOT compilation")]
+    public bool NoAot = false;
+    public string ExecutionMode = "";
+    [Option(description: "desktop library trimming: off, report, safe or strict")]
     public string Trim = "";
     [Argument(name: "project", description: "<project.z42.toml>")]
     public string Project = "";

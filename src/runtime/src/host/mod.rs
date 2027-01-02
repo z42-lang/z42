@@ -89,6 +89,7 @@
 //! ```
 mod c_config;
 mod ffi;
+mod desktop;
 mod c_error;
 mod c_marshal;
 mod session;
@@ -147,7 +148,7 @@ pub use ffi::z42_host_add_breakpoint;
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks", not(target_arch = "wasm32")))]
 pub use ffi::z42_host_debug_connect;
 pub use ffi::{
-    z42_host_file_write, z42_host_initialize, z42_host_invoke, z42_host_last_error,
+    z42_host_file_write, z42_host_initialize, z42_host_initialize_desktop, z42_host_invoke, z42_host_last_error,
     z42_host_load_bytes, z42_host_poll, z42_host_resolve_entry, z42_host_run_app,
     z42_host_set_stderr_sink, z42_host_set_stdout_sink, z42_host_shutdown,
 };

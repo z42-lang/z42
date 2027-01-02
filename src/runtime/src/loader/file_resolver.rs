@@ -38,4 +38,8 @@ impl FileKind {
 /// Supply bytes for the given exact logical name. A miss leaves the file unresolved.
 pub trait FileResolver: Send + Sync {
     fn resolve(&self, name: &str, kind: FileKind) -> anyhow::Result<Option<Vec<u8>>>;
+
+    /// Opt in to native sidecar discovery only for trusted local packages.
+    /// A byte resolver's logical names never imply filesystem access.
+    fn local_package_path(&self, _name: &str) -> Option<std::path::PathBuf> { None }
 }

@@ -218,7 +218,7 @@ impl LoadedProgram {
 
     pub(crate) fn load_resolved_app(
         name: &str,
-        options: LoadOptions,
+        mut options: LoadOptions,
         image_cache: &ImageCache,
         host_sinks: &crate::pal::console::HostSinks,
     ) -> Result<Self> {
@@ -229,6 +229,11 @@ impl LoadedProgram {
         let bytes = resolver.resolve(name, kind)?
             .ok_or_else(|| anyhow!("application package `{name}` was not found"))?;
         anyhow::ensure!(kind.validate_code(&bytes), "expected a .zbin application at `{name}`");
+        if let Some(path) = resolver.local_package_path(name) {
+            let root = path.parent().ok_or_else(|| anyhow!("missing application directory"))?;
+            options.native.search_dirs = vec![root.to_owned()];
+            options.native = options.native.with_program_directory(&root.join("libs"));
+        }
         Self::load_named_bytes_with_cache(&bytes, Some(name), options, image_cache, host_sinks)
     }
 

@@ -2,10 +2,12 @@ namespace Z42Builder;
 
 using Z42.Build;
 using Z42.Binary;
+using Std.Toml;
+using Std.Encoding;
 
 // The renamed main, its FILE payload and same-stem runtime configuration form
 // one deployment. Keeping a receipt also retires a removed runtime sidecar.
-DeploymentCopies _pubPlanApp(string zpkgSrc, string dstZpkg) {
+DeploymentCopies _pubPlanApp(string zpkgSrc, string dstZpkg, string mode = "") {
     string sourceDir = Path.GetDirectoryName(zpkgSrc);
     string targetDir = Path.GetDirectoryName(dstZpkg);
     if (Path.Normalize(zpkgSrc) == Path.Normalize(dstZpkg)) { return null; }
@@ -21,7 +23,16 @@ DeploymentCopies _pubPlanApp(string zpkgSrc, string dstZpkg) {
         }
     }
     string sidecar = _pubSidecarOf(zpkgSrc);
-    if (File.Exists(sidecar)) {
+    if (mode.Length > 0) {
+        bool exists = File.Exists(sidecar);
+        byte[] original = exists ? File.ReadAllBytes(sidecar) : bytes;
+        var config = exists ? TomlValue.Parse(Utf8.GetString(original)) : TomlValue.OfTable();
+        TomlValue runtime = null;
+        if (!config.TryGet("runtime", ref runtime)) { runtime = TomlValue.OfTable(); config.Set("runtime", runtime); }
+        runtime.Set("mode", TomlValue.OfString(mode));
+        copies.AddRewrite(Path.GetFileName(_pubSidecarOf(dstZpkg)), exists ? sidecar : zpkgSrc, original,
+            Utf8.GetBytes(TomlValue.Stringify(config)));
+    } else if (File.Exists(sidecar)) {
         copies.Add(Path.GetFileName(_pubSidecarOf(dstZpkg)), sidecar, File.ReadAllBytes(sidecar));
     }
     return copies;

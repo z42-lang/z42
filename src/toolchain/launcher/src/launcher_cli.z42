@@ -110,6 +110,9 @@ sealed class ReplCommand : Command {
 }
 
 sealed class DeploymentRequest {
+    public bool FrameworkDependent = false;
+    public bool Aot = false;
+    public bool NoAot = false;
     public string Trim = "";
     public string Project = "";
     public string Rid = "";
@@ -132,7 +135,13 @@ sealed class DeploymentRequest {
 }
 
 sealed class PublishCommand : Command {
-    [Option(description: "self-contained library trimming: off, report, safe or strict")]
+    [Option(description: "use a separately installed runtime")]
+    public bool FrameworkDependent = false;
+    [Option(description: "compile native sidecars for desktop application packages")]
+    public bool Aot = false;
+    [Option(description: "disable publish-time AOT compilation")]
+    public bool NoAot = false;
+    [Option(description: "desktop library trimming: off, report, safe or strict")]
     public string Trim = "";
     [Argument(name: "project", description: "<manifest> (default: the nearest z42.toml)")]
     public string Project = "";
@@ -163,6 +172,8 @@ sealed class PublishCommand : Command {
         r.Entry = this.Entry; r.Bin = this.Bin; r.ProjectDir = this.ProjectDir;
         r.Output = this.Output; r.NoBuild = this.NoBuild; r.SelfContained = this.SelfContained;
         r.Trim = this.Trim;
+        r.FrameworkDependent = this.FrameworkDependent;
+        r.Aot = this.Aot; r.NoAot = this.NoAot;
         if (!_deploymentValues(r, "publish")) { return 2; }
         _cmdPublish(r);
         return 0;
