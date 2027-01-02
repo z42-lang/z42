@@ -36,10 +36,11 @@ pub(super) enum Reg {
 pub(super) enum Cond {
     Eq = 0x0, // ==
     Ne = 0x1, // !=
-    Ls = 0x9, // unsigned <=
-    Ge = 0xA, // signed >=
+    Mi = 0x4, // negative (FP <, false on NaN)
+    Ls = 0x9, // unsigned <= (and FP <=, false on NaN)
+    Ge = 0xA, // signed >= (and FP >=, false on NaN)
     Lt = 0xB, // signed <
-    Gt = 0xC, // signed >
+    Gt = 0xC, // signed > (and FP >, false on NaN)
     Le = 0xD, // signed <=
 }
 
@@ -354,6 +355,62 @@ impl Asm {
     pub(super) fn cset(&mut self, dst: Reg, cc: Cond) {
         let inv = ((cc as u32) ^ 1) & 0xF;
         self.emit32(0x9A9F_07E0 | (inv << 12) | (dst as u32));
+    }
+
+    pub(super) fn lslv_r64(&mut self, dst: Reg, a: Reg, b: Reg) {
+        self.emit32(0x9AC0_2000 | ((b as u32) << 16) | ((a as u32) << 5) | (dst as u32));
+    }
+
+    pub(super) fn asrv_r64(&mut self, dst: Reg, a: Reg, b: Reg) {
+        self.emit32(0x9AC0_2800 | ((b as u32) << 16) | ((a as u32) << 5) | (dst as u32));
+    }
+
+    /// `ldr dt, [base, #disp]` (64-bit FP load).
+    pub(super) fn ldr_d(&mut self, dt: u8, base: Reg, disp: i32) {
+        debug_assert!(dt < 32);
+        if disp >= 0 && (disp & 7) == 0 && (disp as u32) <= 32760 {
+            let imm12 = (disp as u32) >> 3;
+            self.emit32(0xFD40_0000 | (imm12 << 10) | ((base as u32) << 5) | u32::from(dt));
+        } else {
+            let addr = self.materialize_addr(base, disp);
+            self.emit32(0xFD40_0000 | ((addr as u32) << 5) | u32::from(dt));
+        }
+    }
+
+    /// `str dt, [base, #disp]` (64-bit FP store).
+    pub(super) fn str_d(&mut self, dt: u8, base: Reg, disp: i32) {
+        debug_assert!(dt < 32);
+        if disp >= 0 && (disp & 7) == 0 && (disp as u32) <= 32760 {
+            let imm12 = (disp as u32) >> 3;
+            self.emit32(0xFD00_0000 | (imm12 << 10) | ((base as u32) << 5) | u32::from(dt));
+        } else {
+            let addr = self.materialize_addr(base, disp);
+            self.emit32(0xFD00_0000 | ((addr as u32) << 5) | u32::from(dt));
+        }
+    }
+
+    pub(super) fn fadd_d(&mut self, dd: u8, dn: u8, dm: u8) {
+        self.emit32(0x1E60_2800 | (u32::from(dm) << 16) | (u32::from(dn) << 5) | u32::from(dd));
+    }
+
+    pub(super) fn fsub_d(&mut self, dd: u8, dn: u8, dm: u8) {
+        self.emit32(0x1E60_3800 | (u32::from(dm) << 16) | (u32::from(dn) << 5) | u32::from(dd));
+    }
+
+    pub(super) fn fmul_d(&mut self, dd: u8, dn: u8, dm: u8) {
+        self.emit32(0x1E60_0800 | (u32::from(dm) << 16) | (u32::from(dn) << 5) | u32::from(dd));
+    }
+
+    pub(super) fn fdiv_d(&mut self, dd: u8, dn: u8, dm: u8) {
+        self.emit32(0x1E60_1800 | (u32::from(dm) << 16) | (u32::from(dn) << 5) | u32::from(dd));
+    }
+
+    pub(super) fn fneg_d(&mut self, dd: u8, dn: u8) {
+        self.emit32(0x1E61_4000 | (u32::from(dn) << 5) | u32::from(dd));
+    }
+
+    pub(super) fn fcmp_d(&mut self, dn: u8, dm: u8) {
+        self.emit32(0x1E60_2000 | (u32::from(dm) << 16) | (u32::from(dn) << 5));
     }
 
     // ── Branches & Calls ──────────────────────────────────────────────────────

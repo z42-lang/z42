@@ -10,6 +10,24 @@
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod pool;
 
+#[cfg(any(
+    all(
+        target_arch = "x86_64",
+        any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "android",
+            target_os = "windows"
+        )
+    ),
+    all(
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "macos", target_os = "android")
+    ),
+    test
+))]
+mod vm_ops;
+
 // The iOS simulator uses Cranelift exclusively. Keep the shared execution
 // interface without importing code_slab or permitting a Tier 0 allocation.
 #[cfg(all(target_os = "ios", target_abi = "sim"))]

@@ -484,7 +484,12 @@ impl JitRuntime {
         args: &AbiCallArgs,
     ) -> AbiExecOutcome {
         if let Some(id) = self.id_of_func(ctx, func) {
-            if let Some(entry) = self.resolve_fn_by_id(ctx, id) {
+            let entry = if !self.eager_tier1 && self.jit_threshold > 0 {
+                self.resolve_fn_by_id_thr(ctx, id, 1)
+            } else {
+                self.resolve_fn_by_id(ctx, id)
+            };
+            if let Some(entry) = entry {
                 if !entry.has_async_builtin
                     || !unsafe { z42_rs::engine::native::ref_args::call_args_has_ref(args) }
                 {

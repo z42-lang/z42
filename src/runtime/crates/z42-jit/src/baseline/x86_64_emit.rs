@@ -455,35 +455,42 @@ impl<'a> Emitter<'a> {
                 Ok(())
             }
 
-            // ── Arithmetic (inline for typed I32/I64, helper fallback) ────────
+            // ── Arithmetic (inline for typed I32/I64/F64, helper fallback) ────
             IrInsn::Add { dst, a, b } => {
-                self.emit_int_binop(dst, a, b, IntBinOp::Add, self.helpers.add);
+                self.emit_num_binop(dst, a, b, IntBinOp::Add, Some(F64BinOp::Add), self.helpers.add);
                 Ok(())
             }
             IrInsn::Sub { dst, a, b } => {
-                self.emit_int_binop(dst, a, b, IntBinOp::Sub, self.helpers.sub);
+                self.emit_num_binop(dst, a, b, IntBinOp::Sub, Some(F64BinOp::Sub), self.helpers.sub);
                 Ok(())
             }
             IrInsn::Mul { dst, a, b } => {
-                self.emit_int_binop(dst, a, b, IntBinOp::Mul, self.helpers.mul);
+                self.emit_num_binop(dst, a, b, IntBinOp::Mul, Some(F64BinOp::Mul), self.helpers.mul);
                 Ok(())
             }
             IrInsn::BitAnd { dst, a, b } => {
-                self.emit_int_binop(dst, a, b, IntBinOp::BitAnd, self.helpers.bit_and);
+                self.emit_num_binop(dst, a, b, IntBinOp::BitAnd, None, self.helpers.bit_and);
                 Ok(())
             }
             IrInsn::BitOr { dst, a, b } => {
-                self.emit_int_binop(dst, a, b, IntBinOp::BitOr, self.helpers.bit_or);
+                self.emit_num_binop(dst, a, b, IntBinOp::BitOr, None, self.helpers.bit_or);
                 Ok(())
             }
             IrInsn::BitXor { dst, a, b } => {
-                self.emit_int_binop(dst, a, b, IntBinOp::BitXor, self.helpers.bit_xor);
+                self.emit_num_binop(dst, a, b, IntBinOp::BitXor, None, self.helpers.bit_xor);
                 Ok(())
             }
             IrInsn::Div { dst, a, b } => {
-                self.call_helper_3u32(self.helpers.div, dst, a, b);
-                self.check_rc();
-                self.emit_narrow_int_dst(dst);
+                if self.reg_type(a) == IrType::F64
+                    && self.reg_type(b) == IrType::F64
+                    && self.reg_type(dst) == IrType::F64
+                {
+                    self.emit_f64_binop(dst, a, b, F64BinOp::Div);
+                } else {
+                    self.call_helper_3u32(self.helpers.div, dst, a, b);
+                    self.check_rc();
+                    self.emit_narrow_int_dst(dst);
+                }
                 Ok(())
             }
             IrInsn::Rem { dst, a, b } => {
@@ -503,15 +510,11 @@ impl<'a> Emitter<'a> {
                 Ok(())
             }
             IrInsn::Shl { dst, a, b } => {
-                self.call_helper_3u32(self.helpers.shl, dst, a, b);
-                self.check_rc();
-                self.emit_narrow_int_dst(dst);
+                self.emit_int_shift(dst, a, b, false, self.helpers.shl);
                 Ok(())
             }
             IrInsn::Shr { dst, a, b } => {
-                self.call_helper_3u32(self.helpers.shr, dst, a, b);
-                self.check_rc();
-                self.emit_narrow_int_dst(dst);
+                self.emit_int_shift(dst, a, b, true, self.helpers.shr);
                 Ok(())
             }
             IrInsn::Not { dst, src } => {
@@ -539,6 +542,12 @@ impl<'a> Emitter<'a> {
                         self.asm.movsxd(Reg::Rax, Reg::Rax);
                     }
                     self.store_slot_reg(dst, value_tag::I64, Reg::Rax);
+                } else if ty == IrType::F64 && self.reg_type(dst) == IrType::F64 {
+                    self.asm
+                        .mov_r64_mem(Reg::Rax, Reg::R13, Self::reg_disp(src) + PAYLOAD_OFFSET);
+                    self.asm.mov_r64_imm(Reg::Rcx, 0x8000_0000_0000_0000u64);
+                    self.asm.xor_r64(Reg::Rax, Reg::Rcx);
+                    self.store_slot_reg(dst, value_tag::F64, Reg::Rax);
                 } else {
                     self.call_helper_2u32(self.helpers.neg, dst, src);
                     self.check_rc();
@@ -564,29 +573,29 @@ impl<'a> Emitter<'a> {
                 Ok(())
             }
 
-            // ── Comparisons (inline for typed I32/I64, helper fallback) ───────
+            // ── Comparisons (inline for typed I32/I64/F64, helper fallback) ───
             IrInsn::Eq { dst, a, b } => {
-                self.emit_int_cmp(dst, a, b, Cond::E, self.helpers.eq, false);
+                self.emit_num_cmp(dst, a, b, Cond::E, F64Cmp::Eq, self.helpers.eq, false);
                 Ok(())
             }
             IrInsn::Ne { dst, a, b } => {
-                self.emit_int_cmp(dst, a, b, Cond::Ne, self.helpers.ne, false);
+                self.emit_num_cmp(dst, a, b, Cond::Ne, F64Cmp::Ne, self.helpers.ne, false);
                 Ok(())
             }
             IrInsn::Lt { dst, a, b } => {
-                self.emit_int_cmp(dst, a, b, Cond::L, self.helpers.lt, true);
+                self.emit_num_cmp(dst, a, b, Cond::L, F64Cmp::Lt, self.helpers.lt, true);
                 Ok(())
             }
             IrInsn::Le { dst, a, b } => {
-                self.emit_int_cmp(dst, a, b, Cond::Le, self.helpers.le, true);
+                self.emit_num_cmp(dst, a, b, Cond::Le, F64Cmp::Le, self.helpers.le, true);
                 Ok(())
             }
             IrInsn::Gt { dst, a, b } => {
-                self.emit_int_cmp(dst, a, b, Cond::G, self.helpers.gt, true);
+                self.emit_num_cmp(dst, a, b, Cond::G, F64Cmp::Gt, self.helpers.gt, true);
                 Ok(())
             }
             IrInsn::Ge { dst, a, b } => {
-                self.emit_int_cmp(dst, a, b, Cond::Ge, self.helpers.ge, true);
+                self.emit_num_cmp(dst, a, b, Cond::Ge, F64Cmp::Ge, self.helpers.ge, true);
                 Ok(())
             }
 
@@ -622,7 +631,32 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn emit_int_binop(&mut self, dst: u32, a: u32, b: u32, op: IntBinOp, helper: usize) {
+    fn emit_f64_binop(&mut self, dst: u32, a: u32, b: u32, op: F64BinOp) {
+        self.asm
+            .movsd_xmm_mem(0, Reg::R13, Self::reg_disp(a) + PAYLOAD_OFFSET);
+        self.asm
+            .movsd_xmm_mem(1, Reg::R13, Self::reg_disp(b) + PAYLOAD_OFFSET);
+        match op {
+            F64BinOp::Add => self.asm.addsd_xmm0_xmm1(),
+            F64BinOp::Sub => self.asm.subsd_xmm0_xmm1(),
+            F64BinOp::Mul => self.asm.mulsd_xmm0_xmm1(),
+            F64BinOp::Div => self.asm.divsd_xmm0_xmm1(),
+        }
+        let disp = Self::reg_disp(dst);
+        self.asm
+            .mov_mem64_imm32(Reg::R13, disp, value_tag::F64 as i32);
+        self.asm.movsd_mem_xmm(Reg::R13, disp + PAYLOAD_OFFSET, 0);
+    }
+
+    fn emit_num_binop(
+        &mut self,
+        dst: u32,
+        a: u32,
+        b: u32,
+        op: IntBinOp,
+        fop: Option<F64BinOp>,
+        helper: usize,
+    ) {
         let ta = self.reg_type(a);
         let tb = self.reg_type(b);
         let td = self.reg_type(dst);
@@ -643,6 +677,8 @@ impl<'a> Emitter<'a> {
                 self.asm.movsxd(Reg::Rax, Reg::Rax);
             }
             self.store_slot_reg(dst, value_tag::I64, Reg::Rax);
+        } else if let Some(fop) = fop.filter(|_| ta == IrType::F64 && tb == IrType::F64 && td == IrType::F64) {
+            self.emit_f64_binop(dst, a, b, fop);
         } else {
             self.call_helper_3u32(helper, dst, a, b);
             self.check_rc();
@@ -650,12 +686,41 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn emit_int_cmp(
+    fn emit_int_shift(&mut self, dst: u32, a: u32, b: u32, is_shr: bool, helper: usize) {
+        let ta = self.reg_type(a);
+        let tb = self.reg_type(b);
+        let td = self.reg_type(dst);
+        if matches!(ta, IrType::I32 | IrType::I64)
+            && matches!(tb, IrType::I32 | IrType::I64)
+            && matches!(td, IrType::I32 | IrType::I64)
+        {
+            self.asm
+                .mov_r64_mem(Reg::Rax, Reg::R13, Self::reg_disp(a) + PAYLOAD_OFFSET);
+            self.asm
+                .mov_r64_mem(Reg::Rcx, Reg::R13, Self::reg_disp(b) + PAYLOAD_OFFSET);
+            if is_shr {
+                self.asm.sar_r64_cl(Reg::Rax);
+            } else {
+                self.asm.shl_r64_cl(Reg::Rax);
+            }
+            if td == IrType::I32 {
+                self.asm.movsxd(Reg::Rax, Reg::Rax);
+            }
+            self.store_slot_reg(dst, value_tag::I64, Reg::Rax);
+        } else {
+            self.call_helper_3u32(helper, dst, a, b);
+            self.check_rc();
+            self.emit_narrow_int_dst(dst);
+        }
+    }
+
+    fn emit_num_cmp(
         &mut self,
         dst: u32,
         a: u32,
         b: u32,
         cc: Cond,
+        fcmp: F64Cmp,
         helper: usize,
         has_rc: bool,
     ) {
@@ -668,6 +733,42 @@ impl<'a> Emitter<'a> {
                 .mov_r64_mem(Reg::Rcx, Reg::R13, Self::reg_disp(b) + PAYLOAD_OFFSET);
             self.asm.cmp_r64(Reg::Rax, Reg::Rcx);
             self.asm.setcc_eax(cc);
+            self.store_slot_reg(dst, value_tag::BOOL, Reg::Rax);
+        } else if ta == IrType::F64 && tb == IrType::F64 {
+            self.asm
+                .movsd_xmm_mem(0, Reg::R13, Self::reg_disp(a) + PAYLOAD_OFFSET);
+            self.asm
+                .movsd_xmm_mem(1, Reg::R13, Self::reg_disp(b) + PAYLOAD_OFFSET);
+            match fcmp {
+                F64Cmp::Eq => {
+                    self.asm.ucomisd(0, 1);
+                    self.asm.setcc_eax(Cond::E);
+                    self.asm.setcc_ecx(Cond::Np);
+                    self.asm.and_r64(Reg::Rax, Reg::Rcx);
+                }
+                F64Cmp::Ne => {
+                    self.asm.ucomisd(0, 1);
+                    self.asm.setcc_eax(Cond::Ne);
+                    self.asm.setcc_ecx(Cond::P);
+                    self.asm.or_r64(Reg::Rax, Reg::Rcx);
+                }
+                F64Cmp::Gt => {
+                    self.asm.ucomisd(0, 1);
+                    self.asm.setcc_eax(Cond::A);
+                }
+                F64Cmp::Ge => {
+                    self.asm.ucomisd(0, 1);
+                    self.asm.setcc_eax(Cond::Ae);
+                }
+                F64Cmp::Lt => {
+                    self.asm.ucomisd(1, 0);
+                    self.asm.setcc_eax(Cond::A);
+                }
+                F64Cmp::Le => {
+                    self.asm.ucomisd(1, 0);
+                    self.asm.setcc_eax(Cond::Ae);
+                }
+            }
             self.store_slot_reg(dst, value_tag::BOOL, Reg::Rax);
         } else {
             self.call_helper_3u32(helper, dst, a, b);
@@ -776,4 +877,22 @@ enum IntBinOp {
     BitAnd,
     BitOr,
     BitXor,
+}
+
+#[derive(Clone, Copy)]
+enum F64BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+#[derive(Clone, Copy)]
+enum F64Cmp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
 }
