@@ -904,3 +904,33 @@ fn concurrent_tiered_calls_compile_each_slot_once() {
     assert_eq!(compiled_here(&vm), 0, "warm calls must reuse the published entries");
     assert_eq!(attempts, SLOTS as u64);
 }
+
+#[cfg(feature = "interp")]
+#[test]
+fn tier0_fallback_reuses_one_lowering_and_releases_only_owned_ir() {
+    use crate::exec::services::JIT_IR_COUNTS;
+
+    let mut observations = Vec::new();
+    for cached in [false, true] {
+        // Unsigned registers require Cranelift even on hosts with Tier 0.
+        let mut f = add_consts_fn("unsigned_add", 19, 23);
+        f.reg_types = vec![crate::zpkg::IrType::U64; 3].into_boxed_slice();
+        let module = module_of(vec![f]);
+        let vm = VmContext::new();
+        let func = &module.functions[0];
+        if cached {
+            let out = invoke_baseline(&vm, &module, func, &[]).expect("warm interpreter");
+            assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(42)))));
+        }
+        install_with_threshold(&vm, &module, 1);
+        JIT_IR_COUNTS.set((0, 0));
+        assert!(resolve_id_tiered(&vm, 0));
+        assert_eq!(unsafe { z42_jit::test_hooks::entry_tier(engine_handle(&vm), 0) }, 1);
+        let counts = JIT_IR_COUNTS.get();
+        let out = call_fn(&vm, &module, func, &[]).expect("compiled fallback");
+        assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(42)))));
+        assert_eq!(func.lowered_ir.get().is_some(), cached);
+        observations.push(counts);
+    }
+    assert_eq!(observations, [(1, 1), (1, 0)]);
+}

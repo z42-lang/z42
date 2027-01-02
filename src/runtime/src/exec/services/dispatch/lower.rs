@@ -189,6 +189,11 @@ pub(super) unsafe extern "C" fn lower_for_jit(
     let Some(out_lowered) = (unsafe { out_lowered.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    #[cfg(test)]
+    {
+        let (calls, drops) = super::super::JIT_IR_COUNTS.get();
+        super::super::JIT_IR_COUNTS.set((calls + 1, drops));
+    }
     let max_r = (func.body().reg_file_len() as usize).saturating_sub(1);
     let core_id = ctx.core().id();
     // Reuse an already-cached baseline `IrFunction` if the interpreter ran this function
@@ -222,6 +227,11 @@ pub(super) unsafe extern "C" fn lower_for_jit(
 
 pub(super) unsafe extern "C" fn drop_lowered_ir(handle: *mut c_void) {
     if !handle.is_null() {
+        #[cfg(test)]
+        {
+            let (calls, drops) = super::super::JIT_IR_COUNTS.get();
+            super::super::JIT_IR_COUNTS.set((calls, drops + 1));
+        }
         // SAFETY: produced by `lower_for_jit` via `Box::into_raw(Box<LoweredFunction>)`.
         unsafe {
             drop(Box::from_raw(

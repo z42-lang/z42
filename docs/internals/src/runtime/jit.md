@@ -109,12 +109,13 @@ fn resolve_fn_by_id_thr(&self, ctx, id, thr) -> Option<&FnEntry> {
     }
     let info = prepare_jit_unit(ctx, module, func);             // 锁外：可能加载包
     if info.unsupported != 0 { slot.state = Rejected; return None; }
-    if tier0_allowed(thr) && try_compile_and_publish_tier0(slot, info) {
-        return slot.entry.get();
+    let prepared = tier0_allowed(thr).then(|| lower_for_jit(ctx, module, func).ok()).flatten();
+    if let Some(ir) = &prepared {
+        if try_compile_and_publish_tier0(slot, info, ir) { return slot.entry.get(); }
     }
     let mut guard = if thr > 0 { self.lazy.try_lock_or_defer()? } else { self.lazy.lock() };
     if slot.entry.get().is_none() {                             // 双重检查
-        let ir = lower_for_jit(ctx, module, func);              // 锁内只读降级
+        let ir = prepared.or_else(|| lower_for_jit(ctx, module, func).ok())?;
         match guard.compile_fn(&ir, None) {
             Ok(ptr) => { slot.entry.set(e); record_compile_stats(ctx, ...); }
             Err(_)  => { slot.state = Rejected; return None; }  // 编译确定性 → 不重试
@@ -123,6 +124,8 @@ fn resolve_fn_by_id_thr(&self, ctx, id, thr) -> Option<&FnEntry> {
     slot.entry.get()
 }
 ```
+
+**同步编译的 IR 生命周期**：一次函数解析中，Tier 0 若已取得 IR 但无法生成代码，Cranelift 直接复用该快照。首次降级失败仍在取得编译锁后重试。`Lowered` 只借用解释器缓存，对临时快照则在作用域结束时释放一次，包括锁忙回退和其他线程已发布入口的情况。后台 Tier 2 使用独立的队列所有权协议。
 
 **入口函数**无调用者触发，故 `OptimizingEngineApi::invoke_entry` 在执行前显式解析并编译它：分层模式下（`jit_threshold > 0`）优先走 Tier 0 单遍基线编译，显式 `threshold == 0` 立即模式直接走 Cranelift Tier 1。`exec::engine::install_optimizing_tier` 保证每 VM 一个 JIT（已装则复用，换模块则报错）。
 
