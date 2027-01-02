@@ -53,6 +53,7 @@ flowchart TB
 JIT 在线降级（`exec::ir_lower`）运行于活的 `VmContext` 内，可直接将进程内元数据指针（`FieldIc`、`VCallIc`、`CallSite` token、`TypeKeyCell`、`ObjNewSite`、`StructTypeCell`、`.rodata` 泛型类型实参切片等）烤入扁平 `IrFunction`。离线编译无活 VM，且生成的 `.rodata` 不能携带进程相关的堆地址：
 
 - **只读常量池去重（`AotRodataPool`）**：所有字符串字面量、字段名、类型签名与 `u16` 寄存器列表在离线编译期汇总去重，发射为对象内的 `Linkage::Local` `.rodata` 数据节，由重定位直接绑定进机器码常量加载指令。
+- **数组元素标签表**。数组读取的快速路径通过翻译上下文获取引用和基本类型的标签映射表。离线编译使用镜像内的表符号，在线 JIT 使用当前 VM 的布局指针。跨进程测试在依赖库内构造和读取字符串数组，验证安装后的侧车能独立解析元素。
 - **奇数标记站点 Cookie（`encode_aot_site`）**：`exec::ir_lower::offline::lower_function_for_aot` 将所有原本指向进程内可变缓存槽的指针编码为最低位（bit 0）置 1 的整数 Cookie：`((block_idx << 17) | (insn_idx << 1) | 1)`。由于所有真实元数据缓存与切片指针至少按 2 字节（通常 4–8 字节）对齐，最低位恒为 `0`，Core 的 6 张域服务表（`exec::services::aot_sites`）只需检测 `ptr & 1 != 0`，即可在慢路径中从当前栈顶帧的 `*const Function` 按 `(block_idx, insn_idx)` 一步定位到该 `Function` 自身的缓存槽（且仅在慢路径首次触发时按需解码该函数的惰性 ZBC 体）。
 - **包内字符串池基址重定位（`ConstStr`）**：离线编译保留包内局部字符串下标 `local_idx`；运行时 `ObjectService::const_str` 检测栈顶帧所属函数若由 `AotRuntime` 执行，加上 `func.const_str_base`（入口包为 `0`，懒加载或预加载依赖包为其合并偏移）后再索引 VM 字符串池。
 - **异步挂起站点与局部存活根表（`AOT_LOCAL_STR_BIT`）**：离线降级为异步 `Call` / `Builtin` 挂起点的 `local_idx` 打上最高位标记 `AOT_LOCAL_STR_BIT`，并将挂起点的 `(block_idx, insn_idx)` 与活跃引用寄存器掩码写入 `Z42AotImageDescriptor.suspend_sites_ptr`。挂起时 `DispatchService` 据此还原帧的恢复位置；恢复时 `TierBackend::try_resume_frame` 调用镜像内生成的 `AsyncResume` 原生入口（`BrTable` 直接跳回对应挂起恢复块），与挂起期间的 GC 根扫描无缝衔接。
