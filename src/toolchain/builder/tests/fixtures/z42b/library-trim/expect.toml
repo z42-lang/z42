@@ -56,7 +56,11 @@ exit = 2
 stderr_contains = ["--trim requires --self-contained"]
 
 [[step]]
-args = ["publish", "dom.z42.toml", "--rid", "{rid}", "--self-contained", "-o", "{case}/dom"]
+args = ["build", "dom.z42.toml", "--release"]
+exit = 0
+
+[[step]]
+args = ["publish", "dom.z42.toml", "--no-build", "--rid", "{rid}", "--self-contained", "-o", "{case}/dom"]
 env = { Z42_EMBED_APPHOST = "{vm}", Z42_EMBED_LIBS = "{stdlib}" }
 exit = 0
 stdout_contains = ['"type":"Std.Json.JsonSerializer"', '"applied":true']
