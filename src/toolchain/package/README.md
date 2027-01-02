@@ -13,6 +13,7 @@
 | `src/PackageCache.z42` | 按 SHA-256 缓存、列出、重新校验和移除库分发包 |
 | `src/PackageTarget.z42` | 按目标平台、ABI 和版本选择完整的 Native 文件组 |
 | `src/PackageRestore.z42` | 按 `.zbin` 的 DEPS 从缓存恢复库和资源，拒绝歧义和冲突 |
+| `src/PackageTree.z42` | 保留解析时的库引用，显示依赖关系和提供库的包 |
 | `src/PackageSource.z42` | 独立获取固定 Git 提交或校验源码归档 |
 | `src/ReleaseIndex.z42` | 读取指定发行版的索引，查询三类资产 |
 | `src/ReleaseDownload.z42` | SDK 发行标签、HTTP 获取、摘要校验、解包和安装替换 |

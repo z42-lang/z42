@@ -16,6 +16,7 @@ sealed class PackageCommand : Command {
         this.AddCommand(new CachedCommand("extract", "extract a cached archive to a new directory"));
         this.AddCommand(new PackageSourceCommand());
         this.AddCommand(new CachedCommand("verify", "verify a cached package and its managed dependencies offline"));
+        this.AddCommand(new CachedCommand("tree", "show the resolved managed dependency tree offline"));
         this.AddCommand(new CachedCommand("remove", "remove a cached archive and unchanged restored libraries"));
         this.AddCommand(new PackagePruneCommand());
     }
@@ -28,16 +29,20 @@ sealed class ArchiveCommand : Command {
     CliOption<string> _output;
     CliOption<bool> _replace;
     CliOption<bool> _verbose;
+    CliOption<bool> _files;
+    CliOption<bool> _dryRun;
     CliOption<string> _role;
 
     public ArchiveCommand(string name, string description) : base(name, description) {
         if (name == "inspect") {
             this._verbose = this.AddOption<bool>("verbose", false, "show archive size and the full package manifest");
+            this._files = this.AddOption<bool>("files", false, "list archive paths and uncompressed byte counts");
             return;
         }
         this._output = this.AddOption<string>("output", "", name == "pack" ? "output archive" : "new directory",
-            shortName: "o", required: true);
+            shortName: "o", required: name != "pack");
         if (name == "pack") {
+            this._dryRun = this.AddOption<bool>("dry-run", false, "preview mappings, manifest and size without writing an archive");
             this._replace = this.AddOption<bool>("replace", false, "atomically replace an existing output archive");
         } else {
             this._role = this.AddOption<string>("role", "", "check component role and extract its installation layout");
@@ -49,6 +54,15 @@ sealed class ArchiveCommand : Command {
         try {
             if (action == "pack") {
                 string output = this._output.Value;
+                if (this._dryRun.Value) {
+                    var preview = PackageArchive.Collect(this.Input);
+                    _showPackage(preview, preview.Encode().Length, true, true);
+                    return 0;
+                }
+                if (output == "") {
+                    ConsoleError.WriteLine("z42 package pack: required option '--output' unless using --dry-run");
+                    return 2;
+                }
                 if ((!this._replace.Value && File.Exists(output)) || Directory.Exists(output)) {
                     throw new Exception("destination already exists: " + output);
                 }
@@ -61,12 +75,7 @@ sealed class ArchiveCommand : Command {
             } else {
                 var archive = PackageArchive.Decode(File.ReadAllBytes(this.Input));
                 if (action == "inspect") {
-                    var m = archive.Manifest;
-                    Console.WriteLine(m.Role + " " + m.Name + " " + m.Version);
-                    if (this._verbose.Value) {
-                        Console.WriteLine(File.GetSize(this.Input).ToString() + " bytes");
-                        Console.WriteLine(archive.ManifestText);
-                    }
+                    _showPackage(archive, File.GetSize(this.Input), this._verbose.Value, this._files.Value);
                 } else if (this._role.Value != "") { archive.ExtractComponent(this._output.Value, this._role.Value); }
                 else { archive.Extract(this._output.Value); }
             }
@@ -76,6 +85,19 @@ sealed class ArchiveCommand : Command {
             return 1;
         }
     }
+}
+
+void _showPackage(PackageArchive archive, long size, bool verbose, bool files) {
+    var m = archive.Manifest;
+    Console.WriteLine(m.Role + " " + m.Name + " " + m.Version);
+    if (verbose) { Console.WriteLine(size.ToString() + " bytes"); }
+    if (files) {
+        foreach (var entry in archive.Entries()) {
+            string source = entry.Source == "" ? "" : entry.Source + " -> ";
+            Console.WriteLine(entry.Size.ToString() + " bytes  " + source + entry.Name);
+        }
+    }
+    if (verbose) { Console.WriteLine(archive.ManifestText); }
 }
 
 sealed class PackageAddCommand : Command {
@@ -137,7 +159,7 @@ sealed class CachedCommand : Command {
             if (action == "remove") {
                 PackageCache.Remove(this.Id);
                 _cleanRestoredLibraries(this.Id);
-            } else if (action == "verify") { _verifyPackage(this.Id); }
+            } else if (action == "verify" || action == "tree") { _verifyPackage(this.Id, action == "tree"); }
             else { PackageCache.Open(this.Id).Extract(this._output.Value); }
             return 0;
         } catch (Exception error) {

@@ -13,7 +13,9 @@ public sealed class PackageRestore {
     private PackageTarget _target;
     private Dictionary<string, string> _chosen = new Dictionary<string, string>();
     private Dictionary<string, string> _libs = new Dictionary<string, string>();
-    private Dictionary<string, string> _index = new Dictionary<string, string>();
+    private Dictionary<string, List<string>> _index = new Dictionary<string, List<string>>();
+    private Dictionary<string, string> _labels = new Dictionary<string, string>();
+    private PackageTree _tree = new PackageTree();
     private List<string> _pending = new List<string>();
     private bool _indexed;
     private HashSet<string> _provided = new HashSet<string>();
@@ -28,6 +30,7 @@ public sealed class PackageRestore {
     public void Resolve(string digest, string sdkLibs) {
         var root = PackageCache.Open(digest);
         this.Name = root.Manifest.Name;
+        this._tree.Root = _label(root.Manifest, digest.ToLower());
         this._visit(digest.ToLower(), root, this.Name);
         // Register every sibling library before looking outside its archive.
         for (int i = 0; i < this._pending.Count; i++) {
@@ -36,20 +39,33 @@ public sealed class PackageRestore {
             if (!this._indexed) { this._indexCache(); }
             string chain = this._required[file] + " -> " + file;
             if (!this._index.ContainsKey(file)) { throw new Exception("missing managed dependency: " + chain); }
-            string id = this._index[file];
-            if (id == "") { throw new Exception("ambiguous cached dependency: " + chain); }
+            var candidates = this._index[file];
+            if (candidates.Count > 1) {
+                string message = "ambiguous cached dependency: " + chain;
+                foreach (var candidate in candidates) { message += "\n  " + this._labels[candidate]; }
+                throw new Exception(message);
+            }
+            string id = candidates[0];
             var archive = PackageCache.Open(id);
             this._visit(id, archive, this._required[file] + " -> " + archive.Manifest.Name);
         }
+    }
+
+    public string[] Tree() { return this._tree.Lines(); }
+
+    private static string _label(DistributionManifest m, string id) {
+        return m.Name + " " + m.Version + " sha256:" + id;
     }
 
     private void _indexCache() {
         foreach (var id in PackageCache.Ids()) {
             try {
                 var archive = PackageCache.Open(id);
+                this._labels[id] = _label(archive.Manifest, id);
                 foreach (var file in archive.Libraries) {
-                    if (this._index.ContainsKey(file) && this._index[file] != id) { this._index[file] = ""; }
-                    else { this._index[file] = id; }
+                    if (!this._index.ContainsKey(file)) { this._index[file] = new List<string>(); }
+                    var ids = this._index[file];
+                    if (ids.Count == 0 || ids[ids.Count - 1] != id) { ids.Add(id); }
                 }
             } catch (Exception e) { this.Warnings.Add("skipping cached package " + id + ": " + e.Message); }
         }
@@ -58,15 +74,19 @@ public sealed class PackageRestore {
 
     private void _visit(string id, PackageArchive archive, string chain) {
         var m = archive.Manifest;
+        this._labels[id] = _label(m, id);
         if (this._chosen.ContainsKey(m.Name)) {
-            if (this._chosen[m.Name] != id) { throw new Exception("conflicting package versions: " + m.Name); }
+            if (this._chosen[m.Name] != id) {
+                throw new Exception("conflicting package versions: " + m.Name + "\n  "
+                    + this._labels[this._chosen[m.Name]] + "\n  " + this._labels[id]);
+            }
             return;
         }
         this._chosen[m.Name] = id;
         string dir = Path.Join(this._stage, id);
         archive.Extract(dir);
         foreach (var file in m.Managed) {
-            if (file.EndsWith(".zbin")) { this._library(dir, file, m, chain); }
+            if (file.EndsWith(".zbin")) { this._library(dir, file, m, chain, this._labels[id]); }
         }
         if (this._target == null) { return; }
         var native = this._target.Select(m);
@@ -77,7 +97,7 @@ public sealed class PackageRestore {
     }
 
     // Resolve by logical identity, even when the publisher renamed binaries or symbols.
-    private void _library(string dir, string path, DistributionManifest m, string chain) {
+    private void _library(string dir, string path, DistributionManifest m, string chain, string owner) {
         string source = Path.Join(dir, path);
         var info = ZpkgReader.Open(File.ReadAllBytes(source), source);
         if (info == null || info.IsExe || Path.GetFileName(info.Name) != info.Name) {
@@ -86,12 +106,15 @@ public sealed class PackageRestore {
         string key = info.Name.ToLower();
         if (this._libs.ContainsKey(key)) {
             if (this._libs[key] == source) { return; }
-            throw new Exception("conflicting managed library: " + info.Name);
+            throw new Exception("conflicting managed library: " + info.Name + "\n  "
+                + this._tree.Owner(key) + "\n  " + owner);
         }
         this._libs[key] = source;
         string library = info.Name + ".zbin";
         this._provided.Add(library);
-        foreach (var file in ZpkgReader.ReadDependencies(info)) {
+        var dependencies = ZpkgReader.ReadDependencies(info);
+        this._tree.Add(library, owner, dependencies);
+        foreach (var file in dependencies) {
             PackageArchive.CheckPath(file);
             if (file.Contains("/") || !file.EndsWith(".zbin")) { throw new Exception("invalid managed dependency: " + file); }
             if (!this._required.ContainsKey(file)) {

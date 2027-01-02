@@ -1,0 +1,53 @@
+namespace Z42.Package;
+
+using Std.Collections;
+
+// Keep the DEPS edges that resolution deduplicates for its work queue.
+sealed class PackageTree {
+    public string Root = "";
+    private List<string> _order = new List<string>();
+    private Dictionary<string, string> _owners = new Dictionary<string, string>();
+    private Dictionary<string, string[]> _edges = new Dictionary<string, string[]>();
+
+    public void Add(string library, string owner, string[] dependencies) {
+        this._order.Add(library);
+        this._owners[library.ToLower()] = owner;
+        this._edges[library] = dependencies;
+    }
+
+    public string Owner(string key) { return this._owners[key + ".zbin"]; }
+
+    public string[] Lines() {
+        var lines = new List<string>();
+        lines.Add(this.Root);
+        var seen = new HashSet<string>();
+        var pending = new List<TreeItem>();
+        foreach (var library in this._order) {
+            if (seen.Contains(library)) { continue; }
+            pending.Add(new TreeItem(library, "  "));
+            while (pending.Count > 0) {
+                var item = pending[pending.Count - 1];
+                pending.RemoveAt(pending.Count - 1);
+                string name = item.Name;
+                string label = item.Indent + name;
+                if (!this._edges.ContainsKey(name)) { lines.Add(label + " [SDK]"); continue; }
+                string owner = this._owners[name.ToLower()];
+                if (owner != this.Root) { label += " [" + owner + "]"; }
+                if (seen.Contains(name)) { lines.Add(label + " (already shown)"); continue; }
+                seen.Add(name);
+                lines.Add(label);
+                var children = this._edges[name];
+                for (int i = children.Length - 1; i >= 0; i--) {
+                    pending.Add(new TreeItem(children[i], item.Indent + "  "));
+                }
+            }
+        }
+        return lines.ToArray();
+    }
+}
+
+sealed class TreeItem {
+    public string Name;
+    public string Indent;
+    public TreeItem(string name, string indent) { this.Name = name; this.Indent = indent; }
+}

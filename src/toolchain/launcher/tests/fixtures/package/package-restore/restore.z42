@@ -35,7 +35,7 @@ void CheckLibraries() {
     if (File.Exists(Path.Join(dir, "z42.core.zbin"))) { throw new Exception("stale library after remove"); }
 }
 
-void CheckDependencies() {
+string CheckDependencies() {
     Directory.Create("mid");
     File.Copy("middle-out/ncmid.zbin", "mid/renamed.zbin");
     string manifest = "[package]\nname='bridge'\nversion='1.0.0'\n[package.managed]\nfiles=['renamed.zbin']\n";
@@ -53,7 +53,12 @@ void CheckDependencies() {
     File.WriteAllText("leaf/assets/icons/icon.txt", "icon");
     File.WriteAllText("leaf/z42.toml", "[package]\nname='theme'\nversion='1.0.0'\n"
         + "[package.managed]\nfiles=['alias.zbin']\n[package.resources]\nimages=[{from='assets/',to='ui/'}]\n");
-    Cache("leaf");
+    string leaf = Cache("leaf");
+    var tree = Package("tree").Arg(id).Run().EnsureSuccess().Stdout.Replace("\r", "");
+    if (!tree.Contains("bridge 1.0.0 sha256:" + id) || !tree.Contains("\n  ncmid.zbin")
+        || !tree.Contains("\n    ncleaf.zbin [theme 1.0.0 sha256:" + leaf + "]")) {
+        throw new Exception("wrong dependency tree: " + tree);
+    }
     Package("verify").Arg(id).Run().EnsureSuccess();
     if (Directory.Exists("cache/packages/restored/" + id)) { throw new Exception("verify wrote libraries"); }
     string dir = Package("restore").Arg(id).Run().EnsureSuccess().Stdout.Trim();
@@ -61,9 +66,10 @@ void CheckDependencies() {
     File.Delete("cache/packages/" + id + ".zpkg");
     Package("prune").Run().EnsureSuccess();
     if (Directory.Exists(dir)) { throw new Exception("stale orphan after prune"); }
+    return leaf;
 }
 
-void PrepareProject() {
+string PrepareProject() {
     string digest = Package("add").Arg("library.zpkg").Run().EnsureSuccess().Stdout.Trim();
     string dir = Package("restore").Arg(digest).Run().EnsureSuccess().Stdout.Trim();
     if (!File.Exists(Path.Join(dir, "ncleaf.zbin"))) { throw new Exception("missing restored .zbin"); }
@@ -71,6 +77,7 @@ void PrepareProject() {
     File.WriteAllText("app/z42.toml", "[project]\nname='sample'\nversion='0.1.0'\nkind='exe'\n[sources]\ninclude=['main.z42']\n"
         + "[dependencies]\nncleaf={zpkg='sha256:" + digest + "'}\n");
     File.WriteAllText("app/main.z42", "using NcLeaf;\nusing Std.IO;\nvoid Main() { Console.WriteLine(new Deep().Who()); }\n");
+    return digest;
 }
 
 void CheckDefaults() {
@@ -109,7 +116,18 @@ void CheckDirectory() {
     File.WriteAllText("select/dist/extra/other.zbin", "ignore");
     string options = "[package.managed]\nfrom='dist/'\n";
     File.WriteAllText("select/z42.toml", "[project]\nname='select'\nversion='1.0.0'\nkind='lib'\n" + options + "to='lib/'\n");
+    File.WriteAllText("preserved.zpkg", "original");
+    string preview = Package("pack").Arg("select/z42.toml").Arg("--dry-run").Arg("-o").Arg("preserved.zpkg")
+        .Arg("--replace").Run().EnsureSuccess().Stdout.Replace("\\", "/");
+    Check("preserved.zpkg", "original");
     Package("pack").Arg("select/z42.toml").Arg("-o").Arg("selected.zpkg").Run().EnsureSuccess();
+    string size = File.GetSize("selected.zpkg").ToString() + " bytes";
+    string listing = Package("inspect").Arg("selected.zpkg").Arg("--files").Arg("--verbose").Run().EnsureSuccess().Stdout;
+    if (!preview.Contains(size) || !preview.Contains("dist/ncleaf.zbin -> lib/ncleaf.zbin")
+        || !preview.Contains("[package.managed]") || !listing.Contains(size) || !listing.Contains("bytes  z42.toml")
+        || !listing.Contains("bytes  lib/ncleaf.zbin") || listing.Contains("dist/")) {
+        throw new Exception("wrong package preview or listing: " + preview + listing);
+    }
     Package("unpack").Arg("selected.zpkg").Arg("-o").Arg("selected").Run().EnsureSuccess();
     string text = File.ReadAllText("selected/z42.toml");
     if (!File.Exists("selected/lib/ncleaf.zbin") || !File.Exists("selected/lib/ncleaf.zsym")
@@ -144,7 +162,7 @@ void Main() {
     CheckDefaults();
     CheckDirectory();
     CheckLibraries();
-    CheckDependencies();
+    string leafId = CheckDependencies();
     Directory.Create("root/new");
     Directory.Create("root/lib");
     File.WriteAllText("root/lib/ignored.zbin", "invalid");
@@ -183,10 +201,12 @@ void Main() {
     Check(icon, "edit");
     Check("desktop/payload/native/lib.so", "new");
     if (File.Exists("desktop/payload/native/other.so")) { throw new Exception("mixed native variants"); }
-    PrepareProject();
+    string otherId = PrepareProject();
     var ambiguous = Package("verify").Arg(id).Run();
-    if (ambiguous.ExitCode == 0 || !ambiguous.Stderr.Contains("ambiguous cached dependency")) {
-        throw new Exception("ambiguous library accepted");
+    if (ambiguous.ExitCode == 0 || !ambiguous.Stderr.Contains("ambiguous cached dependency")
+        || !ambiguous.Stderr.Contains("theme 1.0.0 sha256:" + leafId)
+        || !ambiguous.Stderr.Contains("ncleaf 0.1.0 sha256:" + otherId)) {
+        throw new Exception("missing ambiguity candidates: " + ambiguous.Stderr);
     }
     Console.WriteLine("package restore passed");
 }
