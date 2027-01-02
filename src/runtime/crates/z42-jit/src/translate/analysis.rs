@@ -118,11 +118,15 @@ pub(super) fn is_forwardable_cmp(
     if cfg!(target_pointer_width = "64") {
         if let IrInsn::IsInstance { dst, site, .. } = *instr {
             if is_typed(rt, dst, IrType::Bool) {
-                if let Some(IrAuxSite::TypeCheck { class_name, .. }) =
-                    aux_sites.get(site as usize)
+                if let Some(IrAuxSite::TypeCheck {
+                    class_name,
+                    type_key_ptr,
+                }) = aux_sites.get(site as usize)
                 {
                     let cls = unsafe { class_name.as_str() };
-                    if !has_type_param_markers(cls) {
+                    if !z42_rs::engine::layout::is_aot_site(*type_key_ptr)
+                        && !has_type_param_markers(cls)
+                    {
                         return Some(dst);
                     }
                 }
@@ -136,6 +140,7 @@ pub(super) fn is_forwardable_cmp(
                         if vs.mta.len == 0
                             && vs.str_intrinsic == z42_rs::engine::ir::IrStrIntrinsic::None
                             && !vs.ic_ptr.is_null()
+                            && !z42_rs::engine::layout::is_aot_site(vs.ic_ptr)
                             && vs.args.len == 1
                             && !vs.args.ptr.is_null()
                         {
@@ -860,8 +865,9 @@ pub(super) fn compute_promotable_regs(
     ok
 }
 
-pub(super) use super::frame_masks::{
-    compute_ref_and_addr_regs, compute_reg_counts, compute_reg_reads,
+pub(super) use super::analysis_masks::{
+    compute_local_null_and_gc_masks, compute_ref_and_addr_regs, compute_reg_counts,
+    compute_reg_reads,
 };
 
 #[cfg(test)]

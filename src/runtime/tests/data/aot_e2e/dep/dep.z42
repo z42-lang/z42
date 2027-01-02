@@ -1,0 +1,49 @@
+namespace AotDep;
+
+public class DepConfig {
+    public static long Multiplier = 7L;
+    public static string Prefix = "dep[";
+    public static string Suffix = "]";
+}
+
+public interface ITransform {
+    long Map(long x);
+}
+
+public class Adder : ITransform {
+    public long Base;
+    public Adder(long b) { this.Base = b; }
+    public virtual long Apply(long x) { return this.Base + x; }
+    public long Map(long x) { return this.Apply(x); }
+}
+
+public class Pair<A, B> {
+    public A First;
+    public B Second;
+    public Pair(A a, B b) {
+        this.First = a;
+        this.Second = b;
+    }
+}
+
+public struct Vec2 {
+    public long X;
+    public long Y;
+    public Vec2(long x, long y) {
+        this.X = x;
+        this.Y = y;
+    }
+    public long Dot(Vec2 other) {
+        return this.X * other.X + this.Y * other.Y;
+    }
+}
+
+public class DepFormat {
+    public static string Tag(string label, long val) {
+        return DepConfig.Prefix + label + ":" + (val * DepConfig.Multiplier).ToString() + DepConfig.Suffix;
+    }
+
+    public static Vec2 MakeVec(long x, long y) {
+        return new Vec2(x, y);
+    }
+}

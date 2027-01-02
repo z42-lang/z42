@@ -12,6 +12,7 @@ path = "src/lib.rs"
 default = ["std", "types"]
 std = ["dep:libc"]
 engine = []
+native-rt = ["std", "engine", "dep:memchr"]
 types = ["std", "dep:z42-macros"]
 
 [[test]]
@@ -21,6 +22,7 @@ required-features = ["types"]
 [dependencies]
 z42-abi    = { path = "../z42-abi" }
 z42-macros = { path = "macros", optional = true }
+memchr     = { version = "2", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }

@@ -24,7 +24,7 @@ use z42_rs::engine::layout::VmLayout;
 use super::x86_64_asm::{Asm, Cond, Label, Reg};
 use super::x86_64_helpers::ARG_REGS;
 use super::BaselineHelpers;
-use crate::runtime::frame::JIT_STATUS_SUSPEND;
+use z42_rs::engine::native::frame::JIT_STATUS_SUSPEND;
 
 /// Stack scratch size reserved after pushing 4 callee-saved registers (keeps 16B alignment
 /// before every `call`, and reserves Win64 32B shadow space + up to 8 stack args on Windows

@@ -13,7 +13,7 @@ use crate::exec::type_param_env::TypeParamEnv;
 use crate::metadata::dispatch::{instance_type_args, site_for, ObjNewSite};
 use crate::metadata::{Function, Module};
 use crate::object::tokens::UNRESOLVED;
-use crate::object::{TypeArgs, TypeArgsInfo, Value};
+use crate::object::Value;
 use crate::vm::VmContext;
 
 use super::super::{
@@ -39,7 +39,7 @@ unsafe fn obj_new_alloc<'a>(
     ctor_known: u8,
     lazy_holder: &'a mut Option<Arc<Function>>,
 ) -> Result<(Value, Option<(&'a Function, Option<usize>)>), u8> {
-    let site_opt = unsafe { site_ptr.cast::<ObjNewSite>().as_ref() };
+    let site_opt = unsafe { super::super::aot_sites::resolve_obj_new_site(ctx, module, site_ptr) };
     let site = site_for(ctx.funcs(), module, site_opt);
 
     let resolved_class = match obj_new_ops::resolve_class_ref(ctx, module, cls, site) {
@@ -70,11 +70,7 @@ unsafe fn obj_new_alloc<'a>(
         }
     };
 
-    let site_args = if type_args.is_null() {
-        TypeArgs::default()
-    } else {
-        unsafe { TypeArgs::from_raw(type_args.cast::<TypeArgsInfo>()) }
-    };
+    let site_args = unsafe { super::super::aot_sites::resolve_obj_new_type_args(ctx, type_args) };
     let mta_slice = unsafe { opaque_mta((*frame).method_type_args) };
     let recv_ref = unsafe { native_regs(frame) }.first();
     let env = TypeParamEnv::new(mta_slice, recv_ref);
@@ -228,7 +224,7 @@ pub(super) unsafe extern "C" fn obj_new_ctorless_fast(
     if !ctx.funcs().is_entry(module) {
         return 1;
     }
-    let Some(site) = (unsafe { site_ptr.cast::<ObjNewSite>().as_ref() }) else {
+    let Some(site) = (unsafe { super::super::aot_sites::resolve_obj_new_site(ctx, module, site_ptr) }) else {
         return 1;
     };
     let Some(td) = site.class.get() else {
@@ -283,7 +279,7 @@ pub(super) unsafe extern "C" fn obj_new_plain_alloc_fast(
     if !ctx.funcs().is_entry(module) {
         return 1;
     }
-    let Some(site) = (unsafe { site_ptr.cast::<ObjNewSite>().as_ref() }) else {
+    let Some(site) = (unsafe { super::super::aot_sites::resolve_obj_new_site(ctx, module, site_ptr) }) else {
         return 1;
     };
     let Some(td) = site.class.get() else {
@@ -331,7 +327,7 @@ pub(super) unsafe extern "C" fn obj_new_direct_probe(
     if !ctx.funcs().is_entry(module) || ctx.funcs().has_symbol_ambiguity() {
         return 1;
     }
-    let Some(site) = (unsafe { site_ptr.cast::<ObjNewSite>().as_ref() }) else {
+    let Some(site) = (unsafe { super::super::aot_sites::resolve_obj_new_site(ctx, module, site_ptr) }) else {
         return 1;
     };
     if site.class.get().is_none() {

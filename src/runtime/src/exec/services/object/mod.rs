@@ -4,7 +4,6 @@ mod alloc;
 mod string;
 
 use core::ffi::c_void;
-use std::sync::atomic::AtomicU32;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ModuleHandle, ThreadHandle};
@@ -14,7 +13,6 @@ use crate::exec::ops::{cast, convert, object as objops};
 use crate::exec::type_param_env::{
     class_default_value, method_default_value, method_type_value, TypeParamEnv,
 };
-use crate::metadata::dispatch::FieldIc;
 use crate::object::tokens::{FnId, TypeKeyCell, UNRESOLVED};
 use crate::object::Value;
 
@@ -43,7 +41,8 @@ unsafe extern "C" fn field_get(
         return ComponentStatus::INVALID_ARGUMENT;
     };
     let name = unsafe { abi_str(field_name) }.unwrap_or("<invalid>");
-    let ic = unsafe { ic_ptr.cast::<FieldIc>().as_ref() };
+    let m_opt = unsafe { module_ref(module) };
+    let ic = unsafe { super::aot_sites::resolve_field_ic(ctx, m_opt, ic_ptr) };
     let recv = abi_to_val(obj);
     match objops::field_get(ctx, &recv, name, ic) {
         Ok(v) => {
@@ -51,7 +50,7 @@ unsafe extern "C" fn field_get(
             ComponentStatus::OK
         }
         Err(err) => {
-            let m = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
+            let m = m_opt.or_else(|| ctx.module().map(|m| &**m));
             raise_op_error(ctx, m, err)
         }
     }
@@ -69,13 +68,14 @@ unsafe extern "C" fn field_set(
         return ComponentStatus::INVALID_ARGUMENT;
     };
     let name = unsafe { abi_str(field_name) }.unwrap_or("<invalid>");
-    let ic = unsafe { ic_ptr.cast::<FieldIc>().as_ref() };
+    let m_opt = unsafe { module_ref(module) };
+    let ic = unsafe { super::aot_sites::resolve_field_ic(ctx, m_opt, ic_ptr) };
     let recv = abi_to_val(obj);
     let value = abi_to_val(val);
     match objops::field_set(ctx, &recv, name, &value, ic) {
         Ok(()) => ComponentStatus::OK,
         Err(err) => {
-            let m = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
+            let m = m_opt.or_else(|| ctx.module().map(|m| &**m));
             raise_op_error(ctx, m, err)
         }
     }
@@ -185,7 +185,8 @@ unsafe extern "C" fn type_op(
             };
             let class_name = unsafe { abi_str(target_name) }.unwrap_or("<invalid>");
             let fallback_key = TypeKeyCell::default();
-            let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fallback_key);
+            let key = unsafe { super::aot_sites::resolve_type_key(ctx, site_ptr) }
+                .unwrap_or(&fallback_key);
             let dynamic = cast::bind_target(ctx, class_name, key, mta_slice, || recv_ref);
             let v = abi_to_val(val);
             let ok = TypeParamEnv::new(mta_slice, recv_ref)
@@ -200,7 +201,8 @@ unsafe extern "C" fn type_op(
             };
             let class_name = unsafe { abi_str(target_name) }.unwrap_or("<invalid>");
             let fallback_key = TypeKeyCell::default();
-            let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fallback_key);
+            let key = unsafe { super::aot_sites::resolve_type_key(ctx, site_ptr) }
+                .unwrap_or(&fallback_key);
             let dynamic = cast::bind_target(ctx, class_name, key, mta_slice, || recv_ref);
             let v = abi_to_val(val);
             if let Some(matches) = TypeParamEnv::new(mta_slice, recv_ref)
@@ -221,7 +223,7 @@ unsafe extern "C" fn type_op(
         }
         TypeOpKind::Typeof => {
             let name = unsafe { abi_str(target_name) }.unwrap_or("<invalid>");
-            let ta_slice = unsafe { opaque_mta(type_args) };
+            let ta_slice = unsafe { super::aot_sites::resolve_typeof_args(ctx, type_args) };
             let env = TypeParamEnv::new(mta_slice, recv_ref);
             *out_val = val_to_abi(env.reflect_type(ctx, name, ta_slice));
             ComponentStatus::OK
@@ -276,7 +278,7 @@ unsafe extern "C" fn bind_forwarded_mta(
     let Some(out_bound) = (unsafe { out_bound.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let mta = unsafe { opaque_mta(site_mta) };
+    let mta = unsafe { super::aot_sites::resolve_call_mta(ctx, site_mta) };
     let caller_slice = unsafe { opaque_mta(caller_mta) };
     let recv_ref = unsafe { recv0.cast::<Value>().as_ref() };
     let bound =
@@ -314,7 +316,7 @@ unsafe extern "C" fn load_fn(
         FnId(baked_id)
     } else {
         let name = unsafe { abi_str(fn_name) }.unwrap_or("<invalid>");
-        let tok = unsafe { token_ptr.cast::<AtomicU32>().as_ref() };
+        let tok = unsafe { super::aot_sites::resolve_fn_ref_token(ctx, module, token_ptr) };
         match crate::exec::ops::call::fn_ref_id(ctx, module, name, tok) {
             Ok(id) => id,
             Err(exc) => {
@@ -359,7 +361,7 @@ unsafe extern "C" fn mk_closure(
     let fn_id = if baked_id != UNRESOLVED {
         FnId(baked_id)
     } else {
-        let tok = unsafe { token_ptr.cast::<AtomicU32>().as_ref() };
+        let tok = unsafe { super::aot_sites::resolve_fn_ref_token(ctx, module, token_ptr) };
         match crate::exec::ops::call::fn_ref_id(ctx, module, name, tok) {
             Ok(id) => id,
             Err(exc) => {

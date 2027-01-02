@@ -40,6 +40,8 @@ int _iosCargoTargets(string manifest, string targetDir, string[] targets, string
             .Arg(Path.Join(cargo, "libz42_interp.a"));
         string jit = Path.Join(cargo, "libz42_jit.a");
         if (File.Exists(jit)) { lt = lt.Arg(jit); }
+        string aot = Path.Join(cargo, "libz42_aot.a");
+        if (File.Exists(aot)) { lt = lt.Arg(aot); }
         c = _exec(lt
             .Arg(Path.Join(cargo, "libz42_compression.a"))
             .Arg(Path.Join(cargo, "libz42_crypto.a")));

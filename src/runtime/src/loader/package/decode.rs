@@ -1,6 +1,7 @@
 use super::*;
 use super::merge::MemberPool;
 use crate::zpkg::reader::{LazyStrings, ZpkgInfo};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Result of decoding Z42 program bytes.
@@ -43,11 +44,12 @@ pub(in crate::loader) struct Registration {
     /// When present, this is the sole literal pool. The module has no local
     /// function index and must go directly to the VM registries.
     pub packed: Option<Arc<LazyStrings>>,
+    pub source_path: Option<PathBuf>,
 }
 
 impl From<DecodedProgram> for Registration {
     fn from(program: DecodedProgram) -> Self {
-        Self { program, packed: None }
+        Self { program, packed: None, source_path: None }
     }
 }
 
@@ -66,14 +68,16 @@ pub fn decode_program_file(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
 }
 
 fn decode_file(fs: &dyn Vfs, path: &str, target: Target) -> Result<Registration> {
-    match Path::new(path).extension().and_then(|e| e.to_str()) {
+    let mut reg = match Path::new(path).extension().and_then(|e| e.to_str()) {
         Some("zbc")  => load_zbc(fs, path).map(Into::into),
         Some("zbin") => load_zpkg(fs, path, target),
         ext => bail!(
             "unrecognised program extension {:?} in `{}`; expected .zbc or .zbin",
             ext, path
         ),
-    }
+    }?;
+    reg.source_path = fs.local_path(path).map(Path::to_path_buf);
+    Ok(reg)
 }
 
 pub fn decode_program_bytes(raw: &[u8]) -> Result<DecodedProgram> {
@@ -169,7 +173,7 @@ fn load_zbc_bytes(raw: &[u8]) -> Result<DecodedProgram> {
         impl_pairs: vec![],
         package_name: None, // bare .zbc carries no zpkg package name
         package_version: None,
-        content_id: None,
+        content_id: Some(crate::loader::content_id(raw)),
     })
 }
 
@@ -337,7 +341,7 @@ fn load_zpkg_bytes_with_sidecar(
     if let Some(mapped) = mmap_meta {
         program.module.mmap_meta = Some(mapped);
     }
-    Ok(Registration { program, packed })
+    Ok(Registration { program, packed, source_path: None })
 }
 
 /// Packed indices are already package-relative even when the pool stays

@@ -128,4 +128,5 @@ fn exec_modes_always_has_interp_and_matches_features() {
     let modes = str_array(platform_exec_modes(&ctx));
     assert!(modes.contains(&"interp".to_string()), "interp is always available: {modes:?}");
     assert_eq!(modes.contains(&"jit".to_string()), crate::host::execution_available(crate::zpkg::ExecMode::Jit));
+    assert_eq!(modes.contains(&"aot".to_string()), crate::host::execution_available(crate::zpkg::ExecMode::Aot));
 }

@@ -5,6 +5,14 @@ use crate::debug::{format_frame_name, frame_file, LineEntry, LocalVar};
 use crate::ir::ExecMode;
 use std::sync::Arc;
 
+/// Number of physical entry register slots occupied on call entry: logical/receiver
+/// `param_count` plus the hidden trailing sret destination slot at register
+/// `param_count` when [`METHOD_FLAG_SRET`] is set.
+#[inline]
+pub fn physical_param_count(param_count: usize, method_flags: u8) -> usize {
+    param_count.saturating_add(usize::from((method_flags & METHOD_FLAG_SRET) != 0))
+}
+
 /// Cold (rarely-accessed) slice fields on `Function`. Boxed behind an
 /// `Option` on Function so functions with no debug info, no try/catch,
 /// no params, and no generics carry only an 8-byte null pointer instead
@@ -179,12 +187,15 @@ impl Function {
     #[inline] pub fn param_defaults(&self)          -> &[(u8, i64, String)] { self.cold_slice(|c| &c.param_defaults) }
 
     /// Number of register slots this function's activation frame needs — the
-    /// COUNT (max register index + 1) covering: params (they occupy the low
-    /// registers), every instruction's `dst`, and exception-table catch
-    /// registers. Catch registers are written by the runtime at catch-install
-    /// and may not be referenced by any surviving instruction after IR
-    /// DCE/copy-prop, so they are folded in explicitly — otherwise the frame
-    /// under-sizes and OOB-panics on catch.
+    /// COUNT (max register index + 1) covering: physical entry parameters
+    /// (`0..param_count`, plus the hidden sret destination slot at `param_count`
+    /// when [`METHOD_FLAG_SRET`] is set — leaf struct factories may only write
+    /// through `base: %param_count` via `StructFieldSetPrim` without defining
+    /// `%param_count` as an instruction `dst`), every instruction's `dst`, and
+    /// exception-table catch registers. Catch registers are written by the
+    /// runtime at catch-install and may not be referenced by any surviving
+    /// instruction after IR DCE/copy-prop, so they are folded in explicitly —
+    /// otherwise the frame under-sizes and OOB-panics on catch.
     ///
     /// The interp loader backfills `self.max_reg` with this once post-load
     /// (`loader::build_block_indices`) so `Frame::new*` pre-sizes the register
@@ -195,7 +206,8 @@ impl Function {
     /// **Pure** — does NOT read `self.max_reg` (which is 0 at backfill time and
     /// the value we are computing), so it is safe to call while filling it.
     pub fn reg_file_len(&self) -> u32 {
-        let mut max_idx = self.param_count.saturating_sub(1) as u32;
+        let mut max_idx = physical_param_count(self.param_count, self.method_flags)
+            .saturating_sub(1) as u32;
         for e in self.exception_table() {
             if e.catch_reg > max_idx { max_idx = e.catch_reg; }
         }

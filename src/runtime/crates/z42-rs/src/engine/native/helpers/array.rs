@@ -1,17 +1,17 @@
-//! Array allocation, element access, length, and raw data pointer helpers inside `z42-jit`.
+//! Array allocation and length helpers parameterized over [`NativeEngineRuntime`].
 
 use core::ffi::c_void;
 
 use z42_abi::component::ComponentStatus;
-use z42_rs::engine::layout::NativeFrame;
 use z42_abi::types::{AbiValue, ThreadHandle};
+use crate::engine::layout::NativeFrame;
 
-use crate::runtime::frame::{frame_recv0, frame_regs, frame_regs_mut};
-use crate::runtime::services::jit_rt;
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_recv0, frame_regs, frame_regs_mut};
 
 use super::{reg_ref, report_internal};
 
-pub(crate) unsafe extern "C" fn jit_array_new_lit(
+pub unsafe extern "C" fn jit_array_new_lit<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -19,14 +19,15 @@ pub(crate) unsafe extern "C" fn jit_array_new_lit(
     elem_cnt: usize,
     et: *const c_void,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     if let Err(msg) = reg_ref(regs, dst) {
-        return unsafe { report_internal(rt, ctx, &msg) };
+        return unsafe { report_internal(svc, ctx, &msg) };
     }
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        let req = z42_rs::engine::services::AbiArrayNewLitReq {
+        let req = crate::engine::services::AbiArrayNewLitReq {
             regs_ptr: regs.as_ptr(),
             regs_len: regs.len(),
             elems_ptr,
@@ -38,7 +39,7 @@ pub(crate) unsafe extern "C" fn jit_array_new_lit(
             mta: (*frame).method_type_args,
             recv0: frame_recv0(frame),
         };
-        (rt.services.array.array_new_lit)(ctx, &req, &mut out)
+        (svc.array.array_new_lit)(ctx, &req, &mut out)
     };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
@@ -48,20 +49,21 @@ pub(crate) unsafe extern "C" fn jit_array_new_lit(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_array_len(
+pub unsafe extern "C" fn jit_array_len<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
     arr: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let a = match (reg_ref(regs, arr), reg_ref(regs, dst)) {
         (Ok(a), Ok(_)) => a,
-        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(rt, ctx, &m) },
+        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(svc, ctx, &m) },
     };
     let mut len: i64 = 0;
-    let st = unsafe { (rt.services.array.array_len)(ctx, a, &mut len) };
+    let st = unsafe { (svc.array.array_len)(ctx, a, &mut len) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = AbiValue::from_i64(len) };
         0

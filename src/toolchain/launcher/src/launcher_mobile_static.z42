@@ -14,12 +14,17 @@ public static class MobileArchives {
         stems.Add("z42_interp");
         bool hasJit = rid.StartsWith("android-") || rid.StartsWith("iossim-");
         if (hasJit) { stems.Add("z42_jit"); }
+        bool hasAot = File.Exists(Path.Join(native, "libz42_aot.a"));
+        if (hasAot) { stems.Add("z42_aot"); }
         string init = "#pragma once\n#include \"include/z42.h\"\nstatic inline int z42_selected_init(void) {\n"
             + "    if (z42_native_register_static(\"z42_compression\", z42_compression_module)) return 1;\n"
             + "    if (z42_native_register_static(\"z42_crypto\", z42_crypto_module)) return 1;\n"
             + "    if (z42_component_register_static(Z42_COMPONENT_ID_INTERP, z42_interp_init)) return 1;\n";
         if (hasJit) {
             init = init + "    if (z42_component_register_static(Z42_COMPONENT_ID_JIT, z42_jit_init)) return 1;\n";
+        }
+        if (hasAot) {
+            init = init + "    if (z42_component_register_static(Z42_COMPONENT_ID_AOT, z42_aot_init)) return 1;\n";
         }
         if (debugger) {
             stems.Add("z42_debugger");

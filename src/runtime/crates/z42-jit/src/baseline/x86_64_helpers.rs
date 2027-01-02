@@ -7,7 +7,7 @@ use z42_rs::engine::ir::{IrAuxSite, IrInsn};
 
 use super::x86_64_asm::{Cond, Reg};
 use super::x86_64_emit::Emitter;
-use crate::runtime::frame::JIT_STATUS_SUSPEND;
+use z42_rs::engine::native::frame::JIT_STATUS_SUSPEND;
 
 /// Integer argument registers for C helper calls (`SysV AMD64` vs `Windows x64`).
 #[cfg(not(windows))]

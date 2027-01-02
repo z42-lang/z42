@@ -79,7 +79,7 @@ z42 面向**系统方向的应用开发者**——同一门语言从嵌入式固
 
 - **interp** 直接吃字节码，没有翻译层——启动即跑，内存足迹小，是 REPL / hot reload / 脚本场景的底座。
 - **JIT** 运行期把热函数翻成机器码，对用户代码不可见（无需改一行源码）。
-- **AOT** 提前编译，给 iOS / wasm 这类**运行期不允许 JIT** 的平台兜底。⚠️ 后端尚是 stub。
+- **AOT** 提前编译，经 `cranelift-object` 离线生成原生动态侧车或静态归档，覆盖零预热启动与 iOS 真机等运行期禁止 JIT 的平台（Wasm 用户码 AOT 仍延后）。
 
 字节码格式必须**对解释器友好**：线性指令流、不做寄存器分配、方法调用 / 类型检查 / 异常处理这些
 高层操作与指令一一对应。这条约束优先于「让 JIT 好翻译」——JIT 可以自己再降一层，解释器不能。
@@ -258,7 +258,7 @@ z42 的演进分三段，每段有自己的**收特性标准**。
 | `[ExecMode]` 是 attribute | 编译器的内建 attribute 集里**没有它**。ExecMode 是 zbc 的每函数元数据字节加 CLI 旗标，IrGen 目前一律发 `Interp` |
 | 有 `match` 表达式 | 结构化模式使用 `switch`。具名 union 必须穷尽，其他受检封闭域的非穷尽语句和表达式报告 W0700。 |
 | 有 `trait` | 关键字是 `impl`；被 `impl` 的那个东西是 `interface` |
-| 有 AOT | `aot.rs` 是自述的 stub。规划的后端是 cranelift-object，**不是 LLVM** |
+| 有 AOT | 后端基于 `cranelift-object`（复用 `z42-jit` 翻译层，**不是 LLVM**），产出伴随 `.zbin` 元数据的原生侧车或静态归档（非零 VM 裸单文件） |
 | 有项目级语法开关 | 工程清单的 `[syntax]` 向解析器提供特性开关。用户自定义语法见[语法定制](compiler/syntax-customization.md)。 |
 
 现有联合、穷尽性检查和解构的边界见[语言特性](features.md)。

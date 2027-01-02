@@ -72,13 +72,27 @@ impl ServiceBundle {
 
     #[inline(always)]
     pub(crate) unsafe fn has_optimizing_engine(&self, thread: ThreadHandle) -> bool {
-        let slot = unsafe {
+        let opt = unsafe {
             &*(thread
                 .cast::<u8>()
                 .offset(self.layout.vm_optimizing_engine_offset as isize)
                 .cast::<AtomicPtr<c_void>>())
         };
-        !slot.load(Ordering::Relaxed).is_null()
+        if !opt.load(Ordering::Relaxed).is_null() {
+            return true;
+        }
+        if self.layout.vm_aot_engine_offset >= 0 {
+            let aot = unsafe {
+                &*(thread
+                    .cast::<u8>()
+                    .offset(self.layout.vm_aot_engine_offset as isize)
+                    .cast::<AtomicPtr<c_void>>())
+            };
+            if !aot.load(Ordering::Relaxed).is_null() {
+                return true;
+            }
+        }
+        false
     }
 
     #[inline(always)]

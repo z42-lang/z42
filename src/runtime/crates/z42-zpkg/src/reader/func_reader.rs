@@ -101,7 +101,9 @@ pub(super) fn assemble_function(
         params_from: 0xff,
         ..FuncSig::default()
     });
-    let max_reg = body.max_written_reg.max(signature.param_count.saturating_sub(1) as u32) + 1;
+    let max_param = crate::ir::physical_param_count(signature.param_count, signature.method_flags)
+        .saturating_sub(1) as u32;
+    let max_reg = body.max_written_reg.max(max_param) + 1;
     let param_types = signature.param_types.into_boxed_slice();
     let param_names = signature.param_names.into_boxed_slice();
     let cold = crate::ir::FunctionCold {

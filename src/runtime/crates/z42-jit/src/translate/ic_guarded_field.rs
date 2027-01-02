@@ -68,10 +68,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             return emit_fallback(self);
         }
 
-        let ic_box = Box::new(crate::compiler::JitAppendIc::new(
-            crate::compiler::CALL_IC_GUARDED_FIELD,
+        let ic_box = Box::new(crate::ic::JitAppendIc::new(
+            crate::ic::CALL_IC_GUARDED_FIELD,
         ));
-        let ic_ptr: *const crate::compiler::JitAppendIc = &*ic_box;
+        let ic_ptr: *const crate::ic::JitAppendIc = &*ic_box;
         self.ics.append_ics.push(ic_box);
 
         let flags = MemFlagsData::trusted();
@@ -111,13 +111,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.ptr,
             flags,
             ic_addr,
-            crate::compiler::JitAppendIc::READY_PTR_OFFSET,
+            crate::ic::JitAppendIc::READY_PTR_OFFSET,
         );
         let epoch_ptr = self.builder.ins().load(
             self.ptr,
             flags,
             ic_addr,
-            crate::compiler::JitAppendIc::EPOCH_PTR_OFFSET,
+            crate::ic::JitAppendIc::EPOCH_PTR_OFFSET,
         );
         let ready = self.builder.ins().atomic_load(types::I32, flags, ready_ptr);
         let epoch = self.builder.ins().atomic_load(types::I32, flags, epoch_ptr);
@@ -132,7 +132,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             types::I64,
             flags,
             ic_addr,
-            crate::compiler::JitAppendIc::TAG_GUARD_OFFSET,
+            crate::ic::JitAppendIc::TAG_GUARD_OFFSET,
         );
         let tag_shift = self.builder.ins().ushr_imm_u(mono, 16);
         let tag_off = self.builder.ins().band_imm_u(tag_shift, 0xFFFF);
@@ -312,10 +312,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     .builder
                     .ins()
                     .band_imm_u(raw_ref, self.layout.ref_word_kind_mask as i64);
-                let table = self
-                    .builder
-                    .ins()
-                    .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+                let table = self.kind_to_value_tag_table();
                 let t_addr = self.builder.ins().iadd(table, rk);
                 let elem_tag = self.builder.ins().load(types::I8, flags, t_addr, 0);
                 let is_slow_tag = self.builder.ins().icmp_imm_u(
@@ -376,16 +373,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         tid64: cranelift_codegen::ir::Value,
         miss: Block,
         done: Block,
-    ) -> *const crate::compiler::JitAppendIc {
+    ) -> *const crate::ic::JitAppendIc {
         use z42_rs::engine::guarded_field::{
             GUARDED_FIELD_OP_LOAD, GUARDED_FIELD_OP_LOAD_NE_ZERO, GUARDED_FIELD_OP_TAG_EQ,
             GUARDED_FIELD_OP_TAG_NE,
         };
 
-        let ic_box = Box::new(crate::compiler::JitAppendIc::new(
-            crate::compiler::CALL_IC_GUARDED_FIELD,
+        let ic_box = Box::new(crate::ic::JitAppendIc::new(
+            crate::ic::CALL_IC_GUARDED_FIELD,
         ));
-        let ic_ptr: *const crate::compiler::JitAppendIc = &*ic_box;
+        let ic_ptr: *const crate::ic::JitAppendIc = &*ic_box;
         self.ics.append_ics.push(ic_box);
 
         let flags = MemFlagsData::trusted();
@@ -406,13 +403,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.ptr,
             flags,
             ic_addr,
-            crate::compiler::JitAppendIc::READY_PTR_OFFSET,
+            crate::ic::JitAppendIc::READY_PTR_OFFSET,
         );
         let epoch_ptr = self.builder.ins().load(
             self.ptr,
             flags,
             ic_addr,
-            crate::compiler::JitAppendIc::EPOCH_PTR_OFFSET,
+            crate::ic::JitAppendIc::EPOCH_PTR_OFFSET,
         );
         let ready = self.builder.ins().atomic_load(types::I32, flags, ready_ptr);
         let epoch = self.builder.ins().atomic_load(types::I32, flags, epoch_ptr);
@@ -427,7 +424,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             types::I64,
             flags,
             ic_addr,
-            crate::compiler::JitAppendIc::TAG_GUARD_OFFSET,
+            crate::ic::JitAppendIc::TAG_GUARD_OFFSET,
         );
         let tag_shift = self.builder.ins().ushr_imm_u(mono, 16);
         let tag_off = self.builder.ins().band_imm_u(tag_shift, 0xFFFF);
@@ -612,10 +609,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     .builder
                     .ins()
                     .band_imm_u(raw_ref, self.layout.ref_word_kind_mask as i64);
-                let table = self
-                    .builder
-                    .ins()
-                    .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+                let table = self.kind_to_value_tag_table();
                 let t_addr = self.builder.ins().iadd(table, rk);
                 let elem_tag = self.builder.ins().load(types::I8, flags, t_addr, 0);
                 let is_slow_tag = self.builder.ins().icmp_imm_u(

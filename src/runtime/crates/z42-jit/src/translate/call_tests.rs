@@ -1,4 +1,4 @@
-use crate::compiler::LazyCompiler;
+use crate::translate::test_compiler::TestCompiler as LazyCompiler;
 use crate::translate::reg_access::TAG_I64;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicUsize, Ordering};

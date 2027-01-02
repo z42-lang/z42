@@ -32,8 +32,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             FieldExprOp, FIELD_EXPR_ARG_FIELD_BIT, FIELD_EXPR_F64_BIT, FIELD_EXPR_KIND0_SHIFT,
             FIELD_EXPR_KIND_U32, FIELD_EXPR_OP_SHIFT, FIELD_EXPR_STR_LEN_BIT,
         };
-        let pic_box = Box::new(crate::compiler::JitVCallFieldExprPic::new());
-        let pic_ptr: *const crate::compiler::JitVCallFieldExprPic = &*pic_box;
+        let pic_box = Box::new(crate::ic::JitVCallFieldExprPic::new());
+        let pic_ptr: *const crate::ic::JitVCallFieldExprPic = &*pic_box;
         self.ics.vcall_field_expr_pics.push(pic_box);
 
         let flags = MemFlagsData::trusted();
@@ -94,7 +94,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(s1_blk);
         let s1_addr = self.builder.ins().iadd_imm_s(
             pic_addr,
-            crate::compiler::JitVCallFieldExprSlot::STRIDE as i64,
+            crate::ic::JitVCallFieldExprSlot::STRIDE as i64,
         );
         let meta1 = self.builder.ins().atomic_load(types::I64, flags, s1_addr);
         let tid1 = self.builder.ins().ireduce(types::I32, meta1);
@@ -124,7 +124,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             types::I64,
             flags,
             slot_addr,
-            crate::compiler::JitVCallFieldExprSlot::OFFSETS_OFFSET,
+            crate::ic::JitVCallFieldExprSlot::OFFSETS_OFFSET,
         );
         let op_shift = self.builder.ins().ushr_imm_u(meta, FIELD_EXPR_OP_SHIFT as i64);
         let op = self.builder.ins().band_imm_u(op_shift, 0xF);
@@ -455,13 +455,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         arg0_val: Option<cranelift_codegen::ir::Value>,
         miss_blk: cranelift_codegen::ir::Block,
         done: cranelift_codegen::ir::Block,
-    ) -> *const crate::compiler::JitVCallFieldExprPic {
+    ) -> *const crate::ic::JitVCallFieldExprPic {
         use z42_rs::engine::scalar::{
             FIELD_EXPR_KIND0_SHIFT, FIELD_EXPR_KIND1_SHIFT, FIELD_EXPR_KIND_U32,
             FIELD_EXPR_OP_SHIFT,
         };
-        let pic_box = Box::new(crate::compiler::JitVCallFieldExprPic::new());
-        let pic_ptr: *const crate::compiler::JitVCallFieldExprPic = &*pic_box;
+        let pic_box = Box::new(crate::ic::JitVCallFieldExprPic::new());
+        let pic_ptr: *const crate::ic::JitVCallFieldExprPic = &*pic_box;
         self.ics.vcall_field_expr_pics.push(pic_box);
 
         let flags = MemFlagsData::trusted();
@@ -489,7 +489,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(s1_blk);
         let s1_addr = self.builder.ins().iadd_imm_s(
             pic_addr,
-            crate::compiler::JitVCallFieldExprSlot::STRIDE as i64,
+            crate::ic::JitVCallFieldExprSlot::STRIDE as i64,
         );
         let meta1 = self.builder.ins().atomic_load(types::I64, flags, s1_addr);
         let tid1 = self.builder.ins().ireduce(types::I32, meta1);
@@ -512,7 +512,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             types::I64,
             flags,
             slot_addr,
-            crate::compiler::JitVCallFieldExprSlot::OFFSETS_OFFSET,
+            crate::ic::JitVCallFieldExprSlot::OFFSETS_OFFSET,
         );
         let fields_base = self
             .builder

@@ -75,7 +75,6 @@ impl MockSlab {
 fn jit_frame_uses_inline_for_tiny_and_bumps_slab_for_wider_frames() {
     let mut slab = MockSlab::new(64);
     let access = slab.access();
-    // Inline frame (<= INLINE_JIT_REG_CAP) stays inline without touching the slab cursor.
     JitFrame::with_values(
         || Some(access),
         3,
@@ -93,7 +92,6 @@ fn jit_frame_uses_inline_for_tiny_and_bumps_slab_for_wider_frames() {
     );
     assert_eq!(slab.hdr.len, 0);
 
-    // Wider frames (> INLINE_JIT_REG_CAP) bump contiguously in the thread RegSlab.
     let wide1_max = INLINE_JIT_REG_CAP + 3;
     let wide1_len = wide1_max + 1;
     let wide2_max = INLINE_JIT_REG_CAP + 1;
@@ -108,7 +106,6 @@ fn jit_frame_uses_inline_for_tiny_and_bumps_slab_for_wider_frames() {
             let slice = unsafe { frame_regs(f1) };
             assert_eq!(slice[0], AbiValue::from_i64(42));
             assert!(slice[1..].iter().all(|&v| v == AbiValue::NULL));
-            // Nested wide call bumps directly after f1 in the same slab.
             JitFrame::with_values(
                 || Some(access),
                 wide2_max,
@@ -127,13 +124,19 @@ fn jit_frame_uses_inline_for_tiny_and_bumps_slab_for_wider_frames() {
     );
     assert_eq!(slab.hdr.len, 0);
 
-    // Next wide call reuses the exact same slab address with zero allocations.
-    JitFrame::with_values(|| Some(access), wide1_max, &[AbiValue::from_i64(99)], 0, AbiOpaqueSpan::EMPTY, |f3| {
-        assert_eq!(f3.regs.ptr, ptr1);
-        let slice = unsafe { frame_regs(f3) };
-        assert_eq!(slice[0], AbiValue::from_i64(99));
-        assert!(slice[1..].iter().all(|&v| v == AbiValue::NULL));
-    });
+    JitFrame::with_values(
+        || Some(access),
+        wide1_max,
+        &[AbiValue::from_i64(99)],
+        0,
+        AbiOpaqueSpan::EMPTY,
+        |f3| {
+            assert_eq!(f3.regs.ptr, ptr1);
+            let slice = unsafe { frame_regs(f3) };
+            assert_eq!(slice[0], AbiValue::from_i64(99));
+            assert!(slice[1..].iter().all(|&v| v == AbiValue::NULL));
+        },
+    );
     assert_eq!(slab.hdr.len, 0);
 }
 
@@ -164,33 +167,42 @@ fn jit_frame_stacks_and_pops_overflow_chunks_for_large_frames() {
                     assert!(slice[1..].iter().all(|&v| v == AbiValue::NULL));
                 },
             );
-            // Outer pointer and data stay pinned and intact across overflow chunk push/pop.
             assert_eq!(outer.regs.ptr, outer_ptr);
             assert_eq!(unsafe { frame_regs(outer)[0] }, AbiValue::from_i64(1));
         },
     );
     assert_eq!(slab.hdr.len, 0);
-    assert_eq!(slab.push_count, 2, "base chunk init + 1 overflow chunk");
-    assert_eq!(slab.pop_count, 1, "overflow chunk popped, base chunk stays hot");
+    assert_eq!(slab.push_count, 2);
+    assert_eq!(slab.pop_count, 1);
 }
 
 #[test]
 fn jit_frame_prepare_handles_values_registers_and_receiver() {
     let mut slab = MockSlab::new(16);
     let access = slab.access();
-    let vals = [AbiValue::from_i64(10), AbiValue::from_i64(20), AbiValue::from_i64(30)];
+    let vals = [
+        AbiValue::from_i64(10),
+        AbiValue::from_i64(20),
+        AbiValue::from_i64(30),
+    ];
     let idx = [2u32, 0u32];
 
     for max_reg in [3usize, 28] {
         let args_reg = AbiCallArgs::registers(vals.as_ptr(), vals.len(), idx.as_ptr(), idx.len());
         unsafe {
-            JitFrame::with_prepared(|| Some(access), max_reg, &args_reg, AbiOpaqueSpan::EMPTY, |f| {
-                let slice = frame_regs(f);
-                assert_eq!(slice.len(), max_reg + 1);
-                assert_eq!(slice[0], AbiValue::from_i64(30));
-                assert_eq!(slice[1], AbiValue::from_i64(10));
-                assert!(slice[2..].iter().all(|&v| v == AbiValue::NULL));
-            })
+            JitFrame::with_prepared(
+                || Some(access),
+                max_reg,
+                &args_reg,
+                AbiOpaqueSpan::EMPTY,
+                |f| {
+                    let slice = frame_regs(f);
+                    assert_eq!(slice.len(), max_reg + 1);
+                    assert_eq!(slice[0], AbiValue::from_i64(30));
+                    assert_eq!(slice[1], AbiValue::from_i64(10));
+                    assert!(slice[2..].iter().all(|&v| v == AbiValue::NULL));
+                },
+            )
         }
         .unwrap();
         assert_eq!(slab.hdr.len, 0);
@@ -203,21 +215,31 @@ fn jit_frame_prepare_handles_values_registers_and_receiver() {
             idx.len(),
         );
         unsafe {
-            JitFrame::with_prepared(|| Some(access), max_reg, &args_recv, AbiOpaqueSpan::EMPTY, |f2| {
-                let slice = frame_regs(f2);
-                assert_eq!(slice.len(), max_reg + 1);
-                assert_eq!(slice[0], AbiValue::from_i64(77));
-                assert_eq!(slice[1], AbiValue::from_i64(30));
-                assert_eq!(slice[2], AbiValue::from_i64(10));
-                assert!(slice[3..].iter().all(|&v| v == AbiValue::NULL));
-            })
+            JitFrame::with_prepared(
+                || Some(access),
+                max_reg,
+                &args_recv,
+                AbiOpaqueSpan::EMPTY,
+                |f2| {
+                    let slice = frame_regs(f2);
+                    assert_eq!(slice.len(), max_reg + 1);
+                    assert_eq!(slice[0], AbiValue::from_i64(77));
+                    assert_eq!(slice[1], AbiValue::from_i64(30));
+                    assert_eq!(slice[2], AbiValue::from_i64(10));
+                    assert!(slice[3..].iter().all(|&v| v == AbiValue::NULL));
+                },
+            )
         }
         .unwrap();
         assert_eq!(slab.hdr.len, 0);
 
         let bad_idx = [99u32];
-        let bad = AbiCallArgs::registers(vals.as_ptr(), vals.len(), bad_idx.as_ptr(), bad_idx.len());
-        assert!(unsafe { JitFrame::with_prepared(|| Some(access), max_reg, &bad, AbiOpaqueSpan::EMPTY, |_| ()) }.is_err());
+        let bad =
+            AbiCallArgs::registers(vals.as_ptr(), vals.len(), bad_idx.as_ptr(), bad_idx.len());
+        assert!(unsafe {
+            JitFrame::with_prepared(|| Some(access), max_reg, &bad, AbiOpaqueSpan::EMPTY, |_| ())
+        }
+        .is_err());
         assert_eq!(slab.hdr.len, 0);
     }
 }

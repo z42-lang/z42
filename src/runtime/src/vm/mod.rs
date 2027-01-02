@@ -72,6 +72,7 @@ mod wiring {
 pub use extensions::{ExtensionState, VmExtensions};
 
 
+pub(crate) mod aot_compile;
 pub(crate) mod app_state;
 pub(crate) mod assembly;
 mod builder;
@@ -150,6 +151,10 @@ pub(crate) const VM_CONTEXT_ASYNC_PENDING_OFFSET: usize =
 /// Per-thread cached `EngineHandle` (`AtomicPtr<c_void>`) of the VM's active optimizing engine.
 pub(crate) const VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET: usize =
     std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::OPTIMIZING_ENGINE_OFFSET;
+
+/// Per-thread cached `EngineHandle` (`AtomicPtr<c_void>`) of the VM's active AOT engine.
+pub(crate) const VM_CONTEXT_AOT_ENGINE_OFFSET: usize =
+    std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::AOT_ENGINE_OFFSET;
 
 /// Per-thread contiguous virtual register slab header (`AbiRegBuffer`) shared by interp and JIT.
 pub(crate) const VM_CONTEXT_REG_SLAB_OFFSET: usize =

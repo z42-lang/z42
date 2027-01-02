@@ -11,8 +11,13 @@ fn component_wire_headers_and_ids_have_fixed_shapes() {
     assert_eq!(core::mem::offset_of!(VmInfoService, header), 0);
     assert_eq!(core::mem::offset_of!(BaselineEngineApi, header), 0);
     assert_eq!(core::mem::offset_of!(OptimizingEngineApi, header), 0);
+    assert_eq!(core::mem::offset_of!(AotEngineApi, header), 0);
+    assert_eq!(core::mem::offset_of!(AotCompilerApi, header), 0);
     assert_eq!(core::mem::offset_of!(ProfilerApi, header), 0);
     assert_eq!(core::mem::offset_of!(DebuggerApi, header), 0);
+    assert_eq!(core::mem::offset_of!(Z42AotImageDescriptor, magic), 0);
+    assert_eq!(core::mem::offset_of!(Z42AotImageDescriptor, abi_version), 4);
+    assert_eq!(Z42_AOT_IMAGE_MAGIC, *b"ZAOT");
     assert_eq!(
         InterfaceSpec::of::<VmInfoService>().size as usize,
         core::mem::size_of::<VmInfoService>()
@@ -24,6 +29,14 @@ fn component_wire_headers_and_ids_have_fixed_shapes() {
     assert_eq!(
         InterfaceSpec::of::<OptimizingEngineApi>().size as usize,
         core::mem::size_of::<OptimizingEngineApi>()
+    );
+    assert_eq!(
+        InterfaceSpec::of::<AotEngineApi>().size as usize,
+        core::mem::size_of::<AotEngineApi>()
+    );
+    assert_eq!(
+        InterfaceSpec::of::<AotCompilerApi>().size as usize,
+        core::mem::size_of::<AotCompilerApi>()
     );
     assert_eq!(
         InterfaceSpec::of::<DebuggerApi>().size as usize,
@@ -59,10 +72,13 @@ fn all_component_and_interface_ids_are_uniform_ascii_v1() {
     for id in [
         Z42_COMPONENT_ID_INTERP.0,
         Z42_COMPONENT_ID_JIT.0,
+        Z42_COMPONENT_ID_AOT.0,
         Z42_COMPONENT_ID_PROFILER.0,
         Z42_COMPONENT_ID_DEBUGGER.0,
         VmInfoService::ID.0,
         OptimizingEngineApi::ID.0,
+        AotEngineApi::ID.0,
+        AotCompilerApi::ID.0,
         BaselineEngineApi::ID.0,
         ProfilerApi::ID.0,
         DebuggerApi::ID.0,

@@ -14,6 +14,8 @@ public static class IosRuntime {
                 .Arg(Path.Join(nativeDir, "libz42_interp.a"));
             string jit = Path.Join(nativeDir, "libz42_jit.a");
             if (File.Exists(jit)) { lt = lt.Arg(jit); }
+            string aot = Path.Join(nativeDir, "libz42_aot.a");
+            if (File.Exists(aot)) { lt = lt.Arg(aot); }
             int code = lt
                 .Arg(Path.Join(nativeDir, "libz42_compression.a"))
                 .Arg(Path.Join(nativeDir, "libz42_crypto.a"))

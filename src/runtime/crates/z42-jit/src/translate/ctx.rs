@@ -24,7 +24,8 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) aux_sites: &'a [IrAuxSite],
     pub(super) strs: &'a [AbiStr],
     pub(super) layout: &'a VmLayout,
-    pub(super) ics: &'a mut crate::compiler::IcArena,
+    pub(super) ics: &'a mut crate::ic::IcArena,
+    pub(super) rodata: Option<&'a mut dyn crate::rodata::RodataEmitter>,
     pub(super) barrier: Option<(*const c_void, *const c_void)>,
     pub(super) promoted: &'a [bool],
     pub(super) promoted_liveness: &'a super::liveness::PromotedLiveness,
@@ -158,6 +159,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_check_safepoint_slow: FuncRef,
     pub(super) hr_fatal_pending: FuncRef,
     pub(super) bool_mem_needed: &'a [bool],
+    pub(super) addr_taken_regs: &'a [bool],
     pub(super) may_hold_ref: &'a [bool],
     pub(super) dom_int_consts: &'a super::analysis::DominatingIntConsts,
     pub(super) block_int_consts: &'a mut [Option<i64>],
@@ -169,12 +171,17 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) local_i: usize,
     pub(super) next_is_legacy_suspend: bool,
     pub(super) bce_active: Option<(&'a super::bce::BceLoop, &'a [u32])>,
-    pub(super) bce_pre_target: Option<(&'a super::bce::BceLoop, Block, &'a [u32])>,
+    pub(super) bce_pre_target: Option<(&'a super::bce::BceLoop, Block, Vec<u32>)>,
     pub(super) bce_back_target: Option<Block>,
     pub(super) unit_step_safepoint_reg: Option<u32>,
 }
 
 impl<'a, 'b> TxCtx<'a, 'b> {
+    #[inline]
+    pub(super) fn is_aot(&self) -> bool {
+        self.rodata.is_some()
+    }
+
     #[inline]
     pub(super) fn current_linear_offset(&self) -> u32 {
         ((self.block_idx as u32) << 16) | ((self.local_i as u32) & 0xffff)
@@ -206,22 +213,52 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     #[inline]
     pub(super) fn span_val(&mut self, s: AbiStr) -> (Value, Value) {
-        let sptr = self.builder.ins().iconst(self.ptr, s.ptr as i64);
         let slen = self.builder.ins().iconst(types::I64, s.len as i64);
+        if s.len == 0 || s.ptr.is_null() {
+            let zero = self.builder.ins().iconst(self.ptr, 0);
+            return (zero, slen);
+        }
+        if let Some(ro) = self.rodata.as_deref_mut() {
+            let bytes = unsafe { core::slice::from_raw_parts(s.ptr, s.len) };
+            if let Ok(gv) = ro.intern_bytes(self.builder.func, bytes) {
+                return (self.builder.ins().symbol_value(self.ptr, gv), slen);
+            }
+        }
+        let sptr = self.builder.ins().iconst(self.ptr, s.ptr as i64);
         (sptr, slen)
     }
 
     #[inline]
     pub(super) fn path_span_val(&mut self, p: AbiU16Span) -> (Value, Value) {
-        let pptr = self.builder.ins().iconst(self.ptr, p.ptr as i64);
         let plen = self.builder.ins().iconst(types::I64, p.len as i64);
+        if p.len == 0 || p.ptr.is_null() {
+            let zero = self.builder.ins().iconst(self.ptr, 0);
+            return (zero, plen);
+        }
+        if let Some(ro) = self.rodata.as_deref_mut() {
+            let slice = unsafe { core::slice::from_raw_parts(p.ptr, p.len) };
+            if let Ok(gv) = ro.intern_u16_slice(self.builder.func, slice) {
+                return (self.builder.ins().symbol_value(self.ptr, gv), plen);
+            }
+        }
+        let pptr = self.builder.ins().iconst(self.ptr, p.ptr as i64);
         (pptr, plen)
     }
 
     #[inline]
     pub(super) fn reg_span_val(&mut self, r: AbiU32Span) -> (Value, Value) {
-        let rptr = self.builder.ins().iconst(self.ptr, r.ptr as i64);
         let rlen = self.builder.ins().iconst(types::I64, r.len as i64);
+        if r.len == 0 || r.ptr.is_null() {
+            let zero = self.builder.ins().iconst(self.ptr, 0);
+            return (zero, rlen);
+        }
+        if let Some(ro) = self.rodata.as_deref_mut() {
+            let slice = unsafe { core::slice::from_raw_parts(r.ptr, r.len) };
+            if let Ok(gv) = ro.intern_u32_slice(self.builder.func, slice) {
+                return (self.builder.ins().symbol_value(self.ptr, gv), rlen);
+            }
+        }
+        let rptr = self.builder.ins().iconst(self.ptr, r.ptr as i64);
         (rptr, rlen)
     }
 
@@ -230,6 +267,54 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let optr = self.builder.ins().iconst(self.ptr, o.ptr as i64);
         let olen = self.builder.ins().iconst(types::I64, o.len as i64);
         (optr, olen)
+    }
+
+    #[inline]
+    pub(super) fn kind_to_value_tag_table(&mut self) -> Value {
+        if let Some(ro) = self.rodata.as_deref_mut() {
+            let gv = ro.kind_to_value_tag_gv(self.builder.func);
+            return self.builder.ins().symbol_value(self.ptr, gv);
+        }
+        self.builder
+            .ins()
+            .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64)
+    }
+
+    #[inline]
+    pub(super) fn prim_kind_to_value_tag_table(&mut self) -> Value {
+        if let Some(ro) = self.rodata.as_deref_mut() {
+            let gv = ro.prim_kind_to_value_tag_gv(self.builder.func);
+            return self.builder.ins().symbol_value(self.ptr, gv);
+        }
+        self.builder
+            .ins()
+            .iconst(self.ptr, self.layout.prim_kind_to_value_tag_ptr as i64)
+    }
+
+    #[inline]
+    pub(super) fn value_tag_to_kind_table(&mut self) -> Value {
+        if let Some(ro) = self.rodata.as_deref_mut() {
+            let gv = ro.value_tag_to_kind_gv(self.builder.func);
+            return self.builder.ins().symbol_value(self.ptr, gv);
+        }
+        self.builder
+            .ins()
+            .iconst(self.ptr, self.layout.value_tag_to_kind_ptr as i64)
+    }
+
+    #[inline]
+    pub(super) fn satb_marking_heaps_addr(&mut self) -> Value {
+        if let Some(ro) = self.rodata.as_deref_mut() {
+            let gv = ro.satb_marking_slot_gv(self.builder.func);
+            let slot = self.builder.ins().symbol_value(self.ptr, gv);
+            return self
+                .builder
+                .ins()
+                .load(self.ptr, MemFlagsData::trusted(), slot, 0);
+        }
+        self.builder
+            .ins()
+            .iconst(self.ptr, self.layout.satb_marking_heaps_addr as i64)
     }
 
     #[inline]

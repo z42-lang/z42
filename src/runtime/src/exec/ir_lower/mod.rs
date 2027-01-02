@@ -4,6 +4,7 @@
 mod guarded_filter;
 mod insn;
 pub(crate) mod lookup;
+pub(crate) mod offline;
 pub(crate) mod unsupported;
 
 use core::ffi::c_void;
@@ -20,11 +21,11 @@ use crate::metadata::Function;
 use crate::object::tokens::UNRESOLVED;
 use crate::zpkg::IrType;
 
-use self::insn::{lower_insn, lower_terminator};
+use self::insn::{check_source, check_sources, lower_insn, lower_terminator};
 use self::lookup::{CompileLookup, ForwardLookup, StrIntrinsic};
 
 #[inline]
-fn to_abi_ir_type(ty: IrType) -> AbiIrType {
+pub(super) fn to_abi_ir_type(ty: IrType) -> AbiIrType {
     match ty {
         IrType::Unknown => AbiIrType::Unknown,
         IrType::I8 => AbiIrType::I8,
@@ -65,10 +66,18 @@ fn to_jit_str_intrinsic(k: StrIntrinsic) -> IrStrIntrinsic {
     }
 }
 
-fn resolve_label(func: &crate::zpkg::ir::Function, label: &str) -> Result<u32> {
+pub(super) fn resolve_label(func: &crate::zpkg::ir::Function, label: &str) -> Result<u32> {
     let idx = crate::metadata::block_position(func, label)
         .ok_or_else(|| anyhow::anyhow!("JIT lowering: branch label `{label}` not found"))?;
     Ok(idx as u32)
+}
+
+#[inline]
+pub(super) fn has_forwarded_mta_flag(mta: &[std::sync::Arc<str>]) -> u8 {
+    u8::from(
+        mta.iter()
+            .any(|s| crate::zpkg::index::type_param_markers::has_markers(s)),
+    )
 }
 
 fn method_token_at(
@@ -224,17 +233,17 @@ fn lowered_mta_span(mta: &[std::sync::Arc<str>]) -> (z42_abi::types::AbiOpaqueSp
     )
 }
 
-struct LowerTables {
-    call_sites: Vec<IrCallSite>,
-    vcall_sites: Vec<IrVCallSite>,
-    aux_sites: Vec<IrAuxSite>,
-    strs: Vec<AbiStr>,
-    jit_valid: bool,
-    has_unresolved_jit_sites: bool,
+pub(super) struct LowerTables {
+    pub(super) call_sites: Vec<IrCallSite>,
+    pub(super) vcall_sites: Vec<IrVCallSite>,
+    pub(super) aux_sites: Vec<IrAuxSite>,
+    pub(super) strs: Vec<AbiStr>,
+    pub(super) jit_valid: bool,
+    pub(super) has_unresolved_jit_sites: bool,
 }
 
 impl LowerTables {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             call_sites: Vec::new(),
             vcall_sites: Vec::new(),
@@ -246,28 +255,28 @@ impl LowerTables {
     }
 
     #[inline]
-    fn push_call(&mut self, site: IrCallSite) -> u32 {
+    pub(super) fn push_call(&mut self, site: IrCallSite) -> u32 {
         let idx = self.call_sites.len() as u32;
         self.call_sites.push(site);
         idx
     }
 
     #[inline]
-    fn push_vcall(&mut self, site: IrVCallSite) -> u32 {
+    pub(super) fn push_vcall(&mut self, site: IrVCallSite) -> u32 {
         let idx = self.vcall_sites.len() as u32;
         self.vcall_sites.push(site);
         idx
     }
 
     #[inline]
-    fn push_aux(&mut self, site: IrAuxSite) -> u32 {
+    pub(super) fn push_aux(&mut self, site: IrAuxSite) -> u32 {
         let idx = self.aux_sites.len() as u32;
         self.aux_sites.push(site);
         idx
     }
 
     #[inline]
-    fn push_str(&mut self, s: AbiStr) -> u32 {
+    pub(super) fn push_str(&mut self, s: AbiStr) -> u32 {
         let idx = self.strs.len() as u32;
         self.strs.push(s);
         idx

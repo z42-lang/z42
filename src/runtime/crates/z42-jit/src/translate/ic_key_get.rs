@@ -177,11 +177,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         tid64: CValue,
         miss: Block,
         done: Block,
-    ) -> *const crate::compiler::JitAppendIc {
-        let ic_box = Box::new(crate::compiler::JitAppendIc::new(
-            crate::compiler::CALL_IC_GUARDED_KEY,
+    ) -> *const crate::ic::JitAppendIc {
+        let ic_box = Box::new(crate::ic::JitAppendIc::new(
+            crate::ic::CALL_IC_GUARDED_KEY,
         ));
-        let ic_ptr: *const crate::compiler::JitAppendIc = &*ic_box;
+        let ic_ptr: *const crate::ic::JitAppendIc = &*ic_box;
         self.ics.append_ics.push(ic_box);
 
         let flags = MemFlagsData::trusted();
@@ -203,13 +203,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.ptr,
             flags,
             ic_val,
-            crate::compiler::JitAppendIc::READY_PTR_OFFSET,
+            crate::ic::JitAppendIc::READY_PTR_OFFSET,
         );
         let eptr = self.builder.ins().load(
             self.ptr,
             flags,
             ic_val,
-            crate::compiler::JitAppendIc::EPOCH_PTR_OFFSET,
+            crate::ic::JitAppendIc::EPOCH_PTR_OFFSET,
         );
         let ready = self.builder.ins().atomic_load(types::I32, flags, rptr);
         let epoch = self.builder.ins().atomic_load(types::I32, flags, eptr);
@@ -226,7 +226,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             types::I64,
             flags,
             ic_val,
-            crate::compiler::JitAppendIc::TAG_GUARD_OFFSET,
+            crate::ic::JitAppendIc::TAG_GUARD_OFFSET,
         );
         let has_tag = self.builder.ins().icmp_imm_u(IntCC::NotEqual, tag_word, 0);
         let check_tag = self.builder.create_block();
@@ -253,7 +253,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             types::I64,
             flags,
             ic_val,
-            crate::compiler::JitAppendIc::EXTRA_OFFSET,
+            crate::ic::JitAppendIc::EXTRA_OFFSET,
         );
         let items_off_shift = self.builder.ins().ushr_imm_u(extra, 32);
         let items_off = self.builder.ins().band_imm_u(items_off_shift, 0xFFFF);
@@ -332,10 +332,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .band_imm_u(raw_k, self.layout.ref_word_kind_mask as i64);
-        let table = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+        let table = self.kind_to_value_tag_table();
         let tag_ptr = self.builder.ins().iadd(table, rk);
         let k_tag = self.builder.ins().load(types::I8, flags, tag_ptr, 0);
         let k_is_str = self
@@ -537,9 +534,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         ic_ptr: *const core::ffi::c_void,
         linear_offset: u32,
         leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
-        direct_ic_ptr: *const crate::compiler::JitVCallDirectIc,
-        field_expr_pic_ptr: *const crate::compiler::JitVCallFieldExprPic,
-        guarded_ic_ptr: *const crate::compiler::JitAppendIc,
+        direct_ic_ptr: *const crate::ic::JitVCallDirectIc,
+        field_expr_pic_ptr: *const crate::ic::JitVCallFieldExprPic,
+        guarded_ic_ptr: *const crate::ic::JitAppendIc,
     ) -> cranelift_codegen::ir::Value {
         self.spill_promoted_reg(obj);
         self.spill_promoted_regs_slice(unsafe { args.as_slice() });
@@ -587,7 +584,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         method_id: u32,
         token_ptr: *const core::ffi::c_void,
         linear_offset: u32,
-        direct_ic_ptr: *const crate::compiler::JitDirectCallIc,
+        direct_ic_ptr: *const crate::ic::JitDirectCallIc,
     ) -> cranelift_codegen::ir::Value {
         self.spill_promoted_regs_slice(unsafe { args.as_slice() });
         let d = self.ri(dst);

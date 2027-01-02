@@ -26,8 +26,8 @@ fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
         cctors: *const crate::metadata::statics::CctorRegistry,
         async_pending: std::sync::atomic::AtomicU8,
         optimizing_engine: std::sync::atomic::AtomicPtr<core::ffi::c_void>,
+        aot_engine: std::sync::atomic::AtomicPtr<core::ffi::c_void>,
         reg_slab: std::cell::UnsafeCell<z42_rs::engine::services::AbiRegBuffer>,
-        #[cfg(feature = "jit")]
         jit: std::sync::atomic::AtomicPtr<()>,
     }
     assert_eq!(std::mem::size_of::<JitHead>(), std::mem::size_of::<ExpectedHead>());
@@ -35,11 +35,14 @@ fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
     assert_eq!(std::mem::offset_of!(JitHead, stack_limit), std::mem::offset_of!(ExpectedHead, stack_limit));
     assert_eq!(std::mem::offset_of!(JitHead, cctors), std::mem::offset_of!(ExpectedHead, cctors));
     assert_eq!(std::mem::offset_of!(JitHead, async_pending), std::mem::offset_of!(ExpectedHead, async_pending));
-    #[cfg(feature = "jit")]
     assert_eq!(std::mem::offset_of!(JitHead, jit), std::mem::offset_of!(ExpectedHead, jit));
     assert_eq!(
         std::mem::offset_of!(JitHead, optimizing_engine),
         std::mem::offset_of!(ExpectedHead, optimizing_engine),
+    );
+    assert_eq!(
+        std::mem::offset_of!(JitHead, aot_engine),
+        std::mem::offset_of!(ExpectedHead, aot_engine),
     );
     assert_eq!(
         std::mem::offset_of!(JitHead, reg_slab),
@@ -60,8 +63,9 @@ fn frame_ids_are_never_zero() {
 #[test]
 fn compiled_context_offsets_address_the_live_thread_fields() {
     use crate::vm::{
-        VmContext, VM_CONTEXT_ASYNC_PENDING_OFFSET, VM_CONTEXT_CCTORS_OFFSET,
-        VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET, VM_CONTEXT_STACK_LIMIT_OFFSET,
+        VmContext, VM_CONTEXT_AOT_ENGINE_OFFSET, VM_CONTEXT_ASYNC_PENDING_OFFSET,
+        VM_CONTEXT_CCTORS_OFFSET, VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET,
+        VM_CONTEXT_STACK_LIMIT_OFFSET,
     };
     let ctx = VmContext::new();
     let base = std::ptr::from_ref(&*ctx).addr();
@@ -72,6 +76,10 @@ fn compiled_context_offsets_address_the_live_thread_fields() {
     assert_eq!(
         base + VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET,
         std::ptr::from_ref(&head.optimizing_engine).addr(),
+    );
+    assert_eq!(
+        base + VM_CONTEXT_AOT_ENGINE_OFFSET,
+        std::ptr::from_ref(&head.aot_engine).addr(),
     );
 }
 

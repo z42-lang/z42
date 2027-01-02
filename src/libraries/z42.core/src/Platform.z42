@@ -76,15 +76,13 @@ public static class Platform {
     [Native("__platform_caps")]
     public static extern string[] Capabilities();
 
-    /// 本二进制可派发的执行后端：恒含 `"interp"`，编进 JIT / AOT 时再加 `"jit"` / `"aot"`。
-    ///
-    /// 注意 `"aot"` 是「编进来了」，不是「能跑」。
+    /// 本二进制可派发的执行后端：恒含 `"interp"`，可用 JIT / AOT 组件时依次包含 `"jit"` / `"aot"`。
     [Native("__platform_exec_modes")]
     public static extern string[] ExecModes();
 
     // 谓词是对两个数组的一次线性扫描；反复判断时自己缓存数组。
 
-    /// 是否编进 JIT 后端（`Capabilities()` 含 `"jit"`）。
+    /// 是否具备 JIT 执行后端（`Capabilities()` 含 `"jit"`）。
     public static bool HasJit() {
         return _contains(Capabilities(), "jit");
     }
@@ -96,7 +94,7 @@ public static class Platform {
     public static bool HasThreads() {
         return _contains(Capabilities(), "threads");
     }
-    /// 是否编进 AOT 后端（`ExecModes()` 含 `"aot"`）。编进 ≠ 能跑。
+    /// 是否具备 AOT 执行后端（`ExecModes()` 含 `"aot"`）。
     public static bool HasAot() {
         return _contains(ExecModes(), "aot");
     }

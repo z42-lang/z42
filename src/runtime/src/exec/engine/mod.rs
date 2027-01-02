@@ -1,9 +1,12 @@
 //! Per-VM backend contracts. Compilers, code pages and backend frames stay in engines.
 
+mod aot;
 mod baseline;
 mod debug;
 mod tier;
 
+pub(crate) use aot::{AotTier, CompositeTier};
+use aot::AOT_ENGINE;
 pub(crate) use baseline::{BaselineEngine, BaselineTier};
 #[cfg(all(test, feature = "interp"))]
 pub(crate) use baseline::test_baseline_tier;
@@ -111,6 +114,7 @@ pub(crate) struct EngineRegistry {
     jit_engine: OnceLock<&'static dyn Engine>,
     jit_config: OnceLock<JitConfig>,
     optimizing_factory: OnceLock<OptimizingFactory>,
+    aot_engine: OnceLock<&'static dyn Engine>,
     tier: OnceLock<ActiveTier>,
     // Backend code must survive the trait objects and compiled-code owners above.
     code_leases: parking_lot::Mutex<Vec<std::sync::Arc<dyn Send + Sync>>>,
@@ -128,6 +132,7 @@ impl EngineRegistry {
             jit_engine: OnceLock::new(),
             jit_config: OnceLock::new(),
             optimizing_factory: OnceLock::new(),
+            aot_engine: OnceLock::new(),
             tier: OnceLock::new(),
             code_leases: Default::default(),
         }
@@ -170,6 +175,14 @@ impl EngineRegistry {
             .map_err(|_| anyhow::anyhow!("optimizing engine already registered"))?;
         self.register_jit(&OPTIMIZING_ENGINE, config)
     }
+    pub(crate) fn register_aot_engine(&self, tier: ActiveTier) -> Result<()> {
+        self.tier
+            .set(tier)
+            .map_err(|_| anyhow::anyhow!("a tier backend is already installed on this VM"))?;
+        self.aot_engine
+            .set(&AOT_ENGINE)
+            .map_err(|_| anyhow::anyhow!("AOT engine already registered"))
+    }
     pub(crate) fn optimizing_factory(
         &self,
     ) -> Result<(z42_abi::component::OptimizingEngineApi, z42_abi::types::InstanceHandle)> {
@@ -182,7 +195,7 @@ impl EngineRegistry {
         match mode {
             ExecMode::Interp => self.baseline.get().is_some(),
             ExecMode::Jit => self.jit_engine.get().is_some(),
-            ExecMode::Aot => false,
+            ExecMode::Aot => self.aot_engine.get().is_some(),
         }
     }
     pub fn jit_config(&self) -> Result<JitConfig> {
@@ -205,7 +218,8 @@ impl EngineRegistry {
             ExecMode::Interp => self.invoke(ctx, module, func, CallArgs::Values(args), &[]),
             ExecMode::Jit => self.jit_engine.get().ok_or_else(|| anyhow::anyhow!("JIT backend unavailable on this VM"))?
                 .invoke(ctx, module, func, CallArgs::Values(args), &[]),
-            ExecMode::Aot => bail!("AOT mode is not implemented yet"),
+            ExecMode::Aot => self.aot_engine.get().ok_or_else(|| anyhow::anyhow!("AOT backend unavailable on this VM"))?
+                .invoke(ctx, module, func, CallArgs::Values(args), &[]),
         }
     }
     pub fn tier(&self) -> Option<&ActiveTier> { self.tier.get() }

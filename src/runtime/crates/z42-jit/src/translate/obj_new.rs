@@ -22,7 +22,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             return Err("tr_object: invalid ObjNew site".to_string());
         };
         let args_slice = unsafe { args.as_slice() };
-        let can_direct = object_args_raw.is_null()
+        let can_direct = !self.is_aot()
+            && object_args_raw.is_null()
             && !site_ptr.is_null()
             && stack_alloc == 0
             && (ctor_known & 2) == 0
@@ -46,7 +47,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 site_ptr,
                 ctor_known,
             );
-        } else if args_slice.is_empty()
+        } else if !self.is_aot()
+            && args_slice.is_empty()
             && object_args_raw.is_null()
             && !site_ptr.is_null()
             && stack_alloc == 0
@@ -128,7 +130,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     /// non-generic heap `ObjNew` site (`<= 7` explicit args). Keeps the fresh instance
     /// rooted in the trailing register slot `callee_regs[frame_len - 1]` across the call.
     #[allow(clippy::too_many_arguments)]
-    fn emit_obj_new_direct_ic(
+    pub(super) fn emit_obj_new_direct_ic(
         &mut self,
         dst: u32,
         class_name: AbiStr,
@@ -147,8 +149,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .direct_call_ctx
             .expect("emit_obj_new_direct_ic requires direct_call_ctx");
 
-        let ic_box = Box::new(crate::compiler::JitDirectCallIc::new());
-        let ic_ptr: *const crate::compiler::JitDirectCallIc = &*ic_box;
+        let ic_box = Box::new(crate::ic::JitDirectCallIc::new());
+        let ic_ptr: *const crate::ic::JitDirectCallIc = &*ic_box;
         self.ics.direct_call_ics.push(ic_box);
 
         let args_slice = unsafe { args.as_slice() };
@@ -191,13 +193,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.ptr,
             flags,
             ic_addr,
-            crate::compiler::JitDirectCallIc::READY_PTR_OFFSET,
+            crate::ic::JitDirectCallIc::READY_PTR_OFFSET,
         );
         let epoch_ptr = self.builder.ins().load(
             self.ptr,
             flags,
             ic_addr,
-            crate::compiler::JitDirectCallIc::EPOCH_PTR_OFFSET,
+            crate::ic::JitDirectCallIc::EPOCH_PTR_OFFSET,
         );
         let ready = self.builder.ins().atomic_load(types::I32, flags, ready_ptr);
         let epoch = self.builder.ins().atomic_load(types::I32, flags, epoch_ptr);
@@ -221,7 +223,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let frame_len = self.builder.ins().uload32(
             flags,
             ic_addr,
-            crate::compiler::JitDirectCallIc::FRAME_LEN_OFFSET,
+            crate::ic::JitDirectCallIc::FRAME_LEN_OFFSET,
         );
         let slab_new = self.builder.ins().iadd(slab_len, frame_len);
         let slab_has_room =
@@ -327,7 +329,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.ptr,
             flags,
             ic_addr,
-            crate::compiler::JitDirectCallIc::FUNC_OFFSET,
+            crate::ic::JitDirectCallIc::FUNC_OFFSET,
         );
         let tagged_regs = self.builder.ins().bor_imm_u(
             nf_addr,

@@ -5,17 +5,21 @@ use std::sync::atomic::Ordering;
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{AbiCallArgs, AbiOpaqueSpan, AbiValue, ThreadHandle};
-use z42_rs::engine::layout::NativeFrame;
+use crate::engine::layout::{object_type_id, try_inline_vcall_ic, NativeFrame, VmLayout};
+use crate::engine::scalar::{FIELD_EXPR_PIC_CLAIMING, FIELD_EXPR_PIC_EMPTY};
 
-use crate::compiler::{JitDirectCallIc, JitVCallDirectIc, JitVCallFieldExprPic};
-use crate::runtime::frame::{frame_regs, frame_regs_mut, FnEntry, TopPcGuard};
-use crate::runtime::services::jit_rt;
-use crate::runtime::state::JitRuntime;
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_regs, frame_regs_mut, FnEntry, TopPcGuard};
+use crate::engine::native::ic::{
+    JitAppendIc, JitDirectCallIc, JitVCallDirectIc, JitVCallFieldExprPic, CALL_IC_GUARDED_FIELD,
+    CALL_IC_GUARDED_KEY, CALL_IC_INDEX_GET,
+};
+use crate::engine::native::services::ServiceBundle;
 
 use super::call::install_vcall_leaf_pic;
 use super::call_with_args;
 
-pub(crate) unsafe fn claim_vcall_direct_ic_slot(
+pub unsafe fn claim_vcall_direct_ic_slot(
     ic: &JitVCallDirectIc,
     expected_tid: u32,
 ) -> Option<&JitDirectCallIc> {
@@ -35,7 +39,7 @@ pub(crate) unsafe fn claim_vcall_direct_ic_slot(
 }
 
 unsafe fn publish_vcall_direct_ic(
-    rt: &JitRuntime,
+    svc: &ServiceBundle,
     ctx: ThreadHandle,
     entry: &FnEntry,
     direct_ic_ptr: *const JitVCallDirectIc,
@@ -66,7 +70,7 @@ unsafe fn publish_vcall_direct_ic(
         slot.frame_len.store(frame_len, Ordering::Relaxed);
         entry.code.bind_ic_code_ptr(&slot.code_ptr);
     }
-    if let Some(slab) = unsafe { rt.services.reg_slab(ctx) } {
+    if let Some(slab) = unsafe { svc.reg_slab(ctx) } {
         let hdr = unsafe { &*slab.slab_ptr };
         if hdr.cap == 0 {
             let _ = unsafe { (slab.push_chunk)(ctx, req_len) };
@@ -74,13 +78,12 @@ unsafe fn publish_vcall_direct_ic(
     }
 }
 
-pub(crate) unsafe fn claim_vcall_field_expr_slot(
+pub unsafe fn claim_vcall_field_expr_slot(
     pic: &JitVCallFieldExprPic,
     tid: u32,
     meta: u64,
     offsets: u64,
 ) -> bool {
-    use z42_rs::engine::scalar::{FIELD_EXPR_PIC_CLAIMING, FIELD_EXPR_PIC_EMPTY};
     for slot in &pic.slots {
         let cur = slot.meta.load(Ordering::Acquire);
         if (cur as u32) == tid {
@@ -108,7 +111,7 @@ pub(crate) unsafe fn claim_vcall_field_expr_slot(
 }
 
 unsafe fn try_publish_vcall_field_expr(
-    layout: &z42_rs::engine::layout::VmLayout,
+    layout: &VmLayout,
     entry: &FnEntry,
     tid: u32,
     arg0: Option<AbiValue>,
@@ -130,7 +133,7 @@ unsafe fn try_publish_vcall_field_expr(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn vcall_impl(
+unsafe fn vcall_impl<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -144,18 +147,17 @@ unsafe fn vcall_impl(
     leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
     direct_ic_ptr: *const JitVCallDirectIc,
     field_expr_pic_ptr: *const JitVCallFieldExprPic,
-    guarded_ic_ptr: *const crate::compiler::JitAppendIc,
+    guarded_ic_ptr: *const JitAppendIc,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
+    let module = rt.module();
     let regs = unsafe { frame_regs(frame) };
     if let Some(&receiver) = regs.get(obj as usize) {
         if receiver.tag == z42_abi::types::value_tag::OBJECT
             || receiver.tag == z42_abi::types::value_tag::I64
         {
-            // SAFETY: the compiled site owns the cache and the caller roots the receiver.
-            if let Some(id) =
-                unsafe { z42_rs::engine::layout::try_inline_vcall_ic(&rt.services.layout, receiver, ic_ptr) }
-            {
+            if let Some(id) = unsafe { try_inline_vcall_ic(&svc.layout, receiver, ic_ptr) } {
                 let entry = rt
                     .peek_fn_by_id(id as usize)
                     .or_else(|| rt.resolve_fn_by_id_tiered(ctx, id as usize));
@@ -165,30 +167,36 @@ unsafe fn vcall_impl(
                             if receiver.tag == z42_abi::types::value_tag::I64
                                 && (dst as usize) < regs.len()
                             {
-                                let prim_tid = rt.services.layout.vcall_prim_i64_id;
+                                let prim_tid = svc.layout.vcall_prim_i64_id;
                                 match leaf.op {
-                                    z42_rs::engine::scalar::IntLeafOp::Identity if argc == 0 => {
+                                    crate::engine::scalar::IntLeafOp::Identity if argc == 0 => {
                                         if prim_tid != 0
-                                            && prim_tid != rt.services.layout.unresolved_token
+                                            && prim_tid != svc.layout.unresolved_token
                                         {
-                                            unsafe { install_vcall_leaf_pic(leaf_pic_ptr, prim_tid, leaf) };
+                                            unsafe {
+                                                install_vcall_leaf_pic(leaf_pic_ptr, prim_tid, leaf)
+                                            };
                                         }
                                         unsafe {
                                             frame_regs_mut(frame)[dst as usize] = receiver;
                                         }
                                         return 0;
                                     }
-                                    z42_rs::engine::scalar::IntLeafOp::Eq
+                                    crate::engine::scalar::IntLeafOp::Eq
                                         if argc == 1 && !args_ptr.is_null() =>
                                     {
                                         let arg_reg = unsafe { *args_ptr };
                                         if let Some(&arg) = regs.get(arg_reg as usize) {
                                             if arg.tag == z42_abi::types::value_tag::I64 {
                                                 if prim_tid != 0
-                                                    && prim_tid != rt.services.layout.unresolved_token
+                                                    && prim_tid != svc.layout.unresolved_token
                                                 {
                                                     unsafe {
-                                                        install_vcall_leaf_pic(leaf_pic_ptr, prim_tid, leaf)
+                                                        install_vcall_leaf_pic(
+                                                            leaf_pic_ptr,
+                                                            prim_tid,
+                                                            leaf,
+                                                        )
                                                     };
                                                 }
                                                 unsafe {
@@ -206,9 +214,9 @@ unsafe fn vcall_impl(
                             }
                         } else if receiver.tag == z42_abi::types::value_tag::OBJECT {
                             if leaf.is_nullary() && argc == 0 && (dst as usize) < regs.len() {
-                                if let Some(tid) = unsafe {
-                                    z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver)
-                                } {
+                                if let Some(tid) =
+                                    unsafe { object_type_id(&svc.layout, receiver) }
+                                {
                                     unsafe { install_vcall_leaf_pic(leaf_pic_ptr, tid, leaf) };
                                 }
                                 unsafe {
@@ -222,13 +230,12 @@ unsafe fn vcall_impl(
                                     if arg.tag == z42_abi::types::value_tag::I64
                                         && (dst as usize) < regs.len()
                                     {
-                                        if let Some(tid) = unsafe {
-                                            z42_rs::engine::layout::object_type_id(
-                                                &rt.services.layout,
-                                                receiver,
-                                            )
-                                        } {
-                                            unsafe { install_vcall_leaf_pic(leaf_pic_ptr, tid, leaf) };
+                                        if let Some(tid) =
+                                            unsafe { object_type_id(&svc.layout, receiver) }
+                                        {
+                                            unsafe {
+                                                install_vcall_leaf_pic(leaf_pic_ptr, tid, leaf)
+                                            };
                                         }
                                         unsafe {
                                             frame_regs_mut(frame)[dst as usize] =
@@ -243,7 +250,7 @@ unsafe fn vcall_impl(
                         && !entry.core_vcall
                         && entry.param_count == argc + 1
                     {
-                        let _pc = unsafe { TopPcGuard::new(rt, ctx, caller_offset) };
+                        let _pc = unsafe { TopPcGuard::new(svc, ctx, caller_offset) };
                         let ensure_barrier = || -> bool {
                             let barrier_ready = !entry.call_init_ready_ptr.is_null()
                                 && !entry.barrier_epoch_ptr.is_null()
@@ -255,9 +262,7 @@ unsafe fn vcall_impl(
                                 return true;
                             }
                             let st = unsafe {
-                                (rt.services.dispatch.run_call_barriers)(
-                                    ctx, rt.module, entry.func, 0,
-                                )
+                                (svc.dispatch.run_call_barriers)(ctx, module, entry.func, 0)
                             };
                             st == ComponentStatus::OK
                         };
@@ -268,23 +273,28 @@ unsafe fn vcall_impl(
                                     return 1;
                                 }
                                 if let Some(val) =
-                                    unsafe { fg.try_get_value(&rt.services.layout, receiver) }
+                                    unsafe { fg.try_get_value(&svc.layout, receiver) }
                                 {
                                     if !guarded_ic_ptr.is_null()
-                                        && unsafe { (*guarded_ic_ptr).kind }
-                                            == crate::compiler::CALL_IC_GUARDED_FIELD
+                                        && unsafe { (*guarded_ic_ptr).kind } == CALL_IC_GUARDED_FIELD
                                         && !entry.call_init_ready_ptr.is_null()
                                         && !entry.barrier_epoch_ptr.is_null()
                                     {
                                         let (word, meta) = fg.fast_mono_and_meta();
-                                        if word != z42_rs::engine::append::MONO_EMPTY {
+                                        if word != crate::engine::append::MONO_EMPTY {
                                             let ic = unsafe { &*guarded_ic_ptr };
                                             ic.ready_ptr.store(
-                                                entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
+                                                entry
+                                                    .call_init_ready_ptr
+                                                    .cast::<c_void>()
+                                                    .cast_mut(),
                                                 Ordering::Relaxed,
                                             );
                                             ic.epoch_ptr.store(
-                                                entry.barrier_epoch_ptr.cast::<c_void>().cast_mut(),
+                                                entry
+                                                    .barrier_epoch_ptr
+                                                    .cast::<c_void>()
+                                                    .cast_mut(),
                                                 Ordering::Relaxed,
                                             );
                                             ic.tag_guard.store(meta, Ordering::Relaxed);
@@ -303,17 +313,17 @@ unsafe fn vcall_impl(
                                     if !ensure_barrier() {
                                         return 1;
                                     }
-                                    if let Some(val) = unsafe {
-                                        ig.try_get_values(&rt.services.layout, receiver, arg0)
-                                    } {
+                                    if let Some(val) =
+                                        unsafe { ig.try_get_values(&svc.layout, receiver, arg0) }
+                                    {
                                         if !guarded_ic_ptr.is_null()
                                             && unsafe { (*guarded_ic_ptr).kind }
-                                                == crate::compiler::CALL_IC_INDEX_GET
+                                                == CALL_IC_INDEX_GET
                                             && !entry.call_init_ready_ptr.is_null()
                                             && !entry.barrier_epoch_ptr.is_null()
                                         {
                                             let (word, tag_word) = ig.fast_mono_and_tag();
-                                            if word != z42_rs::engine::append::MONO_EMPTY {
+                                            if word != crate::engine::append::MONO_EMPTY {
                                                 let ic = unsafe { &*guarded_ic_ptr };
                                                 ic.ready_ptr.store(
                                                     entry
@@ -349,40 +359,40 @@ unsafe fn vcall_impl(
                                     && entry.guarded_index_get.is_none()
                                     && entry.guarded_key_get.is_none()))
                             && !unsafe {
-                                crate::runtime::ref_args::reg_indices_have_ref(regs, args_ptr, argc)
+                                crate::engine::native::ref_args::reg_indices_have_ref(regs, args_ptr, argc)
                             }
                         {
-                            if let Some(tid) = unsafe {
-                                z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver)
-                            } {
-                                if tid != rt.services.layout.unresolved_token {
+                            if let Some(tid) = unsafe { object_type_id(&svc.layout, receiver) } {
+                                if tid != svc.layout.unresolved_token {
                                     if !ensure_barrier() {
                                         return 1;
                                     }
                                     unsafe {
-                                        publish_vcall_direct_ic(rt, ctx, entry, direct_ic_ptr, tid);
+                                        publish_vcall_direct_ic(svc, ctx, entry, direct_ic_ptr, tid);
                                     }
                                 }
                             }
                         }
                         if argc == 1
                             && !guarded_ic_ptr.is_null()
-                            && unsafe { (*guarded_ic_ptr).kind }
-                                == crate::compiler::CALL_IC_GUARDED_KEY
+                            && unsafe { (*guarded_ic_ptr).kind } == CALL_IC_GUARDED_KEY
                             && !entry.call_init_ready_ptr.is_null()
                             && !entry.barrier_epoch_ptr.is_null()
                         {
                             if let Some(gk) = entry.guarded_key_get.as_deref() {
                                 let ic = unsafe { &*guarded_ic_ptr };
                                 if ic.mono.load(Ordering::Relaxed)
-                                    == z42_rs::engine::append::MONO_EMPTY
+                                    == crate::engine::append::MONO_EMPTY
                                     && ensure_barrier()
                                 {
                                     if let Some((word, tag_word, items_meta)) =
-                                        unsafe { gk.resolve_mono(&rt.services.layout, receiver) }
+                                        unsafe { gk.resolve_mono(&svc.layout, receiver) }
                                     {
                                         ic.ready_ptr.store(
-                                            entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
+                                            entry
+                                                .call_init_ready_ptr
+                                                .cast::<c_void>()
+                                                .cast_mut(),
                                             Ordering::Relaxed,
                                         );
                                         ic.epoch_ptr.store(
@@ -401,19 +411,22 @@ unsafe fn vcall_impl(
                         } else {
                             None
                         };
-                        let args =
-                            AbiCallArgs::receiver(receiver, regs.as_ptr(), regs.len(), args_ptr, argc);
+                        let args = AbiCallArgs::receiver(
+                            receiver,
+                            regs.as_ptr(),
+                            regs.len(),
+                            args_ptr,
+                            argc,
+                        );
                         let outcome =
                             unsafe { call_with_args(rt, ctx, entry, &args, AbiOpaqueSpan::EMPTY) };
                         let rc = outcome.store_into(unsafe { frame_regs_mut(frame) }, dst);
                         if rc == 0 && !field_expr_pic_ptr.is_null() {
-                            if let Some(tid) = unsafe {
-                                z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver)
-                            } {
-                                if tid != rt.services.layout.unresolved_token {
+                            if let Some(tid) = unsafe { object_type_id(&svc.layout, receiver) } {
+                                if tid != svc.layout.unresolved_token {
                                     unsafe {
                                         try_publish_vcall_field_expr(
-                                            &rt.services.layout,
+                                            &svc.layout,
                                             entry,
                                             tid,
                                             arg0_val,
@@ -429,7 +442,7 @@ unsafe fn vcall_impl(
             }
         }
     }
-    let req = z42_rs::engine::services::AbiVCallReq {
+    let req = crate::engine::services::AbiVCallReq {
         dst,
         obj,
         caller_offset,
@@ -443,13 +456,11 @@ unsafe fn vcall_impl(
         ic_ptr,
         mta: z42_abi::types::AbiOpaqueSpan::EMPTY,
     };
-    unsafe { (rt.services.dispatch.vcall_frame)(frame, ctx, &req) }
+    unsafe { (svc.dispatch.vcall_frame)(frame, ctx, &req) }
 }
 
-/// Reuse an already compiled or integer-leaf target without bouncing through Core's
-/// dispatch service. Only Core resolves cache misses and non-object receivers.
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe extern "C" fn jit_vcall(
+pub unsafe extern "C" fn jit_vcall<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -462,7 +473,7 @@ pub(crate) unsafe extern "C" fn jit_vcall(
     caller_offset: u32,
 ) -> u8 {
     unsafe {
-        vcall_impl(
+        vcall_impl::<R>(
             frame,
             ctx,
             dst,
@@ -481,10 +492,8 @@ pub(crate) unsafe extern "C" fn jit_vcall(
     }
 }
 
-/// Slow path for inline `VCall` scalar-leaf PIC sites: dispatches normally and installs
-/// any verified integer leaf into `leaf_pic_ptr` for subsequent inline execution.
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe extern "C" fn jit_vcall_leaf(
+pub unsafe extern "C" fn jit_vcall_leaf<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -498,7 +507,7 @@ pub(crate) unsafe extern "C" fn jit_vcall_leaf(
     leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
 ) -> u8 {
     unsafe {
-        vcall_impl(
+        vcall_impl::<R>(
             frame,
             ctx,
             dst,
@@ -517,13 +526,8 @@ pub(crate) unsafe extern "C" fn jit_vcall_leaf(
     }
 }
 
-/// Slow path for inline bimorphic `VCall` direct JIT-to-JIT dispatch sites: installs
-/// integer leaves into `leaf_pic_ptr` (if non-null), pure field-expression leaves into
-/// `field_expr_pic_ptr` (if non-null), guarded field/index getters into `guarded_ic_ptr`
-/// (if non-null), and up to two non-leaf compiled targets keyed by receiver `TypeId`
-/// into `direct_ic_ptr`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe extern "C" fn jit_vcall_direct(
+pub unsafe extern "C" fn jit_vcall_direct<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -537,10 +541,10 @@ pub(crate) unsafe extern "C" fn jit_vcall_direct(
     leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
     direct_ic_ptr: *const JitVCallDirectIc,
     field_expr_pic_ptr: *const JitVCallFieldExprPic,
-    guarded_ic_ptr: *const crate::compiler::JitAppendIc,
+    guarded_ic_ptr: *const JitAppendIc,
 ) -> u8 {
     unsafe {
-        vcall_impl(
+        vcall_impl::<R>(
             frame,
             ctx,
             dst,
@@ -559,11 +563,8 @@ pub(crate) unsafe extern "C" fn jit_vcall_direct(
     }
 }
 
-/// Slow path for inline direct-ctor `ObjNew` sites: delegates to `obj_new_frame`, then
-/// installs the compiled constructor + site barrier pointers into `direct_ic_ptr` (with
-/// one trailing register slot reserved to root the new instance across the constructor call).
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe extern "C" fn jit_obj_new_direct(
+pub unsafe extern "C" fn jit_obj_new_direct<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -578,9 +579,10 @@ pub(crate) unsafe extern "C" fn jit_obj_new_direct(
     ctor_known: u8,
     direct_ic_ptr: *const JitDirectCallIc,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let rc = unsafe {
-        (rt.services.object.obj_new_frame)(
+        (svc.object.obj_new_frame)(
             frame, ctx, dst, cls_ptr, cls_len, ctor_ptr, ctor_len, args_ptr, argc, type_args,
             site_ptr, ctor_known,
         )
@@ -591,14 +593,14 @@ pub(crate) unsafe extern "C" fn jit_obj_new_direct(
     let ic = unsafe { &*direct_ic_ptr };
     let mut req_len = ic.frame_len.load(Ordering::Relaxed) as usize;
     let has_ref = unsafe {
-        crate::runtime::ref_args::reg_indices_have_ref(frame_regs(frame), args_ptr, argc)
+        crate::engine::native::ref_args::reg_indices_have_ref(frame_regs(frame), args_ptr, argc)
     };
     if !has_ref && ic.code_ptr.load(Ordering::Relaxed).is_null() {
         let mut ctor_id = u32::MAX;
         let mut ready_ptr: *const c_void = core::ptr::null();
         let mut epoch_ptr: *const c_void = core::ptr::null();
         let ok = unsafe {
-            (rt.services.object.obj_new_direct_probe)(
+            (svc.object.obj_new_direct_probe)(
                 ctx,
                 site_ptr,
                 &mut ctor_id,
@@ -626,7 +628,7 @@ pub(crate) unsafe extern "C" fn jit_obj_new_direct(
         }
     }
     if req_len > 0 {
-        if let Some(slab) = unsafe { rt.services.reg_slab(ctx) } {
+        if let Some(slab) = unsafe { svc.reg_slab(ctx) } {
             let hdr = unsafe { &*slab.slab_ptr };
             if hdr.cap == 0 {
                 let _ = unsafe { (slab.push_chunk)(ctx, req_len) };

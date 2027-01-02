@@ -18,10 +18,11 @@ use z42_rs::engine::layout::{HelperSymbol, VmLayout};
 use z42_rs::engine::services::AbiLoweredIr;
 
 use crate::compiler::LazyCompiler;
-use crate::helpers;
+use z42_rs::engine::native::frame::FnCodeSlot;
+use z42_rs::engine::native::helpers;
 
-use super::frame::FnCodeSlot;
 use super::services::ServiceBundle;
+use super::state::JitRuntime;
 
 const MAX_QUEUE_LEN: usize = 64;
 
@@ -81,7 +82,7 @@ impl Tier2Worker {
         config: IrCompilerConfig,
         tier0_pool: Arc<crate::baseline::Tier0CodePool>,
     ) -> Option<Self> {
-        let symbols = SendSymbols(helpers::helper_symbols(services));
+        let symbols = SendSymbols(helpers::helper_symbols::<JitRuntime>(services));
         let queue = Arc::new(SharedQueue {
             state: Mutex::new(QueueState {
                 jobs: VecDeque::with_capacity(16),
@@ -223,8 +224,10 @@ fn worker_loop(compiler: &mut LazyCompiler, queue: &SharedQueue) {
                         (queue.set_jit_gc_root_mask)(job.func, gc_root_mask[0], gc_root_mask[1]);
                     }
                 }
-                if let Some(t0_handle) = unsafe { job.code_slot.upgrade_tier2(rx_ptr) } {
-                    queue.tier0_pool.release(t0_handle);
+                if let Some(slab_id) = unsafe { job.code_slot.upgrade_tier2(rx_ptr) } {
+                    queue
+                        .tier0_pool
+                        .release(crate::baseline::Tier0CodeHandle::from_slab_id(slab_id));
                 }
                 if !job.slot_state.is_null() {
                     unsafe { (*job.slot_state).store(TIER2_DONE, Ordering::Release) };

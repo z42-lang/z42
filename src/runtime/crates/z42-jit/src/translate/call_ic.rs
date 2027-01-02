@@ -28,7 +28,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         args_slice: &[u32],
         func: AbiStr,
     ) -> bool {
-        args_slice.len() <= 8
+        !self.is_aot()
+            && args_slice.len() <= 8
             && dst <= self.max_reg
             && args_slice.iter().all(|&r| {
                 r <= self.max_reg && !self.may_hold_ref.get(r as usize).copied().unwrap_or(false)
@@ -47,7 +48,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         obj: u32,
         args_slice: &[u32],
     ) -> bool {
-        args_slice.len() <= 7
+        !self.is_aot()
+            && args_slice.len() <= 7
             && dst <= self.max_reg
             && obj <= self.max_reg
             && !self.may_hold_ref.get(obj as usize).copied().unwrap_or(false)
@@ -89,7 +91,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         method_id: u32,
         token_ptr: *const c_void,
         linear_offset: u32,
-        append_ic_ptr: *const crate::compiler::JitAppendIc,
+        append_ic_ptr: *const crate::ic::JitAppendIc,
     ) {
         let done = self.builder.create_block();
         if self.in_cold_path {
@@ -182,8 +184,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         linear_offset: u32,
         tid32: cranelift_codegen::ir::Value,
         leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
-        field_expr_pic_ptr: *const crate::compiler::JitVCallFieldExprPic,
-        guarded_ic_ptr: *const crate::compiler::JitAppendIc,
+        field_expr_pic_ptr: *const crate::ic::JitVCallFieldExprPic,
+        guarded_ic_ptr: *const crate::ic::JitAppendIc,
         done: cranelift_codegen::ir::Block,
         cold_blocks: bool,
     ) {
@@ -289,14 +291,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         let (ic_ptr_addr, check_slot1) = match &slow_kind {
             DirectIcSlow::DirectCall { .. } => {
-                let ic_box = Box::new(crate::compiler::JitDirectCallIc::new());
-                let ic_ptr: *const crate::compiler::JitDirectCallIc = &*ic_box;
+                let ic_box = Box::new(crate::ic::JitDirectCallIc::new());
+                let ic_ptr: *const crate::ic::JitDirectCallIc = &*ic_box;
                 self.ics.direct_call_ics.push(ic_box);
                 (ic_ptr as usize, false)
             }
             DirectIcSlow::VCallDirect { .. } => {
-                let ic_box = Box::new(crate::compiler::JitVCallDirectIc::new());
-                let ic_ptr: *const crate::compiler::JitVCallDirectIc = &*ic_box;
+                let ic_box = Box::new(crate::ic::JitVCallDirectIc::new());
+                let ic_ptr: *const crate::ic::JitVCallDirectIc = &*ic_box;
                 self.ics.vcall_direct_ics.push(ic_box);
                 (ic_ptr as usize, !self.in_cold_path)
             }
@@ -323,7 +325,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 types::I32,
                 flags,
                 ic_addr,
-                crate::compiler::JitDirectCallIc::EXPECTED_TID_OFFSET,
+                crate::ic::JitDirectCallIc::EXPECTED_TID_OFFSET,
             );
             let tid_match0 = self.builder.ins().icmp(IntCC::Equal, tid32, cached_tid0);
             if check_slot1 {
@@ -345,7 +347,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 self.builder.switch_to_block(check_s1);
                 let ic1_addr = self.builder.ins().iadd_imm_s(
                     ic_addr,
-                    crate::compiler::JitVCallDirectIc::SLOT1_OFFSET as i64,
+                    crate::ic::JitVCallDirectIc::SLOT1_OFFSET as i64,
                 );
                 let code1 = self.builder.ins().atomic_load(self.ptr, flags, ic1_addr);
                 let is_cold1 = self.builder.ins().icmp_imm_u(IntCC::Equal, code1, 0);
@@ -354,7 +356,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     types::I32,
                     flags,
                     ic1_addr,
-                    crate::compiler::JitDirectCallIc::EXPECTED_TID_OFFSET,
+                    crate::ic::JitDirectCallIc::EXPECTED_TID_OFFSET,
                 );
                 let tid_match1 = self.builder.ins().icmp(IntCC::Equal, tid32, cached_tid1);
                 self.builder.ins().brif(
@@ -396,13 +398,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.ptr,
             flags,
             sel_ic,
-            crate::compiler::JitDirectCallIc::READY_PTR_OFFSET,
+            crate::ic::JitDirectCallIc::READY_PTR_OFFSET,
         );
         let epoch_ptr = self.builder.ins().load(
             self.ptr,
             flags,
             sel_ic,
-            crate::compiler::JitDirectCallIc::EPOCH_PTR_OFFSET,
+            crate::ic::JitDirectCallIc::EPOCH_PTR_OFFSET,
         );
         let ready = self.builder.ins().atomic_load(types::I32, flags, ready_ptr);
         let epoch = self.builder.ins().atomic_load(types::I32, flags, epoch_ptr);
@@ -423,7 +425,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let frame_len = self.builder.ins().uload32(
             flags,
             sel_ic,
-            crate::compiler::JitDirectCallIc::FRAME_LEN_OFFSET,
+            crate::ic::JitDirectCallIc::FRAME_LEN_OFFSET,
         );
         let slab_new = self.builder.ins().iadd(slab_len, frame_len);
         let slab_has_room = self
@@ -521,7 +523,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.ptr,
             flags,
             sel_ic,
-            crate::compiler::JitDirectCallIc::FUNC_OFFSET,
+            crate::ic::JitDirectCallIc::FUNC_OFFSET,
         );
         let tagged_regs = self.builder.ins().bor_imm_u(
             nf_addr,
@@ -688,7 +690,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         token_ptr,
                         linear_offset,
                         append_ic_ptr,
-                        ic_ptr_addr as *const crate::compiler::JitDirectCallIc,
+                        ic_ptr_addr as *const crate::ic::JitDirectCallIc,
                     )
                 } else {
                     self.emit_call_direct_helper_raw(
@@ -698,7 +700,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         method_id,
                         token_ptr,
                         linear_offset,
-                        ic_ptr_addr as *const crate::compiler::JitDirectCallIc,
+                        ic_ptr_addr as *const crate::ic::JitDirectCallIc,
                     )
                 }
             }
@@ -717,7 +719,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 vcall_ic_ptr,
                 linear_offset,
                 leaf_pic_ptr,
-                ic_ptr_addr as *const crate::compiler::JitVCallDirectIc,
+                ic_ptr_addr as *const crate::ic::JitVCallDirectIc,
                 field_expr_pic_ptr,
                 guarded_ic_ptr,
             ),
@@ -757,14 +759,14 @@ enum DirectIcSlow {
         func: AbiStr,
         method_id: u32,
         token_ptr: *const c_void,
-        append_ic_ptr: *const crate::compiler::JitAppendIc,
+        append_ic_ptr: *const crate::ic::JitAppendIc,
     },
     VCallDirect {
         obj: u32,
         method: AbiStr,
         ic_ptr: *const c_void,
         leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
-        field_expr_pic_ptr: *const crate::compiler::JitVCallFieldExprPic,
-        guarded_ic_ptr: *const crate::compiler::JitAppendIc,
+        field_expr_pic_ptr: *const crate::ic::JitVCallFieldExprPic,
+        guarded_ic_ptr: *const crate::ic::JitAppendIc,
     },
 }

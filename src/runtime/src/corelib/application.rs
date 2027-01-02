@@ -11,6 +11,7 @@ pub(crate) struct Services {
     pub(crate) report_on_exit: fn(&VmContext),
     pub(crate) interp_available: fn(&VmContext) -> bool,
     pub(crate) jit_available: fn(&VmContext) -> bool,
+    pub(crate) aot_available: fn(&VmContext) -> bool,
 }
 
 impl Services {

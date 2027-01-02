@@ -45,10 +45,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.continue_if(tag_ok, slow);
         }
         let vtag_w = self.builder.ins().uextend(types::I64, vtag);
-        let table = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.value_tag_to_kind_ptr as i64);
+        let table = self.value_tag_to_kind_table();
         let kaddr = self.builder.ins().iadd(table, vtag_w);
         let kind = self.builder.ins().uload8(types::I64, flags, kaddr, 0);
         let bad = self.builder.ins().icmp_imm_u(
@@ -61,10 +58,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let tagged = self.builder.ins().bor(payload, kind);
         let zero = self.builder.ins().iconst(types::I64, 0);
         let word = self.builder.ins().select(kind, tagged, zero);
-        let marking_addr = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.satb_marking_heaps_addr as i64);
+        let marking_addr = self.satb_marking_heaps_addr();
         let marking = self.builder.ins().load(self.ptr, flags, marking_addr, 0);
         self.continue_unless(marking, slow);
         PackedRefWord {

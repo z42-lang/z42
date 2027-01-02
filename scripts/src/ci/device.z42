@@ -33,7 +33,7 @@ int _ciVerifyPrebuiltVm(string root, string rid, string expectedVersion = "") {
     }
     string bin = Path.Join(root, "artifacts/build/runtime/release-dynamic");
     string ext = rid == "macos-arm64" ? ".dylib" : ".so";
-    foreach (var lib in new string[]{ "libz42", "libz42_interp", "libz42_jit", "libz42_compression", "libz42_crypto" }) {
+    foreach (var lib in new string[]{ "libz42", "libz42_interp", "libz42_jit", "libz42_aot", "libz42_compression", "libz42_crypto" }) {
         string libPath = Path.Join(bin, lib + ext);
         if (!File.Exists(libPath) || File.GetSize(libPath) == 0) {
             ConsoleError.WriteLine("Missing host library: " + lib + ext);

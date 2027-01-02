@@ -161,6 +161,8 @@ pub struct LazyLoader {
     strings: Arc<crate::metadata::ids::StrTable>,
     /// Pinned read-only `mmap` metadata views for lazily loaded root packages.
     mmap_metas: Vec<Arc<crate::zpkg::reader::MmapZpkgMeta>>,
+    /// Packages merged into this VM's `FuncTable` whose AOT images have not yet been attached.
+    pub(super) aot_packages: Vec<crate::loader::AotPackageUnit>,
 }
 
 /// runtime-ambiguous-use-site: the two ambiguity sets, behind one `Box` so
@@ -332,6 +334,7 @@ impl LazyLoader {
             types: Arc::new(TypeTable::default()),
             strings: Arc::new(strings),
             mmap_metas: Vec::new(),
+            aot_packages: Vec::new(),
         }
     }
 
@@ -473,8 +476,23 @@ impl LazyLoader {
     /// on-demand loads, so every registry fact (functions, types with cctor
     /// facts, string-pool append + ConstStr remap, symbol ownership) stays
     /// identical to the lazy path.
+    #[cfg(test)]
     pub(crate) fn register_decoded_program(&mut self, decoded: crate::loader::DecodedProgram) -> anyhow::Result<()> {
         self.register_loaded_program(decoded)
+    }
+
+    pub(crate) fn register_decoded_program_with_path(
+        &mut self,
+        decoded: crate::loader::DecodedProgram,
+        source_path: Option<PathBuf>,
+    ) -> anyhow::Result<()> {
+        let mut reg = crate::loader::package::decode::Registration::from(decoded);
+        reg.source_path = source_path;
+        self.register_loaded_program(reg)
+    }
+
+    pub(crate) fn drain_aot_packages(&mut self) -> Vec<crate::loader::AotPackageUnit> {
+        std::mem::take(&mut self.aot_packages)
     }
 
     /// The registered function named `name` (no loading).

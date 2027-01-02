@@ -15,7 +15,20 @@ pub(crate) mod pool;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod pool {
     #[derive(Debug)]
-    pub(crate) enum Tier0CodeHandle {}
+    pub(crate) struct Tier0CodeHandle;
+
+    impl Tier0CodeHandle {
+        #[inline]
+        pub(crate) fn slab_id(&self) -> u32 {
+            0
+        }
+
+        #[inline]
+        pub(crate) fn from_slab_id(_slab_id: u32) -> Self {
+            Self
+        }
+    }
+
     pub(crate) struct Tier0CodePool;
     pub(crate) struct Tier0ExecGuard<'a>(std::marker::PhantomData<&'a Tier0CodePool>);
 
@@ -33,9 +46,13 @@ mod pool {
             Tier0ExecGuard(std::marker::PhantomData)
         }
 
-        pub(crate) fn release(&self, handle: Tier0CodeHandle) {
-            match handle {}
-        }
+        #[inline(always)]
+        pub(crate) fn enter_exec_raw(&self) {}
+
+        #[inline(always)]
+        pub(crate) fn exit_exec_raw(&self) {}
+
+        pub(crate) fn release(&self, _handle: Tier0CodeHandle) {}
 
         #[cfg(feature = "test-hooks")]
         pub(crate) fn stats(&self) -> Tier0PoolStats {
@@ -92,8 +109,9 @@ pub(crate) use pool::{Tier0CodeHandle, Tier0CodePool, Tier0ExecGuard};
 use z42_rs::engine::ir::{IrAuxSite, IrFunction, IrInsn};
 use z42_rs::engine::layout::VmLayout;
 
-use crate::helpers;
-use crate::runtime::services::ServiceBundle;
+use z42_rs::engine::native::helpers;
+use z42_rs::engine::native::services::ServiceBundle;
+use crate::runtime::state::JitRuntime;
 
 /// Direct `extern "C"` helper function addresses resolved once from [`ServiceBundle`]
 /// and `crate::helpers` for single-pass Tier 0 code emission.
@@ -202,80 +220,92 @@ impl BaselineHelpers {
         let null_locals = helpers::call::jit_null_locals as *const () as usize;
 
         Self {
-            const_str: helpers::value::jit_const_str as *const () as usize,
-            str_concat: helpers::value::jit_str_concat as *const () as usize,
-            to_str: helpers::value::jit_to_str as *const () as usize,
-            get_bool: helpers::value::jit_get_bool as *const () as usize,
-            throw: helpers::control::jit_throw as *const () as usize,
-            install_catch: helpers::control::jit_install_catch as *const () as usize,
-            install_local_catch: helpers::control::jit_install_local_catch as *const () as usize,
-            match_catch_type: helpers::control::jit_match_catch_type as *const () as usize,
-            fatal_pending: helpers::control::jit_fatal_pending as *const () as usize,
-            check_safepoint_slow: helpers::control::jit_check_safepoint_slow as *const () as usize,
-            stack_overflow: helpers::control::jit_stack_overflow as *const () as usize,
+            const_str: helpers::value::jit_const_str::<JitRuntime> as *const () as usize,
+            str_concat: helpers::value::jit_str_concat::<JitRuntime> as *const () as usize,
+            to_str: helpers::value::jit_to_str::<JitRuntime> as *const () as usize,
+            get_bool: helpers::value::jit_get_bool::<JitRuntime> as *const () as usize,
+            throw: helpers::control::jit_throw::<JitRuntime> as *const () as usize,
+            install_catch: helpers::control::jit_install_catch::<JitRuntime> as *const () as usize,
+            install_local_catch: helpers::control::jit_install_local_catch::<JitRuntime>
+                as *const () as usize,
+            match_catch_type: helpers::control::jit_match_catch_type::<JitRuntime>
+                as *const () as usize,
+            fatal_pending: helpers::control::jit_fatal_pending::<JitRuntime> as *const () as usize,
+            check_safepoint_slow: helpers::control::jit_check_safepoint_slow::<JitRuntime>
+                as *const () as usize,
+            stack_overflow: helpers::control::jit_stack_overflow::<JitRuntime> as *const ()
+                as usize,
             null_locals,
-            capture_direct_suspend: helpers::call::jit_capture_direct_suspend as *const () as usize,
-            add: helpers::arith::jit_add as *const () as usize,
-            sub: helpers::arith::jit_sub as *const () as usize,
-            mul: helpers::arith::jit_mul as *const () as usize,
-            div: helpers::arith::jit_div as *const () as usize,
-            rem: helpers::arith::jit_rem as *const () as usize,
-            eq: helpers::arith::jit_eq as *const () as usize,
-            ne: helpers::arith::jit_ne as *const () as usize,
-            lt: helpers::arith::jit_lt as *const () as usize,
-            le: helpers::arith::jit_le as *const () as usize,
-            gt: helpers::arith::jit_gt as *const () as usize,
-            ge: helpers::arith::jit_ge as *const () as usize,
-            and: helpers::arith::jit_and as *const () as usize,
-            or: helpers::arith::jit_or as *const () as usize,
-            not: helpers::arith::jit_not as *const () as usize,
-            neg: helpers::arith::jit_neg as *const () as usize,
-            bit_and: helpers::arith::jit_bit_and as *const () as usize,
-            bit_or: helpers::arith::jit_bit_or as *const () as usize,
-            bit_xor: helpers::arith::jit_bit_xor as *const () as usize,
-            bit_not: helpers::arith::jit_bit_not as *const () as usize,
-            shl: helpers::arith::jit_shl as *const () as usize,
-            shr: helpers::arith::jit_shr as *const () as usize,
-            convert: helpers::object::jit_convert as *const () as usize,
-            call: helpers::call::jit_call as *const () as usize,
-            call_mta: helpers::call::jit_call_mta as *const () as usize,
+            capture_direct_suspend: helpers::call::jit_capture_direct_suspend::<JitRuntime>
+                as *const () as usize,
+            add: helpers::arith::jit_add::<JitRuntime> as *const () as usize,
+            sub: helpers::arith::jit_sub::<JitRuntime> as *const () as usize,
+            mul: helpers::arith::jit_mul::<JitRuntime> as *const () as usize,
+            div: helpers::arith::jit_div::<JitRuntime> as *const () as usize,
+            rem: helpers::arith::jit_rem::<JitRuntime> as *const () as usize,
+            eq: helpers::arith::jit_eq::<JitRuntime> as *const () as usize,
+            ne: helpers::arith::jit_ne::<JitRuntime> as *const () as usize,
+            lt: helpers::arith::jit_lt::<JitRuntime> as *const () as usize,
+            le: helpers::arith::jit_le::<JitRuntime> as *const () as usize,
+            gt: helpers::arith::jit_gt::<JitRuntime> as *const () as usize,
+            ge: helpers::arith::jit_ge::<JitRuntime> as *const () as usize,
+            and: helpers::arith::jit_and::<JitRuntime> as *const () as usize,
+            or: helpers::arith::jit_or::<JitRuntime> as *const () as usize,
+            not: helpers::arith::jit_not::<JitRuntime> as *const () as usize,
+            neg: helpers::arith::jit_neg::<JitRuntime> as *const () as usize,
+            bit_and: helpers::arith::jit_bit_and::<JitRuntime> as *const () as usize,
+            bit_or: helpers::arith::jit_bit_or::<JitRuntime> as *const () as usize,
+            bit_xor: helpers::arith::jit_bit_xor::<JitRuntime> as *const () as usize,
+            bit_not: helpers::arith::jit_bit_not::<JitRuntime> as *const () as usize,
+            shl: helpers::arith::jit_shl::<JitRuntime> as *const () as usize,
+            shr: helpers::arith::jit_shr::<JitRuntime> as *const () as usize,
+            convert: helpers::object::jit_convert::<JitRuntime> as *const () as usize,
+            call: helpers::call::jit_call::<JitRuntime> as *const () as usize,
+            call_mta: helpers::call::jit_call_mta::<JitRuntime> as *const () as usize,
             builtin: services.dispatch.exec_builtin_frame as *const () as usize,
-            native_module: helpers::call::jit_native_module as *const () as usize,
-            load_fn: helpers::closure::jit_load_fn as *const () as usize,
-            mk_clos: helpers::closure::jit_mk_clos as *const () as usize,
-            call_indirect: helpers::closure::jit_call_indirect as *const () as usize,
+            native_module: helpers::call::jit_native_module::<JitRuntime> as *const () as usize,
+            load_fn: helpers::closure::jit_load_fn::<JitRuntime> as *const () as usize,
+            mk_clos: helpers::closure::jit_mk_clos::<JitRuntime> as *const () as usize,
+            call_indirect: helpers::closure::jit_call_indirect::<JitRuntime> as *const () as usize,
             array_new: services.array.array_new_frame as *const () as usize,
-            array_new_lit: helpers::array::jit_array_new_lit as *const () as usize,
+            array_new_lit: helpers::array::jit_array_new_lit::<JitRuntime> as *const () as usize,
             array_get: services.array.array_get_frame as *const () as usize,
             array_set: services.array.array_set_frame as *const () as usize,
-            array_len: helpers::array::jit_array_len as *const () as usize,
+            array_len: helpers::array::jit_array_len::<JitRuntime> as *const () as usize,
             obj_new: services.object.obj_new_frame as *const () as usize,
-            typeof_op: helpers::object::jit_typeof as *const () as usize,
-            field_get: helpers::object_field::jit_field_get as *const () as usize,
-            field_set: helpers::object_field::jit_field_set as *const () as usize,
-            vcall: helpers::vcall_ic::jit_vcall as *const () as usize,
+            typeof_op: helpers::object::jit_typeof::<JitRuntime> as *const () as usize,
+            field_get: helpers::object_field::jit_field_get::<JitRuntime> as *const () as usize,
+            field_set: helpers::object_field::jit_field_set::<JitRuntime> as *const () as usize,
+            vcall: helpers::vcall_ic::jit_vcall::<JitRuntime> as *const () as usize,
             vcall_mta: services.dispatch.vcall_mta_frame as *const () as usize,
-            is_instance: helpers::object::jit_is_instance as *const () as usize,
-            as_cast: helpers::object::jit_as_cast_checked as *const () as usize,
-            static_get: helpers::object::jit_static_get as *const () as usize,
-            static_set: helpers::object::jit_static_set as *const () as usize,
+            is_instance: helpers::object::jit_is_instance::<JitRuntime> as *const () as usize,
+            as_cast: helpers::object::jit_as_cast_checked::<JitRuntime> as *const () as usize,
+            static_get: helpers::object::jit_static_get::<JitRuntime> as *const () as usize,
+            static_set: helpers::object::jit_static_set::<JitRuntime> as *const () as usize,
             struct_alloc: services.structs.struct_alloc_frame as *const () as usize,
             struct_copy: services.structs.struct_copy_frame as *const () as usize,
-            struct_copy_dynamic: helpers::struct_ops::jit_struct_copy_dynamic as *const () as usize,
-            struct_field_get_prim: helpers::struct_ops::jit_struct_field_get_prim as *const ()
+            struct_copy_dynamic: helpers::struct_ops::jit_struct_copy_dynamic::<JitRuntime>
+                as *const () as usize,
+            struct_field_get_prim: helpers::struct_ops::jit_struct_field_get_prim::<JitRuntime>
+                as *const () as usize,
+            struct_field_set_prim: helpers::struct_ops::jit_struct_field_set_prim::<JitRuntime>
+                as *const () as usize,
+            default_of: helpers::object::jit_default_of::<JitRuntime> as *const () as usize,
+            method_type_arg: helpers::object::jit_method_type_arg::<JitRuntime> as *const ()
                 as usize,
-            struct_field_set_prim: helpers::struct_ops::jit_struct_field_set_prim as *const ()
+            load_method_witness: helpers::object::jit_load_method_witness::<JitRuntime>
+                as *const () as usize,
+            method_struct_alloc: helpers::struct_ops::jit_method_struct_alloc::<JitRuntime>
+                as *const () as usize,
+            method_default: helpers::object::jit_method_default::<JitRuntime> as *const () as usize,
+            load_local_addr: helpers::struct_ops::jit_load_local_addr::<JitRuntime> as *const ()
                 as usize,
-            default_of: helpers::object::jit_default_of as *const () as usize,
-            method_type_arg: helpers::object::jit_method_type_arg as *const () as usize,
-            load_method_witness: helpers::object::jit_load_method_witness as *const () as usize,
-            method_struct_alloc: helpers::struct_ops::jit_method_struct_alloc as *const () as usize,
-            method_default: helpers::object::jit_method_default as *const () as usize,
-            load_local_addr: helpers::struct_ops::jit_load_local_addr as *const () as usize,
-            load_elem_addr: helpers::struct_ops::jit_load_elem_addr as *const () as usize,
-            load_field_addr: helpers::struct_ops::jit_load_field_addr as *const () as usize,
-            pin_ptr: helpers::struct_ops::jit_pin_ptr as *const () as usize,
-            unpin_ptr: helpers::struct_ops::jit_unpin_ptr as *const () as usize,
+            load_elem_addr: helpers::struct_ops::jit_load_elem_addr::<JitRuntime> as *const ()
+                as usize,
+            load_field_addr: helpers::struct_ops::jit_load_field_addr::<JitRuntime> as *const ()
+                as usize,
+            pin_ptr: helpers::struct_ops::jit_pin_ptr::<JitRuntime> as *const () as usize,
+            unpin_ptr: helpers::struct_ops::jit_unpin_ptr::<JitRuntime> as *const () as usize,
         }
     }
 }

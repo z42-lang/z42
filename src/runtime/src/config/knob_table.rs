@@ -34,6 +34,9 @@ const NOT_WASM: PlatformAvail = PlatformAvail::Except(&["wasm"]);
 /// `Z42_STACKALLOC` 的可辨识取值（其余一切值 → on，见 exec/call/stack_alloc.rs）。
 const STACKALLOC_MODES: &[&str] = &["on", "off", "0", "heap", "stats"];
 
+/// `Z42_AOT_FALLBACK` 的合法取值（AOT 模式下缺失 AOT 镜像/函数的回退引擎）。
+const AOT_FALLBACK_MODES: &[&str] = &["auto", "jit", "interp"];
+
 /// `Z42_DEBUG_SYMBOLS` 的合法取值（默认 `auto`；`off` 彻底禁用 `.zsym` 侧车探测）。
 const DEBUG_SYMBOLS_MODES: &[&str] = &["auto", "off"];
 
@@ -45,6 +48,38 @@ const DEBUG_SYMBOLS_MODES: &[&str] = &["auto", "off"];
 const DEBUG_KNOB: KnobSpec = KnobSpec { tier: Tier::Internal, ..PUBLIC };
 
 pub(crate) const KNOWN_KNOBS: &[KnobSpec] = &[
+    KnobSpec {
+        name: "Z42_AOT_AR",
+        toml_key: "aot-ar",
+        value: ValueKind::Path,
+        requires: &["aot"],
+        platforms: NOT_WASM,
+        description: "override static archiver executable invoked by `z42vm --compile-aot --emit staticlib` (falls back to `$AR`, then `lib.exe` / `ar`)",
+        default_hint: "unset; `$AR` or host default archiver",
+        consumed_by: "vm/aot_compile.rs",
+        ..DEBUG_KNOB
+    },
+    KnobSpec {
+        name: "Z42_AOT_CC",
+        toml_key: "aot-cc",
+        value: ValueKind::Path,
+        requires: &["aot"],
+        platforms: NOT_WASM,
+        description: "override C compiler / linker driver invoked by `z42vm --compile-aot --emit shared` (falls back to `$CC`, then host C toolchain)",
+        default_hint: "unset; `$CC` or host default C compiler",
+        consumed_by: "vm/aot_compile.rs",
+        ..DEBUG_KNOB
+    },
+    KnobSpec {
+        name: "Z42_AOT_FALLBACK",
+        toml_key: "aot-fallback",
+        value: ValueKind::Enum(AOT_FALLBACK_MODES),
+        requires: &["aot"],
+        description: "fallback execution engine in `--mode aot` when a package has no AOT image or a function uses baseline-only opcodes (`auto` prefers `jit` when supported, else `interp`)",
+        default_hint: "auto (jit when supported, else interp)",
+        consumed_by: "components/api.rs + exec/engine/aot.rs",
+        ..PUBLIC
+    },
     KnobSpec {
         name: "Z42_APP_CONFIG",
         value: ValueKind::Path,

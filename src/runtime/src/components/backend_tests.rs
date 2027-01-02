@@ -24,10 +24,10 @@ fn interpreter_mode_installs_only_the_baseline_and_workers_share_it() {
 #[test]
 fn explicit_disable_and_missing_dynamic_library_fail() {
     if super::backends::jit_supported() {
-        let off = BackendOptions { jit: BackendSource::Disabled };
+        let off = BackendOptions { jit: BackendSource::Disabled, ..Default::default() };
         assert!(failure(ExecMode::Jit, off).contains("JIT backend is disabled"));
         let missing = std::env::temp_dir().join("z42-backend-missing-test").join("never-created.so");
-        let options = BackendOptions { jit: BackendSource::Dynamic(missing) };
+        let options = BackendOptions { jit: BackendSource::Dynamic(missing), ..Default::default() };
         assert!(failure(ExecMode::Jit, options).contains("was not found"));
     }
 }
@@ -47,7 +47,7 @@ fn missing_debugger_library_reports_the_debugger_source() {
 #[cfg(not(all(feature = "jit", z42_jit_supported)))]
 #[test]
 fn absent_static_jit_is_an_error_without_fallback() {
-    let options = BackendOptions { jit: BackendSource::Linked };
+    let options = BackendOptions { jit: BackendSource::Linked, ..Default::default() };
     let error = failure(ExecMode::Jit, options);
     assert!(error.contains(if super::backends::jit_supported() { "not statically linked" } else { "unsupported on this target" }), "{error}");
 }

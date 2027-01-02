@@ -57,16 +57,16 @@ string _runtimeCargoFixture(string root, string tree) {
     string config = File.ReadAllText(Path.Join(root, _runtimeCargoConfig()));
     File.WriteAllText(Path.Join(runtime, ".cargo/config.toml"), config
         + "\n[env]\nZ42_RUNTIME_CARGO_FIXTURE = \"configured\"\n");
-    string[] names = new string[]{ "z42", "z42-debugger", "z42-interp", "z42-jit", "z42-profiler", "z42-compression", "z42-crypto" };
+    string[] names = new string[]{ "z42", "z42-debugger", "z42-interp", "z42-jit", "z42-aot", "z42-profiler", "z42-compression", "z42-crypto" };
     File.WriteAllText(Path.Join(runtime, "Cargo.toml"),
-        "[workspace]\nmembers = [\"z42\", \"z42-debugger\", \"z42-interp\", \"z42-jit\", \"crates/z42-profiler\", \"z42-compression\", \"crates/z42-crypto\"]\nresolver = \"2\"\n"
+        "[workspace]\nmembers = [\"z42\", \"z42-debugger\", \"z42-interp\", \"z42-jit\", \"crates/z42-aot\", \"crates/z42-profiler\", \"z42-compression\", \"crates/z42-crypto\"]\nresolver = \"2\"\n"
         + "[profile.release-dynamic]\ninherits = \"release\"\n");
     foreach (var name in names) {
-        string crate = Path.Join(runtime, (name == "z42-profiler" || name == "z42-crypto") ? ("crates/" + name) : name);
+        string crate = Path.Join(runtime, (name == "z42-aot" || name == "z42-profiler" || name == "z42-crypto") ? ("crates/" + name) : name);
         Directory.Create(Path.Join(crate, "src"));
         File.WriteAllText(Path.Join(crate, "Cargo.toml"),
             "[package]\nname = \"" + name + "\"\nversion = \"0.0.0\"\nedition = \"2021\"\n"
-            + "[features]\ndesktop-dynamic = []\ndesktop-static = []\nstatic-embedding = []\ndynamic = []\ncli = []\ninterp = []\nexternal-interp = []\njit = []\n"
+            + "[features]\ndesktop-dynamic = []\ndesktop-static = []\nstatic-embedding = []\ndynamic = []\ncli = []\ninterp = []\nexternal-interp = []\njit = []\naot = []\naot-compiler = []\ncompiler = []\n"
             + ((name == "z42-compression" || name == "z42-crypto") ? "backend = []\n" : "")
             + "android = []\nios = []\nandroid-static = []\nios-static = []\niossim-static = []\nwasm-static = []\ndebugger-hooks = []\nshared-core = []\nnative-interop = []\nnet = []\n"
             + "[lib]\ncrate-type = [\"rlib\", \"cdylib\"]\n");
@@ -115,11 +115,13 @@ void _checkRuntimePlan(string tree) {
         int providers = 0;
         _gateAssert(_rtHasForm(_rtLookup(_rtLibs(tree, rid), "debugger"), "dynamic") == (rid != "browser-wasm"), "mobile dynamic debugger " + rid);
         bool jit = false;
+        bool aot = false;
         bool crypto = false;
         foreach (var file in _rtPackageInputs(tree, rid, "release")) {
             if (file.Form != "static") { continue; }
             archives = archives + 1;
             if (file.Stem == "z42_jit") { jit = true; }
+            if (file.Stem == "z42_aot") { aot = true; }
             if (file.Stem == "z42_crypto") { crypto = true; }
             if (file.Stem == "z42_debugger") {
                 providers = providers + 1;
@@ -128,8 +130,8 @@ void _checkRuntimePlan(string tree) {
             }
         }
         bool hasJit = rid.StartsWith("android-") || rid.StartsWith("iossim-");
-        _gateAssert(jit == hasJit && crypto == (rid != "browser-wasm") && providers == 1
-            && archives == (hasJit ? 7 : (crypto ? 6 : 5)), "static runtime plan " + rid);
+        _gateAssert(jit == hasJit && aot == (rid != "browser-wasm") && crypto == (rid != "browser-wasm") && providers == 1
+            && archives == (hasJit ? 8 : (crypto ? 7 : 5)), "static runtime plan " + rid);
     }
     bool rejected = false;
     try { _rtRequirePrebuilt(tree, "browser-wasm", "debug"); }

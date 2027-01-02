@@ -1,16 +1,11 @@
-//! Core service vtable bundle fetched once in `create_vm` via [`ServiceLocator`].
+//! Core service vtable bundle binding `vm_optimizing_engine_offset` for `z42-jit`.
 
-use core::ffi::c_void;
-use std::sync::atomic::{AtomicIsize, AtomicPtr, Ordering};
+use std::sync::atomic::AtomicIsize;
 
 use z42_abi::component::{ComponentStatus, ServiceLocator, VmHandle};
-use z42_rs::engine::layout::{
-    VmLayout, NATIVE_FRAME_HAS_RET_OFFSET, NATIVE_FRAME_REGS_PTR_OFFSET, NATIVE_FRAME_RET_OFFSET,
-};
-use z42_rs::engine::services::{
-    ArrayService, DispatchService, EngineServices, FrameService, ObjectService, StructService,
-};
-use z42_abi::types::{AbiValue, ThreadHandle};
+use z42_abi::types::ThreadHandle;
+pub(crate) use z42_rs::engine::native::services::ServiceBundle;
+use z42_rs::engine::native::services::load_engine_from_thread;
 
 use super::state::JitRuntime;
 
@@ -18,81 +13,16 @@ use super::state::JitRuntime;
 /// `AtomicPtr<c_void>` pointing to the VM's active [`JitRuntime`].
 static VM_OPTIMIZING_ENGINE_OFFSET: AtomicIsize = AtomicIsize::new(-1);
 
-fn bind_layout(slot: &AtomicIsize, layout: &VmLayout) -> Result<(), ComponentStatus> {
-    let offset = layout.vm_optimizing_engine_offset as isize;
-    if offset < 0
-        || offset as usize % core::mem::align_of::<AtomicPtr<c_void>>() != 0
-        || layout.vm_reg_slab_offset < 0
-        || layout.vm_reg_slab_offset as usize % core::mem::align_of::<z42_rs::engine::services::AbiRegBuffer>() != 0
-        || layout.vm_frame_stack_offset < 0
-        || layout.vm_frame_stack_offset as usize % core::mem::align_of::<z42_rs::engine::services::AbiFrameStack>() != 0
-        || layout.jit_frame_regs_ptr_offset != NATIVE_FRAME_REGS_PTR_OFFSET as i32
-        || layout.jit_frame_ret_offset != NATIVE_FRAME_RET_OFFSET as i32
-        || layout.jit_frame_has_ret_offset != NATIVE_FRAME_HAS_RET_OFFSET as i32
-        || layout.value_stride != core::mem::size_of::<AbiValue>() as i64
-        || layout.value_tag_offset != core::mem::offset_of!(AbiValue, tag) as i32
-        || layout.value_payload_offset != core::mem::offset_of!(AbiValue, payload) as i32
-    {
-        return Err(ComponentStatus::UNAVAILABLE);
-    }
-    // All live engines use this process-wide offset. A later VM cannot replace it.
-    match slot.compare_exchange(-1, offset, Ordering::Release, Ordering::Relaxed) {
-        Ok(_) => Ok(()),
-        Err(bound) if bound == offset => Ok(()),
-        Err(_) => Err(ComponentStatus::UNAVAILABLE),
-    }
-}
-
-/// Snapshot of Core's 6 stateless `'static` domain service vtables plus [`VmLayout`],
-/// copied by value into each [`JitRuntime`] so engine instances do not borrow
-/// the component's `InstanceHandle` after `create_engine` returns.
-#[derive(Clone, Copy)]
-pub(crate) struct ServiceBundle {
-    pub frame: FrameService,
-    pub object: ObjectService,
-    pub array: ArrayService,
-    pub structs: StructService,
-    pub dispatch: DispatchService,
-    pub layout: VmLayout,
-}
-
-unsafe impl Send for ServiceBundle {}
-unsafe impl Sync for ServiceBundle {}
-
-impl ServiceBundle {
-    /// Query all 6 domain execution service tables and [`VmLayout`] from Core.
-    pub(crate) unsafe fn query_from(
-        locator: &ServiceLocator,
-        vm: VmHandle,
-    ) -> Result<Self, ComponentStatus> {
-        let svc = unsafe { EngineServices::query(locator, vm)? };
-        bind_layout(&VM_OPTIMIZING_ENGINE_OFFSET, &svc.layout)?;
-        Ok(Self {
-            frame: svc.frame,
-            object: svc.object,
-            array: svc.array,
-            structs: svc.structs,
-            dispatch: svc.dispatch,
-            layout: svc.layout,
+/// Query all 6 domain execution service tables and [`z42_rs::engine::layout::VmLayout`] from Core,
+/// binding `vm_optimizing_engine_offset`.
+pub(crate) unsafe fn query_jit_services(
+    locator: &ServiceLocator,
+    vm: VmHandle,
+) -> Result<ServiceBundle, ComponentStatus> {
+    unsafe {
+        ServiceBundle::query_with_slot(locator, vm, &VM_OPTIMIZING_ENGINE_OFFSET, |l| {
+            l.vm_optimizing_engine_offset
         })
-    }
-
-    #[inline(always)]
-    pub(crate) unsafe fn reg_slab(
-        &self,
-        thread: ThreadHandle,
-    ) -> Option<super::frame::RegSlabAccess> {
-        unsafe {
-            z42_rs::engine::reg_slab::RegSlabAccess::from_thread(&self.layout, &self.frame, thread)
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) unsafe fn frame_stack_ptr(
-        &self,
-        thread: ThreadHandle,
-    ) -> *mut z42_rs::engine::services::AbiFrameStack {
-        unsafe { self.layout.frame_stack_ptr(thread) }
     }
 }
 
@@ -103,14 +33,5 @@ impl ServiceBundle {
 /// `ctx` must be a live Core `VmContext` (`ThreadHandle`) on a VM with `z42-jit` installed.
 #[inline(always)]
 pub(crate) unsafe fn jit_rt<'a>(ctx: ThreadHandle) -> &'a JitRuntime {
-    let off = VM_OPTIMIZING_ENGINE_OFFSET.load(Ordering::Relaxed);
-    debug_assert!(off >= 0, "VM_OPTIMIZING_ENGINE_OFFSET not initialized");
-    let slot = unsafe { ctx.cast::<u8>().offset(off).cast::<AtomicPtr<c_void>>() };
-    let ptr = unsafe { (*slot).load(Ordering::Acquire) };
-    debug_assert!(!ptr.is_null(), "JIT helper called on VM without JitRuntime installed");
-    unsafe { &*ptr.cast::<JitRuntime>() }
+    unsafe { load_engine_from_thread::<JitRuntime>(ctx, &VM_OPTIMIZING_ENGINE_OFFSET) }
 }
-
-#[cfg(test)]
-#[path = "services_tests.rs"]
-mod tests;

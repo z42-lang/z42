@@ -1,0 +1,11 @@
+[project]
+name = "aot.app"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[sources]
+include = ["app.z42"]
+
+[dependencies]
+"aot.dep" = "0.1.0"

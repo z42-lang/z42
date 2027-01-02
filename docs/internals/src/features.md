@@ -275,8 +275,8 @@ C# / Rust / Python / Go / TS 一致；真正需要团队 prelude 的场景由 `g
 （`Suppress` / `Native` / `Deprecated` / `Record` + 测试族）里没有 `ExecMode`，IrGen 目前对所有
 函数一律发 `Interp`。命名空间级模式声明是设计方向，尚无语法。
 
-JIT 只在 cargo feature `jit` 打开时可用；AOT 后端是自述的 stub，规划的后端是 **cranelift-object**
-（与 JIT 共享翻译层），不是 LLVM。
+JIT 只在 cargo feature `jit` 打开且目标支持可执行页时可用；AOT 后端（`z42-aot`）基于 **cranelift-object**
+（复用 `z42-jit` 翻译层，不是 LLVM），支持桌面、Android 与 iOS（真机静态归档 / 模拟器）离线预编译和显式 `--mode aot` 装载执行。
 
 → [执行模型](runtime/execution-model.md)、[JIT 后端](runtime/jit-design.md)、[AOT 后端](runtime/aot.md)
 

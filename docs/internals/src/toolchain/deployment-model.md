@@ -107,7 +107,7 @@ shared 供给下 vm 是外部进程，这条轴不存在。非法取值直接报
 | D | loose | ✅ | publish 目录布局 + 私有依赖 colocate |
 | D | single-file | 🔴 规划 | 需运行时支持内嵌 bundle 解析 |
 | E | interp / jit | ✅ | z42vm |
-| E | aot | 🔴 规划 | [AOT 设计](../runtime/aot.md) |
+| E | aot | 🟡 运行时已就绪 | `z42vm --compile-aot` + `--mode aot`（旁挂动态库 / 静态归档，仍携带 `.zpkg` 元数据；`z42 publish` 封装与零 VM 单文件见 [AOT 机制](../runtime/aot.md)） |
 
 ## apphost 是怎么做出来的
 
@@ -148,6 +148,6 @@ z42b 内联而不复用 workload 的那份，是因为 z42b 兼作 stdlib 的测
 
 - **apphost 不读 `<app>.runtimeconfig.toml` 以外的东西**，也不经 launcher——
   它只做「找 vm + 跑 app」。要 launcher 那一层的解析就用 `z42 run`。
-- **single-file 与 AOT 未实现**，见现状表。
+- **single-file 与 `z42 publish` 的 AOT 自动化尚未接入**（运行时已支持 `z42vm --compile-aot` 与 `--mode aot`），见现状表。
 - **跨平台产 apphost 的签名缺口**：patch 本身跨平台可行，
   但 macOS 目标的 ad-hoc 签名只能在 macOS host 上做。

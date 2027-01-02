@@ -5,7 +5,7 @@ namespace Z42Xtask;
 string[] _runtimeDepsForbiddenLines(string treeOut) {
     List<string> bad = new List<string>();
     foreach (var raw in treeOut.Replace("\r\n", "\n").Split("\n")) {
-        if (raw.Contains("cranelift") || raw.Contains("z42-jit") || raw.Contains("z42-interp") || raw.Contains("wasm-bindgen")) {
+        if (raw.Contains("cranelift") || raw.Contains("z42-jit") || raw.Contains("z42-aot") || raw.Contains("z42-interp") || raw.Contains("wasm-bindgen")) {
             bad.Add(raw);
         }
     }
@@ -50,7 +50,7 @@ int _checkRuntimeDeps() {
         return 1;
     }
 
-    Console.WriteLine("  ✓ runtime-deps: cranelift, z42-jit and z42-interp excluded from Core interp-only and wasm32 dependency graphs");
+    Console.WriteLine("  ✓ runtime-deps: cranelift, z42-jit, z42-aot and z42-interp excluded from Core interp-only and wasm32 dependency graphs");
     return 0;
 }
 
@@ -61,8 +61,10 @@ int _selfcheckRuntimeDeps() {
     _gateAssert(_runtimeDepsForbiddenLines(dirtyCranelift).Length == 1, "cranelift dependency is flagged");
     string dirtyJit = "z42-platform-wasm v0.1.0\n└── z42-jit v0.1.0\n";
     _gateAssert(_runtimeDepsForbiddenLines(dirtyJit).Length == 1, "z42-jit dependency is flagged");
+    string dirtyAot = "z42 v0.1.0\n└── z42-aot v0.1.0\n";
+    _gateAssert(_runtimeDepsForbiddenLines(dirtyAot).Length == 1, "z42-aot dependency is flagged");
     string dirtyInterp = "z42 v0.1.0\n└── z42-interp v0.1.0\n";
     _gateAssert(_runtimeDepsForbiddenLines(dirtyInterp).Length == 1, "z42-interp dependency is flagged");
-    Console.WriteLine("  ✓ runtime-deps scanner: clean Core tree passes, cranelift, z42-jit and z42-interp flagged");
+    Console.WriteLine("  ✓ runtime-deps scanner: clean Core tree passes, cranelift, z42-jit, z42-aot and z42-interp flagged");
     return 0;
 }

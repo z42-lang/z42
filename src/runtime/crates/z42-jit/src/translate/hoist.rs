@@ -350,6 +350,7 @@ fn hoist_fields(
             let Some(cell) = cell else { continue };
             let kind = cell.ic_kind(layout);
             if ic.is_null()
+                || z42_rs::engine::layout::is_aot_site(ic)
                 || written.contains(&obj)
                 || map.contains_key(&(obj, name.to_string(), kind))
                 || cands
@@ -389,7 +390,7 @@ fn hoist_fields(
 /// loop (zero heap-mutating ops and at most one `Call` inside the loop).
 #[derive(Clone, Copy)]
 pub(super) struct HoistedIndexGet {
-    pub(super) ic_ptr: *const crate::compiler::JitAppendIc,
+    pub(super) ic_ptr: *const crate::ic::JitAppendIc,
     pub(super) data: Value,
     pub(super) eff_len_var: Variable,
     pub(super) ready_ptr: Value,
@@ -412,7 +413,7 @@ pub(super) struct HoistedIndexGet {
 /// branches to `slow`.
 #[derive(Clone, Copy)]
 pub(super) struct HoistedAppend {
-    pub(super) ic_ptr: *const crate::compiler::JitAppendIc,
+    pub(super) ic_ptr: *const crate::ic::JitAppendIc,
     pub(super) count_var: Variable,
     pub(super) count_addr_var: Variable,
     pub(super) data_var: Variable,

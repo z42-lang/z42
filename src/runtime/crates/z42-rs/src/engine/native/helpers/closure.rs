@@ -1,17 +1,17 @@
-//! Closure helpers (`LoadFn` / `MkClos` / `CallIndirect`) inside `z42-jit`.
+//! Closure helpers (`LoadFn` / `MkClos` / `CallIndirect`) parameterized over [`NativeEngineRuntime`].
 
 use core::ffi::c_void;
 
 use z42_abi::component::ComponentStatus;
-use z42_rs::engine::layout::NativeFrame;
 use z42_abi::types::{AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
+use crate::engine::layout::NativeFrame;
 
-use crate::runtime::frame::{frame_regs, frame_regs_mut};
-use crate::runtime::services::jit_rt;
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_regs, frame_regs_mut, TopPcGuard};
 
-use super::{call_with_args, reg_ref, report_internal, store_abi_outcome};
+use super::{call_with_args, reg_ref, report_internal, status_to_jit_rc, store_abi_outcome};
 
-pub(crate) unsafe extern "C" fn jit_load_fn(
+pub unsafe extern "C" fn jit_load_fn<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -19,13 +19,14 @@ pub(crate) unsafe extern "C" fn jit_load_fn(
     name_len: usize,
     tok: *const c_void,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        (rt.services.object.load_fn)(
+        (svc.object.load_fn)(
             ctx,
-            rt.module,
-            rt.services.layout.unresolved_token,
+            rt.module(),
+            svc.layout.unresolved_token,
             tok,
             AbiStr {
                 ptr: name_ptr,
@@ -43,7 +44,7 @@ pub(crate) unsafe extern "C" fn jit_load_fn(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe extern "C" fn jit_mk_clos(
+pub unsafe extern "C" fn jit_mk_clos<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -54,10 +55,11 @@ pub(crate) unsafe extern "C" fn jit_mk_clos(
     caps_ptr: *const u32,
     caps_len: usize,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let mut out = AbiValue::NULL;
-    let req = z42_rs::engine::services::AbiMkClosureReq {
+    let req = crate::engine::services::AbiMkClosureReq {
         baked_id: baked,
         _pad: 0,
         token_ptr: tok,
@@ -70,16 +72,16 @@ pub(crate) unsafe extern "C" fn jit_mk_clos(
         cap_indices_ptr: caps_ptr,
         cap_indices_len: caps_len,
     };
-    let st = unsafe { (rt.services.object.mk_closure)(ctx, rt.module, &req, &mut out) };
+    let st = unsafe { (svc.object.mk_closure)(ctx, rt.module(), &req, &mut out) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
     } else {
-        super::status_to_jit_rc(st)
+        status_to_jit_rc(st)
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_call_indirect(
+pub unsafe extern "C" fn jit_call_indirect<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -88,34 +90,28 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
     args_len: usize,
     caller_offset: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
+    let module = rt.module();
     let regs = unsafe { frame_regs(frame) };
     let target = match reg_ref(regs, callee) {
         Ok(v) => v,
-        Err(msg) => return unsafe { report_internal(rt, ctx, &msg) },
+        Err(msg) => return unsafe { report_internal(svc, ctx, &msg) },
     };
 
-    let mut fn_id = rt.services.layout.unresolved_token;
+    let mut fn_id = svc.layout.unresolved_token;
     let mut has_env = 0u8;
     let mut env_val = AbiValue::NULL;
     let st = unsafe {
-        (rt.services.dispatch.decode_indirect)(
-            ctx,
-            rt.module,
-            target,
-            &mut fn_id,
-            &mut has_env,
-            &mut env_val,
-        )
+        (svc.dispatch.decode_indirect)(ctx, module, target, &mut fn_id, &mut has_env, &mut env_val)
     };
     if st != ComponentStatus::OK {
-        return super::status_to_jit_rc(st);
+        return status_to_jit_rc(st);
     }
 
-    // Check whether the target requires boxed return / caller return slot / boxed arg coercion.
     let mut handled = 0u8;
     let mut boxed_out = AbiExecOutcome::VOID;
-    let req = z42_rs::engine::services::AbiIndirectBoxedReq {
+    let req = crate::engine::services::AbiIndirectBoxedReq {
         fn_id,
         has_env,
         _pad: [0; 3],
@@ -129,9 +125,9 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
         arg_indices_len: args_len,
     };
     let st_box = unsafe {
-        (rt.services.dispatch.try_indirect_boxed)(
+        (svc.dispatch.try_indirect_boxed)(
             ctx,
-            rt.module,
+            module,
             &req,
             &mut handled,
             &mut boxed_out,
@@ -141,7 +137,7 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
         if st_box != ComponentStatus::OK {
             return 1;
         }
-        return unsafe { store_abi_outcome(rt, ctx, frame_regs_mut(frame), dst, boxed_out) };
+        return unsafe { store_abi_outcome(svc, ctx, frame_regs_mut(frame), dst, boxed_out) };
     }
 
     let regs = unsafe { frame_regs(frame) };
@@ -151,16 +147,33 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
         AbiCallArgs::registers(regs.as_ptr(), regs.len(), args_ptr, args_len)
     };
 
-    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
+    let _pc = unsafe { TopPcGuard::new(svc, ctx, caller_offset) };
     if let Some(entry) = rt.resolve_fn_by_id_tiered(ctx, fn_id as usize) {
         let outcome = unsafe { call_with_args(rt, ctx, entry, &call_args, AbiOpaqueSpan::EMPTY) };
         return outcome.store_into(unsafe { frame_regs_mut(frame) }, dst);
+    }
+    if R::IS_AOT && unsafe { svc.has_optimizing_engine(ctx) } {
+        let mut out = AbiExecOutcome::VOID;
+        if unsafe {
+            (svc.dispatch.try_tier_invoke)(
+                ctx,
+                z42_abi::types::AbiTierTargetKind::SiteId,
+                fn_id as usize,
+                core::ptr::null(),
+                &call_args,
+                AbiOpaqueSpan::EMPTY,
+                &mut out,
+            )
+        } == z42_abi::types::AbiTryStatus::Handled
+        {
+            return unsafe { store_abi_outcome(svc, ctx, frame_regs_mut(frame), dst, out) };
+        }
     }
 
     let Some(callee_func) = rt.fn_of(ctx, fn_id as usize) else {
         return unsafe {
             report_internal(
-                rt,
+                svc,
                 ctx,
                 &format!("CallIndirect: function id {fn_id} is not registered"),
             )
@@ -168,9 +181,9 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
     };
     let mut out = AbiExecOutcome::VOID;
     let st2 = unsafe {
-        (rt.services.dispatch.invoke_baseline)(
+        (svc.dispatch.invoke_baseline)(
             ctx,
-            rt.module,
+            module,
             callee_func,
             &call_args,
             AbiOpaqueSpan::EMPTY,
@@ -180,5 +193,5 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
     if st2 != ComponentStatus::OK {
         return 1;
     }
-    unsafe { store_abi_outcome(rt, ctx, frame_regs_mut(frame), dst, out) }
+    unsafe { store_abi_outcome(svc, ctx, frame_regs_mut(frame), dst, out) }
 }

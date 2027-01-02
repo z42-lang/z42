@@ -1,6 +1,6 @@
 # JIT 内联与操作快路径
 
-> **代码** `src/runtime/crates/z42-jit/src/translate/` · `src/runtime/crates/z42-jit/src/helpers/` · `src/runtime/src/exec/ir_lower/`
+> **代码** `src/runtime/crates/z42-jit/src/translate/` · `src/runtime/crates/z42-rs/src/engine/native/helpers/` · `src/runtime/src/exec/ir_lower/`
 >
 > **相关** [惰性逐函数 JIT](jit.md) · [方法派发、JIT 桥接与内建调用](dispatch-and-jit-bridge.md) · [解释器和 JIT 的共享语义](interp-jit-semantics.md)
 
@@ -133,7 +133,7 @@ golden `src/tests/strings/str_intrinsics_jit` 覆盖真实编译器与标准库�
 ## 动态类型站点的算术 / 比较 guard 内联
 
 > `translate/arith.rs::emit_arith_guarded_binop`、`translate/compare.rs::emit_cmp_guarded`（发射）、
-> `crates/z42-jit/src/helpers/arith.rs::jit_eq_str` / `jit_add_str`（窄 helper）、单测 `exec/engine_parity_tests/arith_guard_tests.rs`。
+> `crates/z42-rs/src/engine/native/helpers/arith.rs::jit_eq_str` / `jit_add_str`（窄 helper）、单测 `exec/engine_parity_tests/arith_guard_tests.rs`。
 
 静态类型谓词（`is_int_typed` 等）覆盖不到的站点——`reg_types` 为 `Unknown` / 混合的寄存器上的
 `Add`/`Sub`/`Mul`/`Eq`/`Ne`/`Lt`/`Le`/`Gt`/`Ge`——此前整族落到胖 helper（`jit_add` 等：frame/ctx/dst/a/b
@@ -161,7 +161,7 @@ Str+int 拼接、Str 与 int 排序比较）逐例双引擎对照。
 
 > `translate/field_ic.rs`（4 槽 PIC 守卫、读写、引用写的屏障判定）+ `translate/hoist.rs`（循环内的守卫 hoist）+
 > `metadata/dispatch/ic.rs`（`FieldIc` 载荷）+ `object/storage.rs`（`obj_jit_layout`）+
-> `object/value/ref_word.rs`（种类表）。慢路径：`crates/z42-jit/src/helpers/object_field.rs`（`jit_field_get` / `jit_field_set`，
+> `object/value/ref_word.rs`（种类表）。慢路径：`crates/z42-rs/src/engine/native/helpers/object_field.rs`（`jit_field_get` / `jit_field_set`，
 > 经 [objops](interp-jit-semantics.md#对象操作objops) 与解释器同一份语义）。
 
 ### 为什么
@@ -234,9 +234,9 @@ PRIM 数组的读写内联（`object::packed_array_data`）不变。
 
 ## 类型测试与转换：16 槽 `JitTypeCheckIc` 与 `BrCond` 融合
 
-> 代码：`crates/z42-jit/src/compiler.rs`（`JitTypeCheckIc` / `JitGenericTypeCheckEntry`）、
+> 代码：`crates/z42-rs/src/engine/native/ic.rs`（`JitTypeCheckIc` / `JitGenericTypeCheckEntry`）、
 > `crates/z42-jit/src/translate/object.rs`（`emit_type_check_ic_probe` / `emit_is_instance_ic` / `emit_as_cast_ic`）、
-> `crates/z42-jit/src/helpers/object.rs`（`jit_is_instance_ic` / `jit_as_cast_ic`）。
+> `crates/z42-rs/src/engine/native/helpers/object.rs`（`jit_is_instance_ic` / `jit_as_cast_ic`）。
 
 对不含动态泛型标记（`$mta:` / `$cta:`）的 64 位 `IsInstance` / `AsCast` 站点，`LazyCompiler` 为每个站点分配一个驻留的 16 槽 `JitTypeCheckIc`：
 

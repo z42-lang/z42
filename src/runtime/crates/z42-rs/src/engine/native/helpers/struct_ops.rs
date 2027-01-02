@@ -1,26 +1,26 @@
-//! Value-type struct helpers inside `z42-jit` backed by Core's `StructService`.
+//! Value-type struct helpers parameterized over [`NativeEngineRuntime`].
 
 use z42_abi::component::ComponentStatus;
-use z42_rs::engine::layout::NativeFrame;
 use z42_abi::types::{AbiStr, AbiU16Span, AbiValue, ThreadHandle};
+use crate::engine::layout::NativeFrame;
 
-use crate::runtime::frame::{frame_regs, frame_regs_mut};
-use crate::runtime::services::jit_rt;
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_regs, frame_regs_mut};
 
 use super::{reg_ref, report_internal};
 
-pub(crate) unsafe extern "C" fn jit_method_struct_alloc(
+pub unsafe extern "C" fn jit_method_struct_alloc<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
     param_index: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        (rt.services.structs.method_struct_alloc)(
+        (rt.services().structs.method_struct_alloc)(
             ctx,
-            rt.module,
+            rt.module(),
             &mut (*frame).frame_id,
             (*frame).method_type_args,
             param_index,
@@ -35,24 +35,25 @@ pub(crate) unsafe extern "C" fn jit_method_struct_alloc(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_struct_copy_dynamic(
+pub unsafe extern "C" fn jit_struct_copy_dynamic<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
     src: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let (d, s) = match (reg_ref(regs, dst), reg_ref(regs, src)) {
         (Ok(d), Ok(s)) => (d, s),
-        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(rt, ctx, &m) },
+        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(svc, ctx, &m) },
     };
-    let st = unsafe { (rt.services.structs.struct_copy_dynamic)(ctx, rt.module, d, s) };
+    let st = unsafe { (svc.structs.struct_copy_dynamic)(ctx, rt.module(), d, s) };
     u8::from(st != ComponentStatus::OK)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe extern "C" fn jit_struct_field_get_prim(
+pub unsafe extern "C" fn jit_struct_field_get_prim<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -64,15 +65,16 @@ pub(crate) unsafe extern "C" fn jit_struct_field_get_prim(
     kind: u8,
     cache_ptr: *const core::ffi::c_void,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let base_val = match (reg_ref(regs, base), reg_ref(regs, dst)) {
         (Ok(b), Ok(_)) => b,
-        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(rt, ctx, &m) },
+        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(svc, ctx, &m) },
     };
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        (rt.services.structs.struct_field_get_prim)(
+        (svc.structs.struct_field_get_prim)(
             ctx,
             base_val,
             AbiStr {
@@ -97,7 +99,7 @@ pub(crate) unsafe extern "C" fn jit_struct_field_get_prim(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe extern "C" fn jit_struct_field_set_prim(
+pub unsafe extern "C" fn jit_struct_field_set_prim<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     base: u32,
@@ -109,14 +111,15 @@ pub(crate) unsafe extern "C" fn jit_struct_field_set_prim(
     cache_ptr: *const core::ffi::c_void,
     val: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let (base_val, val_v) = match (reg_ref(regs, base), reg_ref(regs, val)) {
         (Ok(b), Ok(v)) => (b, v),
-        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(rt, ctx, &m) },
+        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(svc, ctx, &m) },
     };
     let st = unsafe {
-        (rt.services.structs.struct_field_set_prim)(
+        (svc.structs.struct_field_set_prim)(
             ctx,
             base_val,
             AbiStr {
@@ -135,25 +138,26 @@ pub(crate) unsafe extern "C" fn jit_struct_field_set_prim(
     u8::from(st != ComponentStatus::OK)
 }
 
-pub(crate) unsafe extern "C" fn jit_load_local_addr(
+pub unsafe extern "C" fn jit_load_local_addr<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
     slot: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     if let Err(m) = reg_ref(regs, slot).and_then(|_| reg_ref(regs, dst)) {
-        return unsafe { report_internal(rt, ctx, &m) };
+        return unsafe { report_internal(svc, ctx, &m) };
     }
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        let mut req = z42_rs::engine::services::AbiRefOpReq::new(
-            z42_rs::engine::services::RefOpKind::LoadLocalAddr,
+        let mut req = crate::engine::services::AbiRefOpReq::new(
+            crate::engine::services::RefOpKind::LoadLocalAddr,
             &mut (*frame).frame_id,
         );
         req.slot_or_idx = slot;
-        (rt.services.structs.ref_op)(ctx, rt.module, &req, &mut out)
+        (svc.structs.ref_op)(ctx, rt.module(), &req, &mut out)
     };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
@@ -163,7 +167,7 @@ pub(crate) unsafe extern "C" fn jit_load_local_addr(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_load_elem_addr(
+pub unsafe extern "C" fn jit_load_elem_addr<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -171,24 +175,25 @@ pub(crate) unsafe extern "C" fn jit_load_elem_addr(
     idx: u32,
     caller_offset: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let (av, iv) = match (reg_ref(regs, arr), reg_ref(regs, idx), reg_ref(regs, dst)) {
         (Ok(a), Ok(i), Ok(_)) => (a, i),
         (Err(m), _, _) | (_, Err(m), _) | (_, _, Err(m)) => {
-            return unsafe { report_internal(rt, ctx, &m) }
+            return unsafe { report_internal(svc, ctx, &m) }
         }
     };
-    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
+    let _pc = unsafe { crate::engine::native::frame::TopPcGuard::new(svc, ctx, caller_offset) };
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        let mut req = z42_rs::engine::services::AbiRefOpReq::new(
-            z42_rs::engine::services::RefOpKind::LoadElemAddr,
+        let mut req = crate::engine::services::AbiRefOpReq::new(
+            crate::engine::services::RefOpKind::LoadElemAddr,
             &mut (*frame).frame_id,
         );
         req.a = av;
         req.b = iv;
-        (rt.services.structs.ref_op)(ctx, rt.module, &req, &mut out)
+        (svc.structs.ref_op)(ctx, rt.module(), &req, &mut out)
     };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
@@ -198,7 +203,7 @@ pub(crate) unsafe extern "C" fn jit_load_elem_addr(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_load_field_addr(
+pub unsafe extern "C" fn jit_load_field_addr<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -207,17 +212,18 @@ pub(crate) unsafe extern "C" fn jit_load_field_addr(
     name_len: u64,
     caller_offset: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let ov = match (reg_ref(regs, obj), reg_ref(regs, dst)) {
         (Ok(o), Ok(_)) => o,
-        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(rt, ctx, &m) },
+        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(svc, ctx, &m) },
     };
-    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
+    let _pc = unsafe { crate::engine::native::frame::TopPcGuard::new(svc, ctx, caller_offset) };
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        let mut req = z42_rs::engine::services::AbiRefOpReq::new(
-            z42_rs::engine::services::RefOpKind::LoadFieldAddr,
+        let mut req = crate::engine::services::AbiRefOpReq::new(
+            crate::engine::services::RefOpKind::LoadFieldAddr,
             &mut (*frame).frame_id,
         );
         req.a = ov;
@@ -225,7 +231,7 @@ pub(crate) unsafe extern "C" fn jit_load_field_addr(
             ptr: name_ptr,
             len: name_len as usize,
         };
-        (rt.services.structs.ref_op)(ctx, rt.module, &req, &mut out)
+        (svc.structs.ref_op)(ctx, rt.module(), &req, &mut out)
     };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
@@ -235,26 +241,27 @@ pub(crate) unsafe extern "C" fn jit_load_field_addr(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_pin_ptr(
+pub unsafe extern "C" fn jit_pin_ptr<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
     src: u32,
     caller_offset: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let sv = match (reg_ref(regs, src), reg_ref(regs, dst)) {
         (Ok(s), Ok(_)) => s,
-        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(rt, ctx, &m) },
+        (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(svc, ctx, &m) },
     };
-    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
+    let _pc = unsafe { crate::engine::native::frame::TopPcGuard::new(svc, ctx, caller_offset) };
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        (rt.services.dispatch.pin_op)(
+        (svc.dispatch.pin_op)(
             ctx,
-            rt.module,
-            z42_rs::engine::services::PinOpKind::PinPtr,
+            rt.module(),
+            crate::engine::services::PinOpKind::PinPtr,
             &mut (*frame).frame_id,
             sv,
             &mut out,
@@ -268,24 +275,25 @@ pub(crate) unsafe extern "C" fn jit_pin_ptr(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_unpin_ptr(
+pub unsafe extern "C" fn jit_unpin_ptr<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     view: u32,
     caller_offset: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let vv = match reg_ref(regs, view) {
         Ok(v) => v,
-        Err(m) => return unsafe { report_internal(rt, ctx, &m) },
+        Err(m) => return unsafe { report_internal(svc, ctx, &m) },
     };
-    let _pc = unsafe { crate::runtime::frame::TopPcGuard::new(rt, ctx, caller_offset) };
+    let _pc = unsafe { crate::engine::native::frame::TopPcGuard::new(svc, ctx, caller_offset) };
     let st = unsafe {
-        (rt.services.dispatch.pin_op)(
+        (svc.dispatch.pin_op)(
             ctx,
-            rt.module,
-            z42_rs::engine::services::PinOpKind::UnpinPtr,
+            rt.module(),
+            crate::engine::services::PinOpKind::UnpinPtr,
             &mut (*frame).frame_id,
             vv,
             core::ptr::null_mut(),

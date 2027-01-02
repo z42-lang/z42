@@ -24,6 +24,7 @@ fn capture_native_suspend(
     args: &[u32],
     regs: &[Value],
     mta: &[std::sync::Arc<str>],
+    aot_site_offset: Option<u32>,
 ) -> ComponentStatus {
     use crate::tasks::async_cont::{capture_frame, Suspension};
     use crate::zpkg::ir::Instruction;
@@ -40,8 +41,17 @@ fn capture_native_suspend(
             "__await_task" => Suspension::AwaitTask,
             _ => anyhow::bail!("JIT: unexpected suspension at {name}"),
         };
-        let mut found = None;
-        if !args.is_empty() {
+        let mut found = aot_site_offset.and_then(|off| {
+            let (b, i) = func.offset_to_site(off);
+            let (b, i) = (b as usize, i as usize);
+            match func.body().blocks.get(b).and_then(|blk| blk.instructions.get(i)) {
+                Some(Instruction::Builtin(site)) if site.dst == dst && &*site.name == name => {
+                    Some((b, i))
+                }
+                _ => None,
+            }
+        });
+        if found.is_none() && !args.is_empty() {
             for (block, instruction) in func.suspend_sites() {
                 if let Instruction::Builtin(site) = &func.body().blocks[block].instructions[instruction] {
                     if site.dst == dst && &*site.name == name && std::ptr::eq(&*site.args, args) {
@@ -78,9 +88,19 @@ pub(super) unsafe extern "C" fn exec_builtin_frame(
     args_ptr: *const u32,
     argc: usize,
 ) -> u8 {
+    use z42_rs::engine::layout::AOT_LOCAL_STR_BIT;
+
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return 4;
     };
+    let (builtin_id, aot_site_offset) = if builtin_id != UNRESOLVED && (builtin_id & AOT_LOCAL_STR_BIT) != 0 {
+        (UNRESOLVED, Some(builtin_id & !AOT_LOCAL_STR_BIT))
+    } else {
+        (builtin_id, None)
+    };
+    #[cfg(not(feature = "interp"))]
+    let _ = aot_site_offset;
+
     let regs = unsafe { native_regs(frame) };
     let arg_regs: &[u32] = if args_ptr.is_null() || argc == 0 {
         &[]
@@ -92,7 +112,15 @@ pub(super) unsafe extern "C" fn exec_builtin_frame(
         let raw_name = unsafe { baked_str(name_ptr, name_len) };
         if raw_name == "__async_suspend" {
             let mta_slice = unsafe { opaque_mta((*frame).method_type_args) };
-            return match capture_native_suspend(ctx, dst, raw_name, arg_regs, regs, mta_slice) {
+            return match capture_native_suspend(
+                ctx,
+                dst,
+                raw_name,
+                arg_regs,
+                regs,
+                mta_slice,
+                aot_site_offset,
+            ) {
                 ComponentStatus::SUSPENDED => 2,
                 other => status_to_frame_rc(other),
             };
@@ -112,7 +140,13 @@ pub(super) unsafe extern "C" fn exec_builtin_frame(
                 if raw_name == "__await_task" {
                     let mta_slice = unsafe { opaque_mta((*frame).method_type_args) };
                     return match capture_native_suspend(
-                        ctx, dst, raw_name, arg_regs, regs, mta_slice,
+                        ctx,
+                        dst,
+                        raw_name,
+                        arg_regs,
+                        regs,
+                        mta_slice,
+                        aot_site_offset,
                     ) {
                         ComponentStatus::SUSPENDED => 2,
                         other => status_to_frame_rc(other),

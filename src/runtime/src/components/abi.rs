@@ -29,21 +29,25 @@
 //! ```
 /// Final-link composition only: register a process-lifetime factory without
 /// exposing the VM's component manager through the ordinary host API.
+pub use super::aot::{clear_static_aot_images, register_static_aot_image};
 pub use super::static_factories::{register_shared_component, register_static_component};
 
 pub use z42_abi::component::{
-    AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiStr, AbiTierConfig,
-    AbiTierTargetKind, AbiTryStatus, ApiHeader, BaselineEngineApi, ComponentDescriptor,
-    ComponentId, ComponentInitFn, ComponentInterface, ComponentStatus, CreateVmFn, DebugSnapshotDropFn,
-    DebugSnapshotHandle, DebugSourceLine, DebugStepModeCode, DebugStopReasonCode, DebugThreadInfo,
-    DebugThreadFn, DebuggerApi, DebuggerControllerHandle, DebuggerHandle, DebuggerStopHandle,
-    DestroyVmFn, EngineHandle, FuncHandle, HeapSnapshotHandle, IdSpan, InstanceHandle, InterfaceId,
-    AbiInterfaceRef, InterfaceSpan, InterfaceSpec, ModuleHandle, OptimizingEngineApi, ProfilerApi,
-    ProfilerEdgeKind, ProfilerErrorFn, ProfilerHandle, ProfilerNodeKind,
-    ProfilerRetainerKind, ProfilerRetainerFn, ProfilerRootKind, ProfilerRootFn,
+    AbiAotBoundFunc, AbiAotCompileUnit, AbiCallArgs, AbiExecOutcome, AbiInterfaceRef,
+    AbiOpaqueSpan, AbiOsrState, AbiStr, AbiTierConfig, AbiTierTargetKind, AbiTryStatus,
+    AotBytesFn, AotCompilerApi, AotEngineApi, AotErrorFn, ApiHeader, BaselineEngineApi,
+    ComponentDescriptor, ComponentId, ComponentInitFn, ComponentInterface, ComponentStatus,
+    CreateVmFn, DebugSnapshotDropFn, DebugSnapshotHandle, DebugSourceLine, DebugStepModeCode,
+    DebugStopReasonCode, DebugThreadFn, DebugThreadInfo, DebuggerApi, DebuggerControllerHandle,
+    DebuggerHandle, DebuggerStopHandle, DestroyVmFn, EngineHandle, FuncHandle, HeapSnapshotHandle,
+    IdSpan, InstanceHandle, InterfaceId, InterfaceSpan, InterfaceSpec, ModuleHandle,
+    OptimizingEngineApi, ProfilerApi, ProfilerEdgeKind, ProfilerErrorFn, ProfilerHandle,
+    ProfilerNodeKind, ProfilerRetainerFn, ProfilerRetainerKind, ProfilerRootFn, ProfilerRootKind,
     QueryInterfaceFn, RetentionGraphHandle, ServiceLocator, ThreadHandle, VmHandle, VmInfoService,
-    CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, Z42_COMPONENT_ID_DEBUGGER, Z42_COMPONENT_ID_INTERP,
-    Z42_COMPONENT_ID_JIT, Z42_COMPONENT_ID_PROFILER,
+    Z42AotFuncEntry, Z42AotImageDescriptor, Z42AotSuspendSite, CABI_COMPONENT_BUILD_ID,
+    COMPONENT_ABI_VERSION, Z42_AOT_IMAGE_ABI_VERSION, Z42_AOT_IMAGE_MAGIC, Z42_COMPONENT_ID_AOT,
+    Z42_COMPONENT_ID_DEBUGGER, Z42_COMPONENT_ID_INTERP, Z42_COMPONENT_ID_JIT,
+    Z42_COMPONENT_ID_PROFILER,
 };
 pub use z42_rs::engine::services::{
     AbiRegBuffer, ArrayService, CodegenService, DispatchService, FrameService, ObjectService,

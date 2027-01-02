@@ -77,7 +77,7 @@ For building and testing z42 from source, see the [development setup guide](docs
 z42/
 ├── src/
 │   ├── compiler/          # z42 self-hosting compiler (.z42 source → zpkg)
-│   ├── runtime/           # Rust VM (interp / JIT)
+│   ├── runtime/           # Rust VM (interp / JIT / AOT)
 │   ├── libraries/         # Standard library (.z42 source)
 │   ├── tests/             # End-to-end golden tests
 │   ├── benches/           # Whole-program performance scenarios
