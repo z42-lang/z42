@@ -871,3 +871,36 @@ fn dispatch_vcall_resets_top_frame_pc_on_exit() {
 }
 
 
+
+#[test]
+fn concurrent_tiered_calls_compile_each_slot_once() {
+    const SLOTS: usize = 32;
+    const WORKERS: usize = 4;
+    let module = module_of((0..SLOTS).map(|id| returns(&format!("f{id}"), 7)).collect());
+    let vm = VmContext::new();
+    install_with_threshold(&vm, &module, 1);
+    let start = std::sync::Barrier::new(WORKERS);
+    let attempts = std::thread::scope(|scope| {
+        let mut workers = Vec::new();
+        for _ in 0..WORKERS {
+            let core = vm.core_arc();
+            let gate = &start;
+            workers.push(scope.spawn(move || {
+                let w = VmContext::new_with_core(core);
+                for id in 0..SLOTS {
+                    gate.wait();
+                    // Contending tiered callers may defer to the interpreter.
+                    let _ = resolve_id_tiered(&w, id);
+                }
+                compiled_here(&w)
+            }));
+        }
+        workers.into_iter().map(|worker| worker.join().expect("worker")).sum::<u64>()
+    });
+    for id in 0..SLOTS {
+        assert!(is_compiled(&vm, id));
+        assert!(resolve_id_tiered(&vm, id));
+    }
+    assert_eq!(compiled_here(&vm), 0, "warm calls must reuse the published entries");
+    assert_eq!(attempts, SLOTS as u64);
+}
