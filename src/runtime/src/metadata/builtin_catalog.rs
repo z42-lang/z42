@@ -2,6 +2,9 @@
 use std::{collections::HashMap, sync::OnceLock};
 use crate::object::tokens::BuiltinId;
 
+/// Load-time `available!(...)` probe builtin emitted by `TypeOpEmitter._emitSymAvailable`.
+pub const SYM_AVAILABLE: &str = "__sym_available";
+
 #[derive(Clone, Copy)]
 pub struct BuiltinInfo {
     pub name: &'static str,

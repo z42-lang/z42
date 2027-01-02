@@ -2,7 +2,6 @@
 //! function translation.
 
 use cranelift_codegen::ir::FuncRef;
-use cranelift_jit::JITModule;
 use cranelift_module::Module as CraneliftModule;
 use z42_rs::engine::ir::{IrAuxSite, IrBlock, IrException, IrInsn, IrTerm, IrType};
 
@@ -294,8 +293,8 @@ pub(super) struct DeclaredHelpers {
 }
 
 impl DeclaredHelpers {
-    pub(super) fn declare(
-        jit: &mut JITModule,
+    pub(super) fn declare<M: CraneliftModule>(
+        module: &mut M,
         cl_func: &mut cranelift_codegen::ir::Function,
         helper_ids: &HelperIds,
         need: u128,
@@ -307,13 +306,13 @@ impl DeclaredHelpers {
         let unused_ref = FuncRef::from_u32(u32::MAX - 1);
         macro_rules! imp {
             ($id:expr) => {
-                jit.declare_func_in_func($id, cl_func)
+                module.declare_func_in_func($id, cl_func)
             };
         }
         macro_rules! imp_if {
             ($mask:expr, $id:expr) => {
                 if (need & ($mask)) != 0 {
-                    jit.declare_func_in_func($id, cl_func)
+                    module.declare_func_in_func($id, cl_func)
                 } else {
                     unused_ref
                 }

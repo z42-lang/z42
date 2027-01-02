@@ -3,7 +3,7 @@
 ## 职责
 
 提供 SwiftPM 宿主接口（`import Z42VM`），Swift / SwiftUI iOS app 运行 packed `.zbin`。运行时按 RID 发布 libz42.a 与 z42.framework；SwiftPM 所需的静态适配封装在本地生成，不在 runtime 包重复分发；
-并含 iOS 平台 workload 的 appbuilder（`export`）与 R1–R7 嵌入契约测试。默认 interp；模拟器可显式选择 JIT，真机不包含 JIT 实现。
+并含 iOS 平台 workload 的 appbuilder（`export`）与 R1–R7 嵌入契约测试。默认 interp；模拟器与真机均提供 AOT 运行时组件（`libz42_aot.a` / `z42_aot.framework`），模拟器还可显式选择 JIT，真机不包含 JIT 实现。
 不做：编译 `.z42`（host 端 z42c 预编）。
 
 ## 功能索引
@@ -45,7 +45,7 @@ iOS Runtime 包提供静态归档、动态 Framework 和公开 C 头。`module.m
 
 静态 Swift 宿主通过统一 C 头中的 `z42_native_register_static` 登记 compression 提供方，检查 `Z42_NATIVE_STATUS_OK`；该注册接口属于 loader，不使用 host 会话的 last-error。登记本身不调用解析器，脚本首次使用时才解析库符号。
 
-导出工程嵌入同批 interp/JIT、profiler、compression 与共享 std Framework。应用只链接 `z42.framework`；profiler 由核心在首次分析请求时加载。
+导出工程嵌入同批 interp/AOT（及模拟器的 JIT）、profiler、compression 与共享 std Framework。应用只链接 `z42.framework`；profiler 由核心在首次分析请求时加载。
 
 限制：单实例；同步 invoke；marshal 仅 null + `i64` / `f64` / `bool`。
 

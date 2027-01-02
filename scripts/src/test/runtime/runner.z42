@@ -54,6 +54,34 @@ int _emitRuntimeFixture(string root, string name, string output) {
     }
 }
 
+int _buildAotFixturePkg(string root, string libs, string manifestRel, string outDir) {
+    string manifest = Path.Join(root, manifestRel);
+    if (!File.Exists(manifest)) { throw new CliException("missing runtime fixture: " + manifest); }
+    Directory.Create(outDir);
+    return _exec(_z42cProcMode(_builtVm(root, "release"), libs, _driverZpkg(root, "release"), "interp")
+        .Env("Z42_RUNTIME_LIBRARY", _fixtureCore(root))
+        .Arg("build").Arg(manifest).Arg("--release").Arg("--no-incremental").Arg("--output-dir").Arg(outDir));
+}
+
+int _prepareAotFixtures(string root, string dir) {
+    string aotDir = Path.Join(dir, "aot_e2e");
+    string v1Dir = Path.Join(aotDir, "v1");
+    string v2Dir = Path.Join(aotDir, "v2");
+    _resetDir(aotDir);
+    int c1 = _buildAotFixturePkg(root, _libsDir(root), "src/runtime/tests/data/aot_e2e/dep/z42.toml", v1Dir);
+    if (c1 != 0) { return c1; }
+    string libs = File.CreateTempDir("z42-aot-fixture-libs-");
+    try {
+        _copyStdlibZpkgs(_libsDir(root), libs);
+        _copyFile(Path.Join(v1Dir, "aot.dep.zbin"), Path.Join(libs, "aot.dep.zbin"));
+        int c2 = _buildAotFixturePkg(root, libs, "src/runtime/tests/data/aot_e2e/app/z42.toml", v1Dir);
+        if (c2 != 0) { return c2; }
+    } finally {
+        Directory.Delete(libs, true);
+    }
+    return _buildAotFixturePkg(root, _libsDir(root), "src/runtime/tests/data/aot_e2e/app_v2/z42.toml", v2Dir);
+}
+
 int _prepareRuntimeFixtures() {
     string root = _root();
     if (!_fixtureHostReady(root)) {
@@ -65,11 +93,13 @@ int _prepareRuntimeFixtures() {
     Directory.Create(dir);
     int c7 = _emitRuntimeFixture(root, "z42_native_e2e", Path.Join(dir, "z42_native_e2e_source.zbc"));
     if (c7 != 0) { return c7; }
-    return _emitRuntimeFixture(root, "embedding_hello", Path.Join(dir, "embedding_hello.zbc"));
+    int c8 = _emitRuntimeFixture(root, "embedding_hello", Path.Join(dir, "embedding_hello.zbc"));
+    if (c8 != 0) { return c8; }
+    return _prepareAotFixtures(root, dir);
 }
 
 bool _runtimeBackendCrate(string name) {
-    return name == "z42-jit" || name == "z42-interp";
+    return name == "z42-jit" || name == "z42-interp" || name == "z42-aot";
 }
 
 int _verifyRuntimeBackendDependencies() {

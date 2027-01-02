@@ -2,20 +2,20 @@
 # Each recipe selects packages from the target registry below. Providers build
 # in isolation so Cargo feature unification cannot export their ABI from Core.
 [runtime.build.desktop]
-static = "z42/desktop-static,z42-jit/jit,backend"
+static = "z42/desktop-static,z42-jit/jit,z42-aot/aot,backend"
 
 [runtime.build.android]
-static = "z42/android-static,z42-jit/jit,backend"
-dynamic = "z42/android,z42/shared-core,z42/debugger-hooks,z42-jit/jit,backend"
+static = "z42/android-static,z42-jit/jit,z42-aot/aot,backend"
+dynamic = "z42/android,z42/shared-core,z42/debugger-hooks,z42-jit/jit,z42-aot/aot,backend"
 dynamic_config = "profile.release.lto=false"
 
 [runtime.build.ios]
-static = "z42/ios-static,backend"
-dynamic = "z42/ios,z42/shared-core,z42/debugger-hooks,backend"
+static = "z42/ios-static,z42-aot/aot,backend"
+dynamic = "z42/ios,z42/shared-core,z42/debugger-hooks,z42-aot/aot,backend"
 
 [runtime.build.iossim]
-static = "z42/iossim-static,z42-jit/jit,backend"
-dynamic = "z42/ios,z42/jit,z42/shared-core,z42/debugger-hooks,z42-jit/jit,backend"
+static = "z42/iossim-static,z42-jit/jit,z42-aot/aot,backend"
+dynamic = "z42/ios,z42/jit,z42/shared-core,z42/debugger-hooks,z42-jit/jit,z42-aot/aot,backend"
 
 [runtime.build.wasm]
 static = "z42/wasm-static,backend"
@@ -42,6 +42,13 @@ stem = "z42_jit"
 kind = "engine"
 requires = ["host"]
 rids = ["desktop", "android", "iossim"]   # 其余目标无 JIT（_componentTargetHasJit 的数据化）
+
+[runtime.lib.aot]
+cargo = "z42-aot"
+stem = "z42_aot"
+kind = "engine"
+requires = ["host"]
+rids = ["desktop", "android", "ios", "iossim"]
 
 [runtime.lib.profiler]
 portable_optional = true

@@ -22,7 +22,7 @@ use super::{
 };
 
 #[inline]
-fn check_source(
+pub(super) fn check_source(
     func: &Function,
     reg: u32,
     jit_max_reg: usize,
@@ -38,7 +38,7 @@ fn check_source(
     Ok(reg)
 }
 
-fn check_sources(
+pub(super) fn check_sources(
     func: &Function,
     regs: &[u32],
     jit_max_reg: usize,

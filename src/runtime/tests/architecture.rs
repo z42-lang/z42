@@ -25,7 +25,7 @@ const CORE_MODULES: &[&str] = &[
     "metadata", "object", "pal", "tasks", "threads", "vm",
 ];
 /// Tier 2 pure C-ABI component crates (export `z42_<name>_init` in `component.rs`, decoupled from Core & z42-zpkg).
-const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler", "z42-debugger"];
+const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-aot", "z42-profiler", "z42-debugger"];
 /// Tier 3 independent C-ABI native module crates (must stay completely decoupled from `z42` Core).
 const NATIVE_MODULES: &[&str] = &["z42-compression", "z42-repl", "z42-crypto"];
 
@@ -115,7 +115,7 @@ const FORBIDDEN_RULES: &[ForbiddenRule] = &[
         owners: &[
             "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop",
             "loader", "metadata", "object", "pal", "tasks", "threads", "vm",
-            "z42-interp", "z42-jit", "z42-profiler", "z42-debugger",
+            "z42-interp", "z42-jit", "z42-aot", "z42-profiler", "z42-debugger",
         ],
         targets: &["cli"],
         reason: "cli is a top-level process entry point only",
@@ -337,6 +337,7 @@ impl Collector<'_> {
         match path.first().map(String::as_str) {
             Some("z42_interp") => { self.refs.backends.insert("interp".into()); }
             Some("z42_jit") => { self.refs.backends.insert("jit_rt".into()); }
+            Some("z42_aot") => { self.refs.backends.insert("aot_rt".into()); }
             _ => {}
         }
         let [root, domain, ..] = path else { return };
@@ -351,7 +352,7 @@ impl Collector<'_> {
                 Some(name) if name == "exec" => relative.next(),
                 name => name,
             };
-            if let Some(name) = leaf.filter(|s| matches!(s.as_str(), "interp" | "jit_rt")) {
+            if let Some(name) = leaf.filter(|s| matches!(s.as_str(), "interp" | "jit_rt" | "aot_rt")) {
                 self.refs.backends.insert(name.clone());
             }
         }
@@ -369,7 +370,7 @@ impl Collector<'_> {
             match tree {
                 TokenTree::Group(g) => self.scan_tokens(&g.stream()),
                 TokenTree::Ident(id) if id == "crate" || id == "z42" || id == "super"
-                    || id == "self" || id == "z42_interp" || id == "z42_jit" => {
+                    || id == "self" || id == "z42_interp" || id == "z42_jit" || id == "z42_aot" => {
                     let colon = |t: Option<&TokenTree>| matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == ':');
                     let mut path = vec![id.to_string()];
                     let mut j = i + 1;
@@ -552,7 +553,7 @@ fn root_imports(src: &str) -> Vec<Import> {
     imports.retain_mut(|import| {
         if import.binding.is_none() { return false; }
         match import.path.first().map(String::as_str) {
-            Some("crate" | "z42" | "z42_interp" | "z42_jit") => {}
+            Some("crate" | "z42" | "z42_interp" | "z42_jit" | "z42_aot") => {}
             Some("self") => import.path[0] = "crate".into(),
             Some(name) if CORE_MODULES.contains(&name) || name == "zpkg" => {
                 import.path.insert(0, "crate".into());
@@ -1230,6 +1231,7 @@ fn core_has_no_production_dependency_on_execution_engines() {
                     assert!(
                         package != "z42-interp"
                             && package != "z42-jit"
+                            && package != "z42-aot"
                             && !package.starts_with("cranelift"),
                         "z42 Core must not depend on execution engine `{package}` in production {group} (`{name}`)"
                     );
@@ -1246,26 +1248,30 @@ fn core_has_no_production_dependency_on_execution_engines() {
 }
 
 #[test]
-fn jit_component_has_no_production_dependency_on_core_or_zpkg() {
-    let manifest: toml::Table =
-        toml::from_str(include_str!("../crates/z42-jit/Cargo.toml")).expect("z42-jit Cargo.toml");
-    let check = |table: &toml::Table| {
-        for group in ["dependencies", "build-dependencies"] {
-            if let Some(deps) = table.get(group) {
-                for (name, spec) in deps.as_table().expect("dependency table") {
-                    let package = spec.get("package").and_then(toml::Value::as_str).unwrap_or(name);
-                    assert!(
-                        package != "z42" && package != "z42-zpkg",
-                        "z42-jit must not depend on `{package}` in production {group} (`{name}`)"
-                    );
+fn jit_and_aot_components_have_no_production_dependency_on_core_or_zpkg() {
+    for (label, raw) in [
+        ("z42-jit", include_str!("../crates/z42-jit/Cargo.toml")),
+        ("z42-aot", include_str!("../crates/z42-aot/Cargo.toml")),
+    ] {
+        let manifest: toml::Table = toml::from_str(raw).expect(label);
+        let check = |table: &toml::Table| {
+            for group in ["dependencies", "build-dependencies"] {
+                if let Some(deps) = table.get(group) {
+                    for (name, spec) in deps.as_table().expect("dependency table") {
+                        let package = spec.get("package").and_then(toml::Value::as_str).unwrap_or(name);
+                        assert!(
+                            package != "z42" && package != "z42-zpkg",
+                            "{label} must not depend on `{package}` in production {group} (`{name}`)"
+                        );
+                    }
                 }
             }
-        }
-    };
-    check(&manifest);
-    if let Some(targets) = manifest.get("target") {
-        for target in targets.as_table().expect("target table").values() {
-            check(target.as_table().expect("target configuration"));
+        };
+        check(&manifest);
+        if let Some(targets) = manifest.get("target") {
+            for target in targets.as_table().expect("target table").values() {
+                check(target.as_table().expect("target configuration"));
+            }
         }
     }
 }
@@ -1273,10 +1279,10 @@ fn jit_component_has_no_production_dependency_on_core_or_zpkg() {
 #[test]
 fn exec_contains_no_concrete_engine_implementations() {
     let exec_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/exec");
-    for forbidden in ["interp", "jit_rt", "jit_tests"] {
+    for forbidden in ["interp", "jit_rt", "jit_tests", "aot_rt"] {
         assert!(
             !exec_dir.join(forbidden).exists(),
-            "src/exec/{forbidden} must not exist in Core; concrete engines live in crates/z42-interp and crates/z42-jit"
+            "src/exec/{forbidden} must not exist in Core; concrete engines live in crates/z42-interp, crates/z42-jit, and crates/z42-aot"
         );
     }
 }
@@ -1440,6 +1446,7 @@ fn no_local_type_tag_magic_constants_in_execution_engines() {
     let mut violations = Vec::new();
     let mut stack = vec![
         root.join("crates/z42-jit/src"),
+        root.join("crates/z42-aot/src"),
         root.join("crates/z42-interp/src"),
     ];
     while let Some(dir) = stack.pop() {

@@ -1,19 +1,19 @@
-//! Object allocation, type tests, casts, conversions, static fields, and generic
-//! `default(T)` / `typeof(T)` helpers inside `z42-jit`.
+//! Object type tests, casts, conversions, static fields, and generic `default(T)` / `typeof(T)` helpers.
 
 use core::ffi::c_void;
 
 use z42_abi::component::ComponentStatus;
-use z42_rs::engine::layout::NativeFrame;
-use z42_rs::engine::services::{AbiTypeOpReq, TypeOpKind};
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
+use crate::engine::layout::{NativeFrame, VmLayout};
+use crate::engine::services::{AbiTypeOpReq, TypeOpKind};
 
-use crate::runtime::frame::{frame_recv0, frame_regs, frame_regs_mut};
-use crate::runtime::services::jit_rt;
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_recv0, frame_regs, frame_regs_mut};
+use crate::engine::native::ic::JitTypeCheckIc;
 
 use super::{reg_ref, report_internal};
 
-pub(crate) unsafe extern "C" fn jit_typeof(
+pub unsafe extern "C" fn jit_typeof<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -22,7 +22,7 @@ pub(crate) unsafe extern "C" fn jit_typeof(
     type_args_ptr: *const c_void,
     type_args_count: usize,
 ) {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
     let mut req = AbiTypeOpReq::new(TypeOpKind::Typeof);
     req.target_name = AbiStr {
         ptr: type_name_ptr,
@@ -35,23 +35,23 @@ pub(crate) unsafe extern "C" fn jit_typeof(
     req.mta = unsafe { (*frame).method_type_args };
     req.recv0 = unsafe { frame_recv0(frame) };
     let mut out = AbiValue::NULL;
-    let _ = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
+    let _ = unsafe { (rt.services().object.type_op)(ctx, rt.module(), &req, &mut out) };
     unsafe { frame_regs_mut(frame)[dst as usize] = out };
 }
 
-pub(crate) unsafe extern "C" fn jit_default_of(
+pub unsafe extern "C" fn jit_default_of<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
     param_index: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
     let mut req = AbiTypeOpReq::new(TypeOpKind::DefaultOf);
     req.mta = unsafe { (*frame).method_type_args };
     req.recv0 = unsafe { frame_recv0(frame) };
     req.arg_u32 = param_index;
     let mut out = AbiValue::NULL;
-    let st = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
+    let st = unsafe { (rt.services().object.type_op)(ctx, rt.module(), &req, &mut out) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
@@ -60,33 +60,33 @@ pub(crate) unsafe extern "C" fn jit_default_of(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_method_type_arg(
+pub unsafe extern "C" fn jit_method_type_arg<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
     param_index: u32,
 ) {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
     let mut req = AbiTypeOpReq::new(TypeOpKind::MethodTypeArg);
     req.mta = unsafe { (*frame).method_type_args };
     req.arg_u32 = param_index;
     let mut out = AbiValue::NULL;
-    let _ = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
+    let _ = unsafe { (rt.services().object.type_op)(ctx, rt.module(), &req, &mut out) };
     unsafe { frame_regs_mut(frame)[dst as usize] = out };
 }
 
-pub(crate) unsafe extern "C" fn jit_load_method_witness(
+pub unsafe extern "C" fn jit_load_method_witness<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
     slot: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
     let mut req = AbiTypeOpReq::new(TypeOpKind::LoadMethodWitness);
     req.mta = unsafe { (*frame).method_type_args };
     req.arg_u32 = slot;
     let mut out = AbiValue::NULL;
-    let st = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
+    let st = unsafe { (rt.services().object.type_op)(ctx, rt.module(), &req, &mut out) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
@@ -95,39 +95,40 @@ pub(crate) unsafe extern "C" fn jit_load_method_witness(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_method_default(
+pub unsafe extern "C" fn jit_method_default<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
     param_index: u32,
 ) {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
     let mut req = AbiTypeOpReq::new(TypeOpKind::MethodDefault);
     req.mta = unsafe { (*frame).method_type_args };
     req.arg_u32 = param_index;
     let mut out = AbiValue::NULL;
-    let _ = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
+    let _ = unsafe { (rt.services().object.type_op)(ctx, rt.module(), &req, &mut out) };
     unsafe { frame_regs_mut(frame)[dst as usize] = out };
 }
 
-pub(crate) unsafe extern "C" fn jit_convert(
+pub unsafe extern "C" fn jit_convert<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
     src: u32,
     to_tag: u32,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let val = match reg_ref(regs, src) {
         Ok(v) => v,
-        Err(msg) => return unsafe { report_internal(rt, ctx, &msg) },
+        Err(msg) => return unsafe { report_internal(svc, ctx, &msg) },
     };
     let mut req = AbiTypeOpReq::new(TypeOpKind::ConvertFallback);
     req.val = val;
     req.arg_u32 = to_tag;
     let mut out = AbiValue::NULL;
-    let st = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
+    let st = unsafe { (svc.object.type_op)(ctx, rt.module(), &req, &mut out) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
@@ -136,7 +137,7 @@ pub(crate) unsafe extern "C" fn jit_convert(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_is_instance(
+pub unsafe extern "C" fn jit_is_instance<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -145,7 +146,7 @@ pub(crate) unsafe extern "C" fn jit_is_instance(
     cls_len: usize,
     key: *const c_void,
 ) {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
     let val = unsafe { frame_regs(frame) }[obj as usize];
     let mut req = AbiTypeOpReq::new(TypeOpKind::IsInstance);
     req.site_ptr = key;
@@ -157,13 +158,13 @@ pub(crate) unsafe extern "C" fn jit_is_instance(
     req.mta = unsafe { (*frame).method_type_args };
     req.recv0 = unsafe { frame_recv0(frame) };
     let mut out = AbiValue::from_bool(false);
-    let _ = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
+    let _ = unsafe { (rt.services().object.type_op)(ctx, rt.module(), &req, &mut out) };
     unsafe { frame_regs_mut(frame)[dst as usize] = out };
 }
 
 #[inline]
 unsafe fn record_type_check_ic(
-    layout: &z42_rs::engine::layout::VmLayout,
+    layout: &VmLayout,
     ic_ptr: *const c_void,
     val: AbiValue,
     matched: bool,
@@ -183,7 +184,7 @@ unsafe fn record_type_check_ic(
     if tid >= 0x7FFF_FFFF {
         return;
     }
-    let ic = unsafe { &*ic_ptr.cast::<crate::compiler::JitTypeCheckIc>() };
+    let ic = unsafe { &*ic_ptr.cast::<JitTypeCheckIc>() };
     let type_tag = unsafe { *hdr.add(layout.obj_type_tag_offset as usize) };
     if (type_tag & layout.str_ascii_bit) == 0 {
         ic.insert_plain(tid, matched);
@@ -200,7 +201,7 @@ unsafe fn record_type_check_ic(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_is_instance_ic(
+pub unsafe extern "C" fn jit_is_instance_ic<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     obj: u32,
@@ -209,9 +210,9 @@ pub(crate) unsafe extern "C" fn jit_is_instance_ic(
     key: *const c_void,
     ic_ptr: *const c_void,
 ) -> u8 {
-    #[cfg(feature = "test-hooks")]
-    crate::test_hooks::bump_type_check_helper();
-    let rt = unsafe { jit_rt(ctx) };
+    R::on_type_check_helper();
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let val = unsafe { frame_regs(frame) }[obj as usize];
     let mut req = AbiTypeOpReq::new(TypeOpKind::IsInstance);
     req.site_ptr = key;
@@ -223,13 +224,13 @@ pub(crate) unsafe extern "C" fn jit_is_instance_ic(
     req.mta = unsafe { (*frame).method_type_args };
     req.recv0 = unsafe { frame_recv0(frame) };
     let mut out = AbiValue::from_bool(false);
-    let _ = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
+    let _ = unsafe { (svc.object.type_op)(ctx, rt.module(), &req, &mut out) };
     let matched = out.payload != 0;
-    unsafe { record_type_check_ic(&rt.services.layout, ic_ptr, val, matched) };
+    unsafe { record_type_check_ic(&svc.layout, ic_ptr, val, matched) };
     u8::from(matched)
 }
 
-pub(crate) unsafe extern "C" fn jit_as_cast_checked(
+pub unsafe extern "C" fn jit_as_cast_checked<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -238,11 +239,12 @@ pub(crate) unsafe extern "C" fn jit_as_cast_checked(
     cls_len: usize,
     key: *const c_void,
 ) -> u8 {
-    let rt = unsafe { jit_rt(ctx) };
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let val = match reg_ref(regs, obj) {
         Ok(v) => v,
-        Err(msg) => return unsafe { report_internal(rt, ctx, &msg) },
+        Err(msg) => return unsafe { report_internal(svc, ctx, &msg) },
     };
     let mut req = AbiTypeOpReq::new(TypeOpKind::AsCast);
     req.site_ptr = key;
@@ -255,7 +257,7 @@ pub(crate) unsafe extern "C" fn jit_as_cast_checked(
     req.recv0 = unsafe { frame_recv0(frame) };
     req.frame_id_ptr = unsafe { &mut (*frame).frame_id };
     let mut out = AbiValue::NULL;
-    let st = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
+    let st = unsafe { (svc.object.type_op)(ctx, rt.module(), &req, &mut out) };
     if st == ComponentStatus::OK {
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
@@ -264,7 +266,8 @@ pub(crate) unsafe extern "C" fn jit_as_cast_checked(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_as_cast_ic(
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn jit_as_cast_ic<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -274,13 +277,13 @@ pub(crate) unsafe extern "C" fn jit_as_cast_ic(
     key: *const c_void,
     ic_ptr: *const c_void,
 ) -> u8 {
-    #[cfg(feature = "test-hooks")]
-    crate::test_hooks::bump_type_check_helper();
-    let rt = unsafe { jit_rt(ctx) };
+    R::on_type_check_helper();
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let val = match reg_ref(regs, obj) {
         Ok(v) => v,
-        Err(msg) => return unsafe { report_internal(rt, ctx, &msg) },
+        Err(msg) => return unsafe { report_internal(svc, ctx, &msg) },
     };
     let mut req = AbiTypeOpReq::new(TypeOpKind::AsCast);
     req.site_ptr = key;
@@ -293,12 +296,12 @@ pub(crate) unsafe extern "C" fn jit_as_cast_ic(
     req.recv0 = unsafe { frame_recv0(frame) };
     req.frame_id_ptr = unsafe { &mut (*frame).frame_id };
     let mut out = AbiValue::NULL;
-    let st = unsafe { (rt.services.object.type_op)(ctx, rt.module, &req, &mut out) };
+    let st = unsafe { (svc.object.type_op)(ctx, rt.module(), &req, &mut out) };
     if st == ComponentStatus::OK {
         if out.tag == z42_abi::types::value_tag::NULL {
-            unsafe { record_type_check_ic(&rt.services.layout, ic_ptr, val, false) };
+            unsafe { record_type_check_ic(&svc.layout, ic_ptr, val, false) };
         } else if out.tag == val.tag && out.payload == val.payload {
-            unsafe { record_type_check_ic(&rt.services.layout, ic_ptr, val, true) };
+            unsafe { record_type_check_ic(&svc.layout, ic_ptr, val, true) };
         }
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
@@ -307,7 +310,7 @@ pub(crate) unsafe extern "C" fn jit_as_cast_ic(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_static_get(
+pub unsafe extern "C" fn jit_static_get<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -315,14 +318,13 @@ pub(crate) unsafe extern "C" fn jit_static_get(
     field_ptr: *const u8,
     field_len: usize,
 ) -> i32 {
-    #[cfg(feature = "test-hooks")]
-    crate::test_hooks::bump_static_helper();
-    let rt = unsafe { jit_rt(ctx) };
+    R::on_static_helper();
+    let rt = unsafe { R::from_thread(ctx) };
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        (rt.services.object.static_get)(
+        (rt.services().object.static_get)(
             ctx,
-            rt.module,
+            rt.module(),
             field_id,
             AbiStr {
                 ptr: field_ptr,
@@ -339,7 +341,7 @@ pub(crate) unsafe extern "C" fn jit_static_get(
     }
 }
 
-pub(crate) unsafe extern "C" fn jit_static_set(
+pub unsafe extern "C" fn jit_static_set<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     field_id: u32,
@@ -347,18 +349,18 @@ pub(crate) unsafe extern "C" fn jit_static_set(
     field_ptr: *const u8,
     field_len: usize,
 ) -> i32 {
-    #[cfg(feature = "test-hooks")]
-    crate::test_hooks::bump_static_helper();
-    let rt = unsafe { jit_rt(ctx) };
+    R::on_static_helper();
+    let rt = unsafe { R::from_thread(ctx) };
+    let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let v = match reg_ref(regs, val) {
         Ok(x) => x,
-        Err(msg) => return unsafe { report_internal(rt, ctx, &msg) } as i32,
+        Err(msg) => return unsafe { report_internal(svc, ctx, &msg) } as i32,
     };
     let st = unsafe {
-        (rt.services.object.static_set)(
+        (svc.object.static_set)(
             ctx,
-            rt.module,
+            rt.module(),
             field_id,
             AbiStr {
                 ptr: field_ptr,

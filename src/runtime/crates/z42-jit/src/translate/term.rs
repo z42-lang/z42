@@ -96,6 +96,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let false_back = false_idx <= self.block_idx;
                 let bce_pre = self
                     .bce_pre_target
+                    .take()
                     .filter(|(bce, _, _)| true_idx == bce.body_idx && false_idx == bce.exit_idx);
                 let true_blk = if true_back {
                     self.bce_back_target.unwrap_or(true_blk)
@@ -174,7 +175,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         );
                         ok = self.builder.ins().band(ok, safe);
                     }
-                    for &extra_arr in active_extra {
+                    for &extra_arr in &active_extra {
                         if let Some((_, elen, ewidth)) = self.lookup_hoisted_array(extra_arr) {
                             let req_w = bce
                                 .extra_arrs

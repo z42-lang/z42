@@ -24,7 +24,7 @@ pub(super) fn try_fuse_guarded_index_get_convert(
     reg_uses: &[u32],
     call_sites: &[IrCallSite],
 ) -> bool {
-    if entry_mode == EntryMode::AsyncResume {
+    if cx.is_aot() || entry_mode == EntryMode::AsyncResume {
         return false;
     }
     let (
@@ -239,43 +239,45 @@ pub(super) fn emit_post_block_hoists(
             cx.hoisted_fields,
             cx.hoisted_ref_arrays,
         );
-        for (_, loop_mask) in &hoist_plan.b0_loops {
-            hoist::emit_pure_loop_index_get_hoist(
-                cx.builder,
-                cx.cache,
-                reg_types,
-                max_reg,
-                blocks,
-                loop_mask,
-                insns,
-                call_sites,
-                reg_reads,
-                reg_defs,
-                reg_uses,
-                exceptions,
-                layout,
-                ptr,
-                regs_base,
-                &mut cx.ics.append_ics,
-                cx.scoped_hoists,
-            );
-            hoist::emit_pure_loop_append_hoist(
-                cx.builder,
-                cx.cache,
-                reg_types,
-                max_reg,
-                blocks,
-                loop_mask,
-                insns,
-                call_sites,
-                reg_reads,
-                exceptions,
-                layout,
-                ptr,
-                regs_base,
-                &mut cx.ics.append_ics,
-                cx.scoped_hoists,
-            );
+        if !cx.is_aot() {
+            for (_, loop_mask) in &hoist_plan.b0_loops {
+                hoist::emit_pure_loop_index_get_hoist(
+                    cx.builder,
+                    cx.cache,
+                    reg_types,
+                    max_reg,
+                    blocks,
+                    loop_mask,
+                    insns,
+                    call_sites,
+                    reg_reads,
+                    reg_defs,
+                    reg_uses,
+                    exceptions,
+                    layout,
+                    ptr,
+                    regs_base,
+                    &mut cx.ics.append_ics,
+                    cx.scoped_hoists,
+                );
+                hoist::emit_pure_loop_append_hoist(
+                    cx.builder,
+                    cx.cache,
+                    reg_types,
+                    max_reg,
+                    blocks,
+                    loop_mask,
+                    insns,
+                    call_sites,
+                    reg_reads,
+                    exceptions,
+                    layout,
+                    ptr,
+                    regs_base,
+                    &mut cx.ics.append_ics,
+                    cx.scoped_hoists,
+                );
+            }
         }
     }
     if !hoist_plan.by_preheader[block_idx].is_empty() {
@@ -299,42 +301,44 @@ pub(super) fn emit_post_block_hoists(
                 cx.hoisted_ref_arrays,
                 cx.scoped_hoists,
             );
-            hoist::emit_pure_loop_index_get_hoist(
-                cx.builder,
-                cx.cache,
-                reg_types,
-                max_reg,
-                blocks,
-                loop_mask,
-                insns,
-                call_sites,
-                reg_reads,
-                reg_defs,
-                reg_uses,
-                exceptions,
-                layout,
-                ptr,
-                regs_base,
-                &mut cx.ics.append_ics,
-                cx.scoped_hoists,
-            );
-            hoist::emit_pure_loop_append_hoist(
-                cx.builder,
-                cx.cache,
-                reg_types,
-                max_reg,
-                blocks,
-                loop_mask,
-                insns,
-                call_sites,
-                reg_reads,
-                exceptions,
-                layout,
-                ptr,
-                regs_base,
-                &mut cx.ics.append_ics,
-                cx.scoped_hoists,
-            );
+            if !cx.is_aot() {
+                hoist::emit_pure_loop_index_get_hoist(
+                    cx.builder,
+                    cx.cache,
+                    reg_types,
+                    max_reg,
+                    blocks,
+                    loop_mask,
+                    insns,
+                    call_sites,
+                    reg_reads,
+                    reg_defs,
+                    reg_uses,
+                    exceptions,
+                    layout,
+                    ptr,
+                    regs_base,
+                    &mut cx.ics.append_ics,
+                    cx.scoped_hoists,
+                );
+                hoist::emit_pure_loop_append_hoist(
+                    cx.builder,
+                    cx.cache,
+                    reg_types,
+                    max_reg,
+                    blocks,
+                    loop_mask,
+                    insns,
+                    call_sites,
+                    reg_reads,
+                    exceptions,
+                    layout,
+                    ptr,
+                    regs_base,
+                    &mut cx.ics.append_ics,
+                    cx.scoped_hoists,
+                );
+            }
         }
     }
 }

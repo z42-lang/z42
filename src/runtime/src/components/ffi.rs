@@ -31,6 +31,29 @@ pub unsafe extern "C" fn z42_component_register_shared(
     }
 }
 
+/// Register a statically linked AOT package image descriptor for process-wide discovery.
+///
+/// # Safety
+/// `desc` and all code/tables it references must obey the same-build AOT ABI and remain valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn z42_aot_register_static(
+    desc: *const super::abi::Z42AotImageDescriptor,
+) -> ComponentStatus {
+    if desc.is_null() {
+        return ComponentStatus::INVALID_ARGUMENT;
+    }
+    match std::panic::catch_unwind(|| unsafe { super::aot::register_static_aot_image(desc) }) {
+        Ok(Ok(())) => ComponentStatus::OK,
+        Ok(Err(_)) | Err(_) => ComponentStatus::ERROR,
+    }
+}
+
+/// Clear statically registered AOT image descriptors.
+#[unsafe(no_mangle)]
+pub extern "C" fn z42_aot_clear_static() {
+    let _ = std::panic::catch_unwind(super::aot::clear_static_aot_images);
+}
+
 /// Compatibility entry point; platforms and workloads register their selected
 /// static components explicitly via `z42_component_register_static`.
 #[unsafe(no_mangle)]

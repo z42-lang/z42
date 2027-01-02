@@ -34,6 +34,12 @@ fn jit_available(ctx: &VmContext) -> bool {
         || execution_available(ExecutionRole::Optimizing)
 }
 
+fn aot_available(ctx: &VmContext) -> bool {
+    use crate::components::api::{execution_available, execution_registered, ExecutionRole};
+    execution_registered(ctx, crate::zpkg::ExecMode::Aot)
+        || execution_available(ExecutionRole::Aot)
+}
+
 pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
     let mut defaults = VmExtensions::new();
     // Cache logical resolutions per VM; loader/code retains images independently.
@@ -56,6 +62,7 @@ pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
         report_on_exit,
         interp_available,
         jit_available,
+        aot_available,
     });
     // The service owns only Rust arguments, never the core, so this sharing cannot form a cycle.
     let application = super::app_state::state_for_vm();

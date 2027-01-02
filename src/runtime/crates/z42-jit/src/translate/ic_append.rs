@@ -92,13 +92,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 self.ptr,
                 flags,
                 ic_addr,
-                crate::compiler::JitAppendIc::READY_PTR_OFFSET,
+                crate::ic::JitAppendIc::READY_PTR_OFFSET,
             );
             let epoch_ptr = self.builder.ins().load(
                 self.ptr,
                 flags,
                 ic_addr,
-                crate::compiler::JitAppendIc::EPOCH_PTR_OFFSET,
+                crate::ic::JitAppendIc::EPOCH_PTR_OFFSET,
             );
             let ready = self.builder.ins().atomic_load(types::I32, flags, ready_ptr);
             let epoch = self.builder.ins().atomic_load(types::I32, flags, epoch_ptr);
@@ -231,10 +231,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             return;
         }
 
-        let ic_box = Box::new(crate::compiler::JitAppendIc::new(
-            crate::compiler::CALL_IC_APPEND,
+        let ic_box = Box::new(crate::ic::JitAppendIc::new(
+            crate::ic::CALL_IC_APPEND,
         ));
-        let ic_ptr: *const crate::compiler::JitAppendIc = &*ic_box;
+        let ic_ptr: *const crate::ic::JitAppendIc = &*ic_box;
         self.ics.append_ics.push(ic_box);
 
         let flags = MemFlagsData::trusted();
@@ -278,13 +278,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.ptr,
             flags,
             ic_addr,
-            crate::compiler::JitAppendIc::READY_PTR_OFFSET,
+            crate::ic::JitAppendIc::READY_PTR_OFFSET,
         );
         let epoch_ptr = self.builder.ins().load(
             self.ptr,
             flags,
             ic_addr,
-            crate::compiler::JitAppendIc::EPOCH_PTR_OFFSET,
+            crate::ic::JitAppendIc::EPOCH_PTR_OFFSET,
         );
         let ready = self.builder.ins().atomic_load(types::I32, flags, ready_ptr);
         let epoch = self.builder.ins().atomic_load(types::I32, flags, epoch_ptr);

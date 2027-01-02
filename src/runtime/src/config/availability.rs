@@ -25,6 +25,7 @@ use super::knobs::*;
 /// 的期望列表对账，加 feature 忘了同步这里就会红。
 pub(crate) const KNOWN_FEATURES: &[&str] = &[
     "android",
+    "aot",
     "bundled-compression",
     "dhat-heap",
     "interp-only",
@@ -41,6 +42,7 @@ pub(crate) const KNOWN_FEATURES: &[&str] = &[
 pub(crate) fn feature_enabled(name: &str) -> bool {
     match name {
         "android" => cfg!(feature = "android"),
+        "aot" => cfg!(z42_aot_supported) && cfg!(any(feature = "aot", feature = "shared-core")),
         "bundled-compression" => cfg!(feature = "bundled-compression"),
         "dhat-heap" => cfg!(feature = "dhat-heap"),
         "interp-only" => cfg!(feature = "interp-only"),

@@ -6,12 +6,11 @@ use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData};
 use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
-use cranelift_jit::JITModule;
 use cranelift_module::Module as CraneliftModule;
-use z42_rs::engine::layout::VmLayout;
 use z42_rs::engine::ir::{AbiStr, IrAuxSite, IrFunction, IrInsn, IrType};
+use z42_rs::engine::layout::VmLayout;
 
-pub(crate) use crate::imports::HelperIds;
+pub use crate::imports::HelperIds;
 use reg_access::{
     load_payload, load_payload_i64, load_tag, reg_addr, store_const_tag, store_tag_const,
     store_tagged, RegCache, TAG_BOOL, TAG_CHAR, TAG_F64, TAG_FUNCREF, TAG_I64, TAG_NULL, TAG_STR,
@@ -38,15 +37,18 @@ mod array_layout;
 mod object_layout;
 mod obj_new;
 mod object;
+mod object_ic;
 mod structs;
 mod term;
 mod str_intrinsics;
-mod native_mem; mod num_intrinsics;
+mod native_mem;
+mod num_intrinsics;
 mod barrier;
 mod field_ic;
 mod ic_append;
 mod ic_guarded_field;
 mod ic_index_get;
+mod ic_index_get_vcall;
 mod ic_key_get;
 mod ic_vcall;
 mod ic_vcall_expr;
@@ -54,7 +56,7 @@ mod static_field;
 
 mod control;
 mod analysis;
-mod frame_masks;
+mod analysis_masks;
 mod liveness;
 mod reg_var;
 mod predicates;
@@ -63,65 +65,37 @@ mod emit_fc;
 mod helper_refs;
 mod insn_dispatch;
 
-use control::*;
 use analysis::*;
-use frame_masks::*;
-use reg_var::*;
-use predicates::*;
-use emit_int::*;
+use analysis_masks::should_enable_direct_call_ic;
+use control::*;
 use emit_fc::*;
+use emit_int::*;
+use predicates::*;
+use reg_var::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EntryMode {
+pub enum EntryMode {
     Normal,
     Osr(usize),
     AsyncResume,
 }
 
-fn is_legacy_suspend_follower(next: Option<&IrInsn>, aux_sites: &[IrAuxSite]) -> bool {
-    if let Some(IrInsn::Builtin { site, .. }) = next {
-        if let IrAuxSite::Builtin { name, .. } = aux_sites[*site as usize] {
-            let s = unsafe { name.as_str() };
-            return s == "__async_suspend" || s == "__sync_await";
-        }
-    }
-    false
-}
-
-fn is_resume_site(instr: &IrInsn, next: Option<&IrInsn>, aux_sites: &[IrAuxSite]) -> bool {
-    match *instr {
-        IrInsn::Builtin { site, .. } => {
-            if let IrAuxSite::Builtin { name, .. } = aux_sites[site as usize] {
-                let s = unsafe { name.as_str() };
-                if s == "__async_suspend" || s == "__await_task" {
-                    return true;
-                }
-                if s == "__sync_await" || native_mem::is_inline_native_mem_builtin(s) || num_intrinsics::is_inline_num_builtin(s) {
-                    return false;
-                }
-            }
-            !is_legacy_suspend_follower(next, aux_sites)
-        }
-        IrInsn::Call { .. } | IrInsn::VCall { .. } | IrInsn::CallIndirect { .. } => {
-            !is_legacy_suspend_follower(next, aux_sites)
-        }
-        _ => false,
-    }
-}
-
-pub(crate) fn translate_function(
-    jit: &mut JITModule,
+#[allow(clippy::too_many_arguments)]
+pub fn translate_function<M: CraneliftModule>(
+    module: &mut M,
     ctx: &mut Context,
     fb_ctx: &mut FunctionBuilderContext,
     helper_ids: &HelperIds,
     layout: &VmLayout,
-    ics: &mut crate::compiler::IcArena,
+    ics: &mut crate::ic::IcArena,
+    mut rodata: Option<&mut crate::rodata::AotRodataPool>,
     func: &IrFunction,
     entry_mode: EntryMode,
     debug_promote: bool,
 ) -> Result<(Vec<(u32, u32)>, [u64; 2]), String> {
     debug_assert_eq!(layout.value_stride, reg_access::VALUE_STRIDE);
 
+    let is_aot = rodata.is_some();
     let func_name = unsafe { func.name.as_str() };
     let reg_types = unsafe { func.reg_types() };
     let blocks = unsafe { func.blocks() };
@@ -145,7 +119,8 @@ pub(crate) fn translate_function(
     }
 
     let (resume_sites, suspend_site_count) = if entry_mode == EntryMode::AsyncResume {
-        let (sites, suspend_count) = control::collect_resume_sites(blocks, insns, aux_sites, exceptions);
+        let (sites, suspend_count) =
+            control::collect_resume_sites(blocks, insns, aux_sites, exceptions);
         if sites.is_empty() {
             return Err(format!("JIT: async resume for `{func_name}` has zero suspend sites"));
         }
@@ -154,15 +129,18 @@ pub(crate) fn translate_function(
         (Vec::new(), 0)
     };
 
-    let barrier = if !func.barrier_mode_ptr.is_null() && !func.barrier_promo_ptr.is_null() {
+    let barrier = if !is_aot
+        && !func.barrier_mode_ptr.is_null()
+        && !func.barrier_promo_ptr.is_null()
+    {
         Some((func.barrier_mode_ptr, func.barrier_promo_ptr))
     } else {
         None
     };
 
-    let ptr = jit.target_config().pointer_type();
+    let ptr = module.target_config().pointer_type();
 
-    let mut cl_sig = jit.make_signature();
+    let mut cl_sig = module.make_signature();
     cl_sig.params.push(AbiParam::new(ptr));
     cl_sig.params.push(AbiParam::new(ptr));
     if entry_mode == EntryMode::AsyncResume {
@@ -203,6 +181,7 @@ pub(crate) fn translate_function(
         .map(|b| matches!(b.terminator, z42_rs::engine::ir::IrTerm::Throw { .. }))
         .collect();
     let (enable_direct_call_ic, allow_non_loop_direct_calls) = should_enable_direct_call_ic(
+        is_aot,
         (need & (helper_refs::F_CALL | helper_refs::F_VCALL | helper_refs::F_OBJ_NEW)) != 0,
         func_name,
         func.max_reg,
@@ -214,9 +193,8 @@ pub(crate) fn translate_function(
         vcall_sites,
         aux_sites,
     );
-
     let (sig_jit_fn, direct_call_frame_slot) = if enable_direct_call_ic {
-        let mut s = jit.make_signature();
+        let mut s = module.make_signature();
         s.params.push(AbiParam::new(ptr));
         s.params.push(AbiParam::new(ptr));
         s.returns.push(AbiParam::new(types::I8));
@@ -230,8 +208,9 @@ pub(crate) fn translate_function(
     } else {
         (None, None)
     };
-    let first_local = (func.param_count as usize)
-        .saturating_add(usize::from((func.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_SRET) != 0));
+    let first_local = (func.param_count as usize).saturating_add(usize::from(
+        (func.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_SRET) != 0,
+    ));
     let frame_len_normal = (func.max_reg as usize + 1).max(first_local);
     let local_count_normal = if entry_mode == EntryMode::Normal {
         frame_len_normal.saturating_sub(first_local)
@@ -266,7 +245,10 @@ pub(crate) fn translate_function(
         vcall_sites,
         aux_sites,
     );
-    let allow_vcall_br_forward = entry_mode != EntryMode::AsyncResume
+    let (addr_taken_regs, may_hold_ref) =
+        compute_ref_and_addr_regs(func.max_reg as usize, insns);
+    let allow_vcall_br_forward = !is_aot
+        && entry_mode != EntryMode::AsyncResume
         && layout.vcall_prim_i64_id != 0
         && layout.vcall_prim_i64_id != layout.unresolved_token;
     let bool_mem_needed = compute_bool_mem_needed(
@@ -317,9 +299,8 @@ pub(crate) fn translate_function(
     } else {
         local_count_normal > 8
     };
-
     let helpers = helper_refs::DeclaredHelpers::declare(
-        jit,
+        module,
         builder.func,
         helper_ids,
         need,
@@ -393,8 +374,6 @@ pub(crate) fn translate_function(
     } else {
         None
     };
-    let (addr_taken_regs, may_hold_ref) =
-        analysis::compute_ref_and_addr_regs(func.max_reg as usize, insns);
     let dom_int_consts = DominatingIntConsts::compute(
         reg_types,
         func.max_reg as usize,
@@ -407,7 +386,15 @@ pub(crate) fn translate_function(
     let mut block_int_consts: Vec<Option<i64>> =
         vec![None; reg_types.len().max(func.max_reg as usize + 1)];
     let any_promoted = promoted.iter().any(|&p| p);
-    let promoted_liveness = liveness::PromotedLiveness::compute(&promoted, blocks, insns, exceptions, call_sites, vcall_sites, aux_sites);
+    let promoted_liveness = liveness::PromotedLiveness::compute(
+        &promoted,
+        blocks,
+        insns,
+        exceptions,
+        call_sites,
+        vcall_sites,
+        aux_sites,
+    );
     let mut live_scratch: Vec<u64> = Vec::new();
     if debug_promote {
         let cnt = promoted.iter().filter(|&&p| p).count();
@@ -508,8 +495,15 @@ pub(crate) fn translate_function(
     let pred_counts = term::compute_pred_counts(blocks, entry_mode);
     let mut skipped_blocks = vec![false; blocks.len()];
     let allow_if_convert = exceptions.is_empty() && entry_mode != EntryMode::AsyncResume;
-    let (bce_by_pre, bce_by_body) =
-        bce::compute_bce_loops(blocks, insns, exceptions, reg_types, &reg_defs, strs, entry_mode);
+    let (bce_by_pre, bce_by_body) = bce::compute_bce_loops(
+        blocks,
+        insns,
+        exceptions,
+        reg_types,
+        &reg_defs,
+        strs,
+        entry_mode,
+    );
     let mut fast_targets = if bce_by_pre.values().any(|b| b.body_idx != b.latch_idx) {
         cl_blocks.clone()
     } else {
@@ -520,8 +514,10 @@ pub(crate) fn translate_function(
             *target = builder.create_block();
         }
     }
-    let mut bce_fast_blocks: std::collections::HashMap<usize, (cranelift_codegen::ir::Block, Vec<u32>)> =
-        std::collections::HashMap::new();
+    let mut bce_fast_blocks: std::collections::HashMap<
+        usize,
+        (cranelift_codegen::ir::Block, Vec<u32>),
+    > = std::collections::HashMap::new();
 
     let mut next_resume_site = 0usize;
     for (block_idx, block) in blocks.iter().enumerate() {
@@ -569,7 +565,10 @@ pub(crate) fn translate_function(
         let slice = &insns[start..end];
 
         block_int_consts.fill(None);
-        let bce_fast_pair = bce_fast_blocks.get(&block_idx).cloned().zip(bce_by_body.get(&block_idx));
+        let bce_fast_pair = bce_fast_blocks
+            .get(&block_idx)
+            .cloned()
+            .zip(bce_by_body.get(&block_idx));
         let num_passes = if bce_fast_pair.is_some() { 2 } else { 1 };
 
         for pass in 0..num_passes {
@@ -619,6 +618,7 @@ pub(crate) fn translate_function(
                 None
             };
             let mut cache = RegCache::new(reg_types);
+            let mut bound_rodata = rodata.as_deref_mut().map(|pool| pool.bind(module));
             let mut cx = TxCtx {
                 builder: &mut builder,
                 cache: &mut cache,
@@ -636,6 +636,9 @@ pub(crate) fn translate_function(
                 strs,
                 layout,
                 ics,
+                rodata: bound_rodata
+                    .as_mut()
+                    .map(|b| b as &mut dyn crate::rodata::RodataEmitter),
                 barrier,
                 promoted: &promoted,
                 promoted_liveness: &promoted_liveness,
@@ -644,9 +647,11 @@ pub(crate) fn translate_function(
                 reg_defs: &reg_defs,
                 first_local: first_local as u32,
                 max_reg: func.max_reg,
-                // Only internal forward edges use cloned targets. The latch
-                // keeps its normal exit and redirects only the backedge.
-                cl_blocks: if is_bce_fast && cur_bce_back.is_none() { &fast_targets } else { &cl_blocks },
+                cl_blocks: if is_bce_fast && cur_bce_back.is_none() {
+                    &fast_targets
+                } else {
+                    &cl_blocks
+                },
                 regs_base,
                 frame_val,
                 ctx_val,
@@ -766,6 +771,7 @@ pub(crate) fn translate_function(
                 hr_check_safepoint_slow: helpers.hr_check_safepoint_slow,
                 hr_fatal_pending: helpers.hr_fatal_pending,
                 bool_mem_needed: &bool_mem_needed,
+                addr_taken_regs: &addr_taken_regs,
                 may_hold_ref: &may_hold_ref,
                 dom_int_consts: &dom_int_consts,
                 block_int_consts: &mut block_int_consts,
@@ -961,18 +967,20 @@ pub(crate) fn translate_function(
             } else {
                 None
             };
-            cx.bce_pre_target = bce_pre_owned
-                .as_ref()
-                .map(|(bce, fast_blk, extra)| (*bce, *fast_blk, extra.as_slice()));
+            cx.bce_pre_target = bce_pre_owned;
             cx.local_i = block.insns_len as usize;
             cx.tr_terminator(block.terminator)?;
         }
     }
 
     builder.seal_all_blocks();
-    builder.finalize(jit.target_config());
+    builder.finalize(module.target_config());
     Ok((resume_sites, gc_root_mask))
 }
+
+#[cfg(test)]
+#[path = "test_compiler_tests.rs"]
+mod test_compiler;
 
 #[cfg(test)]
 #[path = "translate_tests.rs"]

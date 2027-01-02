@@ -24,7 +24,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             IrType, GUARDED_EXCLUDE_APPEND, GUARDED_EXCLUDE_FIELD_GET, GUARDED_EXCLUDE_INDEX_GET,
             GUARDED_EXCLUDE_KEY_GET,
         };
-        if self.is_throw_block[self.block_idx]
+        if self.is_aot()
+            || self.is_throw_block[self.block_idx]
             || cs.mta.len != 0
             || !cs.direct_reader.entry.is_null()
             || !(1..=2).contains(&args_slice.len())
@@ -69,7 +70,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             return None;
         }
-        // 1-arg call (`this`)
         if self.in_loop[self.block_idx]
             && dst_read
             && matches!(
@@ -103,6 +103,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             cs.linear_offset,
                         );
                     });
+                } else if self.is_aot() {
+                    self.emit_call_helper(
+                        dst,
+                        cs.func,
+                        cs.args,
+                        cs.mta,
+                        cs.method_id,
+                        cs.token_ptr,
+                        cs.linear_offset,
+                    );
                 } else if let Some(kind) = self.select_guarded_call_kind(dst, &cs, args_slice) {
                     match kind {
                         GuardedCallKind::Append => self.emit_guarded_append_ic(
@@ -399,7 +409,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         method_id: u32,
         token_ptr: *const c_void,
         linear_offset: u32,
-        append_ic_ptr: *const crate::compiler::JitAppendIc,
+        append_ic_ptr: *const crate::ic::JitAppendIc,
     ) {
         let ret = self.emit_call_append_helper_raw(
             dst,
@@ -433,8 +443,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         method_id: u32,
         token_ptr: *const c_void,
         linear_offset: u32,
-        append_ic_ptr: *const crate::compiler::JitAppendIc,
-        direct_ic_ptr: *const crate::compiler::JitDirectCallIc,
+        append_ic_ptr: *const crate::ic::JitAppendIc,
+        direct_ic_ptr: *const crate::ic::JitDirectCallIc,
     ) -> cranelift_codegen::ir::Value {
         self.spill_promoted_regs_slice(unsafe { args.as_slice() });
         let d = self.ri(dst);
@@ -537,4 +547,3 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 #[cfg(test)]
 #[path = "call_tests.rs"]
 mod call_tests;
-

@@ -164,7 +164,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         {
             return self.field_get_slow(dst, obj, field_name, ic);
         }
-        let cell = InlineCell::of_reg(self.reg_types, dst, self.layout).filter(|_| !ic.is_null());
+        let cell = InlineCell::of_reg(self.reg_types, dst, self.layout)
+            .filter(|_| !self.is_aot() && !ic.is_null());
         let Some(cell) = cell else {
             return self.field_get_slow(dst, obj, field_name, ic);
         };
@@ -236,10 +237,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .band_imm_u(raw, self.layout.ref_word_kind_mask as i64);
-        let table = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+        let table = self.kind_to_value_tag_table();
         let tag_addr = self.builder.ins().iadd(table, kind);
         let tag = self.builder.ins().load(types::I8, flags, tag_addr, 0);
         let tag_w = self.builder.ins().uextend(types::I32, tag);
@@ -277,7 +275,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let [obj] = args_slice else {
             return self.emit_call_helper(dst, func, args, mta, method_id, token_ptr, linear_offset);
         };
-        if !FIELD_IC_SUPPORTED || mta.len != 0 || reader.entry.is_null() {
+        if !FIELD_IC_SUPPORTED || self.is_aot() || mta.len != 0 || reader.entry.is_null() {
             return self.emit_call_helper(dst, func, args, mta, method_id, token_ptr, linear_offset);
         }
         let Some(cell) = InlineCell::of_reg(self.reg_types, dst, self.layout) else {
@@ -398,7 +396,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     ) {
         let barrier = self.barrier;
         let cell = InlineCell::of_reg(self.reg_types, val, self.layout)
-            .filter(|_| !ic.is_null())
+            .filter(|_| !self.is_aot() && !ic.is_null())
             .filter(|c| matches!(c, InlineCell::Prim(_)) || barrier.is_some());
         let Some(cell) = cell else {
             self.spill_promoted_reg(val);

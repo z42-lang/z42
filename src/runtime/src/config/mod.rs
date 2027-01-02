@@ -303,6 +303,12 @@ pub struct RuntimeConfig {
     pub stackalloc: Option<String>,
     /// `Z42_DEBUG_SYMBOLS` — 运行时 `.zsym` 调试符号侧车探测策略（`auto` | `off`）。
     pub debug_symbols: Option<String>,
+    /// `Z42_AOT_AR` — `--compile-aot --emit staticlib` 静态归档工具路径覆盖。
+    pub aot_ar: Option<String>,
+    /// `Z42_AOT_CC` — `--compile-aot --emit shared` C 编译器/链接器驱动覆盖。
+    pub aot_cc: Option<String>,
+    /// `Z42_AOT_FALLBACK` — AOT 模式下缺失 AOT 镜像或函数的回退引擎（`auto` | `jit` | `interp`）。
+    pub aot_fallback: Option<String>,
 
     // ── complete-runtime-settings P1: provenance ─────────────────────────
     /// 每个旋钮的生效值 + 来源层 + 被丢弃的值。由 [`RuntimeConfig::resolve_with`]
@@ -358,6 +364,9 @@ impl Default for RuntimeConfig {
             task_dump: false,
             stackalloc: None,
             debug_symbols: None,
+            aot_ar: None,
+            aot_cc: None,
+            aot_fallback: None,
             resolved: Vec::new(),
         }
     }
@@ -550,6 +559,9 @@ impl RuntimeConfig {
             task_dump:           parse_bool_knob(&get, "Z42_TASK_DUMP"),
             stackalloc:          get("Z42_STACKALLOC"),
             debug_symbols:       get("Z42_DEBUG_SYMBOLS"),
+            aot_ar:              get("Z42_AOT_AR"),
+            aot_cc:              get("Z42_AOT_CC"),
+            aot_fallback:        get("Z42_AOT_FALLBACK"),
 
             resolved: res.knobs.clone(),
         }

@@ -1,4 +1,4 @@
-//! Cold `ref` parameter CopyIn / WriteBack and active writeback tracking for `z42-jit`.
+//! Cold `ref` parameter CopyIn / WriteBack and active writeback tracking shared by `z42-jit` and `z42-aot`.
 //!
 //! Normal non-`ref` calls check `param_count` parameter tags inline in `call_entry` and
 //! never enter this module. When a `Value::Ref` (`value_tag::REF`) parameter is present:
@@ -16,12 +16,12 @@ use z42_abi::types::{
     value_tag, AbiCallArgs, AbiCallArgsKind, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind,
     AbiRefWriteback, AbiValue, ThreadHandle,
 };
-use z42_rs::engine::ir::{IrAuxSite, IrFunction, IrInsn};
-use z42_rs::engine::layout::NativeFrame;
-use z42_rs::engine::services::RefOpKind;
+use crate::engine::ir::{IrAuxSite, IrFunction, IrInsn};
+use crate::engine::layout::NativeFrame;
+use crate::engine::services::RefOpKind;
 
-use super::frame::{enter_compiled, FnEntry, NativeOutcome};
-use super::state::JitRuntime;
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{enter_compiled, FnEntry, NativeOutcome};
 
 struct ActiveRefEntry {
     frame: *const NativeFrame,
@@ -58,10 +58,13 @@ impl Drop for ActiveRefGuard {
 
 /// Inspect active `AbiRefWriteback` entries registered for `frame` during a colorless
 /// direct-call suspension (`jit_capture_direct_suspend`).
-pub(crate) unsafe fn with_active_ref_writebacks<R>(
+///
+/// # Safety
+/// `frame` must be a pointer compared against currently active native frames on this thread.
+pub unsafe fn with_active_ref_writebacks<T>(
     frame: *const NativeFrame,
-    f: impl FnOnce(&[AbiRefWriteback]) -> R,
-) -> R {
+    f: impl FnOnce(&[AbiRefWriteback]) -> T,
+) -> T {
     ACTIVE_REF_FRAMES.with(|cell| {
         let stack = cell.borrow();
         for entry in stack.iter().rev() {
@@ -82,7 +85,7 @@ pub(crate) unsafe fn with_active_ref_writebacks<R>(
 
 /// True if `ir` contains explicit async suspension builtins (`__async_suspend`,
 /// `__await_task`, or `__sync_await`).
-pub(crate) fn ir_has_async_builtin(ir: &IrFunction) -> bool {
+pub fn ir_has_async_builtin(ir: &IrFunction) -> bool {
     let insns = unsafe { ir.insns() };
     let aux_sites = unsafe { ir.aux_sites() };
     for ins in insns {
@@ -99,8 +102,11 @@ pub(crate) fn ir_has_async_builtin(ir: &IrFunction) -> bool {
 }
 
 /// True if any argument referenced by `args` carries `value_tag::REF`.
+///
+/// # Safety
+/// Non-null pointers inside `args` must reference valid slices for their reported lengths.
 #[inline]
-pub(crate) unsafe fn call_args_has_ref(args: &AbiCallArgs) -> bool {
+pub unsafe fn call_args_has_ref(args: &AbiCallArgs) -> bool {
     let values = if args.values_ptr.is_null() || args.values_len == 0 {
         &[]
     } else {
@@ -135,8 +141,11 @@ pub(crate) unsafe fn call_args_has_ref(args: &AbiCallArgs) -> bool {
 }
 
 /// True if any register index in `args_ptr[0..argc]` holds `value_tag::REF` in `regs`.
+///
+/// # Safety
+/// When `argc > 0` and `!args_ptr.is_null()`, `args_ptr` must reference `argc` valid `u32` indices.
 #[inline]
-pub(crate) unsafe fn reg_indices_have_ref(
+pub unsafe fn reg_indices_have_ref(
     regs: &[AbiValue],
     args_ptr: *const u32,
     argc: usize,
@@ -151,18 +160,22 @@ pub(crate) unsafe fn reg_indices_have_ref(
 }
 
 /// Delegate an explicit-async function call carrying `ref` arguments to Core's baseline engine.
+///
+/// # Safety
+/// `ctx` must be a live Core `VmContext`, and `entry` / `args` must be valid on `ctx`.
 #[cold]
 #[inline(never)]
-pub(crate) unsafe fn invoke_baseline_with_refs(
-    rt: &JitRuntime,
+pub unsafe fn invoke_baseline_with_refs<R: NativeEngineRuntime>(
+    rt: &R,
     ctx: ThreadHandle,
     entry: &FnEntry,
     args: &AbiCallArgs,
     mta: AbiOpaqueSpan,
 ) -> NativeOutcome {
+    let svc = rt.services();
     let mut out = AbiExecOutcome::VOID;
     let st = unsafe {
-        (rt.services.dispatch.invoke_baseline)(ctx, rt.module, entry.func, args, mta, &mut out)
+        (svc.dispatch.invoke_baseline)(ctx, rt.module(), entry.func, args, mta, &mut out)
     };
     if st != ComponentStatus::OK {
         return NativeOutcome::InternalError;
@@ -172,7 +185,7 @@ pub(crate) unsafe fn invoke_baseline_with_refs(
         AbiOutcomeKind::ReturnedValue => NativeOutcome::Returned(Some(out.value)),
         AbiOutcomeKind::Suspended => NativeOutcome::Suspended,
         AbiOutcomeKind::Thrown => {
-            unsafe { (rt.services.frame.set_exception)(ctx, out.value) };
+            unsafe { (svc.frame.set_exception)(ctx, out.value) };
             NativeOutcome::Threw
         }
         AbiOutcomeKind::InternalError => NativeOutcome::InternalError,
@@ -221,14 +234,19 @@ impl InlineWritebacks {
 }
 
 /// Cold activation path for compiled functions receiving at least one `Value::Ref` argument.
+///
+/// # Safety
+/// `ctx` must be a live Core `VmContext`, and `entry` / `frame` must be valid on `ctx`.
 #[cold]
 #[inline(never)]
-pub(crate) unsafe fn call_entry_with_refs(
-    rt: &JitRuntime,
+pub unsafe fn call_entry_with_refs<R: NativeEngineRuntime>(
+    rt: &R,
     ctx: ThreadHandle,
     entry: &FnEntry,
     frame: &mut NativeFrame,
 ) -> NativeOutcome {
+    let svc = rt.services();
+    let module = rt.module();
     let n = entry.param_count.min(frame.regs.len);
     let mut wbs = InlineWritebacks::new();
     for i in 0..n {
@@ -237,9 +255,9 @@ pub(crate) unsafe fn call_entry_with_refs(
             let idx = v.payload as u32;
             let mut ref_fid = (v.payload >> 32) as u32;
             let mut deref_val = AbiValue::NULL;
-            let mut req = z42_rs::engine::services::AbiRefOpReq::new(RefOpKind::CopyIn, &mut ref_fid);
+            let mut req = crate::engine::services::AbiRefOpReq::new(RefOpKind::CopyIn, &mut ref_fid);
             req.slot_or_idx = idx;
-            let st = unsafe { (rt.services.structs.ref_op)(ctx, rt.module, &req, &mut deref_val) };
+            let st = unsafe { (svc.structs.ref_op)(ctx, module, &req, &mut deref_val) };
             if st != ComponentStatus::OK {
                 return NativeOutcome::InternalError;
             }
@@ -254,7 +272,7 @@ pub(crate) unsafe fn call_entry_with_refs(
 
     let outcome = {
         let _active = ActiveRefGuard::push(frame as *const NativeFrame, wbs.as_slice());
-        unsafe { enter_compiled(rt, ctx, entry.code_ptr(), entry.func, frame, true) }
+        unsafe { enter_compiled(svc, module, ctx, entry.code_ptr(), entry.func, frame, true) }
     };
 
     if matches!(outcome, NativeOutcome::Returned(_) | NativeOutcome::Threw) {
@@ -270,11 +288,11 @@ pub(crate) unsafe fn call_entry_with_refs(
                 AbiValue::NULL
             };
             let mut req =
-                z42_rs::engine::services::AbiRefOpReq::new(RefOpKind::WriteBack, &mut ref_fid);
+                crate::engine::services::AbiRefOpReq::new(RefOpKind::WriteBack, &mut ref_fid);
             req.slot_or_idx = idx;
             req.a = final_val;
             let st = unsafe {
-                (rt.services.structs.ref_op)(ctx, rt.module, &req, core::ptr::null_mut())
+                (svc.structs.ref_op)(ctx, module, &req, core::ptr::null_mut())
             };
             if st != ComponentStatus::OK {
                 return NativeOutcome::InternalError;

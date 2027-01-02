@@ -294,7 +294,7 @@ fn absent_registered_backend_is_an_explicit_error() {
     assert!(registry.invoke_mode(ExecMode::Jit, &ctx, &m, &m.functions[0], &[])
         .unwrap_err().to_string().contains("JIT backend unavailable"));
     assert!(registry.invoke_mode(ExecMode::Aot, &ctx, &m, &m.functions[0], &[])
-        .unwrap_err().to_string().contains("not implemented"));
+        .unwrap_err().to_string().contains("AOT backend unavailable"));
 }
 
 struct ProbeTier { id: usize, dropped: Arc<AtomicUsize> }

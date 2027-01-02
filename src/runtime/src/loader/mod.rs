@@ -72,7 +72,10 @@ mod file_resolver;
 pub use file_resolver::{FileKind, FileResolver};
 mod prelude;
 pub(crate) mod program;
-pub(crate) use program::{prepare_program_availability, prepare_startup, StartupPackages};
+pub(crate) use program::{
+    parse_content_hash_16, prepare_program_availability, prepare_startup, AotEntryPackage,
+    AotPackageUnit, StartupPackages,
+};
 pub use decode::{decode_program_file, decode_program_bytes, build_block_indices};
 pub(crate) use decode::decode_program_bytes_cached;
 

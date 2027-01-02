@@ -183,13 +183,13 @@ fn closing_programs_retires_timer_workers_and_isolates_cancellation_callbacks() 
 }
 
 #[test]
-fn unsupported_mode_fails_before_execution() {
+fn unattached_aot_mode_fails_before_execution() {
     let program = program(ExecMode::Aot, false);
     assert!(program
         .run_entry(None)
         .unwrap_err()
         .to_string()
-        .contains("AOT mode is not implemented"));
+        .contains("AOT backend unavailable"));
 }
 
 #[cfg(not(all(feature = "jit", z42_jit_supported)))]

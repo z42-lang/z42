@@ -1,0 +1,20 @@
+[package]
+name = "z42-aot"
+version.workspace = true
+edition = "2021"
+description = "Ahead-of-Time native execution runtime component for the z42 VM (pure C ABI, zero Cranelift, zero z42 Core linkage)"
+
+[lib]
+name = "z42_aot"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+z42-abi = { path = "../z42-abi" }
+z42-rs  = { path = "../z42-rs", default-features = false, features = ["native-rt"] }
+
+[features]
+default = ["aot"]
+aot = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

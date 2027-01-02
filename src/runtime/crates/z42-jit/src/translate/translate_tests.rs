@@ -1,4 +1,4 @@
-use crate::compiler::LazyCompiler;
+use crate::translate::test_compiler::TestCompiler as LazyCompiler;
 use crate::translate::reg_access::{TAG_BOOL, TAG_I64, TAG_NULL};
 use core::ffi::c_void;
 use z42_rs::engine::ir::{AbiStr, IrBlock, IrCompilerConfig, IrFunction, IrInsn, IrTerm, IrType, IR_VERSION};
@@ -2333,7 +2333,8 @@ fn inline_vcall_packed_hoist_reads_fast_and_falls_back_on_mismatch_stale_and_non
         HelperSymbol::new("jit_vcall_direct", stub_vcall as *const c_void),
         HelperSymbol::new(
             "jit_direct_call_post_cold",
-            crate::helpers::call::jit_direct_call_post_cold as *const c_void,
+            crate::helpers::call::jit_direct_call_post_cold::<super::test_compiler::DummyRuntime>
+                as *const c_void,
         ),
         HelperSymbol::new("jit_capture_direct_suspend", stub_void as *const c_void),
         HelperSymbol::new(
@@ -2936,7 +2937,8 @@ fn non_loop_direct_call_ic_cap_enables_medium_dispatchers() {
         HelperSymbol::new("jit_call_direct", stub_call_direct as *const c_void),
         HelperSymbol::new(
             "jit_direct_call_post_cold",
-            crate::helpers::call::jit_direct_call_post_cold as *const c_void,
+            crate::helpers::call::jit_direct_call_post_cold::<super::test_compiler::DummyRuntime>
+                as *const c_void,
         ),
         HelperSymbol::new("jit_capture_direct_suspend", stub_void as *const c_void),
     ];
@@ -3186,6 +3188,7 @@ fn ref_array_set_inline_and_barrier_fallbacks() {
 
     // 5. SATB marking active: MUST fall back to helper even on young array.
     arr.type_tag = 0;
+    let _ = &arr;
     SATB_MARKING.store(1, Ordering::Relaxed);
     let mut regs = [arr_val, AbiValue::from_i64(0), v_young];
     let (rc, _) = unsafe { invoke(code, &mut regs) };

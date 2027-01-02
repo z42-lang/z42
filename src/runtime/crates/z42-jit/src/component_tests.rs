@@ -5,7 +5,28 @@ fn descriptor_advertises_cabi_build_id_and_optimizing_engine_api() {
     let desc = unsafe { &*z42_jit_init() };
     assert_eq!(desc.build_id, CABI_COMPONENT_BUILD_ID);
     assert_eq!(desc.id, Z42_COMPONENT_ID_JIT);
-    assert_eq!(desc.interfaces.len, 1);
+    #[cfg(feature = "aot-compiler")]
+    {
+        assert_eq!(desc.interfaces.len, 2);
+        let aot_iface = unsafe { *desc.interfaces.data.add(1) };
+        assert_eq!(aot_iface.id, AotCompilerApi::ID);
+        assert_eq!(aot_iface.version, AotCompilerApi::VERSION);
+        let mut comp_out = AbiInterfaceRef::NONE;
+        let st_comp = unsafe {
+            query(
+                core::ptr::null_mut(),
+                AotCompilerApi::ID,
+                AotCompilerApi::VERSION,
+                &mut comp_out,
+            )
+        };
+        assert_eq!(st_comp, ComponentStatus::OK);
+        assert!(!comp_out.api.is_null());
+    }
+    #[cfg(not(feature = "aot-compiler"))]
+    {
+        assert_eq!(desc.interfaces.len, 1);
+    }
     let iface = unsafe { *desc.interfaces.data };
     assert_eq!(iface.id, OptimizingEngineApi::ID);
     assert_eq!(iface.version, OptimizingEngineApi::VERSION);

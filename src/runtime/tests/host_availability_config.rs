@@ -4,7 +4,7 @@ fn availability_queries_do_not_publish_configuration_before_the_host() {
     use z42::{config::{init_runtime_config, runtime_config, RuntimeConfig}, host::{execution_available, ExecMode}};
     let _ = execution_available(ExecMode::Interp);
     let _ = execution_available(ExecMode::Jit);
-    assert!(!execution_available(ExecMode::Aot));
+    let _ = execution_available(ExecMode::Aot);
 
     let mut requested = RuntimeConfig::default();
     requested.native_search_paths = vec!["host-selected-native-directory".into()];

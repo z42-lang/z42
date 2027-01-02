@@ -319,6 +319,7 @@ include = [
     "src/runtime/tests/data/manifest-with-extra-fields.json",
     "src/runtime/tests/data/embedding_hello/**",
     "src/runtime/tests/data/z42_native_e2e/**",
+    "src/runtime/tests/data/aot_e2e/**",
 ]
 select = ["runtime"]
 publish = false
@@ -380,7 +381,7 @@ publish = false
 [[inputs]]
 id = "multi-package-fixture-tools"
 include = ["scripts/src/common/harness/fixture_build.z42"]
-select = ["xtask", "cross-zpkg", "multi-exe"]
+select = ["xtask", "cross-zpkg", "multi-exe", "runtime", "vm"]
 publish = false
 
 [[inputs]]

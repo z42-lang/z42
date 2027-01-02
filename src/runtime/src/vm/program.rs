@@ -162,7 +162,7 @@ pub fn execution_available(mode: ExecMode) -> bool {
     match mode {
         ExecMode::Interp => api::execution_available(ExecutionRole::Baseline),
         ExecMode::Jit => api::execution_available(ExecutionRole::Optimizing),
-        ExecMode::Aot => false,
+        ExecMode::Aot => api::execution_available(ExecutionRole::Aot),
     }
 }
 

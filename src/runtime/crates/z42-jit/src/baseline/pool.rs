@@ -20,6 +20,18 @@ pub(crate) struct Tier0CodeHandle {
     slab_id: u32,
 }
 
+impl Tier0CodeHandle {
+    #[inline]
+    pub(crate) fn slab_id(&self) -> u32 {
+        self.slab_id
+    }
+
+    #[inline]
+    pub(crate) fn from_slab_id(slab_id: u32) -> Self {
+        Self { slab_id }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Tier0PoolStats {
     pub(crate) live_slabs: usize,
@@ -76,8 +88,20 @@ impl Tier0CodePool {
 
     #[inline(always)]
     pub(crate) fn enter_exec(&self) -> Tier0ExecGuard<'_> {
-        self.active_execs.fetch_add(1, Ordering::Acquire);
+        self.enter_exec_raw();
         Tier0ExecGuard { pool: self }
+    }
+
+    #[inline(always)]
+    pub(crate) fn enter_exec_raw(&self) {
+        self.active_execs.fetch_add(1, Ordering::Acquire);
+    }
+
+    #[inline(always)]
+    pub(crate) fn exit_exec_raw(&self) {
+        if self.active_execs.fetch_sub(1, Ordering::Release) == 1 {
+            self.try_reclaim_retired();
+        }
     }
 
     /// Emit raw machine code bytes into a Tier-0 dual-mapped slab, returning

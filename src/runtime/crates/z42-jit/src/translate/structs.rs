@@ -16,7 +16,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 else {
                     return Err("tr_structs: invalid StructAlloc site".to_string());
                 };
-                if !site_ptr.is_null() {
+                if !self.is_aot() && !site_ptr.is_null() {
                     let d = self.ri(dst);
                     let sp = self.builder.ins().iconst(self.ptr, site_ptr as i64);
                     let fast = self.builder.ins().call(
@@ -85,7 +85,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let b = self.ri(base);
                 let k = self.builder.ins().iconst(types::I8, kind as i64);
                 let cp = self.builder.ins().iconst(self.ptr, cache_ptr as i64);
-                if !cache_ptr.is_null() && self.is_promoted(dst) {
+                if !self.is_aot() && !cache_ptr.is_null() && self.is_promoted(dst) {
                     let slot = self.builder.create_sized_stack_slot(
                         cranelift_codegen::ir::StackSlotData::new(
                             cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
@@ -129,7 +129,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.reload_promoted_dst(dst);
                     self.builder.ins().jump(done_blk, &[]);
                     self.builder.switch_to_block(done_blk);
-                } else if !cache_ptr.is_null() {
+                } else if !self.is_aot() && !cache_ptr.is_null() {
                     let fast = self.builder.ins().call(
                         self.hr_struct_field_get_fast,
                         &[self.frame_val, self.ctx_val, d, b, k, cp],
@@ -178,7 +178,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let b = self.ri(base);
                 let k = self.builder.ins().iconst(types::I8, kind as i64);
                 let cp = self.builder.ins().iconst(self.ptr, cache_ptr as i64);
-                if !cache_ptr.is_null() && self.is_promoted(val) {
+                if !self.is_aot() && !cache_ptr.is_null() && self.is_promoted(val) {
                     let promoted_val = read_promoted(self.builder, val);
                     let raw_bits = if self.builder.func.dfg.value_type(promoted_val) == types::F64 {
                         self.builder
@@ -213,7 +213,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 } else {
                     self.spill_promoted_reg(val);
                     let v = self.ri(val);
-                    if !cache_ptr.is_null() {
+                    if !self.is_aot() && !cache_ptr.is_null() {
                         let fast = self.builder.ins().call(
                             self.hr_struct_field_set_fast,
                             &[self.frame_val, self.ctx_val, b, v, k, cp],

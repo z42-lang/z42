@@ -13,11 +13,11 @@ use z42_abi::types::{
 };
 
 use crate::compiler::LazyCompiler;
-use crate::helpers;
-
-use super::frame::{
+use z42_rs::engine::native::engine::NativeEngineRuntime;
+use z42_rs::engine::native::frame::{
     call_entry, enter_compiled, enter_compiled_resume, FnCodeSlot, FnEntry, JitFrame, ResumeEntry,
 };
+use z42_rs::engine::native::helpers;
 use super::tier2::{Tier2Worker, TIER2_DONE, TIER2_IDLE};
 use z42_rs::engine::seg_table::SparseSegTable;
 use super::services::ServiceBundle;
@@ -106,7 +106,7 @@ impl JitRuntime {
         module: ModuleHandle,
         config: AbiTierConfig,
     ) -> Result<Self, String> {
-        let symbols = helpers::helper_symbols(&services);
+        let symbols = helpers::helper_symbols::<Self>(&services);
         let baseline_helpers = crate::baseline::BaselineHelpers::from_services(&services);
         let compiler_cfg = IrCompilerConfig {
             profile: config.profile,
@@ -262,8 +262,9 @@ impl JitRuntime {
                 let compiled_fresh = match slot.entry.set(entry) {
                     Ok(()) => true,
                     Err(dup) => {
-                        if let Some(h) = dup.code.take_tier0_handle() {
-                            self.tier0_pool.release(h);
+                        if let Some(slab_id) = dup.code.take_tier0_slab_id() {
+                            self.tier0_pool
+                                .release(crate::baseline::Tier0CodeHandle::from_slab_id(slab_id));
                         }
                         false
                     }
@@ -500,7 +501,7 @@ impl JitRuntime {
         if let Some(id) = self.id_of_func(ctx, func) {
             if let Some(entry) = self.resolve_fn_by_id(ctx, id) {
                 if !entry.has_async_builtin
-                    || !unsafe { super::ref_args::call_args_has_ref(args) }
+                    || !unsafe { z42_rs::engine::native::ref_args::call_args_has_ref(args) }
                 {
                     let outcome = match unsafe {
                         JitFrame::with_prepared(
@@ -522,7 +523,7 @@ impl JitRuntime {
                             return AbiExecOutcome::INTERNAL_ERROR;
                         }
                     };
-                    return unsafe { outcome.into_abi_outcome(self, ctx) };
+                    return unsafe { outcome.into_abi_outcome(&self.services, ctx) };
                 }
             }
         }
@@ -572,7 +573,7 @@ impl JitRuntime {
         let Some(entry) = entry else {
             return AbiTryStatus::Fallthrough;
         };
-        if entry.has_async_builtin && unsafe { super::ref_args::call_args_has_ref(args) } {
+        if entry.has_async_builtin && unsafe { z42_rs::engine::native::ref_args::call_args_has_ref(args) } {
             return AbiTryStatus::Fallthrough;
         }
         if let Some(fwd_id) = entry.forward {
@@ -627,7 +628,7 @@ impl JitRuntime {
                 return AbiTryStatus::Handled;
             }
         };
-        *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
+        *out_outcome = unsafe { outcome.into_abi_outcome(&self.services, ctx) };
         AbiTryStatus::Handled
     }
 
@@ -662,10 +663,10 @@ impl JitRuntime {
             state.frame_id,
             state.method_type_args,
             |osr_frame| unsafe {
-                enter_compiled(self, ctx, entry.code_ptr(), entry.func, osr_frame, false)
+                enter_compiled(&self.services, self.module, ctx, entry.code_ptr(), entry.func, osr_frame, false)
             },
         );
-        *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
+        *out_outcome = unsafe { outcome.into_abi_outcome(&self.services, ctx) };
         AbiTryStatus::Handled
     }
 
@@ -774,9 +775,9 @@ impl JitRuntime {
             regs_slice,
             state.frame_id,
             state.method_type_args,
-            |frame| unsafe { enter_compiled_resume(self, ctx, entry, frame, site_idx) },
+            |frame| unsafe { enter_compiled_resume(&self.services, ctx, entry, frame, site_idx) },
         );
-        *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
+        *out_outcome = unsafe { outcome.into_abi_outcome(&self.services, ctx) };
         AbiTryStatus::Handled
     }
 }
@@ -793,7 +794,7 @@ fn empty_func_info(unresolved: u32) -> AbiJitFuncInfo {
     }
 }
 
-use super::frame::IrFuncMeta;
+use z42_rs::engine::native::frame::IrFuncMeta;
 
 impl JitRuntime {
     fn try_compile_tier0(
@@ -839,7 +840,7 @@ impl JitRuntime {
         let forward =
             (info.forward_token != self.services.layout.unresolved_token).then_some(info.forward_token);
         Some(FnEntry {
-            code: FnCodeSlot::new_tier0(rx_ptr, handle),
+            code: FnCodeSlot::new_tier0(rx_ptr, handle.slab_id()),
             fn_id: u32::try_from(id).unwrap_or(u32::MAX),
             max_reg: info.max_reg as usize,
             param_count: info.param_count as usize,

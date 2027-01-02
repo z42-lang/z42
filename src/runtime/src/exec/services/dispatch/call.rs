@@ -1,7 +1,7 @@
 //! Direct call binding, barriers, native forwarders, field-reader folding, and indirect call decoding.
 
 use core::ffi::c_void;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{AbiExecOutcome, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
@@ -66,7 +66,7 @@ pub(super) unsafe extern "C" fn bind_callee(
             };
         }
     }
-    let site = unsafe { ic_ptr.cast::<AtomicU32>().as_ref() };
+    let site = unsafe { crate::exec::services::aot_sites::resolve_method_token(ctx, module, ic_ptr) };
     let mut holder: Option<std::sync::Arc<Function>> = None;
     match crate::exec::ops::call::bind_callee(ctx, module, name_str, argc, site, &mut holder) {
         Ok((callee, id)) => {

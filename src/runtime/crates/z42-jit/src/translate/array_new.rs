@@ -16,7 +16,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         else {
             return Err("tr_array: invalid ArrayNew site".to_string());
         };
-        if type_param_kind == 0 && !array_type_raw.is_null() && idx_int_ok(self.reg_types, size) {
+        if !self.is_aot()
+            && type_param_kind == 0
+            && !array_type_raw.is_null()
+            && idx_int_ok(self.reg_types, size)
+        {
             let cache_box = Box::new(std::sync::atomic::AtomicPtr::new(core::ptr::null_mut()));
             let cache_ptr: *const core::ffi::c_void =
                 (&*cache_box as *const std::sync::atomic::AtomicPtr<core::ffi::c_void>).cast();
@@ -71,8 +75,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         } else {
             ""
         };
-        let owner_ptr = self.builder.ins().iconst(self.ptr, owner.as_ptr() as i64);
-        let owner_len = self.builder.ins().iconst(types::I64, owner.len() as i64);
+        let (owner_ptr, owner_len) = self.span_val(AbiStr::from_str(owner));
         let inst = self.builder.ins().call(
             self.hr_array_new,
             &[

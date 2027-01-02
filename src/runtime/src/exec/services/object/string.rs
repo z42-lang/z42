@@ -37,6 +37,7 @@ pub(super) unsafe extern "C" fn const_str(
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let str_idx = super::super::aot_sites::resolve_const_str_idx(ctx, str_idx);
     match const_string::load(ctx, module, str_idx) {
         Some(s) => {
             *out_val = val_to_abi(Value::Str(s));

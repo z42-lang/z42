@@ -1,5 +1,5 @@
 //! Immutable semantic-role bindings, validated before component instances exist.
-use crate::components::abi::{ComponentId, ComponentInterface, OptimizingEngineApi};
+use crate::components::abi::{AotEngineApi, ComponentId, ComponentInterface, OptimizingEngineApi};
 use super::catalog::Factory;
 use anyhow::{ensure, Result};
 use std::sync::Arc;
@@ -8,12 +8,14 @@ use std::sync::Arc;
 pub(crate) enum ExecutionRole {
     Baseline,
     Optimizing,
+    Aot,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct ExecutionBindings {
     baseline: Option<ComponentId>,
     optimizing: Option<ComponentId>,
+    aot: Option<ComponentId>,
 }
 impl ExecutionBindings {
     pub(super) fn new(bindings: impl IntoIterator<Item = (ExecutionRole, ComponentId)>) -> Result<Self> {
@@ -22,6 +24,7 @@ impl ExecutionBindings {
             let slot = match role {
                 ExecutionRole::Baseline => &mut result.baseline,
                 ExecutionRole::Optimizing => &mut result.optimizing,
+                ExecutionRole::Aot => &mut result.aot,
             };
             ensure!(slot.is_none(), "ambiguous execution role {role:?}");
             *slot = Some(provider);
@@ -33,6 +36,7 @@ impl ExecutionBindings {
         match role {
             ExecutionRole::Baseline => self.baseline,
             ExecutionRole::Optimizing => self.optimizing,
+            ExecutionRole::Aot => self.aot,
         }
     }
 
@@ -42,6 +46,9 @@ impl ExecutionBindings {
         }
         if let Some(provider) = self.optimizing {
             Self::check::<OptimizingEngineApi>(provider, factories, "optimizing engine")?;
+        }
+        if let Some(provider) = self.aot {
+            Self::check::<AotEngineApi>(provider, factories, "AOT engine")?;
         }
         Ok(())
     }

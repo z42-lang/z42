@@ -6,6 +6,7 @@ use super::{LazyLoader, contexts::ContextRegistry};
 
 pub struct LoaderState {
     native_loading: std::sync::OnceLock<super::NativeLoading>,
+    pub(super) entry_aot: std::sync::OnceLock<super::AotEntryPackage>,
     pub(super) file_resolver: std::sync::OnceLock<Arc<dyn super::FileResolver>>,
     pub(super) missing_sdk_hint: std::sync::OnceLock<Box<str>>,
     /// Shared reads are sufficient after symbol registration; loading takes the write lock.
@@ -33,6 +34,7 @@ impl LoaderState {
     pub(crate) fn new(vfs: Arc<dyn Vfs>) -> Self {
         Self {
             native_loading: Default::default(),
+            entry_aot: Default::default(),
             file_resolver: Default::default(),
             missing_sdk_hint: Default::default(),
             lazy_loader: RwLock::new(None),

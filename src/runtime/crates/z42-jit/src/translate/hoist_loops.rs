@@ -269,7 +269,7 @@ pub(super) fn emit_pure_loop_index_get_hoist(
     layout: &VmLayout,
     ptr: cranelift_codegen::ir::Type,
     regs_base: Value,
-    append_ics: &mut Vec<Box<crate::compiler::JitAppendIc>>,
+    append_ics: &mut Vec<Box<crate::ic::JitAppendIc>>,
     scoped: &mut ScopedHoists,
 ) {
     if !super::field_ic::FIELD_IC_SUPPORTED || !exceptions.is_empty() {
@@ -381,10 +381,10 @@ pub(super) fn emit_pure_loop_index_get_hoist(
 
     cache.flush(builder, regs_base);
 
-    let ic_box = Box::new(crate::compiler::JitAppendIc::new(
-        crate::compiler::CALL_IC_INDEX_GET,
+    let ic_box = Box::new(crate::ic::JitAppendIc::new(
+        crate::ic::CALL_IC_INDEX_GET,
     ));
-    let ic_ptr: *const crate::compiler::JitAppendIc = &*ic_box;
+    let ic_ptr: *const crate::ic::JitAppendIc = &*ic_box;
     append_ics.push(ic_box);
 
     let flags = MemFlagsData::trusted();
@@ -411,7 +411,7 @@ pub(super) fn emit_pure_loop_index_get_hoist(
         types::I64,
         flags,
         ic_addr,
-        crate::compiler::JitAppendIc::TAG_GUARD_OFFSET,
+        crate::ic::JitAppendIc::TAG_GUARD_OFFSET,
     );
     let no_tag = builder.ins().icmp_imm_u(IntCC::Equal, tag_word, 0);
     br_ok(builder, no_tag);
@@ -434,13 +434,13 @@ pub(super) fn emit_pure_loop_index_get_hoist(
         ptr,
         flags,
         ic_addr,
-        crate::compiler::JitAppendIc::READY_PTR_OFFSET,
+        crate::ic::JitAppendIc::READY_PTR_OFFSET,
     );
     let epoch_ptr = builder.ins().load(
         ptr,
         flags,
         ic_addr,
-        crate::compiler::JitAppendIc::EPOCH_PTR_OFFSET,
+        crate::ic::JitAppendIc::EPOCH_PTR_OFFSET,
     );
     let ready = builder.ins().atomic_load(types::I32, flags, ready_ptr);
     let epoch = builder.ins().atomic_load(types::I32, flags, epoch_ptr);
@@ -605,7 +605,7 @@ pub(super) fn emit_append_guard_probe(
     ptr: cranelift_codegen::ir::Type,
     regs_base: Value,
     recv: u32,
-    ic_ptr: *const crate::compiler::JitAppendIc,
+    ic_ptr: *const crate::ic::JitAppendIc,
     expected_mode: u8,
     elem_shift: u8,
     count_var: Variable,
@@ -648,13 +648,13 @@ pub(super) fn emit_append_guard_probe(
         ptr,
         flags,
         ic_addr,
-        crate::compiler::JitAppendIc::READY_PTR_OFFSET,
+        crate::ic::JitAppendIc::READY_PTR_OFFSET,
     );
     let epoch_ptr = builder.ins().load(
         ptr,
         flags,
         ic_addr,
-        crate::compiler::JitAppendIc::EPOCH_PTR_OFFSET,
+        crate::ic::JitAppendIc::EPOCH_PTR_OFFSET,
     );
     let ready = builder.ins().atomic_load(types::I32, flags, ready_ptr);
     let epoch = builder.ins().atomic_load(types::I32, flags, epoch_ptr);
@@ -762,7 +762,7 @@ pub(super) fn emit_pure_loop_append_hoist(
     layout: &VmLayout,
     ptr: cranelift_codegen::ir::Type,
     regs_base: Value,
-    append_ics: &mut Vec<Box<crate::compiler::JitAppendIc>>,
+    append_ics: &mut Vec<Box<crate::ic::JitAppendIc>>,
     scoped: &mut ScopedHoists,
 ) {
     if !super::field_ic::FIELD_IC_SUPPORTED || !exceptions.is_empty() {
@@ -843,10 +843,10 @@ pub(super) fn emit_pure_loop_append_hoist(
 
     cache.flush(builder, regs_base);
 
-    let ic_box = Box::new(crate::compiler::JitAppendIc::new(
-        crate::compiler::CALL_IC_APPEND,
+    let ic_box = Box::new(crate::ic::JitAppendIc::new(
+        crate::ic::CALL_IC_APPEND,
     ));
-    let ic_ptr: *const crate::compiler::JitAppendIc = &*ic_box;
+    let ic_ptr: *const crate::ic::JitAppendIc = &*ic_box;
     append_ics.push(ic_box);
 
     let count_var = builder.declare_var(types::I64);

@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-abi", "crates/z42-rs", "crates/z42-rs/macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
+members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-aot", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-abi", "crates/z42-rs", "crates/z42-rs/macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
 default-members = [".", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-compression"]
 
 [workspace.package]
@@ -56,15 +56,15 @@ z42-abi    = { path = "crates/z42-abi" }
 [features]
 cli = []
 # 桌面打包图的命名预设（xtask 只传名，内容归 runtime 自身；R0）。
-desktop-dynamic = ["cli", "interp", "debugger-hooks", "jit", "shared-core", "native-interop", "net", "repl"]
-desktop-static  = ["static-embedding", "interp", "jit", "native-interop", "net"]
+desktop-dynamic = ["cli", "interp", "debugger-hooks", "jit", "aot-compiler", "shared-core", "native-interop", "net", "repl"]
+desktop-static  = ["static-embedding", "interp", "jit", "aot", "native-interop", "net"]
 # One portable Core supports both ordinary execution and an explicitly registered debugger.
 portable-static = ["static-embedding", "interp", "debugger-hooks"]
-ios-static      = ["portable-static", "ios"]
-iossim-static   = ["portable-static", "ios", "jit"]
-android-static  = ["portable-static", "android"]
+ios-static      = ["portable-static", "ios", "aot"]
+iossim-static   = ["portable-static", "ios", "jit", "aot"]
+android-static  = ["portable-static", "android", "aot"]
 wasm-static     = ["portable-static", "wasm"]
-default              = ["cli", "interp", "jit", "native-interop", "net", "repl"]
+default              = ["cli", "interp", "jit", "aot-compiler", "native-interop", "net", "repl"]
 mimalloc-alloc       = ["dep:mimalloc"]
 dhat-heap            = ["dep:dhat"]
 profile-contention = []
@@ -75,6 +75,8 @@ static-embedding = []
 interp = []
 shared-core = ["component-loading"]
 jit                  = ["z42-jit/jit"]
+aot                  = ["z42-aot/aot"]
+aot-compiler         = ["aot", "z42-jit/aot-compiler"]
 component-loading    = ["dep:libloading"]
 native-interop       = ["dep:libffi", "component-loading"]
 net                  = ["dep:socket2"]
@@ -83,8 +85,8 @@ bundled-compression  = ["z42-compression/backend"]
 # 静态链接 REPL 脚本模块（z42i 用）；没有 REPL 的移动端 / wasm 图不启用。
 repl                 = ["dep:z42-repl"]
 wasm                 = ["interp", "interp-only"]
-ios                  = ["interp", "native-interop", "net"]
-android              = ["interp", "jit", "native-interop", "net"]
+ios                  = ["interp", "aot", "native-interop", "net"]
+android              = ["interp", "jit", "aot", "native-interop", "net"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 getrandom = "0.4"
@@ -123,6 +125,14 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)'] }
 [target.'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "windows", target_os = "android", all(target_os = "ios", target_abi = "sim"))))'.dev-dependencies]
 
 z42-jit = { path = "crates/z42-jit", default-features = false, features = ["test-hooks"] }
+
+[target.'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "windows", target_os = "android", target_os = "ios")))'.dev-dependencies]
+
+z42-aot = { path = "crates/z42-aot", default-features = false }
+
+[[test]]
+name = "aot_e2e"
+path = "tests/aot_e2e.rs"
 
 [[test]]
 name = "cross_thread_smoke"

@@ -11,7 +11,7 @@ use crate::exec::ops::shared_interface;
 use crate::exec::ops::vcall::{resolve_frame_vcall, VCallTarget};
 use crate::exec::outcome::ExecOutcome;
 use crate::exec::type_param_env::bind_forwarded_mta_slice;
-use crate::metadata::dispatch::{vcall_ic_hit as core_vcall_ic_hit, FieldIcEntry, VCallIc};
+use crate::metadata::dispatch::{vcall_ic_hit as core_vcall_ic_hit, FieldIcEntry};
 use crate::metadata::{Function, Module};
 use crate::object::Value;
 use crate::vm::VmContext;
@@ -84,7 +84,7 @@ unsafe fn dispatch_vcall_common(
     } else {
         unsafe { core::slice::from_raw_parts(args_ptr, argc) }
     };
-    let ic = unsafe { ic_ptr.cast::<VCallIc>().as_ref() };
+    let ic = unsafe { crate::exec::services::aot_sites::resolve_vcall_ic(ctx, module, ic_ptr) };
 
     // Fast path 1: zero-arg non-generic field-reader cache hit.
     let reader_site = (argc == 0 && mta.is_empty())
@@ -493,18 +493,21 @@ pub(super) unsafe extern "C" fn vcall_mta_frame(
     mta_ptr: *const c_void,
     mta_len: usize,
 ) -> u8 {
-    let site_mta: &[std::sync::Arc<str>] = if mta_ptr.is_null() || mta_len == 0 {
-        &[]
-    } else {
-        unsafe { core::slice::from_raw_parts(mta_ptr.cast::<std::sync::Arc<str>>(), mta_len) }
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 4;
+    };
+    let site_mta = unsafe {
+        crate::exec::services::aot_sites::resolve_call_mta(
+            ctx,
+            z42_abi::types::AbiOpaqueSpan {
+                ptr: mta_ptr,
+                len: mta_len,
+            },
+        )
     };
     let caller_mta = unsafe { opaque_mta((*frame).method_type_args) };
-    let effective = if let Some(ctx) = unsafe { vm_ref(thread) } {
-        let recv0 = unsafe { native_regs(frame) }.first();
-        bind_forwarded_mta_slice(ctx, site_mta, caller_mta, recv0)
-    } else {
-        site_mta
-    };
+    let recv0 = unsafe { native_regs(frame) }.first();
+    let effective = bind_forwarded_mta_slice(ctx, site_mta, caller_mta, recv0);
     unsafe {
         vcall_frame_impl(
             frame,
@@ -608,10 +611,7 @@ pub(super) unsafe extern "C" fn vcall_interp(
                         }
                     }
                 }
-                #[cfg(not(feature = "jit"))]
-                let _ = id;
-                // Speculative optimizing-tier handoff (skipped if any arg is `Value::Ref`).
-                #[cfg(feature = "jit")]
+                // Speculative native-tier handoff (skipped if any arg is `Value::Ref`).
                 if let Some(site_id) = id {
                     if let Some(tier) = crate::exec::current_tier(ctx) {
                         let has_ref = matches!(this_val, Value::Ref { .. })

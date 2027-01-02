@@ -1,0 +1,148 @@
+namespace AotApp;
+
+using Std.IO;
+using Std.Threading;
+using AotDep;
+
+class AppState {
+    public static long Counter = 0L;
+}
+
+class ScaledAdder : Adder {
+    public long Scale;
+    public ScaledAdder(long b, long s) : base(b) {
+        this.Scale = s;
+    }
+    public override long Apply(long x) {
+        return (this.Base + x) * this.Scale;
+    }
+}
+
+class AppFault : Exception {
+    public long Code;
+    public AppFault(string msg, long code) : base(msg) {
+        this.Code = code;
+    }
+}
+
+class GenericProbe {
+    public static T Id<T>(T value) {
+        return value;
+    }
+    public static string WrapTypeName<U>(U value) {
+        U echoed = GenericProbe.Id<U>(value);
+        return typeof(U).FullName + "=" + $"{echoed}";
+    }
+}
+
+long Fib(long n) {
+    if (n <= 1L) { return n; }
+    return Fib(n - 1L) + Fib(n - 2L);
+}
+
+// Exercises native `ref` parameter `CopyIn`/`WriteBack` (`LoadLocalAddr`) in AOT and fallback tiers.
+void BumpByRef(ref long slot, long delta) {
+    slot = slot + delta;
+}
+
+long RunRefFallback(long seed) {
+    long cur = seed;
+    BumpByRef(ref cur, 9L);
+    return cur;
+}
+
+long ThrowHelper(long x) {
+    if (x < 0L) {
+        throw new AppFault("neg-input", 77L);
+    }
+    return x * 2L;
+}
+
+long RunExceptions() {
+    long trace = 0L;
+    try {
+        trace = trace + ThrowHelper(5L);
+        trace = trace + ThrowHelper(-1L);
+    } catch (AppFault e) {
+        if (e.Message == "neg-input") {
+            trace = trace + e.Code;
+        }
+    } finally {
+        trace = trace + 100L;
+    }
+    return trace;
+}
+
+long RunAsyncContinuation(long rounds) {
+    Pair<string, long> box = new Pair<string, long>("yield", 0L);
+    long i = 0L;
+    while (i < rounds) {
+        Task.Yield();
+        if (i == 2L) {
+            GC.Collect();
+        }
+        box.Second = box.Second + (i + 1L) * 10L;
+        i = i + 1L;
+    }
+    if (box.First != "yield") { return -1L; }
+    return box.Second;
+}
+
+long RunAllChecks() {
+    // 1. Recursion + loops
+    long fib10 = Fib(10L);
+    if (fib10 != 55L) { return 101L; }
+
+    // 2. Cross-package strings (`str_base > 0` in `aot.dep`) + static cctor
+    string tag = DepFormat.Tag("ok", 6L);
+    if (tag != "dep[ok:42]") { return 102L; }
+
+    // 3. Cross-package inheritance, virtual dispatch & interface dispatch
+    Adder poly = new ScaledAdder(3L, 4L);
+    ITransform iface = poly;
+    if (poly.Apply(7L) != 40L || iface.Map(2L) != 20L) { return 103L; }
+
+    // 4. Generics, typeof, is, as, forwarded method type args
+    object raw = new Pair<string, long>("answer", 42L);
+    if (!(raw is Pair<string, long>)) { return 104L; }
+    Pair<string, long>? castPair = raw as Pair<string, long>;
+    if (castPair == null || castPair.First != "answer" || castPair.Second != 42L) { return 105L; }
+    string gname = GenericProbe.WrapTypeName<long>(19L);
+    if (!gname.EndsWith("=19")) { return 106L; }
+
+    // 5. Value-type structs, sret return, arrays & closures
+    Vec2 a = DepFormat.MakeVec(3L, 4L);
+    Vec2 b = new Vec2(5L, 6L);
+    b.X = b.X + 1L;
+    if (a.Dot(b) != 42L) { return 107L; }
+
+    long[] nums = new long[]{ 10L, 20L, 12L };
+    long bias = 5L;
+    (long) -> long addBias = (long v) => v + bias;
+    long arrSum = 0L;
+    for (int idx = 0; idx < nums.Length; idx++) {
+        arrSum = arrSum + addBias(nums[idx]);
+    }
+    if (arrSum != 57L) { return 108L; }
+
+    // 6. Exceptions (typed catch + finally across frames)
+    if (RunExceptions() != 187L) { return 109L; }
+
+    // 7. Async suspension & native continuation resumption + GC across yield
+    if (RunAsyncContinuation(4L) != 100L) { return 110L; }
+
+    // 8. Baseline-only `ref` helper fallback inside AOT package
+    if (RunRefFallback(33L) != 42L) { return 111L; }
+
+    return 42L;
+}
+
+long Step(long x) {
+    AppState.Counter = AppState.Counter + 1L;
+    return x + AppState.Counter;
+}
+
+void Main() {
+    long code = RunAllChecks();
+    Console.WriteLine("aot-check:" + code.ToString() + ":" + DepFormat.Tag("v1", 6L));
+}

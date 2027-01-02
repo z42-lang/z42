@@ -21,7 +21,7 @@ pub(crate) fn load_eager_dependencies(
     cache: Option<&ImageCache>,
     loaded_paths: &mut HashSet<PathBuf>,
     loaded_names: &mut Vec<String>,
-) -> Result<Vec<DecodedProgram>> {
+) -> Result<Vec<(Option<PathBuf>, DecodedProgram)>> {
     let mut programs = Vec::new();
     let mut file_queue: VecDeque<_> = entry
         .dependencies
@@ -52,14 +52,15 @@ pub(crate) fn load_eager_dependencies(
         let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
         if loaded_names.contains(&file) || !loaded_paths.insert(canonical) {
             continue;
-        }
+        };
         let path_str = path.to_string_lossy();
+        let local_path = fs.local_path(&path_str).map(std::path::Path::to_path_buf);
         let decoded = decode_program_file_cached(fs, &path_str, cache)
             .with_context(|| format!("loading dependency `{path_str}`"))?;
         file_queue.extend(decoded.dependencies.iter().map(|dep| dep.file.clone()));
         namespace_queue.extend(decoded.import_namespaces.iter().cloned());
         loaded_names.push(file);
-        programs.push(decoded);
+        programs.push((local_path, decoded));
     }
 }
 

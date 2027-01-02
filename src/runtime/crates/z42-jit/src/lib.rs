@@ -1,9 +1,11 @@
-//! Pure C ABI Cranelift JIT optimizing engine component (`z42-jit`).
+//! Pure C ABI Cranelift JIT optimizing engine and SDK-host offline AOT compiler component (`z42-jit`).
 //!
-//! Owns the full JIT runtime (`JitRuntime`, tier/OSR slot tables, `JitFrame`,
-//! direct-bind `jit_*` runtime helpers) plus Cranelift code generation.
-//! Implements `OptimizingEngineApi` from `z42-abi`. Service tables, layout and
-//! flat IR come from `z42_rs::engine`. The component does not link Core or `z42-zpkg`.
+//! Owns the Cranelift IR translation pipeline (`translate/`), IC descriptors (`ic`),
+//! helper import/trampoline builders (`imports`), `.rodata` pool (`rodata`), online
+//! `JITModule` compiler (`compiler`), W^X code slabs (`code_slab`), tier/OSR runtime
+//! (`runtime`), and — when built with `feature = "aot-compiler"` on SDK hosts — the
+//! stateless cross-target offline AOT object compiler (`aot_compiler`, exposed via
+//! `AotCompilerApi`). Does not link Core or `z42-zpkg`.
 
 #[cfg(all(
     feature = "jit",
@@ -53,10 +55,64 @@ mod x86_align;
         all(target_os = "ios", target_abi = "sim")
     )
 ))]
+pub(crate) use z42_rs::engine::native::ic;
+#[cfg(test)]
+pub(crate) use z42_rs::engine::native::{engine, helpers, services};
+
+#[cfg(all(
+    feature = "jit",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android",
+        all(target_os = "ios", target_abi = "sim")
+    )
+))]
+pub(crate) mod imports;
+
+#[cfg(all(
+    feature = "jit",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android",
+        all(target_os = "ios", target_abi = "sim")
+    )
+))]
+pub(crate) mod rodata;
+
+#[cfg(all(
+    feature = "jit",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android",
+        all(target_os = "ios", target_abi = "sim")
+    )
+))]
+pub(crate) mod translate;
+
+#[cfg(all(
+    feature = "jit",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android",
+        all(target_os = "ios", target_abi = "sim")
+    )
+))]
 mod compiler;
 
 #[cfg(all(
-    feature = "jit",
+    feature = "aot-compiler",
     any(target_arch = "x86_64", target_arch = "aarch64"),
     any(
         target_os = "linux",
@@ -66,20 +122,7 @@ mod compiler;
         all(target_os = "ios", target_abi = "sim")
     )
 ))]
-mod helpers;
-
-#[cfg(all(
-    feature = "jit",
-    any(target_arch = "x86_64", target_arch = "aarch64"),
-    any(
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "windows",
-        target_os = "android",
-        all(target_os = "ios", target_abi = "sim")
-    )
-))]
-mod imports;
+pub mod aot_compiler;
 
 #[cfg(all(
     feature = "jit",
@@ -93,19 +136,6 @@ mod imports;
     )
 ))]
 mod runtime;
-
-#[cfg(all(
-    feature = "jit",
-    any(target_arch = "x86_64", target_arch = "aarch64"),
-    any(
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "windows",
-        target_os = "android",
-        all(target_os = "ios", target_abi = "sim")
-    )
-))]
-mod translate;
 
 #[cfg(all(
     feature = "jit",

@@ -159,8 +159,9 @@ impl Drop for Instance {
 }
 impl Instance {
     fn create(factory: Arc<Factory>, shared: Arc<SharedServices>) -> Result<Arc<Self>> {
-        let allow_exec_services =
-            factory.id == Z42_COMPONENT_ID_INTERP || factory.id == Z42_COMPONENT_ID_JIT;
+        let allow_exec_services = factory.id == Z42_COMPONENT_ID_INTERP
+            || factory.id == Z42_COMPONENT_ID_JIT
+            || factory.id == Z42_COMPONENT_ID_AOT;
         let context = Arc::new(ServiceContext {
             allow_exec_services,
             #[cfg(test)]
@@ -283,6 +284,15 @@ impl VmComponents {
         core: Arc<VmCore>,
     ) -> Result<Option<ComponentLease<crate::components::abi::OptimizingEngineApi>>> {
         match self.execution.provider(ExecutionRole::Optimizing) {
+            Some(id) => self.lease(id, core),
+            None => Ok(None),
+        }
+    }
+    pub(super) fn aot_engine(
+        &self,
+        core: Arc<VmCore>,
+    ) -> Result<Option<ComponentLease<crate::components::abi::AotEngineApi>>> {
+        match self.execution.provider(ExecutionRole::Aot) {
             Some(id) => self.lease(id, core),
             None => Ok(None),
         }

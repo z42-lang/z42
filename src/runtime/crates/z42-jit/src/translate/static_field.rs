@@ -51,6 +51,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         epoch_ptr: *const c_void,
     ) -> Option<(*const c_void, *const c_void)> {
         if !STATIC_INLINE_SUPPORTED
+            || self.is_aot()
             || field_id == self.layout.unresolved_token
             || cell_ptr.is_null()
             || epoch_ptr.is_null()
@@ -106,10 +107,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         if self.is_promoted(dst) {
             self.builder.ins().jump(slow, &[]);
         } else {
-            let table = self
-                .builder
-                .ins()
-                .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+            let table = self.kind_to_value_tag_table();
             let tag_at = self.builder.ins().iadd(table, kind);
             let tag = self.builder.ins().load(types::I8, flags, tag_at, 0);
             let tag_w = self.builder.ins().uextend(types::I32, tag);
@@ -139,10 +137,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(prim_blk);
         let k = self.builder.ins().ushr_imm_u(raw, 4);
         let k = self.builder.ins().band_imm_u(k, 0xF);
-        let ptable = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.prim_kind_to_value_tag_ptr as i64);
+        let ptable = self.prim_kind_to_value_tag_table();
         let ptag_at = self.builder.ins().iadd(ptable, k);
         let ptag = self.builder.ins().load(types::I8, flags, ptag_at, 0);
         if self.is_promoted(dst) {

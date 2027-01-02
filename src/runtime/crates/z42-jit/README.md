@@ -2,18 +2,18 @@
 
 ## 职责
 
-crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `OptimizingEngineApi`（v1）为 `z42` Core 提供完整的 Cranelift JIT 优化执行引擎；生产依赖仅包含 `z42-abi`、`z42-rs`（`default-features = false, features = ["engine"]`）与目标门控的 `cranelift-*`，不依赖 `z42` Core 或 `z42-zpkg`。
+crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `OptimizingEngineApi`（v1）为 `z42` Core 提供完整的 Cranelift JIT 优化执行引擎，并在桌面 SDK 宿主上通过 `feature = "aot-compiler"` 额外暴露无状态 `AotCompilerApi`；生产依赖仅包含 Tier 0（`z42-abi`、`z42-rs` `native-rt`）与目标门控的 `cranelift-*`，不依赖 `z42` Core 或 `z42-zpkg`。
 
-本 crate 独立拥有完整的 JIT 运行时（`JitRuntime`、无锁分段函数槽位表 `SparseSegTable`、`NativeFrame` 与寄存器分配、分层与 OSR 调度、全部 `jit_*` 运行时 helper）以及 Cranelift 机器码翻译器。热路径纯标量语义直接内联执行 `z42_rs::engine::scalar`，堆/对象/数组/结构体/帧/派发等 VM 原语通过 `ServiceLocator` 获取的 6 张无状态 C ABI 域服务表调用 Core。
+本 crate 拥有全部 Cranelift IR 翻译器（`translate/`、`imports.rs`、`rodata.rs`）、每 VM JIT 运行时（`JitRuntime`、无锁分段函数槽位表 `SparseSegTable`、分层与 OSR 调度）、在线 `LazyCompiler`（`JITModule` + Linux 双映射紧凑代码页分配器 `code_slab.rs`）以及桌面 SDK 宿主离线 `aot_compiler.rs`（`cranelift-object`），并复用 `z42-rs`（`native-rt`）的原生帧、`ref_args`（带 `ref` 实参调用的 `CopyIn`/`WriteBack` 与直接挂起回退）、IC 描述符与 103 项单态化 `jit_*` helper。热路径纯标量语义直接内联执行 `z42_rs::engine::scalar`，堆/对象/数组/结构体/帧/派发等 VM 原语通过 `ServiceLocator` 获取的 6 张无状态 C ABI 域服务表调用 Core。
 
 ## 功能索引
 
 同一 library target 产出 rlib 和 cdylib，仅导出一个 C 入口符号 `z42_jit_init`（`build_id = CABI_COMPONENT_BUILD_ID`）。静态宿主显式链接 rlib 并通过 `host` 登记；动态包通过 `host` 加载 `cdylib`，无需共享 Rust `libstd` 或同构建 `libz42` Rust ABI。
 
-- `src/component.rs`：导出 `z42_jit_init` 与 `OptimizingEngineApi`（`create_engine` / `destroy_engine` / `module_of` / `osr_threshold` / `invoke_entry` / `try_invoke_tiered` / `try_osr`）。
-- `src/runtime/`：每 VM `JitRuntime`、分段无锁槽位表 `SparseSegTable`、支持原子代码指针热升级与内联直接调用 IC 回填的 `FnCodeSlot`、后台 Tier-2（`opt_level = "speed"`）编译线程 `Tier2Worker`、`NativeFrame` 适配与 Core 管理的线程寄存器区、`ref_args`（带 `ref` 实参调用的 `CopyIn`/`WriteBack` 与直接挂起回退）、`ServiceBundle`。绑定时校验帧与寄存器布局，拒绝覆盖进程内已绑定的引擎槽偏移。字符串同址比较由生成代码直接处理，内容比较使用当前 VM 的对象服务。
-- `src/helpers/`：全部直绑到 Cranelift `JITBuilder` 的 `jit_*` 运行时 helper（纯标量内联 `z42_rs::engine::scalar`，VM 原语与取址/固定指针走域服务表，安全点慢路径附带零指令开销的栈顶帧热度采样）。
-- `src/compiler.rs` / `src/code_slab.rs` / `src/imports.rs` / `src/translate/`：按优化级别参数化的 `LazyCompiler`（前台 Tier 1 `opt_level = "none"` 低延迟首编、后台 Tier 2 `opt_level = "speed"` 深度优化重编）、Linux 双映射（`memfd_create` RW/RX）紧凑代码页分配器、helper 符号绑定与消费 `IrFunction` / `VmLayout` 的 Cranelift 翻译器。
+- `src/component.rs`：导出 `z42_jit_init`、`OptimizingEngineApi` 以及（`feature = "aot-compiler"` 时）无状态 `AotCompilerApi`。
+- `src/runtime/`：每 VM `JitRuntime`（实现 `z42_rs::engine::native::NativeEngineRuntime`）、分段无锁槽位表 `SparseSegTable`、后台 Tier-2（`opt_level = "speed"`）优化编译线程 `Tier2Worker` 与 `ServiceBundle` 布局校验。
+- `src/translate/` / `src/imports.rs` / `src/rodata.rs`：`IrFunction` → Cranelift IR 全指令集翻译、2C 标量提升、循环外提、BCE 与离线 `.rodata` 常量池去重。
+- `src/compiler.rs` / `src/code_slab.rs` / `src/aot_compiler.rs`：按优化级别参数化的 `LazyCompiler`、Linux 双映射（`memfd_create` RW/RX）紧凑代码页分配器，以及桌面 SDK 宿主跨目标 `cranelift-object` 离线 AOT 编译器。
 
 ## 基础用法
 
@@ -41,4 +41,4 @@ Linux 上可单独运行 `cargo test --manifest-path src/runtime/Cargo.toml -p z
 
 ## 核心文件
 
-`src/component.rs` 提供 `OptimizingEngineApi` 纯 C ABI 入口，`src/runtime/` 与 `src/helpers/` 实现 JIT 运行时与 helper，`src/compiler.rs` 与 `src/translate/` 实现 Cranelift 编译与 IR 翻译。
+`src/component.rs` 提供 `OptimizingEngineApi` 与宿主 `AotCompilerApi` 纯 C ABI 入口，`src/runtime/` 实现每 VM `JitRuntime` 与分层槽位表，`src/translate/` 承载 Cranelift 翻译器，`src/compiler.rs` 与 `src/aot_compiler.rs` 分别驱动在线 JIT 与离线 AOT 对象编译。

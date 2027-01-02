@@ -67,6 +67,7 @@
   - [JIT 分层与 OSR](runtime/jit-tiering.md)
   - [JIT 内联与操作快路径](runtime/jit-inlining.md)
   - [JIT 寄存器访问与标量驻留](runtime/jit-registers.md)
+- [AOT 离线编译与运行时装载](runtime/aot.md)
 - [优化管线](runtime/optimization-pipeline.md)
   - [逃逸分析与栈上分配](runtime/escape-analysis.md)
   - [超级指令融合](runtime/superinstr-fusion.md)
@@ -129,7 +130,6 @@
 
 # 运行时 · 后续设计
 
-- [AOT](runtime/aot.md)
 - [引擎内分层、deopt 与代码回收](runtime/tiered-execution.md)
 - [hot-reload](runtime/hot-reload.md)
 - [safepoint 泛化](runtime/safepoint-design.md)

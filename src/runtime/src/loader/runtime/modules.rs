@@ -19,6 +19,9 @@ impl RuntimeLoader<'_> {
         main_pool_len: usize,
         packages: crate::loader::StartupPackages,
     ) -> anyhow::Result<()> {
+        if let Some(entry_aot) = packages.entry_aot {
+            let _ = self.state.entry_aot.set(entry_aot);
+        }
         if let Some(resolver) = packages.file_resolver {
             self.state.file_resolver
                 .set(resolver)
@@ -50,8 +53,10 @@ impl RuntimeLoader<'_> {
                 }
             }
         }
+        let mut paths = packages.program_paths.into_iter();
         for decoded in packages.programs {
-            self.register_eager_program(decoded)?;
+            let source_path = paths.next().flatten();
+            self.register_eager_program_with_path(decoded, source_path)?;
         }
         self.seed_lazy_loader_impls(&packages.impl_pairs);
         self.seed_lazy_loader_symbol_owners(&packages.entry_dependencies);
@@ -109,11 +114,28 @@ impl RuntimeLoader<'_> {
     /// decoded through the lazy loader (the per-package machinery the lazy
     /// path uses for on-demand loads). Requires the loader to be installed.
     pub fn register_eager_program(&self, decoded: crate::loader::DecodedProgram) -> anyhow::Result<()> {
+        self.register_eager_program_with_path(decoded, None)
+    }
+
+    pub(crate) fn register_eager_program_with_path(
+        &self,
+        decoded: crate::loader::DecodedProgram,
+        source_path: Option<PathBuf>,
+    ) -> anyhow::Result<()> {
         let mut state = self.state.lazy_loader.write();
         let loader = state
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("no-eager-merge registration before the lazy loader is installed"))?;
-        loader.register_decoded_program(decoded)
+        loader.register_decoded_program_with_path(decoded, source_path)
+    }
+
+    pub(crate) fn aot_entry_package(&self) -> Option<&crate::loader::AotEntryPackage> {
+        self.state.entry_aot.get()
+    }
+
+    pub(crate) fn drain_aot_packages(&self) -> Vec<crate::loader::AotPackageUnit> {
+        let mut state = self.state.lazy_loader.write();
+        state.as_mut().map_or_else(Vec::new, LazyLoader::drain_aot_packages)
     }
 
     /// Copy this VM's current package search order under the loader's read lock.

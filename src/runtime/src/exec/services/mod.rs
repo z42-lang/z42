@@ -7,12 +7,15 @@
 //! reference cycles. Access is granted exclusively to execution components through
 //! `components::instance::get_service`.
 
+mod aot_sites;
 mod array;
 mod codegen;
 mod dispatch;
 mod frame;
 mod object;
 mod structs;
+
+pub(crate) use codegen::vm_layout;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
 use z42_rs::engine::services::{
@@ -145,15 +148,17 @@ pub(super) unsafe fn baked_str<'a>(ptr: *const u8, len: usize) -> &'a str {
 pub(super) fn active_module(ctx: &VmContext) -> Option<&Module> {
     // SAFETY: with_execution_context pins the private tier and its module
     // for the callback. Bare root contexts retain their installed tier.
-    let tier_module = || crate::exec::current_tier(ctx)
-        .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)
-        .map(|tier| unsafe { &*tier.module_ptr() });
+    let tier_module = || {
+        let ptr = crate::exec::current_tier(ctx)?.module_ptr();
+        (!ptr.is_null()).then(|| unsafe { &*ptr })
+    };
     if ctx.exec().private_assembly().0 != 0 {
         if let Some(module) = tier_module() {
             return Some(module);
         }
     }
-    ctx.module().map(|m| &**m)
+    ctx.module()
+        .map(|m| &**m)
         .or_else(|| ctx.exec().active_module_override())
         .or_else(tier_module)
 }
@@ -199,9 +204,8 @@ pub(super) unsafe fn opaque_mta<'a>(span: AbiOpaqueSpan) -> &'a [std::sync::Arc<
     }
 }
 
-/// Invoke `func` from a compiled native frame: prefers tiered optimizing dispatch when `id`
-/// is known and the optimizing tier is installed (without bumping `jit_native_from_interp`),
-/// falling back to Core's baseline engine.
+/// Invoke `func` from a compiled native frame: prefers native tier dispatch (`AotTier` /
+/// `OptimizingTier` / `CompositeTier`) when `id` is known, falling back to Core's baseline engine.
 #[inline]
 pub(super) fn invoke_from_jit_or_baseline(
     ctx: &VmContext,
@@ -217,8 +221,8 @@ pub(super) fn invoke_from_jit_or_baseline(
     crate::exec::invoke_args(ctx, module, func, args, mta)
 }
 
-/// The optimizing-tier half of [`invoke_from_jit_or_baseline`]: `None` when `id` is unknown,
-/// no matching optimizing tier is installed, or the tier declines the call.
+/// The native-tier half of [`invoke_from_jit_or_baseline`]: `None` when `id` is unknown,
+/// no matching native tier is installed, or the tier declines the call.
 #[inline]
 pub(super) fn try_invoke_optimizing(
     ctx: &VmContext,
@@ -228,29 +232,25 @@ pub(super) fn try_invoke_optimizing(
     mta: &[std::sync::Arc<str>],
 ) -> Option<anyhow::Result<ExecOutcome>> {
     let fn_id = id?;
-    use crate::exec::engine::OptimizingTier;
-    let tier = crate::exec::current_tier(ctx)?.backend::<OptimizingTier>()?;
+    let tier = crate::exec::current_tier(ctx)?;
     if std::ptr::eq(tier.module_ptr(), module) {
-        return tier.try_invoke_by_id(ctx, fn_id, args, mta);
+        return tier.invoke_from_native(ctx, fn_id, args, mta);
     }
     // A private caller can resolve a host constructor or virtual method.
     // Its row is local to the host, as are callbacks from the compiled body.
     let root = ctx.core().exec().engines.tier()?;
-    let host = root.backend::<OptimizingTier>()?;
-    if !std::ptr::eq(host.module_ptr(), module) {
+    if !std::ptr::eq(root.module_ptr(), module) {
         return None;
     }
     ctx.exec().with_execution_context(None, Some(root), || {
-        host.try_invoke_by_id(ctx, fn_id, args, mta)
+        root.invoke_from_native(ctx, fn_id, args, mta)
     })
 }
 
-/// Whether the active tier is the optimizing tier (the precondition of [`try_invoke_optimizing`]).
+/// Whether an active native tier (`OptimizingTier`, `AotTier`, or `CompositeTier`) is installed.
 #[inline]
 pub(super) fn has_optimizing_tier(ctx: &VmContext) -> bool {
-    crate::exec::current_tier(ctx)
-        .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)
-        .is_some()
+    crate::exec::current_tier(ctx).is_some()
 }
 
 /// Lazily assign (and write back) an engine frame's monotonic struct-arena id.
