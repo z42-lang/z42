@@ -23,6 +23,8 @@ use z42_rs::engine::seg_table::SparseSegTable;
 use super::services::ServiceBundle;
 
 mod attempt;
+mod lowered;
+use lowered::Lowered;
 use attempt::{TieredAttempt, SLOT_REJECTED, SLOT_UNTRIED};
 
 const DEFAULT_TIER2_MULTIPLIER: u32 = 48;
@@ -240,10 +242,16 @@ impl JitRuntime {
             thr > 0 && !self.eager_tier1 && !self.busy_deferrals_enabled.load(Ordering::Relaxed);
         #[cfg(not(feature = "test-hooks"))]
         let allow_tier0 = thr > 0 && !self.eager_tier1;
-        if allow_tier0 {
-            #[cfg(feature = "test-hooks")]
-            let t0_start = std::time::Instant::now();
-            if let Some(entry) = self.try_compile_tier0(ctx, id, func, &info) {
+        #[cfg(feature = "test-hooks")]
+        let t0_start = std::time::Instant::now();
+        let prepared = if allow_tier0 {
+            Lowered::new(&self.services, self.module, ctx, func).ok()
+        } else {
+            None
+        };
+        if let Some(input) = &prepared {
+            if let Some(entry) = self.try_compile_tier0(ctx, id, func, &info, input.ir()) {
+                drop(prepared);
                 let compiled_fresh = match slot.entry.set(entry) {
                     Ok(()) => true,
                     Err(dup) => {
@@ -308,7 +316,12 @@ impl JitRuntime {
                 return None;
             }
             let t0 = std::time::Instant::now();
-            match compile_under_lock(&self.services, self.module, ctx, func, &mut guard, None) {
+            let result = compile_under_lock(
+                &self.services, self.module, ctx, func, &mut guard, None,
+                prepared.as_ref().map(Lowered::ir),
+            );
+            drop(prepared);
+            match result {
                 Ok((
                     code_ptr,
                     core_vcall,
@@ -425,6 +438,7 @@ impl JitRuntime {
                 func,
                 &mut guard,
                 Some(k),
+                None,
             ) {
                 Ok((code_ptr, _, has_async_builtin, _, _, _, _, _, _)) => {
                     unsafe {
@@ -793,35 +807,17 @@ impl JitRuntime {
         id: usize,
         func: FuncHandle,
         info: &AbiJitFuncInfo,
+        ir: &IrFunction,
     ) -> Option<FnEntry> {
-        let mut lowered = AbiLoweredIr {
-            handle: core::ptr::null_mut(),
-            ir: IrFunction::EMPTY,
-        };
-        let st = unsafe { (self.services.dispatch.lower_for_jit)(ctx, self.module, func, &mut lowered) };
-        if st != ComponentStatus::OK {
-            if !lowered.handle.is_null() {
-                unsafe { (self.services.dispatch.drop_lowered_ir)(lowered.handle) };
-            }
-            return None;
-        }
         let t0 = std::time::Instant::now();
         let compiled = crate::baseline::compile_tier0(
             &self.tier0_pool,
-            &lowered.ir,
+            ir,
             &self.services.layout,
             &self.baseline_helpers,
         );
-        let meta = match compiled {
-            Ok(Some(_)) => Some(IrFuncMeta::extract(&lowered.ir, None)),
-            _ => None,
-        };
-        if !lowered.handle.is_null() {
-            unsafe { (self.services.dispatch.drop_lowered_ir)(lowered.handle) };
-        }
-        let (Ok(Some((rx_ptr, handle))), Some(meta)) = (compiled, meta) else {
-            return None;
-        };
+        let (rx_ptr, handle) = compiled.ok()??;
+        let meta = IrFuncMeta::extract(ir, None);
         // Conservative all-ones GC root mask: Tier 0 keeps every register tagged in `frame.regs`.
         unsafe { (self.services.frame.set_jit_gc_root_mask)(func, u64::MAX, u64::MAX) };
         unsafe {
@@ -858,6 +854,7 @@ fn compile_under_lock(
     func: FuncHandle,
     compiler: &mut LazyCompiler,
     osr_entry: Option<usize>,
+    prepared: Option<&IrFunction>,
 ) -> Result<
     (
         *const u8,
@@ -872,20 +869,19 @@ fn compile_under_lock(
     ),
     String,
 > {
-    let mut lowered = AbiLoweredIr {
-        handle: core::ptr::null_mut(),
-        ir: IrFunction::EMPTY,
+    // A Tier 0 miss can reuse its snapshot. Eager and OSR requests lower here,
+    // as does a retry after a failed Tier 0 lowering.
+    let fresh;
+    let ir = match prepared {
+        Some(ir) => ir,
+        None => {
+            fresh = Lowered::new(services, module, ctx, func)
+                .map_err(|st| format!("lower_for_jit failed: status {}", st.0))?;
+            fresh.ir()
+        }
     };
-    let st = unsafe { (services.dispatch.lower_for_jit)(ctx, module, func, &mut lowered) };
-    if st != ComponentStatus::OK {
-        return Err(format!("lower_for_jit failed: status {}", st.0));
-    }
-    let meta = IrFuncMeta::extract(&lowered.ir, osr_entry);
-    let res = compiler.compile_fn_with_mask(&lowered.ir, osr_entry);
-    if !lowered.handle.is_null() {
-        unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
-    }
-    res.map(|(ptr, gc_root_mask)| {
+    let meta = IrFuncMeta::extract(ir, osr_entry);
+    compiler.compile_fn_with_mask(ir, osr_entry).map(|(ptr, gc_root_mask)| {
         if osr_entry.is_none() {
             unsafe { (services.frame.set_jit_gc_root_mask)(func, gc_root_mask[0], gc_root_mask[1]) };
         }
@@ -910,26 +906,15 @@ fn compile_resume_under_lock(
     func: FuncHandle,
     compiler: &mut LazyCompiler,
 ) -> Result<(*const u8, Box<[(u32, u32)]>, Option<u32>), String> {
-    let mut lowered = AbiLoweredIr {
-        handle: core::ptr::null_mut(),
-        ir: IrFunction::EMPTY,
-    };
-    let st = unsafe { (services.dispatch.lower_for_jit)(ctx, module, func, &mut lowered) };
-    if st != ComponentStatus::OK {
-        return Err(format!("lower_for_jit failed: status {}", st.0));
-    }
-    let sret_reg = if (lowered.ir.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_SRET) != 0 {
-        Some(lowered.ir.param_count)
+    let input = Lowered::new(services, module, ctx, func)
+        .map_err(|st| format!("lower_for_jit failed: status {}", st.0))?;
+    let ir = input.ir();
+    let sret_reg = if (ir.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_SRET) != 0 {
+        Some(ir.param_count)
     } else {
         None
     };
-    let res = compiler
-        .compile_resume_fn(&lowered.ir)
-        .map(|(ptr, sites)| (ptr, sites, sret_reg));
-    if !lowered.handle.is_null() {
-        unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
-    }
-    res
+    compiler.compile_resume_fn(ir).map(|(ptr, sites)| (ptr, sites, sret_reg))
 }
 
 #[cfg(feature = "test-hooks")]

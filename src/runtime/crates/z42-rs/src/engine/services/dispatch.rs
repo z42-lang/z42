@@ -119,7 +119,7 @@ pub struct DispatchService {
         func: FuncHandle,
         out_info: *mut AbiJitFuncInfo,
     ) -> ComponentStatus,
-    /// Lower `func` with read-only compile-time linkage facts (called inside compiler lock;
+    /// Lower `func` with read-only compile-time linkage facts (no compiler lock required;
     /// never loads packages or reaches safepoints). Free via `drop_lowered_ir`.
     pub lower_for_jit: unsafe extern "C" fn(
         thread: ThreadHandle,

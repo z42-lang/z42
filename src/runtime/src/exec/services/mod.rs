@@ -469,3 +469,9 @@ mod object_field_tests;
 #[cfg(test)]
 #[path = "struct_ops_tests.rs"]
 mod struct_ops_tests;
+
+// Per-thread JIT lowering requests and owned snapshots released by synchronous compilation.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static JIT_IR_COUNTS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
