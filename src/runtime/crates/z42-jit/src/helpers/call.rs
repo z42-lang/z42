@@ -394,6 +394,13 @@ unsafe fn call_impl(
             &mut bound_id,
         )
     };
+    // Core resolved a foreign callee but cannot give this module a local
+    // FnId. Let the cold-call service dispatch it in the owning assembly.
+    if st == ComponentStatus::UNAVAILABLE && !callee.is_null() {
+        return unsafe {
+            call_interp(rt, frame, ctx, dst, callee, args_ptr, argc, caller_offset, mta)
+        };
+    }
     if st != ComponentStatus::OK || callee.is_null() {
         return 1;
     }

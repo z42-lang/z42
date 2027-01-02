@@ -139,20 +139,23 @@ pub(super) unsafe fn baked_str<'a>(ptr: *const u8, len: usize) -> &'a str {
     }
 }
 
-/// Active module for a running thread: fast path from `ctx.module()`, falling back to
-/// the per-thread `active_module_override` or installed `OptimizingTier`'s module pointer
-/// (for bare `VmContext::new()` tests).
+/// Native callbacks without an explicit module must resolve local rows in
+/// the executing private tier, even when a host entry module is installed.
 #[inline(always)]
 pub(super) fn active_module(ctx: &VmContext) -> Option<&Module> {
-    if let Some(m) = ctx.module() {
-        return Some(&**m);
-    }
-    if let Some(m) = ctx.exec().active_module_override() {
-        return Some(m);
-    }
-    crate::exec::current_tier(ctx)
+    // SAFETY: with_execution_context pins the private tier and its module
+    // for the callback. Bare root contexts retain their installed tier.
+    let tier_module = || crate::exec::current_tier(ctx)
         .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)
-        .map(|tier| unsafe { &*tier.module_ptr() })
+        .map(|tier| unsafe { &*tier.module_ptr() });
+    if ctx.exec().private_assembly().0 != 0 {
+        if let Some(module) = tier_module() {
+            return Some(module);
+        }
+    }
+    ctx.module().map(|m| &**m)
+        .or_else(|| ctx.exec().active_module_override())
+        .or_else(tier_module)
 }
 
 #[inline(always)]
@@ -226,7 +229,7 @@ pub(super) fn try_invoke_optimizing(
     let fn_id = id?;
     let tier = crate::exec::current_tier(ctx)
         .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)?;
-    tier.invoke_from_jit(ctx, fn_id, args, mta)
+    tier.try_invoke_by_id(ctx, fn_id, args, mta)
 }
 
 /// Whether the active tier is the optimizing tier (the precondition of [`try_invoke_optimizing`]).

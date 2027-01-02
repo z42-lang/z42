@@ -365,7 +365,10 @@ int result = (int)advance.Invoke(caller, new object[] { counter, 2 });
 `MethodInfo.Invoke` 和属性访问器按程序集定位函数。宿主可以直接传入对象，插件保存并返回的仍是原引用。
 同名程序集的实例不能互换。调用期间固定反射句柄或实例，保证 GC 能看见活动调用的保留边。
 
-私有代码使用按程序集分开的解释器执行计划，同一个宿主可使用 JIT。
+私有代码使用按程序集分开的解释器执行计划。宿主启用 JIT 时，私有入口按本程序集内的函数编号计数。
+默认由 JIT 在第 `Z42_JIT_THRESHOLD` 次调用时尝试编译，冷调用和不支持编译的函数仍由本程序集的解释器执行。
+若显式设置 `Z42_JIT_INTERP_TIERUP` 为正数，入口改由解释器按该阈值计数，每次调用只计一次。
+带 `ref` 实参的入口保留解释器路径。提升后，GC 在函数不再有活跃帧时向原解释器请求回收基线字节码。
 首次调用在计划表中登记条目，释放表锁后创建解释器。同一条目上的并发调用共享创建结果，
 不同程序集可以并行创建。创建失败后，后续调用可重试。若清理期间已有调用在创建解释器，
 该调用仍可使用原条目，完成时不会把它写回表中，也不会删除后来登记的新条目。
@@ -700,7 +703,7 @@ GC 经 `ContextReclaim` 驱动。Loader 在适配器和快照中保存对注册�
 ## 问题与后续
 
 - **不含**：**强制卸载 / tombstone/trap**（有引用就不回收）、枚举同一根的全部路径、细粒度
-  hot-reload 和私有代码的 JIT 编译。
+  hot-reload。
 - `Runtime.LoadZpkg` 和 `Runtime.CallStatic` 当前抛出 `NotImplementedException`。
   需要按路径加载时，按上表选择 `ModuleLoader` 或 `AssemblyLoadContext`。
 - 使用 `PluginInstance(path, className)` 时不能指定共享依赖，可先绑定再使用程序集构造函数。见[逐依赖绑定设计](load-context-design.md#插件清单依赖的绑定)。
