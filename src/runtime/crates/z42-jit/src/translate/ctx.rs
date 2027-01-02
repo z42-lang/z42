@@ -159,7 +159,6 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_check_safepoint_slow: FuncRef,
     pub(super) hr_fatal_pending: FuncRef,
     pub(super) bool_mem_needed: &'a [bool],
-    pub(super) addr_taken_regs: &'a [bool],
     pub(super) may_hold_ref: &'a [bool],
     pub(super) dom_int_consts: &'a super::analysis::DominatingIntConsts,
     pub(super) block_int_consts: &'a mut [Option<i64>],

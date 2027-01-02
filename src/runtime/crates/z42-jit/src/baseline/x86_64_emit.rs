@@ -14,7 +14,7 @@
 //! - Windows x64: `sub rsp, 104` -> total 144 bytes (16-byte aligned; `[rsp + 0..32]` shadow space,
 //!   `[rsp + 32..96]` holds stack args 5..12)
 
-use z42_abi::types::value_tag;
+use z42_abi::types::{type_tag, value_tag};
 use z42_rs::engine::ir::{
     AbiStr, IrAuxSite, IrBlock, IrCallSite, IrException, IrFunction, IrInsn, IrTerm, IrType,
     IrVCallSite, IR_METHOD_FLAG_SRET,
@@ -516,13 +516,11 @@ impl<'a> Emitter<'a> {
                 Ok(())
             }
             IrInsn::And { dst, a, b } => {
-                self.call_helper_3u32(self.helpers.and, dst, a, b);
-                self.check_rc();
+                self.emit_bool_binop(dst, a, b, false, self.helpers.and);
                 Ok(())
             }
             IrInsn::Or { dst, a, b } => {
-                self.call_helper_3u32(self.helpers.or, dst, a, b);
-                self.check_rc();
+                self.emit_bool_binop(dst, a, b, true, self.helpers.or);
                 Ok(())
             }
             IrInsn::Shl { dst, a, b } => {
@@ -617,8 +615,7 @@ impl<'a> Emitter<'a> {
 
             // ── Convert ───────────────────────────────────────────────────────
             IrInsn::Convert { dst, src, to_tag } => {
-                self.call_helper_3u32(self.helpers.convert, dst, src, u32::from(to_tag));
-                self.check_rc();
+                self.emit_convert(dst, src, to_tag);
                 Ok(())
             }
 
@@ -730,6 +727,60 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn emit_bool_binop(&mut self, dst: u32, a: u32, b: u32, is_or: bool, helper: usize) {
+        if self.reg_type(a) == IrType::Bool && self.reg_type(b) == IrType::Bool {
+            self.asm
+                .movzx_r32_mem8(Reg::Rax, Reg::R13, Self::reg_disp(a) + PAYLOAD_OFFSET);
+            self.asm
+                .movzx_r32_mem8(Reg::Rcx, Reg::R13, Self::reg_disp(b) + PAYLOAD_OFFSET);
+            if is_or {
+                self.asm.or_r64(Reg::Rax, Reg::Rcx);
+            } else {
+                self.asm.and_r64(Reg::Rax, Reg::Rcx);
+            }
+            self.store_slot_reg(dst, value_tag::BOOL, Reg::Rax);
+        } else {
+            self.call_helper_3u32(helper, dst, a, b);
+            self.check_rc();
+        }
+    }
+
+    fn emit_convert(&mut self, dst: u32, src: u32, to_tag: u8) {
+        if matches!(self.reg_type(src), IrType::I32 | IrType::I64) {
+            let src_off = Self::reg_disp(src) + PAYLOAD_OFFSET;
+            match to_tag {
+                type_tag::I64 => {
+                    self.asm.mov_r64_mem(Reg::Rax, Reg::R13, src_off);
+                    self.store_slot_reg(dst, value_tag::I64, Reg::Rax);
+                    return;
+                }
+                type_tag::I32 => {
+                    self.asm.mov_r32_mem(Reg::Rax, Reg::R13, src_off);
+                    self.asm.movsxd(Reg::Rax, Reg::Rax);
+                    self.store_slot_reg(dst, value_tag::I64, Reg::Rax);
+                    return;
+                }
+                type_tag::U32 => {
+                    self.asm.mov_r32_mem(Reg::Rax, Reg::R13, src_off);
+                    self.store_slot_reg(dst, value_tag::I64, Reg::Rax);
+                    return;
+                }
+                type_tag::F64 | type_tag::F32 => {
+                    self.asm.mov_r64_mem(Reg::Rax, Reg::R13, src_off);
+                    self.asm.cvtsi2sd_xmm0_r64(Reg::Rax);
+                    let disp = Self::reg_disp(dst);
+                    self.asm
+                        .mov_mem64_imm32(Reg::R13, disp, value_tag::F64 as i32);
+                    self.asm.movsd_mem_xmm(Reg::R13, disp + PAYLOAD_OFFSET, 0);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.call_helper_3u32(self.helpers.convert, dst, src, u32::from(to_tag));
+        self.check_rc();
+    }
+
     fn emit_num_cmp(
         &mut self,
         dst: u32,
@@ -747,6 +798,22 @@ impl<'a> Emitter<'a> {
                 .mov_r64_mem(Reg::Rax, Reg::R13, Self::reg_disp(a) + PAYLOAD_OFFSET);
             self.asm
                 .mov_r64_mem(Reg::Rcx, Reg::R13, Self::reg_disp(b) + PAYLOAD_OFFSET);
+            self.asm.cmp_r64(Reg::Rax, Reg::Rcx);
+            self.asm.setcc_eax(cc);
+            self.store_slot_reg(dst, value_tag::BOOL, Reg::Rax);
+        } else if ta == IrType::Char && tb == IrType::Char {
+            self.asm
+                .mov_r32_mem(Reg::Rax, Reg::R13, Self::reg_disp(a) + PAYLOAD_OFFSET);
+            self.asm
+                .mov_r32_mem(Reg::Rcx, Reg::R13, Self::reg_disp(b) + PAYLOAD_OFFSET);
+            self.asm.cmp_r64(Reg::Rax, Reg::Rcx);
+            self.asm.setcc_eax(cc);
+            self.store_slot_reg(dst, value_tag::BOOL, Reg::Rax);
+        } else if !has_rc && ta == IrType::Bool && tb == IrType::Bool {
+            self.asm
+                .movzx_r32_mem8(Reg::Rax, Reg::R13, Self::reg_disp(a) + PAYLOAD_OFFSET);
+            self.asm
+                .movzx_r32_mem8(Reg::Rcx, Reg::R13, Self::reg_disp(b) + PAYLOAD_OFFSET);
             self.asm.cmp_r64(Reg::Rax, Reg::Rcx);
             self.asm.setcc_eax(cc);
             self.store_slot_reg(dst, value_tag::BOOL, Reg::Rax);
@@ -840,9 +907,6 @@ impl<'a> Emitter<'a> {
                 })?;
                 let true_back = tt <= self.block_idx;
                 let false_back = et <= self.block_idx;
-                if true_back && false_back {
-                    self.emit_safepoint((self.block_idx as u32) + 1);
-                }
                 if self.reg_type(cond) == IrType::Bool {
                     self.asm.movzx_r32_mem8(
                         Reg::Rax,
@@ -855,7 +919,17 @@ impl<'a> Emitter<'a> {
                     self.asm.test_al();
                 }
                 match (true_back, false_back) {
-                    (false, false) | (true, true) => {
+                    (true, true) => {
+                        // Select the OSR target before polling, once per taken edge.
+                        let on_false = self.asm.new_label();
+                        self.asm.jcc(Cond::E, on_false);
+                        self.emit_backedge_safepoint((self.block_idx as u32) + 1, true_target);
+                        self.asm.jmp(then_lbl);
+                        self.asm.bind(on_false);
+                        self.emit_backedge_safepoint((self.block_idx as u32) + 1, false_target);
+                        self.asm.jmp(else_lbl);
+                    }
+                    (false, false) => {
                         self.asm.jcc(Cond::Ne, then_lbl);
                         self.asm.jmp(else_lbl);
                     }

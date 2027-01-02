@@ -14,7 +14,7 @@
 //! - `[sp + 48..64]` : saved `(x19, x20)`
 //! - `[sp + 64..72]` : saved `x21`
 
-use z42_abi::types::value_tag;
+use z42_abi::types::{type_tag, value_tag};
 use z42_rs::engine::ir::{
     AbiStr, IrAuxSite, IrBlock, IrCallSite, IrException, IrFunction, IrInsn, IrTerm, IrType,
     IrVCallSite, IR_METHOD_FLAG_SRET,
@@ -503,13 +503,11 @@ impl<'a> Emitter<'a> {
                 Ok(())
             }
             IrInsn::And { dst, a, b } => {
-                self.call_helper_3u32(self.helpers.and, dst, a, b);
-                self.check_rc();
+                self.emit_bool_binop(dst, a, b, false, self.helpers.and);
                 Ok(())
             }
             IrInsn::Or { dst, a, b } => {
-                self.call_helper_3u32(self.helpers.or, dst, a, b);
-                self.check_rc();
+                self.emit_bool_binop(dst, a, b, true, self.helpers.or);
                 Ok(())
             }
             IrInsn::Shl { dst, a, b } => {
@@ -604,8 +602,7 @@ impl<'a> Emitter<'a> {
 
             // ── Convert ───────────────────────────────────────────────────────
             IrInsn::Convert { dst, src, to_tag } => {
-                self.call_helper_3u32(self.helpers.convert, dst, src, u32::from(to_tag));
-                self.check_rc();
+                self.emit_convert(dst, src, to_tag);
                 Ok(())
             }
 
@@ -717,6 +714,60 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn emit_bool_binop(&mut self, dst: u32, a: u32, b: u32, is_or: bool, helper: usize) {
+        if self.reg_type(a) == IrType::Bool && self.reg_type(b) == IrType::Bool {
+            self.asm
+                .ldrb(Reg::X9, Reg::X21, Self::reg_disp(a) + PAYLOAD_OFFSET);
+            self.asm
+                .ldrb(Reg::X10, Reg::X21, Self::reg_disp(b) + PAYLOAD_OFFSET);
+            if is_or {
+                self.asm.orr_r64(Reg::X9, Reg::X9, Reg::X10);
+            } else {
+                self.asm.and_r64(Reg::X9, Reg::X9, Reg::X10);
+            }
+            self.store_slot_reg(dst, value_tag::BOOL, Reg::X9);
+        } else {
+            self.call_helper_3u32(helper, dst, a, b);
+            self.check_rc();
+        }
+    }
+
+    fn emit_convert(&mut self, dst: u32, src: u32, to_tag: u8) {
+        if matches!(self.reg_type(src), IrType::I32 | IrType::I64) {
+            let src_off = Self::reg_disp(src) + PAYLOAD_OFFSET;
+            match to_tag {
+                type_tag::I64 => {
+                    self.asm.ldr_x(Reg::X9, Reg::X21, src_off);
+                    self.store_slot_reg(dst, value_tag::I64, Reg::X9);
+                    return;
+                }
+                type_tag::I32 => {
+                    self.asm.ldr_w(Reg::X9, Reg::X21, src_off);
+                    self.asm.sxtw(Reg::X9, Reg::X9);
+                    self.store_slot_reg(dst, value_tag::I64, Reg::X9);
+                    return;
+                }
+                type_tag::U32 => {
+                    self.asm.ldr_w(Reg::X9, Reg::X21, src_off);
+                    self.store_slot_reg(dst, value_tag::I64, Reg::X9);
+                    return;
+                }
+                type_tag::F64 | type_tag::F32 => {
+                    self.asm.ldr_x(Reg::X9, Reg::X21, src_off);
+                    self.asm.scvtf_d_x(0, Reg::X9);
+                    let disp = Self::reg_disp(dst);
+                    self.asm.mov_imm32(Reg::X9, u32::from(value_tag::F64));
+                    self.asm.str_x(Reg::X9, Reg::X21, disp);
+                    self.asm.str_d(0, Reg::X21, disp + PAYLOAD_OFFSET);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.call_helper_3u32(self.helpers.convert, dst, src, u32::from(to_tag));
+        self.check_rc();
+    }
+
     fn emit_num_cmp(
         &mut self,
         dst: u32,
@@ -734,6 +785,22 @@ impl<'a> Emitter<'a> {
                 .ldr_x(Reg::X9, Reg::X21, Self::reg_disp(a) + PAYLOAD_OFFSET);
             self.asm
                 .ldr_x(Reg::X10, Reg::X21, Self::reg_disp(b) + PAYLOAD_OFFSET);
+            self.asm.cmp_r64(Reg::X9, Reg::X10);
+            self.asm.cset(Reg::X9, cc);
+            self.store_slot_reg(dst, value_tag::BOOL, Reg::X9);
+        } else if ta == IrType::Char && tb == IrType::Char {
+            self.asm
+                .ldr_w(Reg::X9, Reg::X21, Self::reg_disp(a) + PAYLOAD_OFFSET);
+            self.asm
+                .ldr_w(Reg::X10, Reg::X21, Self::reg_disp(b) + PAYLOAD_OFFSET);
+            self.asm.cmp_r64(Reg::X9, Reg::X10);
+            self.asm.cset(Reg::X9, cc);
+            self.store_slot_reg(dst, value_tag::BOOL, Reg::X9);
+        } else if !has_rc && ta == IrType::Bool && tb == IrType::Bool {
+            self.asm
+                .ldrb(Reg::X9, Reg::X21, Self::reg_disp(a) + PAYLOAD_OFFSET);
+            self.asm
+                .ldrb(Reg::X10, Reg::X21, Self::reg_disp(b) + PAYLOAD_OFFSET);
             self.asm.cmp_r64(Reg::X9, Reg::X10);
             self.asm.cset(Reg::X9, cc);
             self.store_slot_reg(dst, value_tag::BOOL, Reg::X9);
@@ -801,9 +868,6 @@ impl<'a> Emitter<'a> {
                 })?;
                 let true_back = tt <= self.block_idx;
                 let false_back = et <= self.block_idx;
-                if true_back && false_back {
-                    self.emit_safepoint((self.block_idx as u32) + 1);
-                }
                 if self.reg_type(cond) == IrType::Bool {
                     self.asm
                         .ldrb(Reg::X9, Reg::X21, Self::reg_disp(cond) + PAYLOAD_OFFSET);
@@ -814,7 +878,17 @@ impl<'a> Emitter<'a> {
                     self.asm.cmp_w_imm12(Reg::X0, 0);
                 }
                 match (true_back, false_back) {
-                    (false, false) | (true, true) => {
+                    (true, true) => {
+                        // Select the OSR target before polling, once per taken edge.
+                        let on_false = self.asm.new_label();
+                        self.asm.b_cond(Cond::Eq, on_false);
+                        self.emit_backedge_safepoint((self.block_idx as u32) + 1, true_target);
+                        self.asm.b(then_lbl);
+                        self.asm.bind(on_false);
+                        self.emit_backedge_safepoint((self.block_idx as u32) + 1, false_target);
+                        self.asm.b(else_lbl);
+                    }
+                    (false, false) => {
                         self.asm.b_cond(Cond::Ne, then_lbl);
                         self.asm.b(else_lbl);
                     }

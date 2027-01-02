@@ -954,6 +954,125 @@ fn tier0_long_loop_triggers_in_place_osr_and_returns_exact_sum() {
     );
 }
 
+#[test]
+fn tier0_inlines_bool_char_and_integer_convert_with_exact_semantics() {
+    use super::test_support::call_fn;
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
+
+    // f_bool(a: bool, b: bool) -> (a && b) != (a || b)  [i.e. a XOR b]
+    let mut f_bool = empty_fn("f_bool");
+    f_bool.param_count = 2;
+    f_bool.min_arg = 2;
+    f_bool.max_reg = 4;
+    f_bool.ret_type = "bool".to_string();
+    f_bool.param_types = Box::new(["bool".into(), "bool".into()]);
+    f_bool.blocks[0].instructions = vec![
+        Instruction::And { dst: 2, a: 0, b: 1 },
+        Instruction::Or { dst: 3, a: 0, b: 1 },
+        Instruction::Ne { dst: 4, a: 2, b: 3 },
+    ];
+    f_bool.blocks[0].terminator = Terminator::Ret { reg: Some(4) };
+
+    // f_char(a: char, b: char) -> (a < b) || (a == b)  [i.e. a <= b]
+    let mut f_char = empty_fn("f_char");
+    f_char.param_count = 2;
+    f_char.min_arg = 2;
+    f_char.max_reg = 4;
+    f_char.ret_type = "bool".to_string();
+    f_char.param_types = Box::new(["char".into(), "char".into()]);
+    f_char.blocks[0].instructions = vec![
+        Instruction::Lt { dst: 2, a: 0, b: 1 },
+        Instruction::Eq { dst: 3, a: 0, b: 1 },
+        Instruction::Or { dst: 4, a: 2, b: 3 },
+    ];
+    f_char.blocks[0].terminator = Terminator::Ret { reg: Some(4) };
+
+    // f_conv(x: long) -> ((double)(int)x) + (double)(uint)(int)x
+    let mut f_conv = empty_fn("f_conv");
+    f_conv.param_count = 1;
+    f_conv.min_arg = 1;
+    f_conv.max_reg = 5;
+    f_conv.ret_type = "double".to_string();
+    f_conv.param_types = Box::new(["long".into()]);
+    f_conv.blocks[0].instructions = vec![
+        Instruction::Convert {
+            dst: 1,
+            src: 0,
+            to_tag: z42_abi::types::type_tag::I32,
+        },
+        Instruction::Convert {
+            dst: 2,
+            src: 1,
+            to_tag: z42_abi::types::type_tag::F64,
+        },
+        Instruction::Convert {
+            dst: 3,
+            src: 1,
+            to_tag: z42_abi::types::type_tag::U32,
+        },
+        Instruction::Convert {
+            dst: 4,
+            src: 3,
+            to_tag: z42_abi::types::type_tag::F64,
+        },
+        Instruction::Add { dst: 5, a: 2, b: 4 },
+    ];
+    f_conv.blocks[0].terminator = Terminator::Ret { reg: Some(5) };
+
+    let mut module = module_of("M", vec![f_bool, f_char, f_conv]);
+    crate::loader::build_block_indices(&mut module);
+    let vm = VmContext::new();
+    install_with_threshold(&vm, &module, 1);
+    let eng = engine_handle(&vm);
+
+    for (a, b) in [(false, false), (false, true), (true, false), (true, true)] {
+        let out = call_fn(&vm, &module, &module.functions[0], &[Value::Bool(a), Value::Bool(b)])
+            .expect("f_bool");
+        assert!(
+            matches!(out, ExecOutcome::Returned(Some(Value::Bool(v))) if v == (a ^ b)),
+            "a={a} b={b} -> {out:?}"
+        );
+    }
+    for (a, b) in [('a', 'b'), ('z', 'z'), ('z', 'a'), ('\u{1F600}', '\u{1F601}')] {
+        let out = call_fn(&vm, &module, &module.functions[1], &[Value::Char(a), Value::Char(b)])
+            .expect("f_char");
+        assert!(
+            matches!(out, ExecOutcome::Returned(Some(Value::Bool(v))) if v == (a <= b)),
+            "a={a:?} b={b:?} -> {out:?}"
+        );
+    }
+    // 0x1_FFFF_FFFFi64 -> (int) = -1, (uint)(int) = 4294967295 -> -1.0 + 4294967295.0 = 4294967294.0
+    let out = call_fn(&vm, &module, &module.functions[2], &[Value::I64(0x1_FFFF_FFFF)])
+        .expect("f_conv");
+    assert!(
+        matches!(out, ExecOutcome::Returned(Some(Value::F64(v))) if v == 4_294_967_294.0),
+        "{out:?}"
+    );
+    #[cfg(any(
+        all(
+            target_arch = "x86_64",
+            any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "android",
+                target_os = "windows"
+            )
+        ),
+        all(
+            target_arch = "aarch64",
+            any(target_os = "linux", target_os = "macos", target_os = "android")
+        )
+    ))]
+    for id in 0..3 {
+        assert_eq!(
+            unsafe { z42_jit::test_hooks::entry_tier(eng, id) },
+            0,
+            "function {id} must run at Tier 0"
+        );
+    }
+}
+
 
 
 
@@ -986,6 +1105,87 @@ fn tier0_osr_credits_the_vm_safepoint_interval() {
         entries.push(unsafe { z42_jit::test_hooks::osr_entry_count(eng) });
     }
     assert_eq!(entries, [0, 0, 1, 1]);
+}
+
+#[test]
+#[cfg(any(
+    all(target_arch = "x86_64", any(target_os = "linux", target_os = "macos", target_os = "windows")),
+    all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))
+))]
+fn tier0_dual_backedge_osr_resumes_at_the_selected_target() {
+    use super::test_support::call_fn;
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
+
+    let block = |label: &str, instructions, terminator| BasicBlock {
+        label: label.to_owned().into(),
+        instructions,
+        terminator,
+    };
+    let check = || Terminator::Br { label: "check".into() };
+    let mut entries = Vec::new();
+    // Only dispatch has backward edges. A wrong OSR target changes the sum,
+    // and polling both edges would promote even the 300-iteration loop.
+    for (a, b, step) in [(3, 4, 1), (4, 3, 2)] {
+        let mut f = empty_fn("dual");
+        f.param_count = 1;
+        f.min_arg = 1;
+        f.max_reg = 6;
+        f.ret_type = "long".to_string();
+        f.param_types = Box::new(["long".into()]);
+        f.blocks = vec![
+            block(
+                "entry",
+                vec![
+                    Instruction::ConstI64 { dst: 1, val: 0 },
+                    Instruction::ConstI64 { dst: 2, val: 0 },
+                    Instruction::ConstI64 { dst: 3, val: 1 },
+                    Instruction::ConstI64 { dst: 4, val: 2 },
+                    Instruction::Le { dst: 5, a, b },
+                ],
+                check(),
+            ),
+            block("left", vec![Instruction::Add { dst: 1, a: 1, b: 3 }], check()),
+            block("right", vec![Instruction::Add { dst: 1, a: 1, b: 4 }], check()),
+            block(
+                "check",
+                vec![
+                    Instruction::Add { dst: 2, a: 2, b: 3 },
+                    Instruction::Le { dst: 6, a: 2, b: 0 },
+                ],
+                Terminator::BrCond {
+                    cond: 6,
+                    true_label: "dispatch".into(),
+                    false_label: "done".into(),
+                },
+            ),
+            block(
+                "dispatch",
+                vec![],
+                Terminator::BrCond {
+                    cond: 5,
+                    true_label: "left".into(),
+                    false_label: "right".into(),
+                },
+            ),
+            block("done", vec![], Terminator::Ret { reg: Some(1) }),
+        ];
+        let mut module = module_of("M", vec![f]);
+        crate::loader::build_block_indices(&mut module);
+        for n in [300, 5000] {
+            let mut settings = crate::config::RuntimeConfig::from_getter(|_| None);
+            settings.safepoint_throttle = 64;
+            let vm = crate::vm::jit_test_context(settings);
+            install_with_thresholds(&vm, &module, 1, 0, 512);
+            let eng = engine_handle(&vm);
+            unsafe { z42_jit::test_hooks::set_tier2_threshold(eng, 0) };
+            let out = call_fn(&vm, &module, &module.functions[0], &[Value::I64(n)]).expect("dual");
+            assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == n * step), "{out:?}");
+            assert_eq!(unsafe { z42_jit::test_hooks::entry_tier(eng, 0) }, 0);
+            entries.push(unsafe { z42_jit::test_hooks::osr_entry_count(eng) });
+        }
+    }
+    assert_eq!(entries, [0, 1, 0, 1]);
 }
 
 #[test]
