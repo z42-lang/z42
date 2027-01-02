@@ -330,45 +330,18 @@ impl JitRuntime {
                 return None;
             }
             let t0 = std::time::Instant::now();
-            let result = compile_under_lock(
-                &self.services, self.module, ctx, func, &mut guard, None,
+            let result = compile_entry_under_lock(
+                &self.services, self.module, ctx, func, &mut guard,
                 prepared.as_ref().map(Lowered::ir),
             );
             drop(prepared);
             match result {
-                Ok((
-                    code_ptr,
-                    core_vcall,
-                    has_async_builtin,
-                    scalar_leaf,
-                    field_expr,
-                    guarded_append,
-                    guarded_index_get,
-                    guarded_field_get,
-                    guarded_key_get,
-                )) => {
-                    let forward = (info.forward_token != self.services.layout.unresolved_token)
-                        .then_some(info.forward_token);
+                Ok((code_ptr, meta)) => {
+                    let forward = self.forward_token(&info);
                     let initial_tier = if forward.is_some() { 2 } else { 1 };
-                    let entry = FnEntry {
-                        code: FnCodeSlot::new(code_ptr, initial_tier),
-                        fn_id: u32::try_from(id).unwrap_or(u32::MAX),
-                        max_reg: info.max_reg as usize,
-                        param_count: info.param_count as usize,
-                        func,
-                        forward,
-                        has_direct_field_reader: info.has_direct_field_reader != 0,
-                        scalar_leaf,
-                        field_expr,
-                        guarded_append,
-                        guarded_index_get,
-                        guarded_field_get,
-                        guarded_key_get,
-                        core_vcall: core_vcall || forward.is_some() || info.has_direct_field_reader != 0,
-                        has_async_builtin,
-                        call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
-                        barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
-                    };
+                    let entry = compiled_entry(
+                        id, func, &info, forward, FnCodeSlot::new(code_ptr, initial_tier), meta,
+                    );
                     if initial_tier >= 2 {
                         slot.tier2_state.store(TIER2_DONE, Ordering::Relaxed);
                     }
@@ -442,38 +415,37 @@ impl JitRuntime {
             if let Some(hit) = cached(&self.lock_osr()) {
                 return hit;
             }
-            let t0 = std::time::Instant::now();
-            let e = match compile_under_lock(
-                &self.services,
-                self.module,
-                ctx,
-                func,
-                &mut guard,
-                Some(k),
-                None,
-            ) {
-                Ok((code_ptr, ..)) => {
-                    unsafe {
-                        (self.services.frame.record_compile_stats)(
-                            ctx,
-                            1,
-                            t0.elapsed().as_micros() as u64,
-                        );
-                    }
-                    core::ptr::NonNull::new(code_ptr.cast_mut()).map(|code| OsrEntry {
-                        code,
-                        max_reg: info.max_reg as usize,
-                        func,
-                    })
-                }
-                Err(_) => None,
-            };
+            let e = self.compile_osr_under_lock(&mut guard, ctx, func, info.max_reg as usize, k);
             // Publish before releasing the compiler lock so a waiting caller
             // cannot pass its second lookup and recompile this header.
             let published = *self.lock_osr().entry((id, k)).or_insert(e);
             drop(guard);
             published
         }
+    }
+
+    // OSR resumes an existing frame. Never publish a normal entry's
+    // root mask or scan for call-site specializations on this path.
+    fn compile_osr_under_lock(
+        &self,
+        compiler: &mut LazyCompiler,
+        ctx: ThreadHandle,
+        func: FuncHandle,
+        max_reg: usize,
+        header: usize,
+    ) -> Option<OsrEntry> {
+        let start = std::time::Instant::now();
+        let input = Lowered::new(&self.services, self.module, ctx, func).ok()?;
+        let ptr = compiler.compile_fn(input.ir(), Some(header)).ok()?;
+        drop(input);
+        unsafe {
+            (self.services.frame.record_compile_stats)(ctx, 1, start.elapsed().as_micros() as u64);
+        }
+        Some(OsrEntry {
+            code: core::ptr::NonNull::new(ptr.cast_mut())?,
+            max_reg,
+            func,
+        })
     }
 
     // ── OptimizingEngineApi entry points ────────────────────────────────────
@@ -805,60 +777,61 @@ impl JitRuntime {
             &self.baseline_helpers,
         );
         let (rx_ptr, handle) = compiled.ok()??;
-        let meta = IrFuncMeta::extract(ir, None);
+        let meta = IrFuncMeta::extract(ir);
         // Conservative all-ones GC root mask: Tier 0 keeps every register tagged in `frame.regs`.
         unsafe { (self.services.frame.set_jit_gc_root_mask)(func, u64::MAX, u64::MAX) };
         unsafe {
             (self.services.frame.record_compile_stats)(ctx, 1, t0.elapsed().as_micros() as u64);
         }
-        let forward =
-            (info.forward_token != self.services.layout.unresolved_token).then_some(info.forward_token);
-        Some(FnEntry {
-            code: FnCodeSlot::new_tier0(rx_ptr, handle.slab_id()),
-            fn_id: u32::try_from(id).unwrap_or(u32::MAX),
-            max_reg: info.max_reg as usize,
-            param_count: info.param_count as usize,
-            func,
-            forward,
-            has_direct_field_reader: info.has_direct_field_reader != 0,
-            scalar_leaf: meta.scalar_leaf,
-            field_expr: meta.field_expr,
-            guarded_append: meta.guarded_append,
-            guarded_index_get: meta.guarded_index_get,
-            guarded_field_get: meta.guarded_field_get,
-            guarded_key_get: meta.guarded_key_get,
-            core_vcall: meta.core_vcall || forward.is_some() || info.has_direct_field_reader != 0,
-            has_async_builtin: meta.has_async_builtin,
-            call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
-            barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
-        })
+        Some(compiled_entry(
+            id, func, info, self.forward_token(info),
+            FnCodeSlot::new_tier0(rx_ptr, handle.slab_id()), meta,
+        ))
+    }
+
+    fn forward_token(&self, info: &AbiJitFuncInfo) -> Option<u32> {
+        (info.forward_token != self.services.layout.unresolved_token).then_some(info.forward_token)
     }
 }
 
-fn compile_under_lock(
+fn compiled_entry(
+    id: usize,
+    func: FuncHandle,
+    info: &AbiJitFuncInfo,
+    forward: Option<u32>,
+    code: std::sync::Arc<FnCodeSlot>,
+    meta: IrFuncMeta,
+) -> FnEntry {
+    FnEntry {
+        code,
+        fn_id: u32::try_from(id).unwrap_or(u32::MAX),
+        max_reg: info.max_reg as usize,
+        param_count: info.param_count as usize,
+        func,
+        forward,
+        has_direct_field_reader: info.has_direct_field_reader != 0,
+        scalar_leaf: meta.scalar_leaf,
+        field_expr: meta.field_expr,
+        guarded_append: meta.guarded_append,
+        guarded_index_get: meta.guarded_index_get,
+        guarded_field_get: meta.guarded_field_get,
+        guarded_key_get: meta.guarded_key_get,
+        core_vcall: meta.core_vcall || forward.is_some() || info.has_direct_field_reader != 0,
+        has_async_builtin: meta.has_async_builtin,
+        call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
+        barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
+    }
+}
+
+fn compile_entry_under_lock(
     services: &ServiceBundle,
     module: ModuleHandle,
     ctx: ThreadHandle,
     func: FuncHandle,
     compiler: &mut LazyCompiler,
-    osr_entry: Option<usize>,
     prepared: Option<&IrFunction>,
-) -> Result<
-    (
-        *const u8,
-        bool,
-        bool,
-        Option<z42_rs::engine::scalar::ScalarIntLeaf>,
-        Option<z42_rs::engine::scalar::VCallFieldExpr>,
-        Option<std::sync::Arc<z42_rs::engine::append::GuardedAppend>>,
-        Option<std::sync::Arc<z42_rs::engine::index_get::GuardedIndexGet>>,
-        Option<std::sync::Arc<z42_rs::engine::guarded_field::GuardedFieldGet>>,
-        Option<std::sync::Arc<z42_rs::engine::guarded_key::GuardedKeyGet>>,
-    ),
-    String,
-> {
-    // A Tier 0 miss can reuse its snapshot. Eager and OSR requests lower here,
-    // as does a retry after a failed Tier 0 lowering.
+) -> Result<(*const u8, IrFuncMeta), String> {
+    // Reuse the Tier 0 snapshot when available.
     let fresh;
     let ir = match prepared {
         Some(ir) => ir,
@@ -868,23 +841,10 @@ fn compile_under_lock(
             fresh.ir()
         }
     };
-    let meta = IrFuncMeta::extract(ir, osr_entry);
-    compiler.compile_fn_with_mask(ir, osr_entry).map(|(ptr, gc_root_mask)| {
-        if osr_entry.is_none() {
-            unsafe { (services.frame.set_jit_gc_root_mask)(func, gc_root_mask[0], gc_root_mask[1]) };
-        }
-        (
-            ptr,
-            meta.core_vcall,
-            meta.has_async_builtin,
-            meta.scalar_leaf,
-            meta.field_expr,
-            meta.guarded_append,
-            meta.guarded_index_get,
-            meta.guarded_field_get,
-            meta.guarded_key_get,
-        )
-    })
+    let (ptr, mask) = compiler.compile_fn_with_mask(ir, None)?;
+    let meta = IrFuncMeta::extract(ir);
+    unsafe { (services.frame.set_jit_gc_root_mask)(func, mask[0], mask[1]) };
+    Ok((ptr, meta))
 }
 
 fn compile_resume_under_lock(

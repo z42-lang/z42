@@ -275,7 +275,6 @@ impl LazyCompiler {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn compile_fn(
         &mut self,
         func: &IrFunction,

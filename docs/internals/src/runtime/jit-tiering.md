@@ -130,7 +130,7 @@ flowchart TD
 - **引用写回**：原生帧直接返回会跳过解释器的写回步骤，因此带有待写回引用参数的帧必须保留在解释器中。对应测试为 `osr/ref_param_writeback`。
 - **缓存**：`JitRuntime.osr_entries: Mutex<HashMap<(id, K), Option<OsrEntry>>>`——按 `(JIT id, 循环头 K)`
   键（一函数两循环可在不同 K OSR）。入口函数与惰性函数都能 OSR（id 由 `id_of_func` 取得）。OSR 是稀有事件，用普通 Mutex（非热路径 lock-free 槽表）够。
-  缓存命中只复制机器码地址、函数句柄和最大寄存器编号。OSR 代码由 VM 内的 Cranelift 编译器持有，不需要更新常规调用入口。编译完成后，先在编译锁内写入缓存再解锁。缺少键表示尚未尝试，值为 `None` 表示该入口已拒绝。
+  缓存命中只复制机器码地址、函数句柄和最大寄存器编号。OSR 代码由 VM 内的 Cranelift 编译器持有。OSR 恢复已有帧，不提取普通调用入口的元数据，也不覆盖函数的 GC 根掩码。Tier 0 与 Cranelift 的普通入口共用 `FnEntry` 构造逻辑。编译完成后，先在编译锁内写入缓存再解锁。缺少键表示尚未尝试，值为 `None` 表示该入口已拒绝。
 - **v1 简化**：交接时解释器自身的 VmFrame 仍在栈上，OSR 原生帧再 push 一个——GC 双扫（interp regs
   是 OSR regs 的克隆，同一批 heap 引用，保守正确）；崩溃 trace 该函数出现两次（仅美观）。
 

@@ -1188,6 +1188,52 @@ fn tier0_dual_backedge_osr_resumes_at_the_selected_target() {
     assert_eq!(entries, [0, 1, 0, 1]);
 }
 
+#[cfg(feature = "interp")]
+#[test]
+fn osr_preserves_the_normal_entry_and_root_mask() {
+    use super::test_support::{invoke_baseline, resolve_osr};
+    use crate::exec::services::JIT_IR_COUNTS;
+    use crate::object::Value;
+
+    for cached in [false, true] {
+        let module = tier0_sum_module();
+        let vm = VmContext::new();
+        let func = &module.functions[0];
+        if cached {
+            let _ = invoke_baseline(&vm, &module, func, &[Value::I64(3)]).expect("warm interpreter");
+        }
+        install_with_threshold(&vm, &module, 1);
+        let mask = func.jit_gc_root_mask();
+        JIT_IR_COUNTS.set((0, 0));
+        assert!(resolve_osr(&vm, 0, 1));
+        assert!(resolve_osr(&vm, 0, 1));
+        assert_eq!(JIT_IR_COUNTS.get(), (1, usize::from(!cached)));
+        assert_eq!(func.jit_gc_root_mask(), mask);
+        assert!(!is_compiled(&vm, 0));
+        assert_eq!(compiled_count(&vm), 1);
+        assert!(resolve_id(&vm, 0));
+        assert!(is_compiled(&vm, 0));
+        assert_eq!(compiled_count(&vm), 2);
+    }
+}
+
+#[test]
+#[ignore = "manual cold OSR compile microbenchmark"]
+fn osr_compile_profile() {
+    use super::test_support::resolve_osr;
+    let mut elapsed = std::time::Duration::ZERO;
+    for _ in 0..100 {
+        let module = tier0_sum_module();
+        let vm = VmContext::new();
+        install_with_threshold(&vm, &module, 1);
+        let start = std::time::Instant::now();
+        assert!(resolve_osr(&vm, 0, 1));
+        elapsed += start.elapsed();
+        assert_eq!(compiled_count(&vm), 1);
+    }
+    eprintln!("osr_compile_ns={}", elapsed.as_nanos() / 100);
+}
+
 #[test]
 #[ignore = "manual OSR cache hit microbenchmark"]
 fn osr_cache_hit_profile() {

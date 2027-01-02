@@ -535,39 +535,23 @@ pub struct IrFuncMeta {
 }
 
 impl IrFuncMeta {
-    pub fn extract(ir: &crate::engine::ir::IrFunction, osr_entry: Option<usize>) -> Self {
+    pub fn extract(ir: &crate::engine::ir::IrFunction) -> Self {
         let core_vcall = ir.method_flags & crate::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD != 0;
         let has_async_builtin = super::ref_args::ir_has_async_builtin(ir);
-        let scalar_leaf = if osr_entry.is_none() {
-            ScalarIntLeaf::from_vcall_ir(ir)
-        } else {
-            None
-        };
-        let field_expr = if osr_entry.is_none() && scalar_leaf.is_none() {
+        let scalar_leaf = ScalarIntLeaf::from_vcall_ir(ir);
+        let field_expr = if scalar_leaf.is_none() {
             crate::engine::scalar::VCallFieldExpr::from_vcall_ir(ir)
         } else {
             None
         };
         let max_regs = ir.max_reg.saturating_add(1);
-        let guarded_append = osr_entry
-            .is_none()
-            .then(|| crate::engine::append::GuardedAppend::from_ir(ir, max_regs))
-            .flatten()
+        let guarded_append = crate::engine::append::GuardedAppend::from_ir(ir, max_regs)
             .map(std::sync::Arc::new);
-        let guarded_index_get = osr_entry
-            .is_none()
-            .then(|| crate::engine::index_get::GuardedIndexGet::from_ir(ir, max_regs))
-            .flatten()
+        let guarded_index_get = crate::engine::index_get::GuardedIndexGet::from_ir(ir, max_regs)
             .map(std::sync::Arc::new);
-        let guarded_field_get = osr_entry
-            .is_none()
-            .then(|| crate::engine::guarded_field::GuardedFieldGet::from_ir(ir, max_regs))
-            .flatten()
+        let guarded_field_get = crate::engine::guarded_field::GuardedFieldGet::from_ir(ir, max_regs)
             .map(std::sync::Arc::new);
-        let guarded_key_get = osr_entry
-            .is_none()
-            .then(|| crate::engine::guarded_key::GuardedKeyGet::from_ir(ir, max_regs))
-            .flatten()
+        let guarded_key_get = crate::engine::guarded_key::GuardedKeyGet::from_ir(ir, max_regs)
             .map(std::sync::Arc::new);
         Self {
             core_vcall,
