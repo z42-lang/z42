@@ -130,13 +130,11 @@ public sealed class PackageArchive {
         }
         PackageArchive primary = null;
         TomlValue managed = null;
-        if (!pkg.TryGet("managed", ref managed) || !managed.ContainsKey("files")) {
+        if (!pkg.TryGet("managed", ref managed) || (!managed.ContainsKey("files") && !managed.ContainsKey("from"))) {
             string prefix = "";
             if (managed != null) {
                 if (managed.Count() != 1 || !managed.ContainsKey("to")) { throw new Exception("expected package.managed.to or files"); }
-                prefix = managed.Get("to").AsString();
-                if (!prefix.EndsWith("/")) { throw new Exception("package.managed.to requires a directory ending in /"); }
-                CheckPath(prefix.Substring(0, prefix.Length - 1));
+                prefix = PackageLayout.DirectoryOption(managed, "to");
             }
             primary = PackageArchive.Library(path, pm, prefix);
             if (pkg.Count() == 0) { return primary; }
@@ -211,7 +209,7 @@ public sealed class PackageArchive {
 
     private static PackageArchive _collect(string root, string input, string text, bool project, PackageArchive primary) {
         var layout = new PackageLayout();
-        string normalized = layout.Normalize(text, project ? "" : root);
+        string normalized = layout.Normalize(text, root, project);
         var m = DistributionManifest.ParseText(normalized);
         byte[] manifest = Utf8.GetBytes(normalized);
         var sources = new Dictionary<string, string>();

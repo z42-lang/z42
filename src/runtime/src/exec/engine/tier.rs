@@ -259,10 +259,10 @@ impl OptimizingTier {
         crate::exec::services::decode_outcome(ctx, out)
     }
 
-    /// Invoke a tiered callee by `FnId` from a JIT-compiled caller (`obj_new` / `vcall`),
+    /// Invoke a tiered callee by `FnId` from a JIT caller or a private assembly entry,
     /// without bumping the interpreter-to-JIT `jit_native_from_interp` counter.
     #[inline]
-    pub(crate) fn invoke_from_jit(
+    pub(crate) fn try_invoke_by_id(
         &self,
         ctx: &VmContext,
         site_id: usize,
@@ -359,7 +359,7 @@ impl TierBackend for OptimizingTier {
         args: &CallArgs<'_>,
         method_type_args: &[std::sync::Arc<str>],
     ) -> Option<Result<ExecOutcome>> {
-        OptimizingTier::invoke_from_jit(self, ctx, site_id, args, method_type_args)
+        OptimizingTier::try_invoke_by_id(self, ctx, site_id, args, method_type_args)
     }
 
     fn try_resume_frame(

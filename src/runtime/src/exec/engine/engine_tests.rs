@@ -406,29 +406,76 @@ mod collectible_alc_jit_tests {
         ))
     }
 
-    fn bind_jit(ctx: &VmContext, threshold: u32) {
+    fn jit_context(threshold: u32, interp_tierup: u32) -> std::pin::Pin<Box<VmContext>> {
+        let mut config = crate::config::RuntimeConfig::from_getter(|_| None);
+        config.jit_threshold = threshold;
+        config.jit_interp_tierup = interp_tierup;
+        let ctx = crate::vm::jit_test_context(config);
+        // SAFETY: the JIT factory is linked into this test binary.
         unsafe {
             crate::components::bridge::test_bind_execution(
-                ctx,
+                &ctx,
                 Some((Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init)),
             )
             .expect("bind test JIT");
         }
-        let cfg = JitConfig {
-            threshold,
-            osr_threshold: 16,
-            interp_tierup: threshold,
-            profile: false,
-            debug_promote: false,
-        };
-        let (api, instance) = ctx.core().exec().engines.optimizing_factory().expect("optimizing factory");
-        let _ = (api, instance, cfg);
+        assert_eq!(ctx.core().exec().engines.jit_config().unwrap().threshold, threshold);
+        ctx
+    }
+
+    #[test]
+    fn private_native_callbacks_resolve_the_active_module_before_the_host() {
+        let ctx = VmContext::with_module(module(false));
+        // SAFETY: the JIT factory is linked into this test binary.
+        unsafe {
+            crate::components::bridge::test_bind_execution(
+                &ctx, Some((Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init)),
+            ).unwrap();
+        }
+        let host = ctx.module().unwrap().as_ref();
+        let engines = &ctx.core().exec().engines;
+        let id = AssemblyId(42);
+        let plugin = private_add_module("Plugin", 37);
+        let plans = engines.private_plans(id, &plugin).unwrap();
+        let jit = plans.optimizing_tier(engines, &ctx).unwrap();
+        let active = || crate::exec::services::active_module(&ctx).unwrap() as *const Module;
+        assert!(std::ptr::eq(active(), host));
+        ctx.exec().with_execution_context(Some((id, &plans)), Some(jit), || {
+            assert!(std::ptr::eq(active(), plugin.as_ref()));
+            ctx.exec().with_execution_context(None, None, || assert!(std::ptr::eq(active(), host)));
+            assert!(std::ptr::eq(active(), plugin.as_ref()));
+        });
+        assert!(std::ptr::eq(active(), host));
+    }
+
+    #[test]
+    fn private_entry_obeys_jit_call_threshold() {
+        for (threshold, interp_tierup, promote_at) in [(0, 0, 1), (1, 0, 1), (3, 0, 3), (5, 3, 3)] {
+            let ctx = jit_context(threshold, interp_tierup);
+            let exec = ctx.core().exec();
+            let id = AssemblyId(41);
+            let mut plugin = private_add_module("Plugin", 37);
+            Arc::get_mut(&mut plugin).unwrap().prepare_private_statics(id);
+            for call in 1..=5 {
+                let result = exec.engines.invoke_private(&ctx, id, &plugin, 0, &[Value::I64(5)]);
+                assert_eq!(returned(result), Value::I64(42));
+                assert_eq!(
+                    ctx.counters().jit_methods_compiled.load(Ordering::Relaxed),
+                    u64::from(call >= promote_at),
+                    "threshold {threshold}, interp_tierup {interp_tierup}, call {call}",
+                );
+            }
+            if promote_at > 1 {
+                assert_eq!(exec.pending_plan_reclaim_len(), 1);
+                ctx.heap().force_collect();
+                assert_eq!(exec.reclaimed_plan_count(), 1);
+            }
+        }
     }
 
     #[test]
     fn private_promotion_reclaims_the_owning_baseline_only() {
-        let ctx = VmContext::new();
-        bind_jit(&ctx, 0);
+        let ctx = jit_context(0, 0);
         let exec = ctx.core().exec();
         let engines = &exec.engines;
         let id = AssemblyId(42);
@@ -483,8 +530,7 @@ mod collectible_alc_jit_tests {
 
     #[test]
     fn collectible_alc_runs_with_per_assembly_jit_and_reclaims_cleanly() {
-        let ctx = VmContext::new();
-        bind_jit(&ctx, 0);
+        let ctx = jit_context(0, 0);
         let root_mod = module(false);
         let root_cfg = ctx.core().exec().engines.jit_config().expect("jit config");
         let _ = install_optimizing_tier(&ctx, &root_mod, root_cfg).expect("install root tier");
@@ -497,6 +543,7 @@ mod collectible_alc_jit_tests {
             let out = engines
                 .invoke_private(&ctx, aid, &plugin, 0, &[Value::I64(5)])
                 .expect("invoke private JIT");
+            assert_eq!(ctx.counters().jit_methods_compiled.load(Ordering::Relaxed), u64::from(cycle));
             assert!(
                 matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == 5 + cycle as i64 * 10),
                 "unexpected private JIT result in cycle {cycle}: {out:?}"

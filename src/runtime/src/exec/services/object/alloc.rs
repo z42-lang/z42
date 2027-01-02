@@ -170,6 +170,13 @@ pub(super) unsafe extern "C" fn obj_new_frame(
     };
     let cls = unsafe { baked_str(cls_ptr, cls_len) };
     let ctor_str = unsafe { baked_str(ctor_ptr, ctor_len) };
+    // A shared class and its constructor belong to the imported assembly.
+    // Never cache their rows in the caller's native allocation site.
+    if module.private.as_ref().is_some_and(|p| p.imports.type_target(cls).is_some()) {
+        if args_ptr.is_null() && argc != 0 { return 4; }
+        let indices = if argc == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(args_ptr, argc) } };
+        return unsafe { shared_obj_new(ctx, module, frame, dst, cls, ctor_str, ctor_known & 1 != 0, indices) };
+    }
     let host_module = (module.private.is_some()
         && crate::metadata::private_dispatch::is_host_stdlib_symbol(module, cls))
         .then(|| ctx.module())
