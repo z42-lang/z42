@@ -302,7 +302,7 @@ PRIM 数组的读写内联（`object::packed_array_data`）不变。
 
 ## 位运算、显式字节序与 128 位 SIMD 原语内联
 
-> 代码：`src/runtime/crates/z42-jit/src/translate/num_intrinsics.rs`；解释器对应实现 `src/runtime/src/corelib/core/{bitops,math,simd128}.rs`。
+> 代码：`src/runtime/crates/z42-codegen/src/translate/num_intrinsics.rs`；解释器对应实现 `src/runtime/src/corelib/core/{bitops,math,simd128}.rs`。
 
 `z42.core` 中的纯数值硬件原语同时在 `IrInsn::Builtin`（同包内联或直接内建）和跨包 `IrInsn::Call`（命中无静态构造器属主的 `[Native]` 包装方法）两条路径上直接发射 Cranelift 原生指令，在 SSA 提升寄存器内完成求值，零 C-ABI 帮手调用：
 

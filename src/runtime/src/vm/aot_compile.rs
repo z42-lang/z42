@@ -1,6 +1,6 @@
 //! Offline AOT package compilation driver (`z42vm --compile-aot`).
 //!
-//! Decodes a `.zpkg` (packed or indexed) or bare `.zbc` without instantiating a VM
+//! Decodes a `.zbin` (packed or indexed) or bare `.zbc` without instantiating a VM
 //! or running static constructors, lowers every eligible function via
 //! [`crate::exec::ir_lower::offline::lower_function_for_aot`], emits a zero-undefined-symbol
 //! relocatable object file via [`crate::components::aot::compile_aot_object`], and produces
@@ -15,6 +15,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crate::components::abi::AbiAotCompileUnit;
 use crate::components::aot::{compile_aot_object, sanitize_symbol_slug, strip_program_ext};
 use crate::metadata::lowered_ir::LoweredFunction;
+use crate::pal::process::find_executable;
 
 /// Output artifact format emitted by [`compile_aot_package`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,6 +113,101 @@ fn is_host_target(target: Option<&str>) -> bool {
     arch_matches && os_matches
 }
 
+fn tool_basename_lower(tool: &str) -> String {
+    Path::new(tool)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(tool)
+        .to_ascii_lowercase()
+}
+
+fn is_msvc_lib_tool(tool: &str) -> bool {
+    matches!(
+        tool_basename_lower(tool).as_str(),
+        "lib" | "lib.exe" | "llvm-lib" | "llvm-lib.exe"
+    )
+}
+
+fn is_msvc_link_tool(tool: &str) -> bool {
+    matches!(
+        tool_basename_lower(tool).as_str(),
+        "link" | "link.exe" | "lld-link" | "lld-link.exe"
+    )
+}
+
+fn is_msvc_cl_tool(tool: &str) -> bool {
+    matches!(tool_basename_lower(tool).as_str(), "cl" | "cl.exe")
+}
+
+fn is_clang_tool(tool: &str) -> bool {
+    let base = tool_basename_lower(tool);
+    base == "clang" || base == "clang.exe" || base.starts_with("clang-")
+}
+
+fn newest_subdir(parent: &Path) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(parent)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    dirs.pop()
+}
+
+fn find_android_ndk_bin(tool_name: &str) -> Option<PathBuf> {
+    let mut ndk_roots: Vec<PathBuf> = Vec::new();
+    for env_key in ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"] {
+        if let Ok(val) = std::env::var(env_key) {
+            if !val.trim().is_empty() {
+                ndk_roots.push(PathBuf::from(val.trim()));
+            }
+        }
+    }
+    for sdk_key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        if let Ok(val) = std::env::var(sdk_key) {
+            if !val.trim().is_empty() {
+                if let Some(ndk) = newest_subdir(&PathBuf::from(val.trim()).join("ndk")) {
+                    ndk_roots.push(ndk);
+                }
+            }
+        }
+    }
+    if let Some(ndk) = newest_subdir(Path::new("artifacts/tools/android-sdk/ndk")) {
+        ndk_roots.push(ndk);
+    }
+
+    let prebuilt_hosts: &[&str] = if cfg!(target_os = "windows") {
+        &["windows-x86_64"]
+    } else if cfg!(target_os = "macos") {
+        &["darwin-x86_64", "darwin-aarch64"]
+    } else if cfg!(target_arch = "aarch64") {
+        &["linux-aarch64", "linux-x86_64"]
+    } else {
+        &["linux-x86_64"]
+    };
+    let bin_name = if cfg!(windows) {
+        format!("{tool_name}.exe")
+    } else {
+        tool_name.to_string()
+    };
+
+    for root in ndk_roots {
+        for host in prebuilt_hosts {
+            let candidate = root
+                .join("toolchains")
+                .join("llvm")
+                .join("prebuilt")
+                .join(host)
+                .join("bin")
+                .join(&bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 fn default_output_path(
     input: &Path,
     stem: &str,
@@ -186,6 +282,18 @@ fn run_tool(mut cmd: Command, label: &str) -> Result<()> {
     Ok(())
 }
 
+fn run_archiver_tool(tool: &str, obj_path: &Path, out_path: &Path) -> Result<()> {
+    let mut cmd = Command::new(tool);
+    if is_msvc_lib_tool(tool) {
+        let mut out_arg = std::ffi::OsString::from("/OUT:");
+        out_arg.push(out_path.as_os_str());
+        cmd.arg("/NOLOGO").arg(out_arg).arg(obj_path);
+    } else {
+        cmd.arg("crs").arg(out_path).arg(obj_path);
+    }
+    run_tool(cmd, "AOT archiver")
+}
+
 fn archive_static_lib(
     obj_path: &Path,
     out_path: &Path,
@@ -195,26 +303,283 @@ fn archive_static_lib(
     let ar_override = crate::config::runtime_config()
         .aot_ar
         .clone()
-        .or_else(|| std::env::var("AR").ok());
+        .or_else(|| std::env::var("AR").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     if let Some(ar) = ar_override {
-        if !ar.trim().is_empty() {
-            let mut cmd = Command::new(ar.trim());
-            cmd.arg("crs").arg(out_path).arg(obj_path);
-            return run_tool(cmd, "AOT archiver");
+        return run_archiver_tool(&ar, obj_path, out_path);
+    }
+    match target_os {
+        TargetOs::Windows => {
+            if cfg!(windows) {
+                for cand in ["lib.exe", "llvm-lib", "llvm-ar", "ar"] {
+                    if let Some(found) = find_executable(cand) {
+                        return run_archiver_tool(&found, obj_path, out_path);
+                    }
+                }
+            } else {
+                for cand in ["llvm-lib", "llvm-ar", "ar"] {
+                    if let Some(found) = find_executable(cand) {
+                        return run_archiver_tool(&found, obj_path, out_path);
+                    }
+                }
+            }
+            bail!(
+                "no AOT archiver found for Windows target (tried lib.exe, llvm-lib, llvm-ar, ar; \
+                 install LLVM/MSVC tools or set aot-ar / AR)"
+            );
+        }
+        TargetOs::Ios => {
+            if cfg!(target_os = "macos") {
+                let mut cmd = Command::new("xcrun");
+                cmd.arg("ar").arg("crs").arg(out_path).arg(obj_path);
+                return run_tool(cmd, "AOT archiver");
+            }
+            bail!(
+                "AOT staticlib archiving for iOS requires a macOS host with Xcode \
+                 (or set aot-ar / AR); use `--emit obj` for cross-host object emission"
+            );
+        }
+        TargetOs::Android => {
+            if let Some(ndk_ar) = find_android_ndk_bin("llvm-ar") {
+                let mut cmd = Command::new(ndk_ar);
+                cmd.arg("crs").arg(out_path).arg(obj_path);
+                return run_tool(cmd, "AOT archiver");
+            }
+            for cand in ["llvm-ar", "ar"] {
+                if let Some(found) = find_executable(cand) {
+                    return run_archiver_tool(&found, obj_path, out_path);
+                }
+            }
+            bail!(
+                "no AOT archiver found for Android target (tried Android NDK llvm-ar, llvm-ar, ar; \
+                 set ANDROID_NDK_HOME or aot-ar / AR)"
+            );
+        }
+        TargetOs::Linux | TargetOs::MacOs => {
+            for cand in ["ar", "llvm-ar"] {
+                if let Some(found) = find_executable(cand) {
+                    return run_archiver_tool(&found, obj_path, out_path);
+                }
+            }
+            run_archiver_tool("ar", obj_path, out_path)
         }
     }
-    if target_os == TargetOs::Windows && cfg!(windows) {
+}
+
+fn link_windows_shared(
+    obj_path: &Path,
+    out_path: &Path,
+    pkg_slug: &str,
+    target: Option<&str>,
+    cc_override: Option<&str>,
+) -> Result<()> {
+    let slug_sym = format!("z42_aot_image_{pkg_slug}_v1");
+    let cc = match cc_override {
+        Some(c) => c.to_string(),
+        None => {
+            let candidates: &[&str] = if cfg!(windows) {
+                &["cl.exe", "clang", "lld-link", "gcc"]
+            } else {
+                &["clang", "lld-link"]
+            };
+            candidates
+                .iter()
+                .find_map(|c| find_executable(c))
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "no AOT shared linker found for Windows target (tried {}; \
+                         install Visual Studio Build Tools or LLVM clang, or set aot-cc / CC)",
+                        candidates.join(", ")
+                    )
+                })?
+        }
+    };
+
+    if is_msvc_cl_tool(&cc) {
+        let mut fe = std::ffi::OsString::from("/Fe:");
+        fe.push(out_path.as_os_str());
+        let mut cmd = Command::new(&cc);
+        cmd.arg("/nologo")
+            .arg("/LD")
+            .arg(obj_path)
+            .arg(fe)
+            .arg("/link")
+            .arg("/EXPORT:z42_aot_image_v1,DATA")
+            .arg(format!("/EXPORT:{slug_sym},DATA"));
+        return run_tool(cmd, "AOT shared linker");
+    }
+
+    if is_msvc_link_tool(&cc) {
         let mut out_arg = std::ffi::OsString::from("/OUT:");
         out_arg.push(out_path.as_os_str());
-        let mut lib_cmd = Command::new("lib.exe");
-        lib_cmd.arg("/NOLOGO").arg(out_arg).arg(obj_path);
-        if lib_cmd.output().is_ok_and(|o| o.status.success()) {
-            return Ok(());
+        let mut cmd = Command::new(&cc);
+        cmd.arg("/NOLOGO")
+            .arg("/DLL")
+            .arg("/NOENTRY")
+            .arg(out_arg)
+            .arg("/EXPORT:z42_aot_image_v1,DATA")
+            .arg(format!("/EXPORT:{slug_sym},DATA"))
+            .arg(obj_path);
+        return run_tool(cmd, "AOT shared linker");
+    }
+
+    let mut cmd = Command::new(&cc);
+    let triple = target
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(map_rid_to_triple);
+    if !is_host_target(target) {
+        if let Some(t) = triple {
+            cmd.arg(format!("--target={t}"));
         }
     }
-    let mut cmd = Command::new("ar");
-    cmd.arg("crs").arg(out_path).arg(obj_path);
-    run_tool(cmd, "AOT archiver")
+    let is_msvc_target =
+        triple.map_or(cfg!(windows), |t| t.to_ascii_lowercase().contains("msvc"));
+    if is_clang_tool(&cc) && is_msvc_target {
+        cmd.arg("-shared")
+            .arg("-fms-runtime-lib=dll")
+            .arg("-Wl,msvcrt.lib")
+            .arg("-Wl,/EXPORT:z42_aot_image_v1,DATA")
+            .arg(format!("-Wl,/EXPORT:{slug_sym},DATA"))
+            .arg("-o")
+            .arg(out_path)
+            .arg(obj_path);
+    } else {
+        cmd.arg("-shared")
+            .arg("-o")
+            .arg(out_path)
+            .arg(obj_path)
+            .arg("-Wl,--export-all-symbols");
+    }
+    run_tool(cmd, "AOT shared linker")
+}
+
+fn link_android_shared(
+    obj_path: &Path,
+    out_path: &Path,
+    target: Option<&str>,
+    cc_override: Option<&str>,
+) -> Result<()> {
+    let spec_lower = target.unwrap_or("").to_ascii_lowercase();
+    let android_triple = if spec_lower.contains("x64") || spec_lower.contains("x86_64") {
+        "x86_64-linux-android23"
+    } else {
+        "aarch64-linux-android23"
+    };
+
+    if let Some(cc) = cc_override {
+        let mut cmd = Command::new(cc);
+        cmd.arg(format!("--target={android_triple}"))
+            .arg("-shared")
+            .arg("-Wl,-z,max-page-size=16384")
+            .arg("-o")
+            .arg(out_path)
+            .arg(obj_path);
+        return run_tool(cmd, "AOT shared linker");
+    }
+
+    if let Some(ndk_clang) = find_android_ndk_bin("clang") {
+        let mut cmd = Command::new(ndk_clang);
+        cmd.arg(format!("--target={android_triple}"))
+            .arg("-shared")
+            .arg("-Wl,-z,max-page-size=16384")
+            .arg("-o")
+            .arg(out_path)
+            .arg(obj_path);
+        return run_tool(cmd, "AOT shared linker");
+    }
+
+    if let Some(clang) = find_executable("clang") {
+        let mut cmd = Command::new(clang);
+        cmd.arg(format!("--target={android_triple}"))
+            .arg("-fuse-ld=lld")
+            .arg("-nostdlib")
+            .arg("-shared")
+            .arg("-Wl,-z,max-page-size=16384")
+            .arg("-o")
+            .arg(out_path)
+            .arg(obj_path);
+        return run_tool(cmd, "AOT shared linker");
+    }
+
+    if let Some(lld) = find_executable("ld.lld") {
+        let mut cmd = Command::new(lld);
+        cmd.arg("-shared")
+            .arg("-Bsymbolic")
+            .arg("--no-undefined")
+            .arg("-z")
+            .arg("max-page-size=16384")
+            .arg("-o")
+            .arg(out_path)
+            .arg(obj_path);
+        return run_tool(cmd, "AOT shared linker");
+    }
+
+    if let Some(rust_lld) = find_executable("rust-lld") {
+        let mut cmd = Command::new(rust_lld);
+        cmd.arg("-flavor")
+            .arg("gnu")
+            .arg("-shared")
+            .arg("-Bsymbolic")
+            .arg("--no-undefined")
+            .arg("-z")
+            .arg("max-page-size=16384")
+            .arg("-o")
+            .arg(out_path)
+            .arg(obj_path);
+        return run_tool(cmd, "AOT shared linker");
+    }
+
+    bail!(
+        "no AOT shared linker found for Android target `{android_triple}` \
+         (tried Android NDK clang, clang+lld, ld.lld, rust-lld; set ANDROID_NDK_HOME or aot-cc / CC)"
+    )
+}
+
+fn link_ios_shared(
+    obj_path: &Path,
+    out_path: &Path,
+    target: Option<&str>,
+    cc_override: Option<&str>,
+) -> Result<()> {
+    let is_sim = target.is_some_and(|t| t.to_ascii_lowercase().contains("sim"));
+    let ios_triple = if is_sim {
+        "arm64-apple-ios16.0-simulator"
+    } else {
+        "arm64-apple-ios16.0"
+    };
+
+    if let Some(cc) = cc_override {
+        let mut cmd = Command::new(cc);
+        cmd.arg("-target")
+            .arg(ios_triple)
+            .arg("-dynamiclib")
+            .arg("-o")
+            .arg(out_path)
+            .arg(obj_path);
+        return run_tool(cmd, "AOT shared linker");
+    }
+
+    if cfg!(target_os = "macos") {
+        let sdk = if is_sim { "iphonesimulator" } else { "iphoneos" };
+        let mut cmd = Command::new("xcrun");
+        cmd.arg("--sdk")
+            .arg(sdk)
+            .arg("clang")
+            .arg("-target")
+            .arg(ios_triple)
+            .arg("-dynamiclib")
+            .arg("-o")
+            .arg(out_path)
+            .arg(obj_path);
+        return run_tool(cmd, "AOT shared linker");
+    }
+
+    bail!(
+        "AOT shared linking for iOS requires a macOS host with Xcode \
+         (or set aot-cc / CC); use `--emit obj` for cross-host object emission"
+    )
 }
 
 fn link_shared_lib(
@@ -228,48 +593,29 @@ fn link_shared_lib(
         .aot_cc
         .clone()
         .or_else(|| std::env::var("CC").ok())
-        .filter(|s| !s.trim().is_empty());
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
-    if target_os == TargetOs::Windows {
-        let slug_sym = format!("z42_aot_image_{pkg_slug}_v1");
-        let cc = cc_env.as_deref().map(str::trim).unwrap_or(if cfg!(windows) {
-            "cl.exe"
-        } else {
-            "clang"
-        });
-        let lower_cc = Path::new(cc)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(cc)
-            .to_ascii_lowercase();
-        if lower_cc == "cl" || lower_cc == "cl.exe" {
-            let mut fe = std::ffi::OsString::from("/Fe:");
-            fe.push(out_path.as_os_str());
-            let mut cmd = Command::new(cc);
-            cmd.arg("/nologo")
-                .arg("/LD")
-                .arg(obj_path)
-                .arg(fe)
-                .arg("/link")
-                .arg("/EXPORT:z42_aot_image_v1")
-                .arg(format!("/EXPORT:{slug_sym}"));
-            return run_tool(cmd, "AOT shared linker");
+    match target_os {
+        TargetOs::Windows => {
+            return link_windows_shared(obj_path, out_path, pkg_slug, target, cc_env.as_deref());
         }
-        let mut cmd = Command::new(cc);
-        if !is_host_target(target) {
-            if let Some(spec) = target {
-                cmd.arg(format!("--target={}", map_rid_to_triple(spec)));
-            }
+        TargetOs::Android => {
+            return link_android_shared(obj_path, out_path, target, cc_env.as_deref());
         }
-        cmd.arg("-shared")
-            .arg("-o")
-            .arg(out_path)
-            .arg(obj_path)
-            .arg("-Wl,--export-all-symbols");
-        return run_tool(cmd, "AOT shared linker");
+        TargetOs::Ios => {
+            return link_ios_shared(obj_path, out_path, target, cc_env.as_deref());
+        }
+        TargetOs::Linux | TargetOs::MacOs => {}
     }
 
-    let cc = cc_env.as_deref().map(str::trim).unwrap_or("cc");
+    let cc = match cc_env {
+        Some(c) => c,
+        None => ["cc", "clang", "gcc"]
+            .into_iter()
+            .find_map(find_executable)
+            .unwrap_or_else(|| "cc".to_string()),
+    };
     let mut cmd = Command::new(cc);
     if !is_host_target(target) {
         if let Some(spec) = target {
@@ -277,18 +623,19 @@ fn link_shared_lib(
         }
     }
     match target_os {
-        TargetOs::MacOs | TargetOs::Ios => {
+        TargetOs::MacOs => {
             cmd.arg("-dynamiclib");
         }
-        TargetOs::Linux | TargetOs::Android | TargetOs::Windows => {
+        TargetOs::Linux => {
             cmd.arg("-shared");
         }
+        TargetOs::Windows | TargetOs::Android | TargetOs::Ios => unreachable!(),
     }
     cmd.arg("-o").arg(out_path).arg(obj_path);
     run_tool(cmd, "AOT shared linker")
 }
 
-/// Compile a `.zpkg` or `.zbc` file ahead-of-time into a native `.o`, `.a`/`.lib`,
+/// Compile a `.zbin`, `.zpkg`, or `.zbc` file ahead-of-time into a native `.o`, `.a`/`.lib`,
 /// or `.aot.{so,dylib,dll}` artifact and return the written output path.
 pub fn compile_aot_package(opts: &AotCompileOptions) -> Result<PathBuf> {
     let input_str = opts

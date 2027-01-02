@@ -66,7 +66,7 @@ fn project_root() -> PathBuf {
 
 fn committed_zbc(name: &str) -> PathBuf {
     project_root()
-        .join("src/compiler/z42.package/tests/fixtures/zbc-format")
+        .join("src/compiler/z42.binary/tests/fixtures/zbc-format")
         .join(name)
         .join("source.zbc")
 }
