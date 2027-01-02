@@ -1,17 +1,37 @@
-//! Unit tests for Tier 0 baseline code pool reclamation and x86_64 code emission.
+//! Unit tests for Tier 0 baseline code pool reclamation and native code emission.
 
 use std::sync::Arc;
 
 use super::pool::Tier0CodePool;
-use super::x86_64_asm::{Asm, Cond, Reg};
+
+fn emit_ret_const(val: u32) -> Vec<u8> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use super::x86_64_asm::{Asm, Reg};
+        let mut asm = Asm::with_capacity(16);
+        if val == 0 {
+            asm.xor_zero(Reg::Rax);
+        } else {
+            asm.mov_r32_imm(Reg::Rax, val);
+        }
+        asm.ret();
+        asm.finish().expect("assemble x86_64 ret")
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        use super::aarch64_asm::{Asm, Reg};
+        let mut asm = Asm::with_capacity(16);
+        asm.bti_c();
+        asm.mov_imm32(Reg::X0, val);
+        asm.ret();
+        asm.finish().expect("assemble aarch64 ret")
+    }
+}
 
 #[test]
 fn tier0_pool_reclaims_slab_immediately_when_idle() {
     let pool = Tier0CodePool::new();
-    let mut asm = Asm::with_capacity(16);
-    asm.mov_r32_imm(Reg::Rax, 42);
-    asm.ret();
-    let code = asm.finish().expect("assemble simple ret");
+    let code = emit_ret_const(42);
 
     let (ptr, handle) = pool.emit_raw(&code).expect("alloc tier0");
     let stats_live = pool.stats();
@@ -39,10 +59,7 @@ fn tier0_pool_reclaims_slab_immediately_when_idle() {
 #[test]
 fn tier0_pool_defers_reclamation_until_active_exec_guard_drops() {
     let pool = Arc::new(Tier0CodePool::new());
-    let mut asm = Asm::with_capacity(16);
-    asm.mov_r32_imm(Reg::Rax, 7);
-    asm.ret();
-    let code = asm.finish().expect("assemble");
+    let code = emit_ret_const(7);
 
     let (ptr, handle) = pool.emit_raw(&code).expect("alloc tier0");
 
@@ -70,10 +87,7 @@ fn tier0_pool_defers_reclamation_until_active_exec_guard_drops() {
 #[test]
 fn tier0_pool_keeps_slab_live_until_all_functions_upgraded() {
     let pool = Tier0CodePool::new();
-    let mut asm = Asm::with_capacity(16);
-    asm.xor_zero(Reg::Rax);
-    asm.ret();
-    let code = asm.finish().expect("assemble");
+    let code = emit_ret_const(0);
 
     let (_, h1) = pool.emit_raw(&code).expect("alloc 1");
     let (_, h2) = pool.emit_raw(&code).expect("alloc 2");
@@ -91,8 +105,10 @@ fn tier0_pool_keeps_slab_live_until_all_functions_upgraded() {
     assert_eq!(after.reclaimed_slabs, 1);
 }
 
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn x86_64_asm_branch_and_arith_loop() {
+    use super::x86_64_asm::{Asm, Cond, Reg};
     use super::x86_64_helpers::ARG_REGS;
 
     let pool = Tier0CodePool::new();
@@ -124,4 +140,106 @@ fn x86_64_asm_branch_and_arith_loop() {
     }
     pool.release(handle);
     assert_eq!(pool.stats().reclaimed_slabs, 1);
+}
+
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn aarch64_asm_branch_and_arith_loop() {
+    use super::aarch64_asm::{Asm, Cond, Reg};
+
+    let pool = Tier0CodePool::new();
+    // Compute sum(1..=n) in AAPCS64 (`extern "C" fn(n: i64) -> i64`):
+    // X0 = n -> moved to X1; X0 = acc (0), X9 = i (1), X10 = 1.
+    let mut asm = Asm::with_capacity(64);
+    let loop_lbl = asm.new_label();
+    let done_lbl = asm.new_label();
+    asm.bti_c();
+    asm.mov_rr(Reg::X1, Reg::X0);
+    asm.mov_imm32(Reg::X0, 0);
+    asm.mov_imm32(Reg::X9, 1);
+    asm.mov_imm32(Reg::X10, 1);
+    asm.bind(loop_lbl);
+    asm.cmp_r64(Reg::X9, Reg::X1);
+    asm.b_cond(Cond::Gt, done_lbl);
+    asm.add_r64(Reg::X0, Reg::X0, Reg::X9);
+    asm.add_r64(Reg::X9, Reg::X9, Reg::X10);
+    asm.b(loop_lbl);
+    asm.bind(done_lbl);
+    asm.ret();
+
+    let code = asm.finish().expect("assemble aarch64 loop");
+    let (ptr, handle) = pool.emit_raw(&code).expect("alloc");
+    {
+        let _guard = pool.enter_exec();
+        let sum_fn: extern "C" fn(i64) -> i64 = unsafe { core::mem::transmute(ptr) };
+        assert_eq!(sum_fn(0), 0);
+        assert_eq!(sum_fn(10), 55);
+        assert_eq!(sum_fn(100), 5050);
+    }
+    pool.release(handle);
+    assert_eq!(pool.stats().reclaimed_slabs, 1);
+}
+
+#[test]
+fn aarch64_asm_encodes_core_opcodes_and_patches_branches() {
+    use super::aarch64_asm::{Asm, Cond, Reg};
+
+    let words = |bytes: &[u8]| -> Vec<u32> {
+        bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect()
+    };
+
+    let mut a = Asm::with_capacity(64);
+    a.bti_c();
+    a.sub_sp_imm12(80);
+    a.stp_sp(Reg::Fp, Reg::Lr, 32);
+    a.add_reg_sp_imm12(Reg::Fp, 32);
+    a.mov_rr(Reg::X19, Reg::X0);
+    a.sxtw(Reg::X9, Reg::X9);
+    a.uxtb(Reg::X0, Reg::X0);
+    a.cset(Reg::X9, Cond::Eq);
+    a.ldp_sp(Reg::Fp, Reg::Lr, 32);
+    a.add_sp_imm12(80);
+    a.ret();
+
+    let code = a.finish().expect("finish core opcodes");
+    assert_eq!(
+        words(&code),
+        vec![
+            0xD503_245F, // bti c
+            0xD101_43FF, // sub sp, sp, #80
+            0xA902_7BFD, // stp x29, x30, [sp, #32]
+            0x9100_83FD, // add x29, sp, #32
+            0xAA00_03F3, // mov x19, x0
+            0x9340_7D29, // sxtw x9, w9
+            0x5300_1C00, // uxtb w0, w0
+            0x9A9F_17E9, // cset x9, eq
+            0xA942_7BFD, // ldp x29, x30, [sp, #32]
+            0x9101_43FF, // add sp, sp, #80
+            0xD65F_03C0, // ret
+        ]
+    );
+
+    let mut b = Asm::with_capacity(32);
+    let top = b.new_label();
+    let done = b.new_label();
+    b.bind(top);
+    b.cmp_w_imm12(Reg::X0, 0);
+    b.b_cond(Cond::Eq, done); // +2 insns
+    b.b(top); // -2 insns
+    b.bind(done);
+    b.ret();
+
+    let bcode = b.finish().expect("finish branches");
+    assert_eq!(
+        words(&bcode),
+        vec![
+            0x7100_001F, // cmp w0, #0
+            0x5400_0040, // b.eq +8
+            0x17FF_FFFE, // b -8
+            0xD65F_03C0, // ret
+        ]
+    );
 }

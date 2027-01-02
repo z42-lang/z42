@@ -75,14 +75,50 @@ mod x86_64_emit;
 ))]
 mod x86_64_helpers;
 
+#[cfg(any(
+    all(
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "macos", target_os = "android")
+    ),
+    test
+))]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+mod aarch64_asm;
+#[cfg(any(
+    all(
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "macos", target_os = "android")
+    ),
+    test
+))]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+mod aarch64_emit;
+#[cfg(any(
+    all(
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "macos", target_os = "android")
+    ),
+    test
+))]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+mod aarch64_helpers;
+
 #[cfg(all(
     test,
-    target_arch = "x86_64",
     any(
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "android",
-        target_os = "windows"
+        all(
+            target_arch = "x86_64",
+            any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "android",
+                target_os = "windows"
+            )
+        ),
+        all(
+            target_arch = "aarch64",
+            any(target_os = "linux", target_os = "macos", target_os = "android")
+        )
     )
 ))]
 mod baseline_tests;
@@ -98,13 +134,19 @@ use crate::runtime::services::ServiceBundle;
 /// Direct `extern "C"` helper function addresses resolved once from [`ServiceBundle`]
 /// and `crate::helpers` for single-pass Tier 0 code emission.
 #[cfg_attr(
-    not(all(
-        target_arch = "x86_64",
-        any(
-            target_os = "linux",
-            target_os = "macos",
-            target_os = "android",
-            target_os = "windows"
+    not(any(
+        all(
+            target_arch = "x86_64",
+            any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "android",
+                target_os = "windows"
+            )
+        ),
+        all(
+            target_arch = "aarch64",
+            any(target_os = "linux", target_os = "macos", target_os = "android")
         )
     )),
     allow(dead_code)
@@ -286,13 +328,19 @@ impl BaselineHelpers {
 /// Functions with legacy async-suspend builtins, `IrType::U64`, or `CallNativeVtable`
 /// fall back to Cranelift.
 #[cfg_attr(
-    not(all(
-        target_arch = "x86_64",
-        any(
-            target_os = "linux",
-            target_os = "macos",
-            target_os = "android",
-            target_os = "windows"
+    not(any(
+        all(
+            target_arch = "x86_64",
+            any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "android",
+                target_os = "windows"
+            )
+        ),
+        all(
+            target_arch = "aarch64",
+            any(target_os = "linux", target_os = "macos", target_os = "android")
         )
     )),
     allow(dead_code)
@@ -354,13 +402,36 @@ pub(crate) fn compile_tier0(
     Ok(pool.emit_raw(&code))
 }
 
-#[cfg(not(all(
-    target_arch = "x86_64",
-    any(
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "android",
-        target_os = "windows"
+#[cfg(all(
+    target_arch = "aarch64",
+    any(target_os = "linux", target_os = "macos", target_os = "android")
+))]
+pub(crate) fn compile_tier0(
+    pool: &Tier0CodePool,
+    func: &IrFunction,
+    layout: &VmLayout,
+    helpers: &BaselineHelpers,
+) -> Result<Option<(*const u8, Tier0CodeHandle)>, String> {
+    if !is_tier0_eligible(func) {
+        return Ok(None);
+    }
+    let code = aarch64_emit::emit_function(func, layout, helpers)?;
+    Ok(pool.emit_raw(&code))
+}
+
+#[cfg(not(any(
+    all(
+        target_arch = "x86_64",
+        any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "android",
+            target_os = "windows"
+        )
+    ),
+    all(
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "macos", target_os = "android")
     )
 )))]
 pub(crate) fn compile_tier0(

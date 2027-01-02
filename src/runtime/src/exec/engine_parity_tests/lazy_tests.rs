@@ -650,19 +650,25 @@ fn tier0_exception_table_catches_local_and_callee_throws_and_reclaims_slab() {
         matches!(out_local, ExecOutcome::Returned(Some(Value::I64(101)))),
         "{out_local:?}"
     );
-    #[cfg(all(
-        target_arch = "x86_64",
-        any(
-            target_os = "linux",
-            target_os = "macos",
-            target_os = "android",
-            target_os = "windows"
+    #[cfg(any(
+        all(
+            target_arch = "x86_64",
+            any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "android",
+                target_os = "windows"
+            )
+        ),
+        all(
+            target_arch = "aarch64",
+            any(target_os = "linux", target_os = "macos", target_os = "android")
         )
     ))]
     assert_eq!(
         unsafe { z42_jit::test_hooks::entry_tier(eng, 1) },
         0,
-        "exception-bearing function must compile at Tier 0 on x86_64"
+        "exception-bearing function must compile at Tier 0 on x86_64/aarch64"
     );
 
     // Callee throw inside try region -> caught via `install_catch` -> 200 + 1 = 201.
@@ -681,13 +687,19 @@ fn tier0_exception_table_catches_local_and_callee_throws_and_reclaims_slab() {
             "{out:?}"
         );
     }
-    #[cfg(all(
-        target_arch = "x86_64",
-        any(
-            target_os = "linux",
-            target_os = "macos",
-            target_os = "android",
-            target_os = "windows"
+    #[cfg(any(
+        all(
+            target_arch = "x86_64",
+            any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "android",
+                target_os = "windows"
+            )
+        ),
+        all(
+            target_arch = "aarch64",
+            any(target_os = "linux", target_os = "macos", target_os = "android")
         )
     ))]
     {
