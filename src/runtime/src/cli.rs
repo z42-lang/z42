@@ -284,37 +284,37 @@ impl StatsFormat {
 
 fn parse_cli_exec_mode(s: &str) -> std::result::Result<crate::host::ExecMode, ParseExit> {
     match s {
-        "interp" => Ok(crate::host::ExecMode::Interp),
-        "jit" => Ok(crate::host::ExecMode::Jit),
-        "aot" => Ok(crate::host::ExecMode::Aot),
+        "full-interp" | "interp" => Ok(crate::host::ExecMode::Interp),
+        "full-jit" | "jit" => Ok(crate::host::ExecMode::Jit),
+        "full-aot" | "aot" => Ok(crate::host::ExecMode::Aot),
+        "aot-jit" => Ok(crate::host::ExecMode::AotJit),
+        "aot-interp" => Ok(crate::host::ExecMode::AotInterp),
         other => Err(ParseExit::Error(format!(
-            "error: invalid value '{other}' for '--mode <MODE>' [possible values: interp, jit, aot]"
+            "error: invalid value '{other}' for '--mode <MODE>' [possible values: full-interp, full-jit, full-aot, aot-jit, aot-interp]"
         ))),
     }
 }
 
-/// `--mode` value as the knob's string form — used to report a `--mode` /
-/// `--set mode=` conflict in the user's own words.
 fn exec_mode_name(m: &crate::host::ExecMode) -> &'static str {
     match m {
-        crate::host::ExecMode::Interp => "interp",
-        crate::host::ExecMode::Jit => "jit",
-        crate::host::ExecMode::Aot => "aot",
+        crate::host::ExecMode::Interp => "full-interp",
+        crate::host::ExecMode::Jit => "full-jit",
+        crate::host::ExecMode::Aot => "full-aot",
+        crate::host::ExecMode::AotJit => "aot-jit",
+        crate::host::ExecMode::AotInterp => "aot-interp",
     }
 }
 
-/// Resolve the config-driven default execution mode (`Z42_MODE` / `[runtime].mode`).
-/// Sits below the `--mode` CLI flag and above the build default. Returns `None` to fall
-/// through to the build default when unset, unrecognized, or unsupported — each non-empty
-/// invalid case warns once on stderr so it isn't silent.
 fn resolve_config_mode(mode: Option<&str>) -> Option<crate::host::ExecMode> {
     match mode {
         None => None,
-        Some("interp") => Some(crate::host::ExecMode::Interp),
-        Some("jit") => Some(crate::host::ExecMode::Jit),
-        Some("aot") => Some(crate::host::ExecMode::Aot),
+        Some("full-interp" | "interp") => Some(crate::host::ExecMode::Interp),
+        Some("full-jit" | "jit") => Some(crate::host::ExecMode::Jit),
+        Some("full-aot" | "aot") => Some(crate::host::ExecMode::Aot),
+        Some("aot-jit") => Some(crate::host::ExecMode::AotJit),
+        Some("aot-interp") => Some(crate::host::ExecMode::AotInterp),
         Some(other) => {
-            eprintln!("z42: Z42_MODE/[runtime].mode={other:?} not recognized (interp/jit/aot); using build default");
+            eprintln!("z42: Z42_MODE/[runtime].mode={other:?} not recognized (full-interp/full-jit/full-aot/aot-jit/aot-interp); using build default");
             None
         }
     }
@@ -671,9 +671,11 @@ fn print_build_info(resolution: &crate::config::Resolution, ctx: &crate::config:
 
     // Exec modes actually available (function of feature flags)
     let mut modes: Vec<&str> = Vec::new();
-    if crate::host::execution_available(crate::host::ExecMode::Interp) { modes.push("interp"); }
-    if crate::host::execution_available(crate::host::ExecMode::Jit) { modes.push("jit"); }
-    if crate::host::execution_available(crate::host::ExecMode::Aot) { modes.push("aot"); }
+    if crate::host::execution_available(crate::host::ExecMode::Interp) { modes.push("full-interp"); }
+    if crate::host::execution_available(crate::host::ExecMode::Jit) { modes.push("full-jit"); }
+    if crate::host::execution_available(crate::host::ExecMode::Aot) { modes.push("full-aot"); }
+    if crate::host::execution_available(crate::host::ExecMode::AotJit) { modes.push("aot-jit"); }
+    if crate::host::execution_available(crate::host::ExecMode::AotInterp) { modes.push("aot-interp"); }
     println!("exec modes: {}", modes.join(", "));
 
     // Config-file layers actually in play.
@@ -860,15 +862,15 @@ mod tests {
     fn explicit_mode_is_resolved_above_environment_and_sidecar() {
         use z42::config::{BuildCtx, Inputs, Layer, RuntimeConfig};
         let app: toml::Table = toml::from_str(r#"mode = "interp""#).unwrap();
-        for mode in ["interp", "jit"] {
-            let cli = Cli::try_parse_from(["z42vm", "--mode", mode]).unwrap();
+        for (raw, canonical) in [("interp", "full-interp"), ("jit", "full-jit"), ("full-aot", "full-aot"), ("aot-jit", "aot-jit"), ("aot-interp", "aot-interp")] {
+            let cli = Cli::try_parse_from(["z42vm", "--mode", raw]).unwrap();
             let knobs = super::cli_knob_inputs(&cli).unwrap();
             let (cfg, res) = RuntimeConfig::resolve_with(
                 &|name: &str| (name == "Z42_MODE").then(|| "interp".to_string()),
                 &Inputs { cli: knobs, app_config: Some(&app), ..Default::default() },
                 &BuildCtx::current(),
             );
-            assert_eq!(cfg.mode.as_deref(), Some(mode));
+            assert_eq!(cfg.mode.as_deref(), Some(canonical));
             assert_eq!(res.get("Z42_MODE").unwrap().source, Layer::Cli);
         }
     }
@@ -877,7 +879,7 @@ mod tests {
     fn mode_set_spelling_and_conflict_share_cli_assembly() {
         let cli = Cli::try_parse_from(["z42vm", "--set", "mode=interp"]).unwrap();
         assert_eq!(super::cli_knob_inputs(&cli).unwrap().get("Z42_MODE").map(String::as_str), Some("interp"));
-        for mode in ["interp", "jit"] {
+        for mode in ["interp", "jit", "full-aot", "aot-jit", "aot-interp"] {
             let cli = Cli::try_parse_from(["z42vm", "--mode", mode, "--set", "mode=interp"]).unwrap();
             assert!(super::cli_knob_inputs(&cli).unwrap_err().contains("same precedence layer"));
         }
@@ -899,12 +901,16 @@ mod tests {
 
     #[test]
     fn jit_and_aot_mode_requests_survive_parsing_independently_of_static_linkage() {
-        let parsed = Cli::try_parse_from(["z42vm", "app.zbin", "--mode", "jit"]).unwrap();
-        assert!(matches!(parsed.mode, Some(ExecMode::Jit)));
-        assert_eq!(resolve_config_mode(Some("jit")), Some(z42::host::ExecMode::Jit));
-        let aot = Cli::try_parse_from(["z42vm", "app.zpkg", "--mode", "aot"]).unwrap();
-        assert!(matches!(aot.mode, Some(ExecMode::Aot)));
-        assert_eq!(resolve_config_mode(Some("aot")), Some(z42::host::ExecMode::Aot));
+        for (raw, expected) in [
+            ("full-interp", ExecMode::Interp), ("interp", ExecMode::Interp),
+            ("full-jit", ExecMode::Jit), ("jit", ExecMode::Jit),
+            ("full-aot", ExecMode::Aot), ("aot", ExecMode::Aot),
+            ("aot-jit", ExecMode::AotJit), ("aot-interp", ExecMode::AotInterp),
+        ] {
+            let parsed = Cli::try_parse_from(["z42vm", "app.zbin", "--mode", raw]).unwrap();
+            assert_eq!(parsed.mode, Some(expected), "cli --mode {raw}");
+            assert_eq!(resolve_config_mode(Some(raw)), Some(expected), "config mode {raw}");
+        }
     }
 
     #[test]

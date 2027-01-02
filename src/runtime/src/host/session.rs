@@ -48,6 +48,12 @@ pub(super) fn mode_supported(mode: Option<ExecMode>) -> bool {
         None | Some(ExecMode::Interp) => true,
         Some(ExecMode::Jit) => cfg!(all(feature = "jit", z42_jit_supported)),
         Some(ExecMode::Aot) => cfg!(all(feature = "aot", z42_aot_supported)),
+        Some(ExecMode::AotJit) => {
+            cfg!(all(feature = "aot", z42_aot_supported, feature = "jit", z42_jit_supported))
+        }
+        Some(ExecMode::AotInterp) => {
+            cfg!(all(feature = "aot", z42_aot_supported, feature = "interp"))
+        }
     }
 }
 

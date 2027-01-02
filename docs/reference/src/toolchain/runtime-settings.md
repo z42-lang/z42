@@ -92,22 +92,22 @@ z42c build: warning: [profile.release.runtime] 未知运行时旋钮 `gc-mdoe`�
 - `--all`：让 `--list-knobs` / `--show-config` 连 `unsupported` 与 `internal` 档一起列出；
 - `--json`：改输出 JSON 而非文本。
 
-### 默认只看得到 21 个
+### 默认只看得到 20 个
 
-`--list-knobs` 默认**只列 `public` 档的 21 个**，`--all` 才列出全部 58 个：
+`--list-knobs` 默认**只列 `public` 档的 20 个**，`--all` 才列出全部 57 个：
 
 ```console
 $ z42vm --list-knobs
-runtime knobs (21 of 58; pass --all for unsupported + internal knobs)
+runtime knobs (20 of 57; pass --all for unsupported + internal knobs)
 …
 $ z42vm --list-knobs --all
-runtime knobs (58 of 58)
+runtime knobs (57 of 57)
 ```
 
-`--show-config` 同样默认 21 行、`--all` 58 行。从 z42 代码里调
-`Std.Runtime.RuntimeConfig.Names()` 拿到的是**全部 58 个**——脚本侧不分档。
+`--show-config` 同样默认 20 行、`--all` 57 行。从 z42 代码里调
+`Std.Runtime.RuntimeConfig.Names()` 拿到的是**全部 57 个**——脚本侧不分档。
 
-那 58 个里有 7 个是**元旋钮**（`Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG` /
+那 57 个里有 7 个是**元旋钮**（`Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG` /
 `Z42_HOME` / `Z42_PORTABLE_VM` / `Z42_DEBUG_TOKEN` / `Z42_RUNTIME_LIBRARY`）。它们用于定位配置和 SDK、控制诊断或提供调试凭据，不能写入应用配置文件。调试令牌和 Core 路径只从环境变量读取。
 
 `--show-config` 的输出每行是 `key = 值  [来源层]`，被压过的层缩进列在下面：
@@ -206,10 +206,9 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 
 | 旋钮 | 环境变量 | 类型 | 默认 |
 |---|---|---|---|
-| `aot-fallback` | `Z42_AOT_FALLBACK` | enum(`auto`\|`jit`\|`interp`) | `auto`（支持 JIT 的目标优先 `jit`，否则 `interp`） |
 | `async-workers` | `Z42_ASYNC_WORKERS` | int[0..256] | CPU 核心数（单核主机为 `1`；`wasm` 不支持） |
 | `blocking-max-threads` | `Z42_BLOCKING_MAX_THREADS` | int[1..4096] | `clamp(CPU 核心数 * 8, 64, 512)`（`wasm` 不支持） |
-| `mode` | `Z42_MODE` | enum(`interp`\|`jit`\|`aot`) | build 默认（编进了 jit 就 jit，否则 interp）。SDK 的 launcher、builder、开发者工具与 REPL 采用此默认值。 |
+| `mode` | `Z42_MODE` | enum(`full-interp`\|`full-jit`\|`full-aot`\|`aot-jit`\|`aot-interp`，别名 `interp`\|`jit`\|`aot`) | build 默认（编进了 jit 就 `full-jit`，否则 `full-interp`）。SDK 的 launcher、builder、开发者工具与 REPL 采用此默认值。 |
 | `log` | `Z42_LOG` | string | `z42=warn`（`--verbose` 下 `z42=info`） |
 | `libs` | `Z42_LIBS` | path | `<z42vm 所在目录>/../libs/`；开发路径由构建工具通过环境配置注入 |
 | `probing-paths` | `Z42_PROBING_PATHS` | path-list | 无 —— 依赖搜索序就是 `[entry-zpkg 目录, libs]` |
@@ -230,10 +229,9 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 
 逐条取值语义：
 
-- **`aot-fallback`** — `mode = "aot"`（或 `z42vm --mode aot`）下，当某个包未附带 AOT 镜像（侧车 `<stem>.aot.{so,dylib,dll}` 或静态登记镜像缺失）或某个函数使用了仅解释器支持的基线指令时的回退执行引擎：`auto` 在当前运行时具备 JIT 引擎时优先使用 `jit`，否则回退 `interp`；显式设为 `jit` 但当前构建不含 JIT 引擎时在启动期直接报错。注意：**已找到的 AOT 镜像若存在魔数、ABI/VM 布局版本、目标架构或包 BLAKE3 内容哈希不匹配，一律立即报错终止，绝不静默回退**。
 - **`async-workers`** — M:N 异步任务 Work-Stealing 线程池的目标并发度。设为 `0` 或 `1` 时退化为单线程协作调度（不启动后台工作线程）；未设置时按当前主机可用 CPU 核心数自动决定，并在首次出现多任务并行时惰性启动工作线程。
 - **`blocking-max-threads`** — 弹性阻塞卸载池（`Task.Blocking`、大文件 I/O、DNS 解析与阻塞 FFI）允许同时存活的最大工作线程数，取值区间 `[1, 4096]`；空闲线程超时自动回收。
-- **`mode`** — 默认执行模式。命令行 `--mode interp|jit|aot` 压过它，它压过 build 默认。仅当生效模式为 `aot` 时，运行时才会探测侧车 `<stem>.aot.{so,dylib,dll}` 或已静态登记的 AOT 镜像（默认/`interp`/`jit` 模式不会隐式加载 AOT 侧车）；请求 `aot` 或 `jit` 但对应执行组件未装入时在启动期报错。
+- **`mode`** — 执行模式。命令行 `--mode` 压过它，它压过 build 默认。支持五种模式：`full-interp`（别名 `interp`，纯解释器）、`full-jit`（别名 `jit`，在线 JIT）、`full-aot`（别名 `aot`，严格全 AOT，禁止回退到 JIT 或解释器，缺失入口镜像或任意函数未编译直接报错）、`aot-jit`（AOT 优先 + JIT 回退）、`aot-interp`（AOT 优先 + 解释器回退，禁用 JIT）。仅当生效模式为 `full-aot` / `aot-jit` / `aot-interp` 时，运行时才会探测侧车 `<stem>.aot.{so,dylib,dll}` 或已静态登记的 AOT 镜像；**已找到的 AOT 镜像若存在魔数、ABI/VM 布局版本、目标架构或包 BLAKE3 内容哈希不匹配，一律立即报错终止，绝不静默回退**。
 - **`log`** — 逗号分隔的 `target=level` 列表，如 `z42::jit=debug,z42=warn`。事件按前缀匹配到的最长
   target 定级；只写 target 等于开到 `trace`，不写 target 的级别是其余 target 的默认。带 `[...]` 的
   span / 字段过滤不支持，读不了时整串回退默认。
@@ -371,7 +369,7 @@ gc-mode = "stw"
 ```sh
 z42vm --compile-aot --aot-trim app.zbin
 z42vm --compile-aot --aot-trim --aot-consumer app.zbin libs/shop.zbin
-z42vm --mode aot --set aot-fallback=interp app.zbin
+z42vm --mode aot-interp app.zbin
 ```
 
 应用入口自动保留。类库可重复传入 `--aot-consumer 文件`，从每个调用方推导包内入口，也可重复传入 `--aot-root 函数全名` 登记宿主、反射和插件调用的函数。全名必须唯一匹配编译产物中的符号，重载需使用编译器生成的完整名称。无入口且没有可选目标时失败。标准错误报告总数、选中数、原生函数数及需要回退的选中数。
