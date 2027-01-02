@@ -211,25 +211,38 @@ pub(super) fn invoke_from_jit_or_baseline(
     args: CallArgs<'_>,
     mta: &[std::sync::Arc<str>],
 ) -> anyhow::Result<ExecOutcome> {
-    if let Some(res) = try_invoke_optimizing(ctx, id, &args, mta) {
+    if let Some(res) = try_invoke_optimizing(ctx, module, id, &args, mta) {
         return res;
     }
     crate::exec::invoke_args(ctx, module, func, args, mta)
 }
 
 /// The optimizing-tier half of [`invoke_from_jit_or_baseline`]: `None` when `id` is unknown,
-/// no optimizing tier is installed, or the tier declines the call.
+/// no matching optimizing tier is installed, or the tier declines the call.
 #[inline]
 pub(super) fn try_invoke_optimizing(
     ctx: &VmContext,
+    module: &Module,
     id: Option<usize>,
     args: &CallArgs<'_>,
     mta: &[std::sync::Arc<str>],
 ) -> Option<anyhow::Result<ExecOutcome>> {
     let fn_id = id?;
-    let tier = crate::exec::current_tier(ctx)
-        .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)?;
-    tier.try_invoke_by_id(ctx, fn_id, args, mta)
+    use crate::exec::engine::OptimizingTier;
+    let tier = crate::exec::current_tier(ctx)?.backend::<OptimizingTier>()?;
+    if std::ptr::eq(tier.module_ptr(), module) {
+        return tier.try_invoke_by_id(ctx, fn_id, args, mta);
+    }
+    // A private caller can resolve a host constructor or virtual method.
+    // Its row is local to the host, as are callbacks from the compiled body.
+    let root = ctx.core().exec().engines.tier()?;
+    let host = root.backend::<OptimizingTier>()?;
+    if !std::ptr::eq(host.module_ptr(), module) {
+        return None;
+    }
+    ctx.exec().with_execution_context(None, Some(root), || {
+        host.try_invoke_by_id(ctx, fn_id, args, mta)
+    })
 }
 
 /// Whether the active tier is the optimizing tier (the precondition of [`try_invoke_optimizing`]).

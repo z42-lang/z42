@@ -17,7 +17,7 @@ use crate::object::Value;
 use crate::vm::VmContext;
 
 use crate::exec::services::{
-    active_module, baked_str, module_ref, native_regs, native_regs_mut, opaque_mta,
+    active_module, baked_str, invoke_from_jit_or_baseline, module_ref, native_regs, native_regs_mut, opaque_mta,
     raise_op_error, raised_into_status, record_internal_error, reg_ref, status_to_frame_rc,
     val_to_abi, vm_ref,
 };
@@ -369,21 +369,7 @@ unsafe fn invoke_vcall_local(
         regs,
         indices: arg_regs,
     };
-    let result = if let Some(fn_id) = id {
-        if let Some(tier) = crate::exec::current_tier(ctx)
-            .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)
-        {
-            tier.try_invoke_by_id(ctx, fn_id, &args, mta)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    let outcome = match result {
-        Some(res) => res,
-        None => crate::exec::invoke_args(ctx, module, func, args, mta),
-    };
+    let outcome = invoke_from_jit_or_baseline(ctx, module, func, id, args, mta);
     match outcome {
         Ok(ExecOutcome::Returned(ret)) => {
             if let Some(slot) = unsafe { native_regs_mut(frame) }.get_mut(dst as usize) {
