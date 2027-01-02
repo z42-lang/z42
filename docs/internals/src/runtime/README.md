@@ -43,7 +43,7 @@ Rust 侧的第三方依赖与候选库。「状态」只标已采用的；其余
 
 | 用途 | 推荐库 | 状态 | 说明 |
 |------|--------|------|------|
-| JIT / AOT 代码生成 | `cranelift-*`（`cranelift-jit` / `cranelift-object`） | ✅ 已用 | `z42-codegen` 共享翻译层，`z42-jit` 在线编译，`z42-aot` 离线生成 `.o` |
+| JIT / AOT 代码生成 | `cranelift-*`（`cranelift-jit` / `cranelift-object`） | ✅ 已用 | `z42-jit` 承担在线 JIT 与桌面 SDK 宿主离线 AOT 编译，`z42-aot` 为零 Cranelift 纯运行时 |
 | 内容哈希 | `blake3` | ✅ 已用 | `.zbc` / `.zpkg` 内容摘要与 AOT 镜像一致性校验 |
 | 解析辅助（调试格式） | `nom` 或 `winnow` | 调研 | 文本 IR（`.zasm`）解析 |
 | GC（未来沙盒模式） | `gc-arena` | 调研 | arena 式 GC，可选引入 |

@@ -13,11 +13,11 @@ use z42_abi::types::{
 };
 
 use crate::compiler::LazyCompiler;
-use z42_codegen::engine::NativeEngineRuntime;
-use z42_codegen::frame::{
+use z42_rs::engine::native::engine::NativeEngineRuntime;
+use z42_rs::engine::native::frame::{
     call_entry, enter_compiled, enter_compiled_resume, FnCodeSlot, FnEntry, JitFrame, ResumeEntry,
 };
-use z42_codegen::helpers;
+use z42_rs::engine::native::helpers;
 use super::tier2::{Tier2Worker, TIER2_DONE, TIER2_IDLE};
 use z42_rs::engine::seg_table::SparseSegTable;
 use super::services::ServiceBundle;
@@ -496,7 +496,7 @@ impl JitRuntime {
         if let Some(id) = self.id_of_func(ctx, func) {
             if let Some(entry) = self.resolve_fn_by_id(ctx, id) {
                 if !entry.has_async_builtin
-                    || !unsafe { z42_codegen::ref_args::call_args_has_ref(args) }
+                    || !unsafe { z42_rs::engine::native::ref_args::call_args_has_ref(args) }
                 {
                     let outcome = match unsafe {
                         JitFrame::with_prepared(
@@ -568,7 +568,7 @@ impl JitRuntime {
         let Some(entry) = entry else {
             return AbiTryStatus::Fallthrough;
         };
-        if entry.has_async_builtin && unsafe { z42_codegen::ref_args::call_args_has_ref(args) } {
+        if entry.has_async_builtin && unsafe { z42_rs::engine::native::ref_args::call_args_has_ref(args) } {
             return AbiTryStatus::Fallthrough;
         }
         if let Some(fwd_id) = entry.forward {
@@ -819,7 +819,7 @@ fn compile_under_lock(
         return Err(format!("lower_for_jit failed: status {}", st.0));
     }
     let core_vcall = lowered.ir.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD != 0;
-    let has_async_builtin = z42_codegen::ref_args::ir_has_async_builtin(&lowered.ir);
+    let has_async_builtin = z42_rs::engine::native::ref_args::ir_has_async_builtin(&lowered.ir);
     let scalar_leaf = if osr_entry.is_none() {
         z42_rs::engine::scalar::ScalarIntLeaf::from_vcall_ir(&lowered.ir)
     } else {

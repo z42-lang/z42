@@ -19,9 +19,9 @@ use cranelift_jit::{JITBuilder, JITModule};
 ))]
 use cranelift_module::{FuncOrDataId, ModuleReloc};
 use cranelift_module::{Linkage, Module as CraneliftModule};
-use z42_codegen::ic::IcArena;
-use z42_codegen::imports::{declare_imports, HelperIds};
-use z42_codegen::translate;
+use crate::ic::IcArena;
+use crate::imports::{declare_imports, HelperIds};
+use crate::translate;
 use z42_rs::engine::ir::{IrCompilerConfig, IrFunction};
 use z42_rs::engine::layout::{HelperSymbol, VmLayout};
 

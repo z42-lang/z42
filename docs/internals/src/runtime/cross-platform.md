@@ -33,7 +33,7 @@ z42 VM 同一份 Rust 代码通过 Cargo features 构建出适合不同平台的
 ```
 
 CI 由 `package-wasm` / `package-ios` / `package-android` 在各自真实目标平台上完整构建对应 preset 来锁定；
-`xtask check runtime-deps` 另断言 `interp-only` 与 `wasm32` 的依赖图里不含 `cranelift`、`z42-codegen`、`z42-jit`、`z42-aot` 与 `z42-interp`。
+`xtask check runtime-deps` 另断言 `interp-only` 与 `wasm32` 的依赖图里不含 `cranelift`、`z42-jit`、`z42-aot` 与 `z42-interp`。
 
 ## CLI 行为差异
 

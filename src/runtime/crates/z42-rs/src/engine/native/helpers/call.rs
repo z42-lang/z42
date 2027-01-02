@@ -7,18 +7,18 @@ use z42_abi::component::ComponentStatus;
 use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ThreadHandle,
 };
-use z42_rs::engine::layout::{is_aot_site, NativeFrame};
-use z42_rs::engine::scalar::{ScalarIntLeaf, VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS};
+use crate::engine::layout::{is_aot_site, NativeFrame};
+use crate::engine::scalar::{ScalarIntLeaf, VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS};
 
-use crate::engine::NativeEngineRuntime;
-use crate::frame::{
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{
     frame_regs, frame_regs_mut, FnEntry, TopPcGuard, JIT_STATUS_INTERNAL_ERROR, JIT_STATUS_SUSPEND,
 };
-use crate::ic::{
+use crate::engine::native::ic::{
     JitAppendIc, JitDirectCallIc, CALL_IC_APPEND, CALL_IC_GUARDED_FIELD, CALL_IC_GUARDED_KEY,
     CALL_IC_INDEX_GET,
 };
-use crate::services::ServiceBundle;
+use crate::engine::native::services::ServiceBundle;
 
 use super::{call_with_args, store_abi_outcome, with_bound_mta};
 
@@ -122,7 +122,7 @@ pub unsafe extern "C" fn jit_call_direct<R: NativeEngineRuntime>(
                 let _pc = unsafe { TopPcGuard::new(svc, ctx, caller_offset) };
                 let regs = unsafe { frame_regs(frame) };
                 let mut out = AbiValue::NULL;
-                let req = z42_rs::engine::services::AbiCallForwardReq {
+                let req = crate::engine::services::AbiCallForwardReq {
                     wrapper_func: ic.func.load(Ordering::Relaxed),
                     forward_token: fwd,
                     has_this: 0,
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn jit_direct_call_post_cold<R: NativeEngineRuntime>(
         let ret = unsafe { (*nf).ret };
         if unsafe { (*nf).has_ret != 0 } && ret.tag == z42_abi::types::value_tag::REF {
             return match unsafe {
-                crate::frame::promote_return_ref_straddling_pop(svc, rt.module(), ctx, nf, ret, pop)
+                crate::engine::native::frame::promote_return_ref_straddling_pop(svc, rt.module(), ctx, nf, ret, pop)
             } {
                 Ok(promoted) => {
                     if dst != u32::MAX {
@@ -200,7 +200,7 @@ pub unsafe extern "C" fn jit_direct_call_post_cold<R: NativeEngineRuntime>(
                     }
                     0
                 }
-                Err(()) => crate::frame::JIT_STATUS_INTERNAL_ERROR,
+                Err(()) => crate::engine::native::frame::JIT_STATUS_INTERNAL_ERROR,
             };
         }
         pop();
@@ -532,7 +532,7 @@ pub(super) unsafe fn call_compiled<R: NativeEngineRuntime>(
                     && !entry.barrier_epoch_ptr.is_null()
                 {
                     let word = append.fast_mono_word();
-                    if word != z42_rs::engine::append::MONO_EMPTY {
+                    if word != crate::engine::append::MONO_EMPTY {
                         let ic = unsafe { &*append_ic_ptr };
                         ic.ready_ptr.store(
                             entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
@@ -564,7 +564,7 @@ pub(super) unsafe fn call_compiled<R: NativeEngineRuntime>(
                     && !entry.barrier_epoch_ptr.is_null()
                 {
                     let (word, tag_word) = index_get.fast_mono_and_tag();
-                    if word != z42_rs::engine::append::MONO_EMPTY {
+                    if word != crate::engine::append::MONO_EMPTY {
                         let ic = unsafe { &*append_ic_ptr };
                         ic.ready_ptr.store(
                             entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
@@ -597,7 +597,7 @@ pub(super) unsafe fn call_compiled<R: NativeEngineRuntime>(
                     && !entry.barrier_epoch_ptr.is_null()
                 {
                     let (word, meta) = field_get.fast_mono_and_meta();
-                    if word != z42_rs::engine::append::MONO_EMPTY {
+                    if word != crate::engine::append::MONO_EMPTY {
                         let ic = unsafe { &*append_ic_ptr };
                         ic.ready_ptr.store(
                             entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
@@ -645,7 +645,7 @@ pub(super) unsafe fn call_compiled<R: NativeEngineRuntime>(
             }
             let regs = unsafe { frame_regs(frame) };
             let mut out = AbiValue::NULL;
-            let req = z42_rs::engine::services::AbiCallForwardReq {
+            let req = crate::engine::services::AbiCallForwardReq {
                 wrapper_func: entry.func,
                 forward_token: forward_id,
                 has_this: 0,
@@ -702,7 +702,7 @@ pub(super) unsafe fn call_compiled<R: NativeEngineRuntime>(
                 && entry.guarded_key_get.is_none()))
         && mta.len == 0
         && argc == entry.param_count
-        && !unsafe { crate::ref_args::reg_indices_have_ref(regs, args_ptr, argc) }
+        && !unsafe { crate::engine::native::ref_args::reg_indices_have_ref(regs, args_ptr, argc) }
     {
         unsafe { publish_direct_call_ic(svc, ctx, entry, direct_ic_ptr) };
     }
@@ -721,7 +721,7 @@ pub(super) unsafe fn call_compiled<R: NativeEngineRuntime>(
     {
         if let Some(gk) = entry.guarded_key_get.as_deref() {
             let ic = unsafe { &*append_ic_ptr };
-            if ic.mono.load(Ordering::Relaxed) == z42_rs::engine::append::MONO_EMPTY {
+            if ic.mono.load(Ordering::Relaxed) == crate::engine::append::MONO_EMPTY {
                 let regs_now = unsafe { frame_regs(frame) };
                 if let Some(&recv_val) = regs_now.get(unsafe { *args_ptr } as usize) {
                     if let Some((word, tag_word, items_meta)) =
@@ -791,7 +791,7 @@ pub unsafe extern "C" fn jit_native_module<R: NativeEngineRuntime>(
     let _pc = unsafe { TopPcGuard::new(svc, ctx, caller_offset) };
     let regs = unsafe { frame_regs(frame) };
     let mut out = AbiValue::NULL;
-    let req = z42_rs::engine::services::AbiCallNativeReq {
+    let req = crate::engine::services::AbiCallNativeReq {
         mod_name: AbiStr {
             ptr: module_ptr,
             len: module_len,
@@ -830,13 +830,13 @@ pub unsafe extern "C" fn jit_capture_direct_suspend<R: NativeEngineRuntime>(
     let regs = unsafe { frame_regs(frame) };
     let mta = unsafe { (*frame).method_type_args };
     let st = unsafe {
-        crate::ref_args::with_active_ref_writebacks(frame as *const NativeFrame, |wbs| {
+        crate::engine::native::ref_args::with_active_ref_writebacks(frame as *const NativeFrame, |wbs| {
             let refs_ptr = if wbs.is_empty() {
                 core::ptr::null()
             } else {
                 wbs.as_ptr()
             };
-            let req = z42_rs::engine::services::AbiCaptureSuspendReq {
+            let req = crate::engine::services::AbiCaptureSuspendReq {
                 block: block_idx,
                 instr: instr_idx,
                 dst,

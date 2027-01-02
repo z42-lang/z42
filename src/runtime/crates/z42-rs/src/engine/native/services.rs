@@ -5,15 +5,15 @@ use std::sync::atomic::{AtomicIsize, AtomicPtr, Ordering};
 
 use z42_abi::component::{ComponentStatus, ServiceLocator, VmHandle};
 use z42_abi::types::{AbiValue, ThreadHandle};
-use z42_rs::engine::layout::{
+use crate::engine::layout::{
     VmLayout, NATIVE_FRAME_HAS_RET_OFFSET, NATIVE_FRAME_REGS_PTR_OFFSET, NATIVE_FRAME_RET_OFFSET,
 };
-use z42_rs::engine::services::{
+use crate::engine::services::{
     AbiFrameStack, AbiRegBuffer, ArrayService, DispatchService, EngineServices, FrameService,
     ObjectService, StructService,
 };
 
-use crate::frame::RegSlabAccess;
+use crate::engine::native::frame::RegSlabAccess;
 
 /// Validate [`VmLayout`] structural invariants and atomically bind `engine_offset`
 /// into a process-global `AtomicIsize` slot (`-1` = unbound).

@@ -9,9 +9,9 @@ VM 能力经 components 内部门面消费，通用 native 库经自身或 inter
 
 | 层级 | 职责类别 | crate / 制品 | 允许依赖 | 导出与交付约束 |
 |---|---|---|---|---|
-| **Tier 0 基础设施** | 协议、SDK、格式解码与共享原生翻译 | `z42-abi`（纯 C ABI）、`z42-rs`（含内嵌 `macros/`）、`z42-zpkg`、`z42-codegen`（原生帧、98 个单态化 helper 与可选 Cranelift 翻译层） | 零 Core 依赖（`z42-codegen` 的 Cranelift 后端按 feature 可选启用） | 纯 Rust/C 布局与解码/翻译，不反向依赖 Core |
-| **Tier 1 核心运行时** | VM 组合根、解释器帧与指令适配、GC/对象/元数据/加载/基础 corelib/宿主 API | `z42`（`libz42.{so,dylib,dll,a}`） | Tier 0（不含 `z42-codegen`）+ 轻量基础库（禁重协议/CLI 耦合） | 纯 `cdylib` / `rlib`；仅导出 `z42_*` 公开 C ABI、零 `.rustc`、零共享 `libstd`；目标体积 ≤ 5.0 MB |
-| **Tier 2 组件** | VM 基线引擎、优化/AOT 引擎与观测后端 | `z42-interp`、`z42-jit`、`z42-aot`、`z42-debugger`、`z42-profiler`（全部纯 C ABI） | 仅依赖 Tier 0（`z42-abi`；引擎额外启用 `z42-rs` `no_std` `engine` feature，`z42-jit` / `z42-aot` 复用 `z42-codegen`；**严禁依赖 `z42` Core**） | `rlib` / `cdylib`；单入口 `z42_<name>_init`，`CABI_COMPONENT_BUILD_ID` 校验，禁止泄露辅助 `no_mangle` |
+| **Tier 0 基础设施** | 协议、SDK、格式解码与零 Cranelift 原生执行基底 | `z42-abi`（纯 C ABI）、`z42-rs`（含内嵌 `macros/`、`engine` 与 `native-rt` 103 项单态化 helper）、`z42-zpkg` | 零 Core 依赖、零 Cranelift 依赖 | 纯 Rust/C 布局、解码与原生帧基底，不反向依赖 Core |
+| **Tier 1 核心运行时** | VM 组合根、解释器帧与指令适配、GC/对象/元数据/加载/基础 corelib/宿主 API | `z42`（`libz42.{so,dylib,dll,a}`） | Tier 0 + 轻量基础库（禁重协议/CLI 耦合） | 纯 `cdylib` / `rlib`；仅导出 `z42_*` 公开 C ABI、零 `.rustc`、零共享 `libstd`；目标体积 ≤ 5.0 MB |
+| **Tier 2 组件** | VM 基线引擎、优化/AOT 引擎与观测后端 | `z42-interp`、`z42-jit`（在线 JIT + 桌面 SDK 宿主 `aot-compiler`）、`z42-aot`（零 Cranelift 纯 AOT 运行时）、`z42-debugger`、`z42-profiler`（全部纯 C ABI） | 仅依赖 Tier 0（`z42-abi`、`z42-rs` `engine`/`native-rt`；**严禁依赖 `z42` Core**） | `rlib` / `cdylib`；单入口 `z42_<name>_init`，`CABI_COMPONENT_BUILD_ID` 校验，禁止泄露辅助 `no_mangle` |
 | **Tier 3 独立原生模块** | 可脱离 VM 的纯 C ABI 能力库 | `z42-compression`、`z42-crypto`、`z42-repl`（及第三方模块） | Tier 0（**严禁依赖 `z42` Core**） | `cdylib` / `staticlib`；单一自注册入口 `z42_<short>_module`，符号须带 `z42_<short>_` 前缀 |
 | **Tier 4 宿主与启动器** | CLI、平台适配与最终静态宿主 | `z42vm`、iOS/Android/WASM 平台壳 | CLI 专属重依赖（`clap`/`tracing`/`serde_json`）归启动器，不进嵌入式库 | 桌面唯一 `bin/z42vm`，`native/` 只放库与嵌入头 |
 
@@ -82,7 +82,7 @@ Core 按执行角色选择组件，检查基线引擎的 `BaselineEngineApi`、�
 静态与动态组件遵循同一接口契约。绑定时核对提供方和接口规格，取得接口时再检查返回的表头。
 每台 VM 单独持有引擎实例，组件通过 `ServiceLocator` 获取所需的域服务。
 
-三个执行引擎共享 `z42-abi` 的组件协议和 `z42-rs` 的 `engine` 功能，包括扁平 IR、布局、标量运算与服务表；`z42-jit` 与 `z42-aot` 进一步共享 `z42-codegen` 的原生帧、98 个单态化运行时 helper 与 Cranelift 翻译层。
+三个执行引擎共享 `z42-abi` 的组件协议和 `z42-rs` 的 `engine` 功能，包括扁平 IR、布局、标量运算与服务表；`z42-jit` 与 `z42-aot` 进一步共享 `z42-rs`（`native-rt`）的原生帧与 103 项单态化运行时 helper，Cranelift 翻译层与宿主离线 AOT 编译器统一收口于 `z42-jit`。
 基线解释器独立维护指令融合与线程局部计划缓存。调用帧的寄存器存储见[VM 总体架构](vm-architecture.md#寄存器池引擎入口-guardframe_id)。
 
 普通执行、断点调试和基线续体恢复共用基线引擎；AOT 原生帧挂起后优先通过 `AotEngineApi::resume_fn` 原生恢复入口（`AsyncResume`）恢复执行。解释器通过派发服务尝试分层调用和循环回边升级；

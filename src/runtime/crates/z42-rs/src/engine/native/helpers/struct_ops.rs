@@ -2,10 +2,10 @@
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{AbiStr, AbiU16Span, AbiValue, ThreadHandle};
-use z42_rs::engine::layout::NativeFrame;
+use crate::engine::layout::NativeFrame;
 
-use crate::engine::NativeEngineRuntime;
-use crate::frame::{frame_regs, frame_regs_mut};
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_regs, frame_regs_mut};
 
 use super::{reg_ref, report_internal};
 
@@ -152,8 +152,8 @@ pub unsafe extern "C" fn jit_load_local_addr<R: NativeEngineRuntime>(
     }
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        let mut req = z42_rs::engine::services::AbiRefOpReq::new(
-            z42_rs::engine::services::RefOpKind::LoadLocalAddr,
+        let mut req = crate::engine::services::AbiRefOpReq::new(
+            crate::engine::services::RefOpKind::LoadLocalAddr,
             &mut (*frame).frame_id,
         );
         req.slot_or_idx = slot;
@@ -184,11 +184,11 @@ pub unsafe extern "C" fn jit_load_elem_addr<R: NativeEngineRuntime>(
             return unsafe { report_internal(svc, ctx, &m) }
         }
     };
-    let _pc = unsafe { crate::frame::TopPcGuard::new(svc, ctx, caller_offset) };
+    let _pc = unsafe { crate::engine::native::frame::TopPcGuard::new(svc, ctx, caller_offset) };
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        let mut req = z42_rs::engine::services::AbiRefOpReq::new(
-            z42_rs::engine::services::RefOpKind::LoadElemAddr,
+        let mut req = crate::engine::services::AbiRefOpReq::new(
+            crate::engine::services::RefOpKind::LoadElemAddr,
             &mut (*frame).frame_id,
         );
         req.a = av;
@@ -219,11 +219,11 @@ pub unsafe extern "C" fn jit_load_field_addr<R: NativeEngineRuntime>(
         (Ok(o), Ok(_)) => o,
         (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(svc, ctx, &m) },
     };
-    let _pc = unsafe { crate::frame::TopPcGuard::new(svc, ctx, caller_offset) };
+    let _pc = unsafe { crate::engine::native::frame::TopPcGuard::new(svc, ctx, caller_offset) };
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        let mut req = z42_rs::engine::services::AbiRefOpReq::new(
-            z42_rs::engine::services::RefOpKind::LoadFieldAddr,
+        let mut req = crate::engine::services::AbiRefOpReq::new(
+            crate::engine::services::RefOpKind::LoadFieldAddr,
             &mut (*frame).frame_id,
         );
         req.a = ov;
@@ -255,13 +255,13 @@ pub unsafe extern "C" fn jit_pin_ptr<R: NativeEngineRuntime>(
         (Ok(s), Ok(_)) => s,
         (Err(m), _) | (_, Err(m)) => return unsafe { report_internal(svc, ctx, &m) },
     };
-    let _pc = unsafe { crate::frame::TopPcGuard::new(svc, ctx, caller_offset) };
+    let _pc = unsafe { crate::engine::native::frame::TopPcGuard::new(svc, ctx, caller_offset) };
     let mut out = AbiValue::NULL;
     let st = unsafe {
         (svc.dispatch.pin_op)(
             ctx,
             rt.module(),
-            z42_rs::engine::services::PinOpKind::PinPtr,
+            crate::engine::services::PinOpKind::PinPtr,
             &mut (*frame).frame_id,
             sv,
             &mut out,
@@ -288,12 +288,12 @@ pub unsafe extern "C" fn jit_unpin_ptr<R: NativeEngineRuntime>(
         Ok(v) => v,
         Err(m) => return unsafe { report_internal(svc, ctx, &m) },
     };
-    let _pc = unsafe { crate::frame::TopPcGuard::new(svc, ctx, caller_offset) };
+    let _pc = unsafe { crate::engine::native::frame::TopPcGuard::new(svc, ctx, caller_offset) };
     let st = unsafe {
         (svc.dispatch.pin_op)(
             ctx,
             rt.module(),
-            z42_rs::engine::services::PinOpKind::UnpinPtr,
+            crate::engine::services::PinOpKind::UnpinPtr,
             &mut (*frame).frame_id,
             vv,
             core::ptr::null_mut(),

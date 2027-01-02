@@ -44,7 +44,7 @@ VM 程序准备、执行角色查询和分析请求通过内部 `components::api
 先验证提供方存在、角色唯一及接口版本/大小/对齐，再创建实例；消费者不传 interp/JIT/AOT 的组件 ID。
 附着返回成功但未登记所需引擎仍失败。执行循环继续使用准备时注册的引擎，不逐指令查询组件表。
 引擎注册表和共享执行状态由 Core 持有。`z42-interp` 管理基线执行循环、指令融合与计划缓存，
-`z42-jit` 与 `z42-aot`（共享 `z42-codegen`）分别管理在线编译与离线预编译原生代码、函数槽位与运行时 helper。三者均使用 `z42-abi` 和 `z42-rs` 的 `engine` 功能，
+`z42-jit`（在线 JIT 与桌面 SDK 宿主离线 AOT 编译）与 `z42-aot`（零 Cranelift 纯 AOT 运行时）共享 `z42-rs`（`native-rt`）的原生帧与运行时 helper。三者均使用 `z42-abi` 和 `z42-rs` 的 `engine` 功能，
 经 C ABI 服务访问 Core。Core 负责 IR 降低（含离线站点 Cookie 降级与惰性解码）、服务实现和引擎适配，并保证组件代码在 VM 使用期间保持有效。
 装配过程见[引擎注册与选择](componentized-runtime.md#2-引擎注册与选择)。
 `components::api` 在装配时选择解释器、优化引擎或 AOT 引擎，向注册表传入引擎接口。

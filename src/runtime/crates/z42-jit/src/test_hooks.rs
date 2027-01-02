@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use z42_abi::types::{EngineHandle, FuncHandle, ThreadHandle};
 
-use z42_codegen::frame::FnEntry;
+use z42_rs::engine::native::frame::FnEntry;
 use crate::runtime::state::JitRuntime;
 
 /// Last ordinary (non-OSR) compiler acquisition on this test worker.
@@ -258,8 +258,8 @@ pub mod helpers {
         AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiValue, EngineHandle, ThreadHandle,
     };
 
-    use z42_codegen::frame::{NativeOutcome, JIT_STATUS_INTERNAL_ERROR, JIT_STATUS_SUSPEND as RAW_SUSPEND};
-    use z42_codegen::helpers as h;
+    use z42_rs::engine::native::frame::{NativeOutcome, JIT_STATUS_INTERNAL_ERROR, JIT_STATUS_SUSPEND as RAW_SUSPEND};
+    use z42_rs::engine::native::helpers as h;
     use crate::runtime::state::JitRuntime;
 
     pub const JIT_STATUS_SUSPEND: u8 = RAW_SUSPEND;

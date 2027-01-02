@@ -4,12 +4,12 @@ use core::ffi::c_void;
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
-use z42_rs::engine::layout::{NativeFrame, VmLayout};
-use z42_rs::engine::services::{AbiTypeOpReq, TypeOpKind};
+use crate::engine::layout::{NativeFrame, VmLayout};
+use crate::engine::services::{AbiTypeOpReq, TypeOpKind};
 
-use crate::engine::NativeEngineRuntime;
-use crate::frame::{frame_recv0, frame_regs, frame_regs_mut};
-use crate::ic::JitTypeCheckIc;
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_recv0, frame_regs, frame_regs_mut};
+use crate::engine::native::ic::JitTypeCheckIc;
 
 use super::{reg_ref, report_internal};
 

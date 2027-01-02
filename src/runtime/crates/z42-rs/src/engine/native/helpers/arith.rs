@@ -2,12 +2,12 @@
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{value_tag, AbiValue, ThreadHandle};
-use z42_rs::engine::layout::NativeFrame;
-use z42_rs::engine::scalar::{self, CmpOp, ScalarError};
-use z42_rs::engine::services::{AbiTypeOpReq, TypeOpKind};
+use crate::engine::layout::NativeFrame;
+use crate::engine::scalar::{self, CmpOp, ScalarError};
+use crate::engine::services::{AbiTypeOpReq, TypeOpKind};
 
-use crate::engine::NativeEngineRuntime;
-use crate::frame::{frame_regs, frame_regs_mut};
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_regs, frame_regs_mut};
 
 use super::{reg_ref, report_internal, scalar_op, status_to_jit_rc};
 

@@ -6,7 +6,7 @@ use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module as CraneliftModule};
 
-use crate::helpers::{HELPER_COUNT, HELPER_NAMES};
+use z42_rs::engine::native::helpers::{HELPER_COUNT, HELPER_NAMES};
 
 pub struct HelperIds {
     // value

@@ -1,10 +1,7 @@
-//! Pure C ABI component entry point (`z42_aot_init`) exposing [`AotEngineApi`]
-//! (and [`AotCompilerApi`] when built with `feature = "compiler"`).
+//! Pure C ABI component entry point (`z42_aot_init`) exposing [`AotEngineApi`].
 
 use core::ffi::c_void;
 
-#[cfg(feature = "compiler")]
-use z42_abi::component::{AbiAotCompileUnit, AotBytesFn, AotCompilerApi};
 use z42_abi::component::{
     AbiAotBoundFunc, AbiInterfaceRef, AotEngineApi, AotErrorFn, ApiHeader, ComponentDescriptor,
     ComponentInterface, ComponentStatus, EngineHandle, FuncHandle, IdSpan, InstanceHandle,
@@ -12,14 +9,10 @@ use z42_abi::component::{
     VmHandle, Z42AotImageDescriptor, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION,
     Z42_COMPONENT_ID_AOT,
 };
-#[cfg(feature = "compiler")]
-use z42_abi::types::AbiStr;
 use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiTierTargetKind, AbiTryStatus,
 };
-use z42_codegen::services::ServiceBundle;
-#[cfg(feature = "compiler")]
-use z42_rs::engine::layout::VmLayout;
+use z42_rs::engine::native::services::ServiceBundle;
 
 use crate::runtime::{query_aot_services, AotRuntime};
 
@@ -180,101 +173,6 @@ static ENGINE_API: AotEngineApi = AotEngineApi {
     try_resume_frame,
 };
 
-#[cfg(feature = "compiler")]
-unsafe fn abi_str_to_utf8<'a>(s: AbiStr) -> Result<&'a str, &'static str> {
-    if s.len == 0 {
-        return Ok("");
-    }
-    if s.ptr.is_null() {
-        return Err("null AbiStr pointer with non-zero length");
-    }
-    let bytes = unsafe { core::slice::from_raw_parts(s.ptr, s.len) };
-    core::str::from_utf8(bytes).map_err(|_| "invalid UTF-8 in AbiStr")
-}
-
-#[cfg(feature = "compiler")]
-#[allow(clippy::too_many_arguments)]
-unsafe extern "C" fn compile_object(
-    target: AbiStr,
-    pkg_name: AbiStr,
-    pkg_symbol_slug: AbiStr,
-    export_generic_symbol: u8,
-    pkg_hash: *const u8,
-    layout_ptr: *const c_void,
-    units_ptr: *const AbiAotCompileUnit,
-    units_len: usize,
-    out_cb: AotBytesFn,
-    out_ctx: *mut c_void,
-    err_cb: AotErrorFn,
-    err_ctx: *mut c_void,
-) -> ComponentStatus {
-    if pkg_hash.is_null() || layout_ptr.is_null() || (units_len > 0 && units_ptr.is_null()) {
-        let msg = "compile_object received null pkg_hash, layout_ptr, or units_ptr";
-        unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
-        return ComponentStatus::INVALID_ARGUMENT;
-    }
-    let target_str = match unsafe { abi_str_to_utf8(target) } {
-        Ok(s) => s,
-        Err(msg) => {
-            unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
-            return ComponentStatus::INVALID_ARGUMENT;
-        }
-    };
-    let pkg_name_str = match unsafe { abi_str_to_utf8(pkg_name) } {
-        Ok(s) => s,
-        Err(msg) => {
-            unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
-            return ComponentStatus::INVALID_ARGUMENT;
-        }
-    };
-    let slug_str = match unsafe { abi_str_to_utf8(pkg_symbol_slug) } {
-        Ok(s) => s,
-        Err(msg) => {
-            unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
-            return ComponentStatus::INVALID_ARGUMENT;
-        }
-    };
-    let hash = unsafe { &*pkg_hash.cast::<[u8; 16]>() };
-    let layout = unsafe { &*layout_ptr.cast::<VmLayout>() };
-    let units = if units_len == 0 {
-        &[]
-    } else {
-        unsafe { core::slice::from_raw_parts(units_ptr, units_len) }
-    };
-
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-        crate::offline::compile_object_bytes(
-            target_str,
-            pkg_name_str,
-            slug_str,
-            export_generic_symbol != 0,
-            hash,
-            layout,
-            units,
-        )
-    })) {
-        Ok(Ok(bytes)) => {
-            unsafe { out_cb(out_ctx, bytes.as_ptr(), bytes.len()) };
-            ComponentStatus::OK
-        }
-        Ok(Err(msg)) => {
-            unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
-            ComponentStatus::ERROR
-        }
-        Err(_) => {
-            let msg = "z42-aot panicked inside compile_object";
-            unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
-            ComponentStatus::ERROR
-        }
-    }
-}
-
-#[cfg(feature = "compiler")]
-static COMPILER_API: AotCompilerApi = AotCompilerApi {
-    header: ApiHeader::of::<AotCompilerApi>(AotCompilerApi::VERSION),
-    compile_object,
-};
-
 unsafe extern "C" fn create_vm(
     locator: *const ServiceLocator,
     vm: VmHandle,
@@ -326,27 +224,10 @@ unsafe extern "C" fn query(
         }
         return ComponentStatus::OK;
     }
-    #[cfg(feature = "compiler")]
-    if id == AotCompilerApi::ID && version == AotCompilerApi::VERSION {
-        unsafe {
-            *out = AbiInterfaceRef {
-                api: &COMPILER_API.header,
-                context: core::ptr::null_mut(),
-            };
-        }
-        return ComponentStatus::OK;
-    }
     ComponentStatus::UNAVAILABLE
 }
 
-#[cfg(not(feature = "compiler"))]
 static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<AotEngineApi>()];
-
-#[cfg(feature = "compiler")]
-static INTERFACES: [InterfaceSpec; 2] = [
-    InterfaceSpec::of::<AotEngineApi>(),
-    InterfaceSpec::of::<AotCompilerApi>(),
-];
 
 static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),

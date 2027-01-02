@@ -2,12 +2,12 @@
 
 ## 职责
 
-crate 类型：component（纯 C ABI，Tier 2，`Z42_COMPONENT_ID_AOT`）。同时承担两项解耦职责：
+crate 类型：component（纯 C ABI，Tier 2，`Z42_COMPONENT_ID_AOT`）。专注零 Cranelift 的运行时 AOT 加载与原生执行：
 
 - **运行时 AOT 加载与原生执行**（`feature = "aot"`，零 Cranelift 依赖）：通过 `AotEngineApi` 严格校验预编译镜像描述符（`magic`、ABI 版本、`VmLayout` 版本、目标架构/OS 与 128 位 BLAKE3 包内容摘要），一次性幂等绑定 103 项运行时 helper 函数表与 SATB 标记计数指针，并在零运行时代码生成的前提下直接调度原生机器码与 `AsyncResume` 恢复入口。
-- **离线跨目标目标文件编译**（`feature = "compiler"`）：通过无状态 `AotCompilerApi` 复用 `z42-codegen` 的 Cranelift IR 翻译管线与 `cranelift-object`，为指定 RID 或目标三元组生成**零未定义外部符号**的可重定位 `.o` / `.obj` 目标文件。
+- 离线跨目标 `.o` / `.obj` 编译（`AotCompilerApi`）位于桌面 SDK 宿主侧的 `z42-jit`（`feature = "aot-compiler"`）。
 
-生产依赖仅含 Tier 0（`z42-abi`、`z42-rs` `engine`、`z42-codegen`）与目标门控的 `cranelift-*`，对 `z42` Core 与 `z42-zpkg` 保持零生产依赖。
+生产依赖仅含 Tier 0（`z42-abi`、`z42-rs` `native-rt`），对 `z42` Core、`z42-zpkg` 与 Cranelift 保持零生产依赖。
 
 ## 功能索引
 

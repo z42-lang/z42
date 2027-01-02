@@ -10,7 +10,7 @@ use z42_rs::engine::layout::{HelperSymbol, VmLayout};
 
 use z42_abi::types::{FuncHandle, ModuleHandle, ThreadHandle};
 use crate::engine::NativeEngineRuntime;
-use crate::frame::FnEntry;
+use z42_rs::engine::native::frame::FnEntry;
 use crate::ic::IcArena;
 use crate::imports::{declare_imports, HelperIds};
 use crate::services::ServiceBundle;

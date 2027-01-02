@@ -276,7 +276,7 @@ C# / Rust / Python / Go / TS 一致；真正需要团队 prelude 的场景由 `g
 函数一律发 `Interp`。命名空间级模式声明是设计方向，尚无语法。
 
 JIT 只在 cargo feature `jit` 打开且目标支持可执行页时可用；AOT 后端（`z42-aot`）基于 **cranelift-object**
-（与 `z42-jit` 共享 `z42-codegen` 翻译层，不是 LLVM），支持桌面、Android 与 iOS（真机静态归档 / 模拟器）离线预编译和显式 `--mode aot` 装载执行。
+（复用 `z42-jit` 翻译层，不是 LLVM），支持桌面、Android 与 iOS（真机静态归档 / 模拟器）离线预编译和显式 `--mode aot` 装载执行。
 
 → [执行模型](runtime/execution-model.md)、[JIT 后端](runtime/jit-design.md)、[AOT 后端](runtime/aot.md)
 

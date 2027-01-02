@@ -2,10 +2,10 @@
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{value_tag, AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
-use z42_rs::engine::layout::{NativeFrame, GET_BOOL_ERR};
+use crate::engine::layout::{NativeFrame, GET_BOOL_ERR};
 
-use crate::engine::NativeEngineRuntime;
-use crate::frame::{
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{
     call_entry, frame_regs, frame_regs_mut, JitFrame, NativeOutcome, JIT_STATUS_INTERNAL_ERROR,
 };
 

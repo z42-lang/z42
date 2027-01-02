@@ -2,39 +2,19 @@
 name = "z42-aot"
 version.workspace = true
 edition = "2021"
-description = "Ahead-of-Time native execution engine and offline Cranelift object compiler component for the z42 VM (pure C ABI, zero z42 Core linkage)"
+description = "Ahead-of-Time native execution runtime component for the z42 VM (pure C ABI, zero Cranelift, zero z42 Core linkage)"
 
 [lib]
 name = "z42_aot"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-z42-abi     = { path = "../z42-abi" }
-z42-rs      = { path = "../z42-rs", default-features = false, features = ["engine"] }
-z42-codegen = { path = "../z42-codegen", default-features = false }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-cranelift-codegen  = { version = "0.137", default-features = false, features = ["std", "unwind", "x86", "arm64"], optional = true }
-cranelift-frontend = { version = "0.137", optional = true }
-cranelift-module   = { version = "0.137", optional = true }
-cranelift-object   = { version = "0.137", optional = true }
-target-lexicon     = { version = "0.13", optional = true }
+z42-abi = { path = "../z42-abi" }
+z42-rs  = { path = "../z42-rs", default-features = false, features = ["native-rt"] }
 
 [features]
-default = ["aot", "compiler"]
+default = ["aot"]
 aot = []
-compiler = [
-    "aot",
-    "z42-codegen/cross-arch",
-    "dep:cranelift-codegen",
-    "dep:cranelift-frontend",
-    "dep:cranelift-module",
-    "dep:cranelift-object",
-    "dep:target-lexicon",
-]
-
-[dev-dependencies]
-object = "0.40"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

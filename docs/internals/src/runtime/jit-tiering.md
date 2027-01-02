@@ -1,6 +1,6 @@
 # JIT 分层与 OSR
 
-> **代码** `src/runtime/crates/z42-jit/src/runtime/state.rs` · `src/runtime/crates/z42-interp/src/exec/mod.rs` · `src/runtime/crates/z42-codegen/src/translate/`
+> **代码** `src/runtime/crates/z42-jit/src/runtime/state.rs` · `src/runtime/crates/z42-interp/src/exec/mod.rs` · `src/runtime/crates/z42-jit/src/translate/`
 >
 > **相关** [惰性逐函数 JIT](jit.md) · [引擎内分层的后续设计](tiered-execution.md)
 

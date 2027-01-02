@@ -4,10 +4,10 @@ use core::ffi::c_void;
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
-use z42_rs::engine::layout::NativeFrame;
+use crate::engine::layout::NativeFrame;
 
-use crate::engine::NativeEngineRuntime;
-use crate::frame::{frame_regs, frame_regs_mut, TopPcGuard};
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_regs, frame_regs_mut, TopPcGuard};
 
 use super::{call_with_args, reg_ref, report_internal, status_to_jit_rc, store_abi_outcome};
 
@@ -59,7 +59,7 @@ pub unsafe extern "C" fn jit_mk_clos<R: NativeEngineRuntime>(
     let svc = rt.services();
     let regs = unsafe { frame_regs(frame) };
     let mut out = AbiValue::NULL;
-    let req = z42_rs::engine::services::AbiMkClosureReq {
+    let req = crate::engine::services::AbiMkClosureReq {
         baked_id: baked,
         _pad: 0,
         token_ptr: tok,
@@ -111,7 +111,7 @@ pub unsafe extern "C" fn jit_call_indirect<R: NativeEngineRuntime>(
 
     let mut handled = 0u8;
     let mut boxed_out = AbiExecOutcome::VOID;
-    let req = z42_rs::engine::services::AbiIndirectBoxedReq {
+    let req = crate::engine::services::AbiIndirectBoxedReq {
         fn_id,
         has_env,
         _pad: [0; 3],

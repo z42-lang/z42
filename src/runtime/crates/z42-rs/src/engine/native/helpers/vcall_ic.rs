@@ -5,16 +5,16 @@ use std::sync::atomic::Ordering;
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{AbiCallArgs, AbiOpaqueSpan, AbiValue, ThreadHandle};
-use z42_rs::engine::layout::{object_type_id, try_inline_vcall_ic, NativeFrame, VmLayout};
-use z42_rs::engine::scalar::{FIELD_EXPR_PIC_CLAIMING, FIELD_EXPR_PIC_EMPTY};
+use crate::engine::layout::{object_type_id, try_inline_vcall_ic, NativeFrame, VmLayout};
+use crate::engine::scalar::{FIELD_EXPR_PIC_CLAIMING, FIELD_EXPR_PIC_EMPTY};
 
-use crate::engine::NativeEngineRuntime;
-use crate::frame::{frame_regs, frame_regs_mut, FnEntry, TopPcGuard};
-use crate::ic::{
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_regs, frame_regs_mut, FnEntry, TopPcGuard};
+use crate::engine::native::ic::{
     JitAppendIc, JitDirectCallIc, JitVCallDirectIc, JitVCallFieldExprPic, CALL_IC_GUARDED_FIELD,
     CALL_IC_GUARDED_KEY, CALL_IC_INDEX_GET,
 };
-use crate::services::ServiceBundle;
+use crate::engine::native::services::ServiceBundle;
 
 use super::call::install_vcall_leaf_pic;
 use super::call_with_args;
@@ -169,7 +169,7 @@ unsafe fn vcall_impl<R: NativeEngineRuntime>(
                             {
                                 let prim_tid = svc.layout.vcall_prim_i64_id;
                                 match leaf.op {
-                                    z42_rs::engine::scalar::IntLeafOp::Identity if argc == 0 => {
+                                    crate::engine::scalar::IntLeafOp::Identity if argc == 0 => {
                                         if prim_tid != 0
                                             && prim_tid != svc.layout.unresolved_token
                                         {
@@ -182,7 +182,7 @@ unsafe fn vcall_impl<R: NativeEngineRuntime>(
                                         }
                                         return 0;
                                     }
-                                    z42_rs::engine::scalar::IntLeafOp::Eq
+                                    crate::engine::scalar::IntLeafOp::Eq
                                         if argc == 1 && !args_ptr.is_null() =>
                                     {
                                         let arg_reg = unsafe { *args_ptr };
@@ -281,7 +281,7 @@ unsafe fn vcall_impl<R: NativeEngineRuntime>(
                                         && !entry.barrier_epoch_ptr.is_null()
                                     {
                                         let (word, meta) = fg.fast_mono_and_meta();
-                                        if word != z42_rs::engine::append::MONO_EMPTY {
+                                        if word != crate::engine::append::MONO_EMPTY {
                                             let ic = unsafe { &*guarded_ic_ptr };
                                             ic.ready_ptr.store(
                                                 entry
@@ -323,7 +323,7 @@ unsafe fn vcall_impl<R: NativeEngineRuntime>(
                                             && !entry.barrier_epoch_ptr.is_null()
                                         {
                                             let (word, tag_word) = ig.fast_mono_and_tag();
-                                            if word != z42_rs::engine::append::MONO_EMPTY {
+                                            if word != crate::engine::append::MONO_EMPTY {
                                                 let ic = unsafe { &*guarded_ic_ptr };
                                                 ic.ready_ptr.store(
                                                     entry
@@ -359,7 +359,7 @@ unsafe fn vcall_impl<R: NativeEngineRuntime>(
                                     && entry.guarded_index_get.is_none()
                                     && entry.guarded_key_get.is_none()))
                             && !unsafe {
-                                crate::ref_args::reg_indices_have_ref(regs, args_ptr, argc)
+                                crate::engine::native::ref_args::reg_indices_have_ref(regs, args_ptr, argc)
                             }
                         {
                             if let Some(tid) = unsafe { object_type_id(&svc.layout, receiver) } {
@@ -382,7 +382,7 @@ unsafe fn vcall_impl<R: NativeEngineRuntime>(
                             if let Some(gk) = entry.guarded_key_get.as_deref() {
                                 let ic = unsafe { &*guarded_ic_ptr };
                                 if ic.mono.load(Ordering::Relaxed)
-                                    == z42_rs::engine::append::MONO_EMPTY
+                                    == crate::engine::append::MONO_EMPTY
                                     && ensure_barrier()
                                 {
                                     if let Some((word, tag_word, items_meta)) =
@@ -442,7 +442,7 @@ unsafe fn vcall_impl<R: NativeEngineRuntime>(
             }
         }
     }
-    let req = z42_rs::engine::services::AbiVCallReq {
+    let req = crate::engine::services::AbiVCallReq {
         dst,
         obj,
         caller_offset,
@@ -593,7 +593,7 @@ pub unsafe extern "C" fn jit_obj_new_direct<R: NativeEngineRuntime>(
     let ic = unsafe { &*direct_ic_ptr };
     let mut req_len = ic.frame_len.load(Ordering::Relaxed) as usize;
     let has_ref = unsafe {
-        crate::ref_args::reg_indices_have_ref(frame_regs(frame), args_ptr, argc)
+        crate::engine::native::ref_args::reg_indices_have_ref(frame_regs(frame), args_ptr, argc)
     };
     if !has_ref && ic.code_ptr.load(Ordering::Relaxed).is_null() {
         let mut ctor_id = u32::MAX;

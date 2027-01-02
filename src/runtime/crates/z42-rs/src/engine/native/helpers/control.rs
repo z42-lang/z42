@@ -3,10 +3,10 @@
 use core::ffi::c_void;
 
 use z42_abi::types::{AbiStr, AbiValue, ThreadHandle};
-use z42_rs::engine::layout::NativeFrame;
+use crate::engine::layout::NativeFrame;
 
-use crate::engine::NativeEngineRuntime;
-use crate::frame::{frame_recv0, frame_regs, frame_regs_mut, TopPcGuard};
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_recv0, frame_regs, frame_regs_mut, TopPcGuard};
 
 pub unsafe extern "C" fn jit_throw<R: NativeEngineRuntime>(
     frame: *mut NativeFrame,

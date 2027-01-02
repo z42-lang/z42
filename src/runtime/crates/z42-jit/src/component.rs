@@ -1,17 +1,24 @@
-//! Pure C ABI component entry point (`z42_jit_init`) exposing [`OptimizingEngineApi`].
+//! Pure C ABI component entry point (`z42_jit_init`) exposing [`OptimizingEngineApi`]
+//! (and [`AotCompilerApi`] when built with `feature = "aot-compiler"` on SDK hosts).
 
 use core::ffi::c_void;
 
+#[cfg(feature = "aot-compiler")]
+use z42_abi::component::{AbiAotCompileUnit, AotBytesFn, AotCompilerApi, AotErrorFn};
 use z42_abi::component::{
-    ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, EngineHandle, FuncHandle,
-    IdSpan, InstanceHandle, InterfaceId, AbiInterfaceRef, InterfaceSpan, InterfaceSpec, ModuleHandle,
-    OptimizingEngineApi, ServiceLocator, ThreadHandle, VmHandle, CABI_COMPONENT_BUILD_ID,
-    COMPONENT_ABI_VERSION, Z42_COMPONENT_ID_JIT,
+    AbiInterfaceRef, ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus,
+    EngineHandle, FuncHandle, IdSpan, InstanceHandle, InterfaceId, InterfaceSpan, InterfaceSpec,
+    ModuleHandle, OptimizingEngineApi, ServiceLocator, ThreadHandle, VmHandle,
+    CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, Z42_COMPONENT_ID_JIT,
 };
+#[cfg(feature = "aot-compiler")]
+use z42_abi::types::AbiStr;
 use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiTierConfig, AbiTierTargetKind,
     AbiTryStatus,
 };
+#[cfg(feature = "aot-compiler")]
+use z42_rs::engine::layout::VmLayout;
 
 use crate::runtime::services::ServiceBundle;
 use crate::runtime::state::JitRuntime;
@@ -182,6 +189,101 @@ unsafe extern "C" fn destroy_vm(state: InstanceHandle) {
     }
 }
 
+#[cfg(feature = "aot-compiler")]
+unsafe fn abi_str_to_utf8<'a>(s: AbiStr) -> Result<&'a str, &'static str> {
+    if s.len == 0 {
+        return Ok("");
+    }
+    if s.ptr.is_null() {
+        return Err("null AbiStr pointer with non-zero length");
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(s.ptr, s.len) };
+    core::str::from_utf8(bytes).map_err(|_| "invalid UTF-8 in AbiStr")
+}
+
+#[cfg(feature = "aot-compiler")]
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn compile_object(
+    target: AbiStr,
+    pkg_name: AbiStr,
+    pkg_symbol_slug: AbiStr,
+    export_generic_symbol: u8,
+    pkg_hash: *const u8,
+    layout_ptr: *const c_void,
+    units_ptr: *const AbiAotCompileUnit,
+    units_len: usize,
+    out_cb: AotBytesFn,
+    out_ctx: *mut c_void,
+    err_cb: AotErrorFn,
+    err_ctx: *mut c_void,
+) -> ComponentStatus {
+    if pkg_hash.is_null() || layout_ptr.is_null() || (units_len > 0 && units_ptr.is_null()) {
+        let msg = "compile_object received null pkg_hash, layout_ptr, or units_ptr";
+        unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
+        return ComponentStatus::INVALID_ARGUMENT;
+    }
+    let target_str = match unsafe { abi_str_to_utf8(target) } {
+        Ok(s) => s,
+        Err(msg) => {
+            unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
+            return ComponentStatus::INVALID_ARGUMENT;
+        }
+    };
+    let pkg_name_str = match unsafe { abi_str_to_utf8(pkg_name) } {
+        Ok(s) => s,
+        Err(msg) => {
+            unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
+            return ComponentStatus::INVALID_ARGUMENT;
+        }
+    };
+    let slug_str = match unsafe { abi_str_to_utf8(pkg_symbol_slug) } {
+        Ok(s) => s,
+        Err(msg) => {
+            unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
+            return ComponentStatus::INVALID_ARGUMENT;
+        }
+    };
+    let hash = unsafe { &*pkg_hash.cast::<[u8; 16]>() };
+    let layout = unsafe { &*layout_ptr.cast::<VmLayout>() };
+    let units = if units_len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(units_ptr, units_len) }
+    };
+
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        crate::aot_compiler::compile_object_bytes(
+            target_str,
+            pkg_name_str,
+            slug_str,
+            export_generic_symbol != 0,
+            hash,
+            layout,
+            units,
+        )
+    })) {
+        Ok(Ok(bytes)) => {
+            unsafe { out_cb(out_ctx, bytes.as_ptr(), bytes.len()) };
+            ComponentStatus::OK
+        }
+        Ok(Err(msg)) => {
+            unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
+            ComponentStatus::ERROR
+        }
+        Err(_) => {
+            let msg = "z42-jit panicked inside compile_object";
+            unsafe { err_cb(err_ctx, msg.as_ptr(), msg.len()) };
+            ComponentStatus::ERROR
+        }
+    }
+}
+
+#[cfg(feature = "aot-compiler")]
+static COMPILER_API: AotCompilerApi = AotCompilerApi {
+    header: ApiHeader::of::<AotCompilerApi>(AotCompilerApi::VERSION),
+    compile_object,
+};
+
 unsafe extern "C" fn query(
     state: InstanceHandle,
     id: InterfaceId,
@@ -192,19 +294,36 @@ unsafe extern "C" fn query(
         return ComponentStatus::INVALID_ARGUMENT;
     }
     unsafe { *out = AbiInterfaceRef::NONE };
-    if id != OptimizingEngineApi::ID || version != OptimizingEngineApi::VERSION {
-        return ComponentStatus::UNAVAILABLE;
+    if id == OptimizingEngineApi::ID && version == OptimizingEngineApi::VERSION {
+        unsafe {
+            *out = AbiInterfaceRef {
+                api: &API.header,
+                context: state,
+            };
+        }
+        return ComponentStatus::OK;
     }
-    unsafe {
-        *out = AbiInterfaceRef {
-            api: &API.header,
-            context: state,
-        };
+    #[cfg(feature = "aot-compiler")]
+    if id == AotCompilerApi::ID && version == AotCompilerApi::VERSION {
+        unsafe {
+            *out = AbiInterfaceRef {
+                api: &COMPILER_API.header,
+                context: core::ptr::null_mut(),
+            };
+        }
+        return ComponentStatus::OK;
     }
-    ComponentStatus::OK
+    ComponentStatus::UNAVAILABLE
 }
 
+#[cfg(not(feature = "aot-compiler"))]
 static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<OptimizingEngineApi>()];
+
+#[cfg(feature = "aot-compiler")]
+static INTERFACES: [InterfaceSpec; 2] = [
+    InterfaceSpec::of::<OptimizingEngineApi>(),
+    InterfaceSpec::of::<AotCompilerApi>(),
+];
 
 static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
@@ -213,7 +332,7 @@ static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     dependencies: IdSpan::EMPTY,
     interfaces: InterfaceSpan {
         data: INTERFACES.as_ptr(),
-        len: 1,
+        len: INTERFACES.len(),
     },
     create_vm: Some(create_vm),
     destroy_vm: Some(destroy_vm),

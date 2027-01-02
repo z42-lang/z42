@@ -14,12 +14,12 @@ use z42_abi::types::{
     AbiCallArgs, AbiCallArgsKind, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiStr,
     AbiTierTargetKind, AbiTryStatus, AbiValue, FuncHandle, ModuleHandle, ThreadHandle, VmHandle,
 };
-use z42_codegen::engine::NativeEngineRuntime;
-use z42_codegen::frame::{
+use z42_rs::engine::native::engine::NativeEngineRuntime;
+use z42_rs::engine::native::frame::{
     call_entry, enter_compiled_resume, FnCodeSlot, FnEntry, JitFrame, ResumeEntry,
 };
-use z42_codegen::helpers::{helper_table, HELPER_COUNT};
-use z42_codegen::services::ServiceBundle;
+use z42_rs::engine::native::helpers::{helper_table, HELPER_COUNT};
+use z42_rs::engine::native::services::ServiceBundle;
 use z42_rs::engine::layout::VM_LAYOUT_VERSION;
 use z42_rs::engine::seg_table::SparseSegTable;
 use z42_rs::engine::services::{AbiCallForwardReq, AbiJitFuncInfo};
@@ -438,7 +438,7 @@ impl AotRuntime {
         let Some(entry) = self.peek_fn_by_id(id) else {
             return AbiTryStatus::Fallthrough;
         };
-        if entry.has_async_builtin && unsafe { z42_codegen::ref_args::call_args_has_ref(args) } {
+        if entry.has_async_builtin && unsafe { z42_rs::engine::native::ref_args::call_args_has_ref(args) } {
             return AbiTryStatus::Fallthrough;
         }
         let outcome = match unsafe {
@@ -486,7 +486,7 @@ impl AotRuntime {
         let Some(entry) = entry else {
             return AbiTryStatus::Fallthrough;
         };
-        if entry.has_async_builtin && unsafe { z42_codegen::ref_args::call_args_has_ref(args) } {
+        if entry.has_async_builtin && unsafe { z42_rs::engine::native::ref_args::call_args_has_ref(args) } {
             return AbiTryStatus::Fallthrough;
         }
         if let Some(fwd_id) = entry.forward {

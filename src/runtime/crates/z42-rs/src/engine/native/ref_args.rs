@@ -16,12 +16,12 @@ use z42_abi::types::{
     value_tag, AbiCallArgs, AbiCallArgsKind, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind,
     AbiRefWriteback, AbiValue, ThreadHandle,
 };
-use z42_rs::engine::ir::{IrAuxSite, IrFunction, IrInsn};
-use z42_rs::engine::layout::NativeFrame;
-use z42_rs::engine::services::RefOpKind;
+use crate::engine::ir::{IrAuxSite, IrFunction, IrInsn};
+use crate::engine::layout::NativeFrame;
+use crate::engine::services::RefOpKind;
 
-use crate::engine::NativeEngineRuntime;
-use crate::frame::{enter_compiled, FnEntry, NativeOutcome};
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{enter_compiled, FnEntry, NativeOutcome};
 
 struct ActiveRefEntry {
     frame: *const NativeFrame,
@@ -255,7 +255,7 @@ pub unsafe fn call_entry_with_refs<R: NativeEngineRuntime>(
             let idx = v.payload as u32;
             let mut ref_fid = (v.payload >> 32) as u32;
             let mut deref_val = AbiValue::NULL;
-            let mut req = z42_rs::engine::services::AbiRefOpReq::new(RefOpKind::CopyIn, &mut ref_fid);
+            let mut req = crate::engine::services::AbiRefOpReq::new(RefOpKind::CopyIn, &mut ref_fid);
             req.slot_or_idx = idx;
             let st = unsafe { (svc.structs.ref_op)(ctx, module, &req, &mut deref_val) };
             if st != ComponentStatus::OK {
@@ -288,7 +288,7 @@ pub unsafe fn call_entry_with_refs<R: NativeEngineRuntime>(
                 AbiValue::NULL
             };
             let mut req =
-                z42_rs::engine::services::AbiRefOpReq::new(RefOpKind::WriteBack, &mut ref_fid);
+                crate::engine::services::AbiRefOpReq::new(RefOpKind::WriteBack, &mut ref_fid);
             req.slot_or_idx = idx;
             req.a = final_val;
             let st = unsafe {

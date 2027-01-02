@@ -10,7 +10,7 @@ use parking_lot::RwLock;
 use super::abi::{
     AbiAotCompileUnit, AbiInterfaceRef, AbiStr, AotCompilerApi, ApiHeader, ComponentDescriptor,
     ComponentInitFn, ComponentInterface, ComponentStatus, CABI_COMPONENT_BUILD_ID,
-    COMPONENT_ABI_VERSION, Z42AotImageDescriptor, Z42_AOT_IMAGE_MAGIC, Z42_COMPONENT_ID_AOT,
+    COMPONENT_ABI_VERSION, Z42AotImageDescriptor, Z42_AOT_IMAGE_MAGIC,
 };
 use super::{backend_library, static_factories};
 use crate::loader::{NativeLoading, NativeOrigin};
@@ -220,36 +220,37 @@ pub(crate) fn load_sidecar_aot_image(
     }
 }
 
-fn resolve_aot_init(
+fn resolve_aot_compiler_init(
     policy: &NativeLoading,
 ) -> Result<(ComponentInitFn, Option<Arc<dyn Send + Sync>>)> {
-    if let Some(init) = static_factories::backend(Z42_COMPONENT_ID_AOT) {
-        policy.check(static_factories::origin(Z42_COMPONENT_ID_AOT))?;
+    use super::abi::Z42_COMPONENT_ID_JIT;
+    if let Some(init) = static_factories::backend(Z42_COMPONENT_ID_JIT) {
+        policy.check(static_factories::origin(Z42_COMPONENT_ID_JIT))?;
         return Ok((init, None));
     }
-    #[cfg(all(test, feature = "aot", z42_aot_supported))]
+    #[cfg(all(test, feature = "jit", z42_jit_supported))]
     {
         if policy.allows(NativeOrigin::StaticLink) {
-            return Ok((z42_aot::z42_aot_init, None));
+            return Ok((z42_jit::component::z42_jit_init, None));
         }
     }
     policy.check(NativeOrigin::RuntimeLoad)?;
     #[cfg(feature = "component-loading")]
     {
         let (path, symbol) =
-            backend_library::resolve(Z42_COMPONENT_ID_AOT, None, &policy.search_dirs, "AOT")?;
+            backend_library::resolve(Z42_COMPONENT_ID_JIT, None, &policy.search_dirs, "JIT")?;
         let library = unsafe { crate::loader::code::open(&path, policy) }
-            .with_context(|| format!("loading AOT component `{}`", path.display()))?;
+            .with_context(|| format!("loading JIT/AOT compiler component `{}`", path.display()))?;
         let init = unsafe { library.symbol::<ComponentInitFn>(symbol) }?;
         Ok((init, Some(library)))
     }
     #[cfg(not(feature = "component-loading"))]
     {
-        bail!("AOT component unavailable: not statically linked and `component-loading` is disabled");
+        bail!("AOT compiler component unavailable: `z42_jit` is not statically linked and `component-loading` is disabled");
     }
 }
 
-/// Invoke `z42-aot`'s stateless [`AotCompilerApi::compile_object`] to emit `.o` / `.obj` bytes.
+/// Invoke `z42-jit`'s stateless [`AotCompilerApi::compile_object`] to emit `.o` / `.obj` bytes.
 pub(crate) fn compile_aot_object(
     target: &str,
     pkg_name: &str,
@@ -258,33 +259,34 @@ pub(crate) fn compile_aot_object(
     pkg_hash: &[u8; 16],
     units: &[AbiAotCompileUnit],
 ) -> Result<Vec<u8>> {
+    use super::abi::Z42_COMPONENT_ID_JIT;
     let policy = NativeLoading::default();
-    let (init, _keep_alive) = resolve_aot_init(&policy)?;
+    let (init, _keep_alive) = resolve_aot_compiler_init(&policy)?;
     let desc_ptr = unsafe { init() };
     ensure!(
         !desc_ptr.is_null()
             && (desc_ptr as usize) % core::mem::align_of::<ComponentDescriptor>() == 0,
-        "AOT component returned a null or misaligned descriptor"
+        "JIT/AOT compiler component returned a null or misaligned descriptor"
     );
     let header = unsafe { desc_ptr.cast::<ApiHeader>().read() };
     ensure!(
         header.abi_version == COMPONENT_ABI_VERSION
             && header.struct_size as usize == core::mem::size_of::<ComponentDescriptor>(),
-        "AOT component descriptor ABI version/size mismatch"
+        "JIT/AOT compiler component descriptor ABI version/size mismatch"
     );
     let descriptor = unsafe { &*desc_ptr };
     ensure!(
-        descriptor.id == Z42_COMPONENT_ID_AOT,
-        "AOT component returned unexpected ID {}",
+        descriptor.id == Z42_COMPONENT_ID_JIT,
+        "JIT/AOT compiler component returned unexpected ID {}",
         descriptor.id
     );
     ensure!(
         descriptor.build_id == CABI_COMPONENT_BUILD_ID,
-        "AOT component build identity mismatch"
+        "JIT/AOT compiler component build identity mismatch"
     );
     let query = descriptor
         .query_interface
-        .ok_or_else(|| anyhow::anyhow!("AOT component has no query_interface callback"))?;
+        .ok_or_else(|| anyhow::anyhow!("JIT/AOT compiler component has no query_interface callback"))?;
 
     let mut iface = AbiInterfaceRef::NONE;
     let st = unsafe {
@@ -296,12 +298,12 @@ pub(crate) fn compile_aot_object(
         )
     };
     if st == ComponentStatus::UNAVAILABLE || iface.api.is_null() {
-        bail!("AOT offline compiler (`AotCompilerApi`) is not enabled in the loaded `z42_aot` component");
+        bail!("AOT offline compiler (`AotCompilerApi`) is not enabled in the loaded `z42_jit` component");
     }
     ensure!(
         st == ComponentStatus::OK
             && (iface.api as usize) % core::mem::align_of::<AotCompilerApi>() == 0,
-        "failed to query AotCompilerApi from `z42_aot`: status {}",
+        "failed to query AotCompilerApi from `z42_jit`: status {}",
         st.0
     );
     let api_header = unsafe { &*iface.api };

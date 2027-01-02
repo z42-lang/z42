@@ -14,3 +14,6 @@ pub mod reg_slab;
 pub mod scalar;
 pub mod seg_table;
 pub mod services;
+
+#[cfg(feature = "native-rt")]
+pub mod native;

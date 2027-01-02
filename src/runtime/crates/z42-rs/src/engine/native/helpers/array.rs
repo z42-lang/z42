@@ -4,10 +4,10 @@ use core::ffi::c_void;
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{AbiValue, ThreadHandle};
-use z42_rs::engine::layout::NativeFrame;
+use crate::engine::layout::NativeFrame;
 
-use crate::engine::NativeEngineRuntime;
-use crate::frame::{frame_recv0, frame_regs, frame_regs_mut};
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{frame_recv0, frame_regs, frame_regs_mut};
 
 use super::{reg_ref, report_internal};
 
@@ -27,7 +27,7 @@ pub unsafe extern "C" fn jit_array_new_lit<R: NativeEngineRuntime>(
     }
     let mut out = AbiValue::NULL;
     let st = unsafe {
-        let req = z42_rs::engine::services::AbiArrayNewLitReq {
+        let req = crate::engine::services::AbiArrayNewLitReq {
             regs_ptr: regs.as_ptr(),
             regs_len: regs.len(),
             elems_ptr,

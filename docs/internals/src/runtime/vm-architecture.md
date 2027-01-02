@@ -73,7 +73,7 @@ exec 负责 IL、类型解析和帧适配。装箱与快照归 object，具体�
 
 ## 引擎注册与调用边界
 
-共享运行时位于统一 `z42` 包，基线解释器位于纯 C ABI 组件 `z42-interp`，Cranelift JIT 优化引擎位于纯 C ABI 组件 `z42-jit`，预编译原生执行引擎（及离线编译器）位于纯 C ABI 组件 `z42-aot`（与 `z42-jit` 共享 Tier 0 `z42-codegen`）。三个引擎共享 `z42-abi` 与 `z42-rs` 的 `engine` 功能，互不依赖实现，也均不依赖 `z42` Core 或 `z42-zpkg`。host 经内部 `components::api` 请求程序准备，组件层按执行模式选择来源并绑定 Baseline / Optimizing / Aot 角色，经纯 C ABI 的 `BaselineEngineApi` / `OptimizingEngineApi` / `AotEngineApi` 装配对应引擎，并通过 `ServiceLocator::get_service` 暴露 6 张无状态域服务表与 `VmLayout`。`VmCore.exec.engines` 持有每 VM 注册表与一次发布的 `ActiveTier`（`OptimizingTier`、`AotTier` 或 `CompositeTier`）。Engine 接收连续值、寄存器索引或带接收者的借用视图，并返回共享 `ExecOutcome`。JIT 与 AOT 冷回落按策略进入回退层或基线解释器；VM 与各后端不需要彼此的具体帧类型。
+共享运行时位于统一 `z42` 包，基线解释器位于纯 C ABI 组件 `z42-interp`，Cranelift JIT 优化引擎与桌面 SDK 宿主离线 AOT 编译器位于纯 C ABI 组件 `z42-jit`，零 Cranelift 预编译原生执行引擎位于纯 C ABI 组件 `z42-aot`。三个引擎共享 `z42-abi` 与 `z42-rs` 的 `engine` 功能（`z42-jit` 与 `z42-aot` 进一步共享 `z42-rs` 的 `native-rt` 原生帧与 helper），互不依赖实现，也均不依赖 `z42` Core 或 `z42-zpkg`。host 经内部 `components::api` 请求程序准备，组件层按执行模式选择来源并绑定 Baseline / Optimizing / Aot 角色，经纯 C ABI 的 `BaselineEngineApi` / `OptimizingEngineApi` / `AotEngineApi` 装配对应引擎，并通过 `ServiceLocator::get_service` 暴露 6 张无状态域服务表与 `VmLayout`。`VmCore.exec.engines` 持有每 VM 注册表与一次发布的 `ActiveTier`（`OptimizingTier`、`AotTier` 或 `CompositeTier`）。Engine 接收连续值、寄存器索引或带接收者的借用视图，并返回共享 `ExecOutcome`。JIT 与 AOT 冷回落按策略进入回退层或基线解释器；VM 与各后端不需要彼此的具体帧类型。
 
 ActiveTier 拥有后端实现并缓存 OSR 阈值。编译槽、编译器、OSR 入口和代码页由 JIT 自己持有；AOT 包镜像绑定槽与挂起恢复表由 `z42-aot` 自己持有；所有 worker 共享所属 core 的注册结果，其他 VM 独立。竞争安装保留首个发布实例，失败候选安全释放；所属模块校验仍由后端执行。
 

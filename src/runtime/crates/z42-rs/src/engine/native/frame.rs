@@ -9,15 +9,15 @@ use z42_abi::types::{
     AbiCallArgs, AbiCallArgsKind, AbiExecOutcome, AbiOpaqueSpan, AbiValue, FuncHandle,
     ModuleHandle, ThreadHandle,
 };
-use z42_rs::engine::append::GuardedAppend;
-use z42_rs::engine::guarded_field::GuardedFieldGet;
-use z42_rs::engine::guarded_key::GuardedKeyGet;
-use z42_rs::engine::index_get::GuardedIndexGet;
-use z42_rs::engine::layout::NativeFrame;
-use z42_rs::engine::scalar::{ScalarIntLeaf, VCallFieldExpr};
-use z42_rs::engine::services::{AbiRegBuffer, AbiVmFrame, ABI_FRAME_NATIVE_TAG, ABI_FRAME_REGS_TAG};
+use crate::engine::append::GuardedAppend;
+use crate::engine::guarded_field::GuardedFieldGet;
+use crate::engine::guarded_key::GuardedKeyGet;
+use crate::engine::index_get::GuardedIndexGet;
+use crate::engine::layout::NativeFrame;
+use crate::engine::scalar::{ScalarIntLeaf, VCallFieldExpr};
+use crate::engine::services::{AbiRegBuffer, AbiVmFrame, ABI_FRAME_NATIVE_TAG, ABI_FRAME_REGS_TAG};
 
-use crate::services::ServiceBundle;
+use crate::engine::native::services::ServiceBundle;
 
 /// Inline frames need no slab guard. Wider frames borrow slots from the thread's
 /// Core `RegSlab` and fall back to owned heap storage if unavailable.
@@ -26,10 +26,10 @@ pub const INLINE_JIT_REG_CAP: usize = 24;
 #[cfg(all(debug_assertions, not(test)))]
 pub const INLINE_JIT_REG_CAP: usize = 0;
 
-pub use z42_rs::engine::reg_slab::RegSlabAccess;
-use z42_rs::engine::reg_slab::RegSlabLease;
+pub use crate::engine::reg_slab::RegSlabAccess;
+use crate::engine::reg_slab::RegSlabLease;
 
-use crate::engine::NativeEngineRuntime;
+use crate::engine::native::engine::NativeEngineRuntime;
 
 /// Helper return code indicating an async frame captured its continuation and
 /// must unwind out of compiled machine code past managed `catch` handlers.
@@ -672,9 +672,9 @@ pub(crate) unsafe fn promote_return_ref_straddling_pop(
     let idx = ret_val.payload as u32;
     let mut ref_fid = (ret_val.payload >> 32) as u32;
     let st = unsafe {
-        crate::ref_args::with_active_ref_writebacks(frame, |wbs| {
-            let mut req = z42_rs::engine::services::AbiRefOpReq::new(
-                z42_rs::engine::services::RefOpKind::StageReturn,
+        crate::engine::native::ref_args::with_active_ref_writebacks(frame, |wbs| {
+            let mut req = crate::engine::services::AbiRefOpReq::new(
+                crate::engine::services::RefOpKind::StageReturn,
                 &mut ref_fid,
             );
             req.slot_or_idx = idx;
@@ -690,8 +690,8 @@ pub(crate) unsafe fn promote_return_ref_straddling_pop(
         return Err(());
     }
     let mut promoted = AbiValue::NULL;
-    let finish_req = z42_rs::engine::services::AbiRefOpReq::new(
-        z42_rs::engine::services::RefOpKind::FinishReturn,
+    let finish_req = crate::engine::services::AbiRefOpReq::new(
+        crate::engine::services::RefOpKind::FinishReturn,
         core::ptr::null_mut(),
     );
     let st2 = unsafe { (services.structs.ref_op)(ctx, module, &finish_req, &mut promoted) };
@@ -824,7 +824,7 @@ pub unsafe fn call_entry<R: NativeEngineRuntime>(
     if !frame.regs.ptr.is_null() {
         for i in 0..n {
             if (unsafe { *frame.regs.ptr.add(i) }).tag == z42_abi::types::value_tag::REF {
-                return unsafe { crate::ref_args::call_entry_with_refs(rt, ctx, entry, frame) };
+                return unsafe { crate::engine::native::ref_args::call_entry_with_refs(rt, ctx, entry, frame) };
             }
         }
     }

@@ -1445,7 +1445,6 @@ fn no_local_type_tag_magic_constants_in_execution_engines() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut violations = Vec::new();
     let mut stack = vec![
-        root.join("crates/z42-codegen/src"),
         root.join("crates/z42-jit/src"),
         root.join("crates/z42-aot/src"),
         root.join("crates/z42-interp/src"),

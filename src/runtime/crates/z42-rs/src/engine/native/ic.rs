@@ -4,8 +4,8 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
-use z42_rs::engine::append::MONO_EMPTY;
-use z42_rs::engine::scalar::{FIELD_EXPR_PIC_EMPTY, FIELD_EXPR_PIC_SLOTS, VCALL_LEAF_PIC_SLOTS};
+use crate::engine::append::MONO_EMPTY;
+use crate::engine::scalar::{FIELD_EXPR_PIC_EMPTY, FIELD_EXPR_PIC_SLOTS, VCALL_LEAF_PIC_SLOTS};
 
 /// Owned inline 4-slot `VCall` scalar-leaf PIC allocation pinned for the lifetime of compiled code.
 pub type VCallLeafPicBox = Box<[AtomicU64; VCALL_LEAF_PIC_SLOTS]>;

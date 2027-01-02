@@ -19,11 +19,11 @@ use z42_abi::component::{
     Z42AotSuspendSite, Z42_AOT_FUNC_FLAG_CORE_VCALL, Z42_AOT_FUNC_FLAG_HAS_ASYNC_BUILTIN,
     Z42_AOT_FUNC_FLAG_SRET, Z42_AOT_IMAGE_ABI_VERSION, Z42_AOT_IMAGE_MAGIC,
 };
-use z42_codegen::helpers::HELPER_COUNT;
-use z42_codegen::ic::IcArena;
-use z42_codegen::imports::declare_aot_trampolines;
-use z42_codegen::rodata::AotRodataPool;
-use z42_codegen::translate::{self, EntryMode};
+use z42_rs::engine::native::helpers::HELPER_COUNT;
+use crate::ic::IcArena;
+use crate::imports::declare_aot_trampolines;
+use crate::rodata::AotRodataPool;
+use crate::translate::{self, EntryMode};
 use z42_rs::engine::ir::{IrFunction, IR_METHOD_FLAG_SRET, IR_METHOD_FLAG_VCALL_FORWARD};
 use z42_rs::engine::layout::{VmLayout, VM_LAYOUT_VERSION};
 
@@ -316,7 +316,7 @@ pub unsafe fn compile_object_bytes(
         if (ir.method_flags & IR_METHOD_FLAG_VCALL_FORWARD) != 0 {
             flags |= Z42_AOT_FUNC_FLAG_CORE_VCALL;
         }
-        if z42_codegen::ref_args::ir_has_async_builtin(ir) {
+        if z42_rs::engine::native::ref_args::ir_has_async_builtin(ir) {
             flags |= Z42_AOT_FUNC_FLAG_HAS_ASYNC_BUILTIN;
         }
 
@@ -445,5 +445,5 @@ pub unsafe fn compile_object_bytes(
 }
 
 #[cfg(test)]
-#[path = "offline_tests.rs"]
+#[path = "aot_compiler_tests.rs"]
 mod tests;

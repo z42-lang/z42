@@ -1,6 +1,6 @@
 # AOT 离线编译与运行时装载
 
-> 代码：`src/runtime/crates/z42-codegen/`、`src/runtime/crates/z42-aot/`、`src/runtime/src/vm/aot_compile.rs`、`src/runtime/src/components/aot.rs`、`src/runtime/src/exec/ir_lower/offline.rs`、`src/runtime/src/exec/engine/aot.rs`、`src/runtime/src/exec/services/aot_sites.rs`
+> 代码：`src/runtime/crates/z42-rs/src/engine/native/`、`src/runtime/crates/z42-jit/src/aot_compiler.rs`、`src/runtime/crates/z42-aot/`、`src/runtime/src/vm/aot_compile.rs`、`src/runtime/src/components/aot.rs`、`src/runtime/src/exec/ir_lower/offline.rs`、`src/runtime/src/exec/engine/aot.rs`、`src/runtime/src/exec/services/aot_sites.rs`
 > 相关：[JIT 后端（Cranelift）](jit-design.md) · [组件化运行时](componentized-runtime.md) · [执行模型](execution-model.md) · [嵌入宿主](embedding.md)
 
 ## 问题与目标
@@ -16,38 +16,37 @@ AOT（Ahead-of-Time）机制将 `.zbin` 或 `.zbc` 包在离线阶段预编译�
 
 ## 设计与实现
 
-### 1. Tier 0 `z42-codegen` 共享层与 Tier 2 `z42-aot` 组件拆分
+### 1. Tier 0 `z42-rs`（`native-rt`）、Tier 2 `z42-jit`（JIT + 宿主 AOT 编译器）与纯运行时 `z42-aot`
 
 为严格遵守[组件化运行时](componentized-runtime.md)分层（Core 不依赖任何执行引擎，后端组件互不依赖且不依赖 Core）：
 
 ```mermaid
 flowchart TB
-    abi["z42-abi + z42-rs (engine)"]
-    cg["z42-codegen (Tier 0)\nNativeEngineRuntime · ServiceBundle · Frame\n103 monomorphized extern 'C' helpers · Cranelift translate/"]
-    jit["z42-jit (Tier 2)\ncranelift-jit (JITModule)\nOptimizingEngineApi"]
-    aot["z42-aot (Tier 2)\nfeature 'aot': AotEngineApi (零 Cranelift)\nfeature 'compiler': cranelift-object (AotCompilerApi)"]
+    abi["z42-abi + z42-rs (engine + native-rt)\nNativeEngineRuntime · ServiceBundle · Frame · IC\n103 monomorphized extern 'C' helpers (零 Cranelift)"]
+    jit["z42-jit (Tier 2)\nfeature 'jit': cranelift-jit (OptimizingEngineApi)\nfeature 'aot-compiler' (SDK host): cranelift-object (AotCompilerApi)"]
+    aot["z42-aot (Tier 2, 零 Cranelift)\nAotEngineApi (镜像校验 · helper 表绑定 · 原生调度)"]
     core["z42 Core (Tier 1)\nir_lower/offline · aot_sites · AotTier / CompositeTier"]
 
-    abi --> cg
-    cg --> jit
-    cg --> aot
+    abi --> jit
+    abi --> aot
     abi --> core
 ```
 
-- **`z42-codegen`**：提取 `NativeEngineRuntime` trait（包含 `const IS_AOT: bool` 编译期常量，以区分 `vm.jit_engine` 与 `vm.aot_engine` 槽位及跨包回退派发）、`ServiceBundle`、`JitFrame` 激活帧管理、`ref_args`（`ref` 实参 `CopyIn`/`WriteBack`）、全部 103 个按 `R: NativeEngineRuntime` 单态化的 `extern "C"` 运行时 helper，以及参数化在 `M: cranelift_module::Module` 上的 `translate_function`。
-- **`z42-aot` 双 feature 门控**：
-  - `feature = "aot"`：仅编译 `AotEngineApi` 运行时镜像校验、helper 指针表一次性绑定、原生调用与异步续体恢复入口，**不引入任何 Cranelift 编译依赖**，供 iOS/Android 与静态嵌入归档保持极小体积。
-  - `feature = "compiler"`（桌面宿主启用）：在 `aot` 基础上引入 `cranelift-object` 与跨架构 ISA（`x86_64` + `aarch64`），额外向 Core 暴露 `AotCompilerApi` 用于 `z42vm --compile-aot` 离线编译（支持本机及 `--target ios-arm64`、`android-arm64`、`linux-arm64`、`macos-arm64`、`windows-x64` 等交叉目标）。
+- **`z42-rs`（`feature = "native-rt"`，零 Cranelift）**：提供 `NativeEngineRuntime` trait（包含 `const IS_AOT: bool` 编译期常量，以区分 `vm.jit_engine` 与 `vm.aot_engine` 槽位及跨包回退派发）、`ServiceBundle`、`JitFrame` 激活帧管理、`ref_args`（`ref` 实参 `CopyIn`/`WriteBack`）、IC 描述符以及全部 103 个按 `R: NativeEngineRuntime` 单态化的 `extern "C"` 运行时 helper。`z42-interp` 与 `browser-wasm` 不启用该 feature。
+- **`z42-jit`（双 feature 门控）**：保留全部 Cranelift IR 翻译器（`translate/`、`imports.rs`、`rodata.rs`）：
+  - `feature = "jit"`（桌面 / Android / iOS 模拟器）：在线 `JITModule` 优化引擎（`OptimizingEngineApi`）。
+  - `feature = "aot-compiler"`（**仅桌面 SDK host 启用**）：在 `jit` 基础上引入 `cranelift-object` 与跨架构 ISA（`x86_64` + `aarch64`），经 `z42_jit_init` 的 `query_interface` 暴露无状态 `AotCompilerApi`，供 `z42vm --compile-aot` 离线跨目标编译（`linux-*`、`macos-arm64`、`windows-x64`、`android-*`、`ios-arm64`、`iossim-arm64`）。
+- **`z42-aot`（纯粹的 AOT 运行时，零 Cranelift）**：所有目标平台（Desktop / Android / iOS）形态完全一致，仅实现 `AotEngineApi`（镜像校验、103 项 helper 指针表一次性绑定、原生调用与异步续体恢复入口），不引入任何 Cranelift 依赖，供 iOS/Android 与静态嵌入归档保持极小体积。
 
 ### 2. 零外部未定义符号对象（PIC Helper 跳板表）
 
 离线编译出的 `.o` 若直接生成对 103 个运行时 helper 的未定义外部符号引用，在 Windows PE/COFF（无 `-undefined dynamic_lookup`）、Linux/Android 独立 `cdylib` 以及多宿主静态链接场景下会产生符号导出与重定位耦合。
 
-`z42-codegen::imports::declare_aot_trampolines` 与 `z42-aot::offline` 采用**镜像内局部函数指针表 + 本地跳板**消除一切外部符号依赖：
+`z42-jit::imports::declare_aot_trampolines` 与 `z42-jit::aot_compiler` 采用**镜像内局部函数指针表 + 本地跳板**消除一切外部符号依赖：
 
 1. 每个 AOT 对象在 `.bss` / 可写数据段内定义私有的 `__z42_aot_helpers: [*const (); 103]` 与 `__z42_aot_helpers_state: AtomicU8`。
 2. 对每个被调用的 helper 槽位 `i`，在对象内部发射 `Linkage::Local` 的短跳板函数，从 `__z42_aot_helpers[i]` 加载函数指针并尾调用（间接跳转）。
-3. 对象导出的只读 `Z42AotImageDescriptor` 将 `helpers_ptr` 与 `helpers_state_ptr` 指向上述私有表；运行时 `AotRuntime::attach_image` 通过原子状态机（`0 = 未初始化 → 1 = 写入中 → 2 = 就绪`）一次性填入 `z42_codegen::helpers::helper_table::<AotRuntime>()` 的 103 个真实函数地址。多台 VM 并发挂载同一镜像时幂等共享同一份已绑定代码页，每台 VM 的托管状态仍经参数传入的 `ThreadHandle`（`*mut VmContext`）完全隔离。
+3. 对象导出的只读 `Z42AotImageDescriptor` 将 `helpers_ptr` 与 `helpers_state_ptr` 指向上述私有表；运行时 `AotRuntime::attach_image` 通过原子状态机（`0 = 未初始化 → 1 = 写入中 → 2 = 就绪`）一次性填入 `z42_rs::engine::native::helpers::helper_table::<AotRuntime>()` 的 103 个真实函数地址。多台 VM 并发挂载同一镜像时幂等共享同一份已绑定代码页，每台 VM 的托管状态仍经参数传入的 `ThreadHandle`（`*mut VmContext`）完全隔离。
 
 ### 3. 离线 IR 降级与奇数标记站点 Cookie（`AOT_SITE_TAG_BIT`）
 

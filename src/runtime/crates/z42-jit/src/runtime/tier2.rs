@@ -18,8 +18,8 @@ use z42_rs::engine::layout::{HelperSymbol, VmLayout};
 use z42_rs::engine::services::AbiLoweredIr;
 
 use crate::compiler::LazyCompiler;
-use z42_codegen::frame::FnCodeSlot;
-use z42_codegen::helpers;
+use z42_rs::engine::native::frame::FnCodeSlot;
+use z42_rs::engine::native::helpers;
 
 use super::services::ServiceBundle;
 use super::state::JitRuntime;

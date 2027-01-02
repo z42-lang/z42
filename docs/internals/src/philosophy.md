@@ -258,7 +258,7 @@ z42 的演进分三段，每段有自己的**收特性标准**。
 | `[ExecMode]` 是 attribute | 编译器的内建 attribute 集里**没有它**。ExecMode 是 zbc 的每函数元数据字节加 CLI 旗标，IrGen 目前一律发 `Interp` |
 | 有 `match` 表达式 | 结构化模式使用 `switch`。具名 union 必须穷尽，其他受检封闭域的非穷尽语句和表达式报告 W0700。 |
 | 有 `trait` | 关键字是 `impl`；被 `impl` 的那个东西是 `interface` |
-| 有 AOT | 后端基于 `cranelift-object`（与 JIT 共享 `z42-codegen` 翻译层，**不是 LLVM**），产出伴随 `.zpkg` 元数据的原生侧车或静态归档（非零 VM 裸单文件） |
+| 有 AOT | 后端基于 `cranelift-object`（复用 `z42-jit` 翻译层，**不是 LLVM**），产出伴随 `.zbin` 元数据的原生侧车或静态归档（非零 VM 裸单文件） |
 | 有项目级语法开关 | 工程清单的 `[syntax]` 向解析器提供特性开关。用户自定义语法见[语法定制](compiler/syntax-customization.md)。 |
 
 现有联合、穷尽性检查和解构的边界见[语言特性](features.md)。

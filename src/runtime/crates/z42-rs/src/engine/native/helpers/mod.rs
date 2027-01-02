@@ -1,6 +1,6 @@
 //! Monomorphized `extern "C"` native runtime helpers shared by `z42-jit` and `z42-aot`.
 //!
-//! Pure scalar helpers execute inline via `z42_rs::engine::scalar`; VM-domain operations call
+//! Pure scalar helpers execute inline via `crate::engine::scalar`; VM-domain operations call
 //! Core's stateless domain `*Service` tables (`FrameService`, `ObjectService`, `ArrayService`,
 //! `StructService`, `DispatchService`) without linking any Core Rust internals.
 
@@ -21,14 +21,14 @@ use z42_abi::component::ComponentStatus;
 use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiStr, AbiValue, ThreadHandle,
 };
-use z42_rs::engine::layout::{HelperSymbol, NativeFrame};
+use crate::engine::layout::{HelperSymbol, NativeFrame};
 
-use crate::engine::NativeEngineRuntime;
-use crate::frame::{
+use crate::engine::native::engine::NativeEngineRuntime;
+use crate::engine::native::frame::{
     call_entry, frame_recv0, frame_regs, frame_regs_mut, FnEntry, JitFrame, NativeOutcome,
     JIT_STATUS_INTERNAL_ERROR, JIT_STATUS_SUSPEND,
 };
-use crate::services::ServiceBundle;
+use crate::engine::native::services::ServiceBundle;
 
 /// Total number of runtime helper slots in `HELPER_NAMES` / AOT `__z42_aot_helpers`.
 pub const HELPER_COUNT: usize = 103;
@@ -223,8 +223,8 @@ pub unsafe fn call_with_args<R: NativeEngineRuntime>(
     args: &AbiCallArgs,
     mta: AbiOpaqueSpan,
 ) -> NativeOutcome {
-    if entry.has_async_builtin && unsafe { crate::ref_args::call_args_has_ref(args) } {
-        return unsafe { crate::ref_args::invoke_baseline_with_refs(rt, ctx, entry, args, mta) };
+    if entry.has_async_builtin && unsafe { crate::engine::native::ref_args::call_args_has_ref(args) } {
+        return unsafe { crate::engine::native::ref_args::invoke_baseline_with_refs(rt, ctx, entry, args, mta) };
     }
     let services = rt.services();
     match unsafe {

@@ -3,8 +3,8 @@
 
 use z42_abi::types::{FuncHandle, ModuleHandle, ThreadHandle};
 
-use crate::frame::FnEntry;
-use crate::services::ServiceBundle;
+use crate::engine::native::frame::FnEntry;
+use crate::engine::native::services::ServiceBundle;
 
 /// Per-VM native execution engine state accessed by monomorphized `extern "C"` helpers.
 ///
@@ -22,7 +22,7 @@ pub trait NativeEngineRuntime: Sync + Sized + 'static {
     /// `ctx` must be a live Core `VmContext` on a VM where `Self` is installed.
     unsafe fn from_thread<'a>(ctx: ThreadHandle) -> &'a Self;
 
-    /// Core domain execution service tables and [`z42_rs::engine::layout::VmLayout`].
+    /// Core domain execution service tables and [`crate::engine::layout::VmLayout`].
     fn services(&self) -> &ServiceBundle;
 
     /// Root `ModuleHandle` this engine's `FnId` table is bound to.

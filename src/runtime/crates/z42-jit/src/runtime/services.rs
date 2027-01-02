@@ -4,8 +4,8 @@ use std::sync::atomic::AtomicIsize;
 
 use z42_abi::component::{ComponentStatus, ServiceLocator, VmHandle};
 use z42_abi::types::ThreadHandle;
-pub(crate) use z42_codegen::services::ServiceBundle;
-use z42_codegen::services::load_engine_from_thread;
+pub(crate) use z42_rs::engine::native::services::ServiceBundle;
+use z42_rs::engine::native::services::load_engine_from_thread;
 
 use super::state::JitRuntime;
 
