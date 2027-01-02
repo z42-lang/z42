@@ -55,6 +55,19 @@ impl Drop for TempDir {
     }
 }
 
+/// Relocate a compiled AOT sidecar to a non-sidecar path, map it for the process
+/// lifetime, and return the exported descriptor pointer. Renaming before
+/// `Library::open` avoids unlinking an open DLL (which fails with `EACCES` on Windows).
+fn detach_and_map_static_image(sidecar: &Path, sym: &str) -> *const Z42AotImageDescriptor {
+    let ext = sidecar.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+    let detached = sidecar.with_extension(format!("static_mapped.{ext}"));
+    fs::rename(sidecar, &detached).expect("relocate sidecar for static mapping");
+    let mapped = std::mem::ManuallyDrop::new(
+        unsafe { z42::pal::dynlib::Library::open(&detached) }.expect("map AOT image"),
+    );
+    unsafe { mapped.symbol::<*const Z42AotImageDescriptor>(sym) }.expect("resolve AOT symbol")
+}
+
 fn project_root() -> PathBuf {
     PathBuf::from(env!("Z42_RUNTIME_DIR"))
         .parent()
@@ -275,12 +288,7 @@ fn standalone_zbc_executes_natively_via_dynamic_sidecar_and_static_registration(
     // Static AOT image registration (`z42_aot_register_static` / iOS static-link model):
     // map the compiled library into memory, remove the file sidecar, register the static
     // descriptor pointer via C ABI, and load raw bytecode bytes with `ExecMode::Aot`.
-    let mapped = std::mem::ManuallyDrop::new(
-        unsafe { z42::pal::dynlib::Library::open(&sidecar) }.expect("map AOT image"),
-    );
-    let desc_ptr = unsafe { mapped.symbol::<*const Z42AotImageDescriptor>("z42_aot_image_v1") }
-        .expect("resolve z42_aot_image_v1");
-    fs::remove_file(&sidecar).expect("remove on-disk sidecar");
+    let desc_ptr = detach_and_map_static_image(&sidecar, "z42_aot_image_v1");
 
     assert_eq!(
         unsafe { z42_aot_register_static(desc_ptr) },
@@ -398,12 +406,7 @@ fn stale_and_corrupt_aot_images_fail_explicitly_in_aot_mode_and_are_ignored_othe
     }
 
     // 3. Stale STATICally registered AOT image for package/stem `app` must also fail explicitly.
-    let mapped = std::mem::ManuallyDrop::new(
-        unsafe { z42::pal::dynlib::Library::open(&sidecar) }.expect("open v1 sidecar"),
-    );
-    let desc_ptr = unsafe { mapped.symbol::<*const Z42AotImageDescriptor>("z42_aot_image_v1") }
-        .expect("z42_aot_image_v1");
-    fs::remove_file(&sidecar).expect("remove sidecar");
+    let desc_ptr = detach_and_map_static_image(&sidecar, "z42_aot_image_v1");
     unsafe { register_static_aot_image(desc_ptr) }.expect("register static v1 image");
 
     let static_stale_err = LoadedProgram::load_file(
@@ -715,24 +718,8 @@ mod full_fixtures {
 
         // 2. Embedded C Host ABI (`Z42_EXEC_MODE_AOT` + `z42_aot_register_static` + `FileResolver`,
         //    mirroring iOS static-linked multi-package AOT execution with zero local paths).
-        let mapped_dep = std::mem::ManuallyDrop::new(
-            unsafe { z42::pal::dynlib::Library::open(&dep_aot) }.expect("map dep AOT"),
-        );
-        let mapped_app = std::mem::ManuallyDrop::new(
-            unsafe { z42::pal::dynlib::Library::open(&app_aot) }.expect("map app AOT"),
-        );
-        let dep_desc = unsafe {
-            mapped_dep
-                .symbol::<*const Z42AotImageDescriptor>("z42_aot_image_aot_dep_v1")
-                .expect("dep slugged symbol")
-        };
-        let app_desc = unsafe {
-            mapped_app
-                .symbol::<*const Z42AotImageDescriptor>("z42_aot_image_aot_app_v1")
-                .expect("app slugged symbol")
-        };
-        fs::remove_file(&dep_aot).expect("remove dep sidecar");
-        fs::remove_file(&app_aot).expect("remove app sidecar");
+        let dep_desc = detach_and_map_static_image(&dep_aot, "z42_aot_image_aot_dep_v1");
+        let app_desc = detach_and_map_static_image(&app_aot, "z42_aot_image_aot_app_v1");
 
         assert_eq!(unsafe { z42_aot_register_static(dep_desc) }, ComponentStatus::OK);
         assert_eq!(unsafe { z42_aot_register_static(app_desc) }, ComponentStatus::OK);

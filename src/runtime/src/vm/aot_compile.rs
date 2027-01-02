@@ -268,10 +268,10 @@ fn run_tool(mut cmd: Command, label: &str) -> Result<()> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let detail = if !stderr.trim().is_empty() {
-            stderr.trim()
-        } else {
-            stdout.trim()
+        let detail = match (stderr.trim(), stdout.trim()) {
+            ("", out) => out.to_string(),
+            (err, "") => err.to_string(),
+            (err, out) => format!("{err}\n{out}"),
         };
         bail!(
             "{label} `{:?}` failed ({}): {detail}",
@@ -379,9 +379,9 @@ fn link_windows_shared(
         Some(c) => c.to_string(),
         None => {
             let candidates: &[&str] = if cfg!(windows) {
-                &["cl.exe", "clang", "lld-link", "gcc"]
+                &["lld-link", "clang", "cl.exe", "gcc"]
             } else {
-                &["clang", "lld-link"]
+                &["lld-link", "clang"]
             };
             candidates
                 .iter()
@@ -389,7 +389,7 @@ fn link_windows_shared(
                 .ok_or_else(|| {
                     anyhow::anyhow!(
                         "no AOT shared linker found for Windows target (tried {}; \
-                         install Visual Studio Build Tools or LLVM clang, or set aot-cc / CC)",
+                         install LLVM (lld-link/clang) or Visual Studio Build Tools, or set aot-cc / CC)",
                         candidates.join(", ")
                     )
                 })?
@@ -405,6 +405,8 @@ fn link_windows_shared(
             .arg(obj_path)
             .arg(fe)
             .arg("/link")
+            .arg("/NOENTRY")
+            .arg("/NODEFAULTLIB")
             .arg("/EXPORT:z42_aot_image_v1,DATA")
             .arg(format!("/EXPORT:{slug_sym},DATA"));
         return run_tool(cmd, "AOT shared linker");
@@ -419,8 +421,11 @@ fn link_windows_shared(
             .arg("/NOENTRY")
             .arg(out_arg)
             .arg("/EXPORT:z42_aot_image_v1,DATA")
-            .arg(format!("/EXPORT:{slug_sym},DATA"))
-            .arg(obj_path);
+            .arg(format!("/EXPORT:{slug_sym},DATA"));
+        if tool_basename_lower(&cc).starts_with("lld-link") {
+            cmd.arg("/NOIMPLIB");
+        }
+        cmd.arg(obj_path);
         return run_tool(cmd, "AOT shared linker");
     }
 
@@ -438,8 +443,8 @@ fn link_windows_shared(
         triple.map_or(cfg!(windows), |t| t.to_ascii_lowercase().contains("msvc"));
     if is_clang_tool(&cc) && is_msvc_target {
         cmd.arg("-shared")
-            .arg("-fms-runtime-lib=dll")
-            .arg("-Wl,msvcrt.lib")
+            .arg("-nostdlib")
+            .arg("-Wl,/NOENTRY")
             .arg("-Wl,/EXPORT:z42_aot_image_v1,DATA")
             .arg(format!("-Wl,/EXPORT:{slug_sym},DATA"))
             .arg("-o")
