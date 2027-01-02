@@ -93,6 +93,40 @@ void CheckDefaults() {
     Package("remove").Arg(id).Run().EnsureSuccess();
 }
 
+void RejectDirectory(string options, string reason) {
+    File.WriteAllText("select/z42.toml", "[package]\nname='select'\nversion='1.0.0'\n[package.managed]\n" + options);
+    var result = Package("pack").Arg("select").Arg("-o").Arg("rejected.zpkg").Run();
+    if (result.ExitCode == 0 || !result.Stderr.Contains(reason) || File.Exists("rejected.zpkg")) {
+        throw new Exception("unexpected directory result: " + result.Stderr);
+    }
+}
+
+void CheckDirectory() {
+    Directory.Create("select/dist/extra");
+    File.Copy("vendor/ncleaf.zbin", "select/dist/ncleaf.zbin");
+    File.Copy("vendor/ncleaf.zsym", "select/dist/ncleaf.zsym");
+    File.WriteAllText("select/dist/notes.txt", "ignore");
+    File.WriteAllText("select/dist/extra/other.zbin", "ignore");
+    string options = "[package.managed]\nfrom='dist/'\n";
+    File.WriteAllText("select/z42.toml", "[project]\nname='select'\nversion='1.0.0'\nkind='lib'\n" + options + "to='lib/'\n");
+    Package("pack").Arg("select/z42.toml").Arg("-o").Arg("selected.zpkg").Run().EnsureSuccess();
+    Package("unpack").Arg("selected.zpkg").Arg("-o").Arg("selected").Run().EnsureSuccess();
+    string text = File.ReadAllText("selected/z42.toml");
+    if (!File.Exists("selected/lib/ncleaf.zbin") || !File.Exists("selected/lib/ncleaf.zsym")
+        || File.Exists("selected/lib/notes.txt") || File.Exists("selected/lib/extra/other.zbin")
+        || text.Contains("dist/") || text.Contains("from") || text.Contains("to =")) {
+        throw new Exception("wrong directory mapping");
+    }
+    File.WriteAllText("select/z42.toml", "[package]\nname='select'\nversion='1.0.0'\n" + options);
+    Package("pack").Arg("select").Arg("-o").Arg("kept.zpkg").Run().EnsureSuccess();
+    Package("unpack").Arg("kept.zpkg").Arg("-o").Arg("kept").Run().EnsureSuccess();
+    if (!File.Exists("kept/dist/ncleaf.zbin")) { throw new Exception("source directory lost"); }
+    RejectDirectory("from='../vendor/'", "invalid package path");
+    RejectDirectory("from='dist/'\nto='../bad/'", "invalid package path");
+    RejectDirectory("from='missing/'", "no managed files");
+    RejectDirectory("from='dist/'\nfiles=['dist/ncleaf.zbin']", "cannot be combined");
+}
+
 void RejectMapping(string entries, string reason) {
     Directory.Create("invalid");
     File.WriteAllText("invalid/z42.toml", "[package]\nname='bad'\nversion='1.0.0'\n[package.resources]\nimages=[" + entries + "]\n");
@@ -108,6 +142,7 @@ void Main() {
     RejectMapping("{from='data/',to='logo'}", "directory mapping");
     RejectMapping("'logo',{from='data',to='logo'}", "conflicting package inputs");
     CheckDefaults();
+    CheckDirectory();
     CheckLibraries();
     CheckDependencies();
     Directory.Create("root/new");
