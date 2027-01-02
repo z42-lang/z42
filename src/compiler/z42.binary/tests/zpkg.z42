@@ -237,6 +237,25 @@ ZbcFile _indexedModule(string stem, string ns, string functionName) {
 }
 
 [Test]
+void test_packed_rewrite_requires_lossless_release_identity() {
+    var a = _indexedModule("one", "Demo", "Demo.First");
+    var b = _indexedModule("two", "Demo", "Demo.Second");
+    var dep = new ZpkgDep("other.zbin", new string[0], 0);
+    dep.Symbols = new string[]{ "Other.Type" };
+    dep.SymCount = 1;
+    var pkg = ZpkgBuilder.BuildPackedD("demo", "1.0.0", false, false, "", new ZbcFile[]{ a, b }, 2, new ZpkgDep[]{ dep }, 1);
+    var bytes = ZpkgWriter.WritePackedWithSidecar(pkg, true).Main;
+    var decoded = ZpkgReader.ReadRewriteableLibrary(ZpkgReader.Open(bytes));
+    Assert.Equal(2, decoded.ModuleCount);
+    Assert.Equal("Demo.Second", decoded.Modules[1].Module.Functions[0].Name);
+    Assert.Equal("Other.Type", decoded.Deps[0].Symbols[0]);
+    bytes[bytes.Length - 1] = (byte)((int)bytes[bytes.Length - 1] ^ 1);
+    Assert.True(ZpkgReader.ReadRewriteableLibrary(ZpkgReader.Open(bytes)) == null);
+    var debug = ZpkgWriter.WritePacked(pkg, false).ToBytes();
+    Assert.True(ZpkgReader.ReadRewriteableLibrary(ZpkgReader.Open(debug)) == null);
+}
+
+[Test]
 void test_release_debug_strings_and_delta_locations() {
     var mod = _indexedModule("debug", "Demo", "Demo.Debug");
     IrFunction f = mod.Module.Functions[0];

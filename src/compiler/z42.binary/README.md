@@ -45,6 +45,7 @@ IR 由 `z42c.emission` 的 IrGen 构建；本库只提供模型 + 序列化。
 | 共享读写 | [Wire](src/Wire/) | 三种格式共用字节写入器、读取游标和段解码器 |
 | zbc 格式 | `Zbc/ZbcFormat.z42`、`Zbc/Encoding`、`Zbc/Decoding` | 版本、操作码、确定性写入和解码 |
 | zpkg 后端 | `Zpkg/Model`、`Zpkg/Writing` | `ZpkgSections` 生成共享段，`IPackagePayload` 选择 SIGS/MODS 或 FILE |
+| 发布重写 | [ZpkgReader.Packed](src/Zpkg/Reading/ZpkgReader.Packed.z42) | 还原经认证的 packed release 库到 IR，验证完整往返 |
 | .zsym 调试符号 | [ZsymReader](src/Zsym/ZsymReader.z42)、[ZsymWriter](src/Zsym/ZsymWriter.z42) | 读写帧名和源码行表，以 BLID 关联主包 |
 | 插件 | `Zpkg/Model/PluginCapabilities.z42` | 插件能力与包类型标志 |
 | 签名重建 | `Reconciliation` | `TsigReconcile` 通过 `IClassResolver` 查找基类和声明位置 |

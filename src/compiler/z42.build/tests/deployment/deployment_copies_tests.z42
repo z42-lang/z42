@@ -17,6 +17,31 @@ string _receipt(string dir) {
 }
 
 [Test]
+void test_rewrite_receipt_tracks_output_and_checks_original() {
+    string dir = File.CreateTempDir("deployment-rewrite");
+    try {
+        string source = Path.Join(dir, "source");
+        string target = Path.Join(dir, "lib.zbin");
+        File.WriteAllText(source, "original");
+        var plan = _plan(dir, "a");
+        byte[] result = Utf8.GetBytes("smaller");
+        plan.AddRewrite("lib.zbin", source, Utf8.GetBytes("original"), result);
+        result[0] = (byte)0;
+        plan.Validate();
+        plan.Apply();
+        Assert.Equal("smaller", File.ReadAllText(target));
+        Assert.Equal("original", File.ReadAllText(source));
+        File.WriteAllText(source, "changed");
+        bool rejected = false;
+        try { plan.Validate(); }
+        catch (Exception e) { rejected = e.Message.Contains("dependency changed"); }
+        Assert.True(rejected);
+        _plan(dir, "a").Apply();
+        Assert.False(File.Exists(target));
+    } finally { Directory.Delete(dir, true); }
+}
+
+[Test]
 void test_retire_owned_files_keeps_modified_unowned_and_other_owners() {
     string dir = File.CreateTempDir("deployment-owners");
     try {

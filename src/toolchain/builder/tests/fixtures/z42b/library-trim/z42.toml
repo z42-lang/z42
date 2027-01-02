@@ -13,4 +13,5 @@ link = "static"
 [publish.trim]
 mode = "report"
 closed_world = true
+members = true
 keep = ["z42.regex"]
