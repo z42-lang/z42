@@ -1,37 +1,54 @@
-//! Single-pass x86_64 System V AMD64 Tier 0 baseline emitter.
+//! Single-pass x86_64 (System V AMD64 & Windows x64) Tier 0 baseline emitter.
 //!
 //! Translates an eligible [`IrFunction`] directly into native machine code in one
 //! linear pass over blocks and instructions, with zero Cranelift overhead.
 //!
-//! Register convention (callee-saved, pinned for the entire function):
+//! Register convention (callee-saved on both SysV and Windows x64, pinned for the entire function):
 //! - `Rbx` = `frame: *mut NativeFrame`
 //! - `R12` = `ctx: ThreadHandle`
 //! - `R13` = `regs_base: *mut AbiValue` (`frame.regs.as_mut_ptr()`)
 //!
 //! Stack frame:
 //! - 4 callee-saved pushes (`Rbp, Rbx, R12, R13`) + return address = 40 bytes
-//! - `sub rsp, 56` -> total 96 bytes (16-byte aligned before every `call`)
-//! - `[rsp + 0..48]` holds SysV stack arguments 7..12 for C helper calls.
+//! - SysV AMD64: `sub rsp, 56` -> total 96 bytes (16-byte aligned; `[rsp + 0..48]` holds stack args 7..12)
+//! - Windows x64: `sub rsp, 104` -> total 144 bytes (16-byte aligned; `[rsp + 0..32]` shadow space,
+//!   `[rsp + 32..96]` holds stack args 5..12)
 
 use z42_abi::types::value_tag;
 use z42_rs::engine::ir::{
-    AbiStr, IrAuxSite, IrBlock, IrCallSite, IrFunction, IrInsn, IrTerm, IrType, IrVCallSite,
-    IR_METHOD_FLAG_SRET,
+    AbiStr, IrAuxSite, IrBlock, IrCallSite, IrException, IrFunction, IrInsn, IrTerm, IrType,
+    IrVCallSite, IR_METHOD_FLAG_SRET,
 };
 use z42_rs::engine::layout::VmLayout;
 
 use super::x86_64_asm::{Asm, Cond, Label, Reg};
+use super::x86_64_helpers::ARG_REGS;
 use super::BaselineHelpers;
+use z42_rs::engine::native::frame::JIT_STATUS_SUSPEND;
 
 /// Stack scratch size reserved after pushing 4 callee-saved registers (keeps 16B alignment
-/// and provides 7 qword slots at `[rsp + 0..48]` for SysV stack arguments 7..12).
+/// before every `call`, and reserves Win64 32B shadow space + up to 8 stack args on Windows
+/// or up to 7 stack args on SysV).
+#[cfg(not(windows))]
 const STACK_SCRATCH_BYTES: i32 = 56;
+#[cfg(windows)]
+const STACK_SCRATCH_BYTES: i32 = 104;
+
 /// Byte stride of one `AbiValue` slot in `frame.regs`.
 const VALUE_STRIDE: i32 = 16;
 /// Payload offset within one `AbiValue` slot.
 const PAYLOAD_OFFSET: i32 = 8;
 /// Maximum number of locals initialized inline before calling `jit_null_locals`.
 const INLINE_NULL_LOCALS_MAX: u32 = 8;
+/// Internal runtime error status code (bypasses catch handlers).
+const JIT_STATUS_INTERNAL: u8 = 4;
+
+/// Deferred cold exception-dispatch landing pad emitted after all hot blocks.
+pub(super) struct CatchPad {
+    pub(super) label: Label,
+    pub(super) block_idx: usize,
+    pub(super) is_local_throw: bool,
+}
 
 /// Single-pass Tier 0 x86_64 emitter state.
 pub(super) struct Emitter<'a> {
@@ -42,6 +59,7 @@ pub(super) struct Emitter<'a> {
     pub(super) vcall_sites: &'a [IrVCallSite],
     pub(super) aux_sites: &'a [IrAuxSite],
     pub(super) strs: &'a [AbiStr],
+    pub(super) exceptions: &'a [IrException],
     pub(super) layout: &'a VmLayout,
     pub(super) helpers: &'a BaselineHelpers,
     pub(super) max_reg: u32,
@@ -49,9 +67,13 @@ pub(super) struct Emitter<'a> {
     pub(super) stack_overflow_lbl: Label,
     pub(super) block_idx: usize,
     pub(super) local_i: usize,
+    pub(super) cur_block_has_handlers: bool,
+    pub(super) cur_catch_pad: Option<Label>,
+    pub(super) cur_local_catch_pad: Option<Label>,
+    pub(super) pending_catch_pads: Vec<CatchPad>,
 }
 
-/// Emit x86_64 System V AMD64 machine code for `func` in a single pass.
+/// Emit x86_64 machine code (SysV AMD64 or Windows x64) for `func` in a single pass.
 pub(super) fn emit_function(
     func: &IrFunction,
     layout: &VmLayout,
@@ -65,10 +87,19 @@ pub(super) fn emit_function(
     let vcall_sites = unsafe { func.vcall_sites() };
     let aux_sites = unsafe { func.aux_sites() };
     let strs = unsafe { func.strs() };
+    let exceptions = unsafe { func.exceptions() };
     let func_name = unsafe { func.name.as_str() };
 
     if blocks.is_empty() {
         return Err(format!("Tier0: empty CFG in `{func_name}`"));
+    }
+    for entry in exceptions {
+        if (entry.catch_block as usize) >= blocks.len() {
+            return Err(format!(
+                "Tier0: catch block {} out of range in `{func_name}`",
+                entry.catch_block
+            ));
+        }
     }
     let max_offset = (func.max_reg as usize)
         .checked_mul(VALUE_STRIDE as usize)
@@ -91,6 +122,7 @@ pub(super) fn emit_function(
         vcall_sites,
         aux_sites,
         strs,
+        exceptions,
         layout,
         helpers,
         max_reg: func.max_reg,
@@ -98,6 +130,10 @@ pub(super) fn emit_function(
         stack_overflow_lbl,
         block_idx: 0,
         local_i: 0,
+        cur_block_has_handlers: false,
+        cur_catch_pad: None,
+        cur_local_catch_pad: None,
+        pending_catch_pads: Vec::new(),
     };
 
     let first_local = func
@@ -108,6 +144,9 @@ pub(super) fn emit_function(
 
     for (bi, blk) in blocks.iter().enumerate() {
         em.block_idx = bi;
+        em.cur_block_has_handlers = block_has_handlers(exceptions, bi);
+        em.cur_catch_pad = None;
+        em.cur_local_catch_pad = None;
         em.asm.bind(block_labels[bi]);
         let start = blk.insns_start as usize;
         let end = start + blk.insns_len as usize;
@@ -121,8 +160,17 @@ pub(super) fn emit_function(
         em.emit_terminator(blk, &block_labels)?;
     }
 
-    em.emit_cold_and_epilogue();
+    em.emit_cold_and_epilogue(&block_labels);
     em.asm.finish()
+}
+
+#[inline]
+fn block_has_handlers(exceptions: &[IrException], block_idx: usize) -> bool {
+    exceptions.iter().any(|e| {
+        let start = e.try_start_block as usize;
+        let end = e.try_end_block as usize;
+        block_idx >= start && block_idx < end
+    })
 }
 
 impl<'a> Emitter<'a> {
@@ -144,6 +192,45 @@ impl<'a> Emitter<'a> {
             .unwrap_or(IrType::Unknown)
     }
 
+    /// Return the target label for a non-zero helper return code in the current block:
+    /// either this block's lazy cold catch landing pad (if covered by any `IrException`),
+    /// or `epilogue_lbl` directly when outside any `try` region.
+    #[inline]
+    pub(super) fn catch_or_epilogue_label(&mut self) -> Label {
+        if !self.cur_block_has_handlers {
+            return self.epilogue_lbl;
+        }
+        if let Some(lbl) = self.cur_catch_pad {
+            return lbl;
+        }
+        let lbl = self.asm.new_label();
+        self.cur_catch_pad = Some(lbl);
+        self.pending_catch_pads.push(CatchPad {
+            label: lbl,
+            block_idx: self.block_idx,
+            is_local_throw: false,
+        });
+        lbl
+    }
+
+    #[inline]
+    fn local_throw_catch_label(&mut self) -> Option<Label> {
+        if !self.cur_block_has_handlers {
+            return None;
+        }
+        if let Some(lbl) = self.cur_local_catch_pad {
+            return Some(lbl);
+        }
+        let lbl = self.asm.new_label();
+        self.cur_local_catch_pad = Some(lbl);
+        self.pending_catch_pads.push(CatchPad {
+            label: lbl,
+            block_idx: self.block_idx,
+            is_local_throw: true,
+        });
+        Some(lbl)
+    }
+
     fn emit_prologue(&mut self, first_local: u32, frame_len: u32) {
         self.asm.push(Reg::Rbp);
         self.asm.push(Reg::Rbx);
@@ -151,9 +238,9 @@ impl<'a> Emitter<'a> {
         self.asm.push(Reg::R13);
         self.asm.sub_rsp_imm32(STACK_SCRATCH_BYTES);
 
-        // Pin `frame` in Rbx, `ctx` in R12.
-        self.asm.mov_rr(Reg::Rbx, Reg::Rdi);
-        self.asm.mov_rr(Reg::R12, Reg::Rsi);
+        // Pin `frame` in Rbx, `ctx` in R12 (SysV: Rdi/Rsi; Windows x64: Rcx/Rdx).
+        self.asm.mov_rr(Reg::Rbx, ARG_REGS[0]);
+        self.asm.mov_rr(Reg::R12, ARG_REGS[1]);
 
         // Stack overflow guard: if rsp <= ctx.stack_limit, jump to cold overflow handler.
         self.asm
@@ -173,9 +260,9 @@ impl<'a> Emitter<'a> {
                         .mov_mem64_imm32(Reg::R13, Self::reg_disp(r), value_tag::NULL as i32);
                 }
             } else {
-                self.asm.mov_rr(Reg::Rdi, Reg::R13);
-                self.asm.mov_r32_imm(Reg::Rsi, first_local);
-                self.asm.mov_r32_imm(Reg::Rdx, frame_len);
+                self.asm.mov_rr(ARG_REGS[0], Reg::R13);
+                self.asm.mov_r32_imm(ARG_REGS[1], first_local);
+                self.asm.mov_r32_imm(ARG_REGS[2], frame_len);
                 self.asm.call_abs(self.helpers.null_locals);
             }
         }
@@ -184,12 +271,16 @@ impl<'a> Emitter<'a> {
         self.emit_safepoint(0);
     }
 
-    fn emit_cold_and_epilogue(&mut self) {
+    fn emit_cold_and_epilogue(&mut self, block_labels: &[Label]) {
+        // Cold exception-dispatch landing pads for blocks inside `try` regions.
+        let pads = core::mem::take(&mut self.pending_catch_pads);
+        for pad in pads {
+            self.emit_catch_pad(pad, block_labels);
+        }
+
         // Cold stack-overflow handler.
         self.asm.bind(self.stack_overflow_lbl);
-        self.asm.mov_rr(Reg::Rdi, Reg::Rbx);
-        self.asm.mov_rr(Reg::Rsi, Reg::R12);
-        self.asm.call_abs(self.helpers.stack_overflow);
+        self.call_helper_0(self.helpers.stack_overflow);
         self.asm.mov_r32_imm(Reg::Rax, 1);
 
         // Shared epilogue: `al` holds return status (0 ok, 1 thrown, 2 suspend, 4 internal).
@@ -202,6 +293,66 @@ impl<'a> Emitter<'a> {
         self.asm.ret();
     }
 
+    fn emit_catch_pad(&mut self, pad: CatchPad, block_labels: &[Label]) {
+        self.asm.bind(pad.label);
+        if !pad.is_local_throw {
+            // Suspend (2) and internal errors (4) bypass catch handlers and unwind directly.
+            self.asm.cmp_al_imm8(JIT_STATUS_SUSPEND);
+            self.asm.jcc(Cond::E, self.epilogue_lbl);
+            self.asm.cmp_al_imm8(JIT_STATUS_INTERNAL);
+            self.asm.jcc(Cond::E, self.epilogue_lbl);
+        }
+
+        // Fatal errors (e.g. StackOverflow / OOM) cannot be caught; unwind with status 4.
+        let not_fatal_lbl = self.asm.new_label();
+        self.call_helper_0(self.helpers.fatal_pending);
+        self.asm.test_al();
+        self.asm.jcc(Cond::E, not_fatal_lbl);
+        self.asm
+            .mov_r32_imm(Reg::Rax, u32::from(JIT_STATUS_INTERNAL));
+        self.asm.jmp(self.epilogue_lbl);
+        self.asm.bind(not_fatal_lbl);
+
+        let install_fn = if pad.is_local_throw {
+            self.helpers.install_local_catch
+        } else {
+            self.helpers.install_catch
+        };
+        let mut closed_by_wildcard = false;
+        for entry in self.exceptions {
+            let start = entry.try_start_block as usize;
+            let end = entry.try_end_block as usize;
+            if pad.block_idx < start || pad.block_idx >= end {
+                continue;
+            }
+            let catch_lbl = block_labels[entry.catch_block as usize];
+            if entry.catch_type.is_null() {
+                self.call_helper_1u32(install_fn, entry.catch_reg);
+                self.asm.jmp(catch_lbl);
+                closed_by_wildcard = true;
+                break;
+            }
+            let next_lbl = self.asm.new_label();
+            self.call_frame_helper(
+                self.helpers.match_catch_type,
+                &[
+                    entry.catch_type.ptr as u64,
+                    entry.catch_type.len as u64,
+                    entry.catch_key_ptr as u64,
+                ],
+            );
+            self.asm.test_al();
+            self.asm.jcc(Cond::E, next_lbl);
+            self.call_helper_1u32(install_fn, entry.catch_reg);
+            self.asm.jmp(catch_lbl);
+            self.asm.bind(next_lbl);
+        }
+        if !closed_by_wildcard {
+            self.asm.mov_r32_imm(Reg::Rax, 1);
+            self.asm.jmp(self.epilogue_lbl);
+        }
+    }
+
     /// Emit a lightweight safepoint countdown check; calls `jit_check_safepoint_slow`
     /// when `ctx.safepoint_skip <= 0`.
     fn emit_safepoint(&mut self, pc: u32) {
@@ -212,10 +363,7 @@ impl<'a> Emitter<'a> {
         self.asm.mov_mem_r32(Reg::R12, off, Reg::Rax);
         self.asm.cmp_r32_imm8(Reg::Rax, 0);
         self.asm.jcc(Cond::G, skip_lbl);
-        self.asm.mov_rr(Reg::Rdi, Reg::Rbx);
-        self.asm.mov_rr(Reg::Rsi, Reg::R12);
-        self.asm.mov_r32_imm(Reg::Rdx, pc);
-        self.asm.call_abs(self.helpers.check_safepoint_slow);
+        self.call_helper_1u32(self.helpers.check_safepoint_slow, pc);
         self.asm.bind(skip_lbl);
     }
 
@@ -586,10 +734,7 @@ impl<'a> Emitter<'a> {
                     );
                     self.asm.test_al();
                 } else {
-                    self.asm.mov_rr(Reg::Rdi, Reg::Rbx);
-                    self.asm.mov_rr(Reg::Rsi, Reg::R12);
-                    self.asm.mov_r32_imm(Reg::Rdx, cond);
-                    self.asm.call_abs(self.helpers.get_bool);
+                    self.call_helper_1u32(self.helpers.get_bool, cond);
                     self.asm.test_al();
                 }
                 match (true_back, false_back) {
@@ -611,8 +756,12 @@ impl<'a> Emitter<'a> {
             }
             IrTerm::Throw { reg, linear_offset } => {
                 self.call_helper_2u32(self.helpers.throw, reg, linear_offset);
-                self.asm.mov_r32_imm(Reg::Rax, 1);
-                self.asm.jmp(self.epilogue_lbl);
+                if let Some(catch_lbl) = self.local_throw_catch_label() {
+                    self.asm.jmp(catch_lbl);
+                } else {
+                    self.asm.mov_r32_imm(Reg::Rax, 1);
+                    self.asm.jmp(self.epilogue_lbl);
+                }
             }
         }
         Ok(())

@@ -9,19 +9,29 @@ use super::x86_64_asm::{Cond, Reg};
 use super::x86_64_emit::Emitter;
 use z42_rs::engine::native::frame::JIT_STATUS_SUSPEND;
 
-/// SysV AMD64 integer argument registers (arguments 1..6; args 7+ go to `[rsp + 0, 8, ...]`).
-const ARG_REGS: [Reg; 6] = [Reg::Rdi, Reg::Rsi, Reg::Rdx, Reg::Rcx, Reg::R8, Reg::R9];
+/// Integer argument registers for C helper calls (`SysV AMD64` vs `Windows x64`).
+#[cfg(not(windows))]
+pub(super) const ARG_REGS: [Reg; 6] = [Reg::Rdi, Reg::Rsi, Reg::Rdx, Reg::Rcx, Reg::R8, Reg::R9];
+#[cfg(windows)]
+pub(super) const ARG_REGS: [Reg; 4] = [Reg::Rcx, Reg::Rdx, Reg::R8, Reg::R9];
+
+/// Stack offset of the first spilled helper argument (`0` on SysV, `32` after Win64 shadow space).
+#[cfg(not(windows))]
+const STACK_ARG_BASE: i32 = 0;
+#[cfg(windows)]
+const STACK_ARG_BASE: i32 = 32;
 
 impl<'a> Emitter<'a> {
     /// Call a C helper whose first two arguments are `(frame: Rbx, ctx: R12)`, followed
     /// by `extra` integer/pointer arguments (up to 10 extra args = 12 total).
     pub(super) fn call_frame_helper(&mut self, addr: usize, extra: &[u64]) {
-        debug_assert!(extra.len() <= 10, "SysV stack scratch supports up to 12 args");
-        // Write stack args first (arg index >= 6 -> `[rsp + (i - 6) * 8]`), using Rax as scratch.
+        debug_assert!(extra.len() <= 10, "stack scratch supports up to 12 args");
+        let reg_cap = ARG_REGS.len();
+        // Write spilled stack args first (using Rax as scratch).
         for (idx, &val) in extra.iter().enumerate() {
             let arg_pos = idx + 2;
-            if arg_pos >= 6 {
-                let stack_off = ((arg_pos - 6) * 8) as i32;
+            if arg_pos >= reg_cap {
+                let stack_off = STACK_ARG_BASE + ((arg_pos - reg_cap) * 8) as i32;
                 if (val as i64) >= i32::MIN as i64 && (val as i64) <= i32::MAX as i64 {
                     self.asm.mov_mem64_imm32(Reg::Rsp, stack_off, val as i32);
                 } else {
@@ -30,63 +40,93 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        // Load register args 1..6 (`Rdi = frame`, `Rsi = ctx`, `Rdx..R9 = extra[0..4]`).
-        self.asm.mov_rr(Reg::Rdi, Reg::Rbx);
-        self.asm.mov_rr(Reg::Rsi, Reg::R12);
-        for (idx, &val) in extra.iter().take(4).enumerate() {
+        // Load register args (`frame`, `ctx`, then `extra[0..reg_cap-2]`).
+        self.asm.mov_rr(ARG_REGS[0], Reg::Rbx);
+        self.asm.mov_rr(ARG_REGS[1], Reg::R12);
+        for (idx, &val) in extra.iter().take(reg_cap - 2).enumerate() {
             self.asm.mov_r64_imm(ARG_REGS[idx + 2], val);
         }
         self.asm.call_abs(addr);
     }
 
     #[inline]
+    pub(super) fn call_helper_0(&mut self, addr: usize) {
+        self.asm.mov_rr(ARG_REGS[0], Reg::Rbx);
+        self.asm.mov_rr(ARG_REGS[1], Reg::R12);
+        self.asm.call_abs(addr);
+    }
+
+    #[inline]
+    pub(super) fn call_helper_1u32(&mut self, addr: usize, a: u32) {
+        self.asm.mov_rr(ARG_REGS[0], Reg::Rbx);
+        self.asm.mov_rr(ARG_REGS[1], Reg::R12);
+        self.asm.mov_r32_imm(ARG_REGS[2], a);
+        self.asm.call_abs(addr);
+    }
+
+    #[inline]
     pub(super) fn call_helper_2u32(&mut self, addr: usize, a: u32, b: u32) {
-        self.asm.mov_rr(Reg::Rdi, Reg::Rbx);
-        self.asm.mov_rr(Reg::Rsi, Reg::R12);
-        self.asm.mov_r32_imm(Reg::Rdx, a);
-        self.asm.mov_r32_imm(Reg::Rcx, b);
+        self.asm.mov_rr(ARG_REGS[0], Reg::Rbx);
+        self.asm.mov_rr(ARG_REGS[1], Reg::R12);
+        self.asm.mov_r32_imm(ARG_REGS[2], a);
+        self.asm.mov_r32_imm(ARG_REGS[3], b);
         self.asm.call_abs(addr);
     }
 
     #[inline]
     pub(super) fn call_helper_3u32(&mut self, addr: usize, a: u32, b: u32, c: u32) {
-        self.asm.mov_rr(Reg::Rdi, Reg::Rbx);
-        self.asm.mov_rr(Reg::Rsi, Reg::R12);
-        self.asm.mov_r32_imm(Reg::Rdx, a);
-        self.asm.mov_r32_imm(Reg::Rcx, b);
-        self.asm.mov_r32_imm(Reg::R8, c);
+        #[cfg(windows)]
+        {
+            // Zero-extend `c` into stack slot 5 (`[rsp + 32]`).
+            self.asm.mov_r32_imm(Reg::Rax, c);
+            self.asm.mov_mem_r64(Reg::Rsp, STACK_ARG_BASE, Reg::Rax);
+        }
+        self.asm.mov_rr(ARG_REGS[0], Reg::Rbx);
+        self.asm.mov_rr(ARG_REGS[1], Reg::R12);
+        self.asm.mov_r32_imm(ARG_REGS[2], a);
+        self.asm.mov_r32_imm(ARG_REGS[3], b);
+        #[cfg(not(windows))]
+        self.asm.mov_r32_imm(ARG_REGS[4], c);
         self.asm.call_abs(addr);
     }
 
-    /// Check `u8` helper return code in `al`: if nonzero, return `al` immediately
-    /// (Tier 0 only compiles exception-free functions, so `1` thrown, `2` suspend,
-    /// and `4` internal error all unwind directly to the caller).
+    /// Check `u8` helper return code in `al`: if nonzero, branch to the block's cold
+    /// catch landing pad (if covered by any `try` region) or directly to `epilogue_lbl`.
     #[inline]
     pub(super) fn check_rc(&mut self) {
+        let target = self.catch_or_epilogue_label();
         self.asm.test_al();
-        self.asm.jcc(Cond::Ne, self.epilogue_lbl);
+        self.asm.jcc(Cond::Ne, target);
     }
 
     /// Check `i32` helper return code in `eax` (used by `jit_static_get`/`jit_static_set`):
-    /// if nonzero, unwind with status `1`.
+    /// if nonzero, branch to the block's cold catch landing pad (or unwind with status `1`).
     fn check_i32_rc(&mut self) {
-        let ok_lbl = self.asm.new_label();
-        self.asm.test_r32(Reg::Rax);
-        self.asm.jcc(Cond::E, ok_lbl);
-        self.asm.mov_r32_imm(Reg::Rax, 1);
-        self.asm.jmp(self.epilogue_lbl);
-        self.asm.bind(ok_lbl);
+        if self.cur_block_has_handlers {
+            let target = self.catch_or_epilogue_label();
+            self.asm.test_r32(Reg::Rax);
+            self.asm.jcc(Cond::Ne, target);
+        } else {
+            let ok_lbl = self.asm.new_label();
+            self.asm.test_r32(Reg::Rax);
+            self.asm.jcc(Cond::E, ok_lbl);
+            self.asm.mov_r32_imm(Reg::Rax, 1);
+            self.asm.jmp(self.epilogue_lbl);
+            self.asm.bind(ok_lbl);
+        }
     }
 
     /// Check `u8` return code from a call site (`Call`, `VCall`, `CallIndirect`, `Builtin`,
     /// `CallNative`). If `al == JIT_STATUS_SUSPEND` (`2`), capture the direct suspend frame
-    /// via `jit_capture_direct_suspend(frame, ctx, block_idx, local_i, dst)` before returning.
+    /// via `jit_capture_direct_suspend(frame, ctx, block_idx, local_i, dst)` before returning;
+    /// otherwise branch to the block's cold catch landing pad (or `epilogue_lbl`).
     fn check_call_site_rc(&mut self, dst: u32) {
         let ok_lbl = self.asm.new_label();
+        let non_suspend_target = self.catch_or_epilogue_label();
         self.asm.test_al();
         self.asm.jcc(Cond::E, ok_lbl);
         self.asm.cmp_al_imm8(JIT_STATUS_SUSPEND);
-        self.asm.jcc(Cond::Ne, self.epilogue_lbl);
+        self.asm.jcc(Cond::Ne, non_suspend_target);
         self.call_helper_3u32(
             self.helpers.capture_direct_suspend,
             self.block_idx as u32,
