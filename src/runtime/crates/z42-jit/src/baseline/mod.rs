@@ -7,7 +7,42 @@
 //! its [`Tier0CodeHandle`] is released back to [`Tier0CodePool`] so retired Tier 0 slabs
 //! are unmapped as soon as no active Tier 0 execution remains.
 
+#[cfg(not(target_os = "ios"))]
 pub(crate) mod pool;
+
+// The iOS simulator uses Cranelift exclusively. Keep the shared execution
+// interface without importing code_slab or permitting a Tier 0 allocation.
+#[cfg(all(target_os = "ios", target_abi = "sim"))]
+mod pool {
+    #[derive(Debug)]
+    pub(crate) enum Tier0CodeHandle {}
+    pub(crate) struct Tier0CodePool;
+    pub(crate) struct Tier0ExecGuard<'a>(std::marker::PhantomData<&'a Tier0CodePool>);
+
+    #[cfg(feature = "test-hooks")]
+    pub(crate) struct Tier0PoolStats {
+        pub(crate) reclaimed_slabs: usize,
+    }
+
+    impl Tier0CodePool {
+        pub(crate) fn new() -> Self {
+            Self
+        }
+
+        pub(crate) fn enter_exec(&self) -> Tier0ExecGuard<'_> {
+            Tier0ExecGuard(std::marker::PhantomData)
+        }
+
+        pub(crate) fn release(&self, handle: Tier0CodeHandle) {
+            match handle {}
+        }
+
+        #[cfg(feature = "test-hooks")]
+        pub(crate) fn stats(&self) -> Tier0PoolStats {
+            Tier0PoolStats { reclaimed_slabs: 0 }
+        }
+    }
+}
 
 #[cfg(all(
     target_arch = "x86_64",
