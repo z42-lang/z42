@@ -231,6 +231,13 @@ impl Asm {
         self.modrm_mem(dst.low3(), base, disp);
     }
 
+    /// `movzx dst32, byte ptr [base + disp]` (zero-extends 1 byte to 64-bit).
+    pub(super) fn movzx_r32_mem8(&mut self, dst: Reg, base: Reg, disp: i32) {
+        self.rex(false, dst.hi(), 0, base.hi());
+        self.buf.extend_from_slice(&[0x0F, 0xB6]);
+        self.modrm_mem(dst.low3(), base, disp);
+    }
+
     /// `mov [base + disp], src64`.
     pub(super) fn mov_mem_r64(&mut self, base: Reg, disp: i32, src: Reg) {
         self.rex(true, src.hi(), 0, base.hi());
@@ -375,13 +382,6 @@ impl Asm {
     /// `test r32, r32`.
     pub(super) fn test_r32(&mut self, r: Reg) {
         self.rex(false, r.hi(), 0, r.hi());
-        self.buf.push(0x85);
-        self.modrm_reg(r.low3(), r.low3());
-    }
-
-    /// `test r64, r64`.
-    pub(super) fn test_r64(&mut self, r: Reg) {
-        self.rex(true, r.hi(), 0, r.hi());
         self.buf.push(0x85);
         self.modrm_reg(r.low3(), r.low3());
     }

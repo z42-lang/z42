@@ -364,8 +364,11 @@ impl<'a> Emitter<'a> {
             }
             IrInsn::Not { dst, src } => {
                 if self.reg_type(src) == IrType::Bool {
-                    self.asm
-                        .mov_r64_mem(Reg::Rax, Reg::R13, Self::reg_disp(src) + PAYLOAD_OFFSET);
+                    self.asm.movzx_r32_mem8(
+                        Reg::Rax,
+                        Reg::R13,
+                        Self::reg_disp(src) + PAYLOAD_OFFSET,
+                    );
                     self.asm.xor_r64_imm8(Reg::Rax, 1);
                     self.store_slot_reg(dst, value_tag::BOOL, Reg::Rax);
                 } else {
@@ -545,10 +548,16 @@ impl<'a> Emitter<'a> {
                 })?;
                 let true_back = tt <= self.block_idx;
                 let false_back = et <= self.block_idx;
+                if true_back && false_back {
+                    self.emit_safepoint((self.block_idx as u32) + 1);
+                }
                 if self.reg_type(cond) == IrType::Bool {
-                    self.asm
-                        .mov_r64_mem(Reg::Rax, Reg::R13, Self::reg_disp(cond) + PAYLOAD_OFFSET);
-                    self.asm.test_r64(Reg::Rax);
+                    self.asm.movzx_r32_mem8(
+                        Reg::Rax,
+                        Reg::R13,
+                        Self::reg_disp(cond) + PAYLOAD_OFFSET,
+                    );
+                    self.asm.test_al();
                 } else {
                     self.asm.mov_rr(Reg::Rdi, Reg::Rbx);
                     self.asm.mov_rr(Reg::Rsi, Reg::R12);
@@ -557,7 +566,7 @@ impl<'a> Emitter<'a> {
                     self.asm.test_al();
                 }
                 match (true_back, false_back) {
-                    (false, false) => {
+                    (false, false) | (true, true) => {
                         self.asm.jcc(Cond::Ne, then_lbl);
                         self.asm.jmp(else_lbl);
                     }
@@ -569,11 +578,6 @@ impl<'a> Emitter<'a> {
                     (false, true) => {
                         self.asm.jcc(Cond::Ne, then_lbl);
                         self.emit_safepoint((self.block_idx as u32) + 1);
-                        self.asm.jmp(else_lbl);
-                    }
-                    (true, true) => {
-                        self.emit_safepoint((self.block_idx as u32) + 1);
-                        self.asm.jcc(Cond::Ne, then_lbl);
                         self.asm.jmp(else_lbl);
                     }
                 }
