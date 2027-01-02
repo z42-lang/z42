@@ -335,11 +335,13 @@ impl<'a> Emitter<'a> {
             IrInsn::Div { dst, a, b } => {
                 self.call_helper_3u32(self.helpers.div, dst, a, b);
                 self.check_rc();
+                self.emit_narrow_int_dst(dst);
                 Ok(())
             }
             IrInsn::Rem { dst, a, b } => {
                 self.call_helper_3u32(self.helpers.rem, dst, a, b);
                 self.check_rc();
+                self.emit_narrow_int_dst(dst);
                 Ok(())
             }
             IrInsn::And { dst, a, b } => {
@@ -355,11 +357,13 @@ impl<'a> Emitter<'a> {
             IrInsn::Shl { dst, a, b } => {
                 self.call_helper_3u32(self.helpers.shl, dst, a, b);
                 self.check_rc();
+                self.emit_narrow_int_dst(dst);
                 Ok(())
             }
             IrInsn::Shr { dst, a, b } => {
                 self.call_helper_3u32(self.helpers.shr, dst, a, b);
                 self.check_rc();
+                self.emit_narrow_int_dst(dst);
                 Ok(())
             }
             IrInsn::Not { dst, src } => {
@@ -390,6 +394,7 @@ impl<'a> Emitter<'a> {
                 } else {
                     self.call_helper_2u32(self.helpers.neg, dst, src);
                     self.check_rc();
+                    self.emit_narrow_int_dst(dst);
                 }
                 Ok(())
             }
@@ -406,6 +411,7 @@ impl<'a> Emitter<'a> {
                 } else {
                     self.call_helper_2u32(self.helpers.bit_not, dst, src);
                     self.check_rc();
+                    self.emit_narrow_int_dst(dst);
                 }
                 Ok(())
             }
@@ -448,6 +454,26 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Wrap helper-produced 64-bit integer results back to the static 32-bit width (`I32`
+    /// sign-extended, `U32` zero-extended) so 32-bit overflow matches z42 semantics.
+    #[inline]
+    fn emit_narrow_int_dst(&mut self, dst: u32) {
+        match self.reg_type(dst) {
+            IrType::I32 => {
+                let disp = Self::reg_disp(dst) + PAYLOAD_OFFSET;
+                self.asm.mov_r32_mem(Reg::Rax, Reg::R13, disp);
+                self.asm.movsxd(Reg::Rax, Reg::Rax);
+                self.asm.mov_mem_r64(Reg::R13, disp, Reg::Rax);
+            }
+            IrType::U32 => {
+                let disp = Self::reg_disp(dst) + PAYLOAD_OFFSET;
+                self.asm.mov_r32_mem(Reg::Rax, Reg::R13, disp);
+                self.asm.mov_mem_r64(Reg::R13, disp, Reg::Rax);
+            }
+            _ => {}
+        }
+    }
+
     fn emit_int_binop(&mut self, dst: u32, a: u32, b: u32, op: IntBinOp, helper: usize) {
         let ta = self.reg_type(a);
         let tb = self.reg_type(b);
@@ -472,6 +498,7 @@ impl<'a> Emitter<'a> {
         } else {
             self.call_helper_3u32(helper, dst, a, b);
             self.check_rc();
+            self.emit_narrow_int_dst(dst);
         }
     }
 
