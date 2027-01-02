@@ -860,6 +860,97 @@ fn tier0_invoke_entry_f64_nan_and_shift_semantics() {
     );
 }
 
+#[test]
+fn tier0_long_loop_triggers_in_place_osr_and_returns_exact_sum() {
+    use super::test_support::call_fn;
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
+    use crate::zpkg::ir::BasicBlock;
+
+    let blk = |label: &str, instructions: Vec<Instruction>, terminator: Terminator| BasicBlock {
+        label: label.to_owned().into(),
+        instructions,
+        terminator,
+    };
+
+    // sum_to(n: long) -> 1 + 2 + ... + n
+    // r0 = n, r1 = acc (0), r2 = i (1), r3 = 1, r4 = (i <= n)
+    let mut sum_to = empty_fn("sum_to");
+    sum_to.param_count = 1;
+    sum_to.min_arg = 1;
+    sum_to.max_reg = 4;
+    sum_to.ret_type = "long".to_string();
+    sum_to.param_types = Box::new(["long".into()]);
+    sum_to.blocks = vec![
+        blk(
+            "entry",
+            vec![
+                Instruction::ConstI64 { dst: 1, val: 0 },
+                Instruction::ConstI64 { dst: 2, val: 1 },
+                Instruction::ConstI64 { dst: 3, val: 1 },
+            ],
+            Terminator::Br {
+                label: "loop_hdr".into(),
+            },
+        ),
+        blk(
+            "loop_hdr",
+            vec![Instruction::Le { dst: 4, a: 2, b: 0 }],
+            Terminator::BrCond {
+                cond: 4,
+                true_label: "body".into(),
+                false_label: "done".into(),
+            },
+        ),
+        blk(
+            "body",
+            vec![
+                Instruction::Add { dst: 1, a: 1, b: 2 },
+                Instruction::Add { dst: 2, a: 2, b: 3 },
+            ],
+            Terminator::Br {
+                label: "loop_hdr".into(),
+            },
+        ),
+        blk("done", Vec::new(), Terminator::Ret { reg: Some(1) }),
+    ];
+
+    let mut module = module_of("M", vec![sum_to]);
+    crate::loader::build_block_indices(&mut module);
+    let vm = VmContext::new();
+    install_with_thresholds(&vm, &module, 1, 0, 512);
+    let eng = engine_handle(&vm);
+
+    // Single invocation of a 5000-iteration loop: starts in Tier 0 and OSRs mid-loop.
+    let n = 5000i64;
+    let expected = n * (n + 1) / 2;
+    let out = call_fn(&vm, &module, &module.functions[0], &[Value::I64(n)]).expect("sum_to");
+    assert!(
+        matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == expected),
+        "{out:?}"
+    );
+    #[cfg(any(
+        all(
+            target_arch = "x86_64",
+            any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "android",
+                target_os = "windows"
+            )
+        ),
+        all(
+            target_arch = "aarch64",
+            any(target_os = "linux", target_os = "macos", target_os = "android")
+        )
+    ))]
+    assert!(
+        unsafe { z42_jit::test_hooks::osr_entry_count(eng) } >= 1,
+        "long Tier 0 loop must trigger in-place OSR into Cranelift"
+    );
+}
+
+
 
 
 

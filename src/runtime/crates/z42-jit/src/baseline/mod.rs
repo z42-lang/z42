@@ -199,6 +199,7 @@ pub(crate) struct BaselineHelpers {
     pub match_catch_type: usize,
     pub fatal_pending: usize,
     pub check_safepoint_slow: usize,
+    pub tier0_osr_safepoint: usize,
     pub stack_overflow: usize,
     pub null_locals: usize,
     pub capture_direct_suspend: usize,
@@ -293,6 +294,8 @@ impl BaselineHelpers {
             fatal_pending: helpers::control::jit_fatal_pending::<JitRuntime> as *const () as usize,
             check_safepoint_slow: helpers::control::jit_check_safepoint_slow::<JitRuntime>
                 as *const () as usize,
+            tier0_osr_safepoint: crate::runtime::tier2::jit_tier0_osr_safepoint as *const ()
+                as usize,
             stack_overflow: helpers::control::jit_stack_overflow::<JitRuntime> as *const ()
                 as usize,
             null_locals,
