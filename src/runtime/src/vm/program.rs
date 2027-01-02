@@ -131,7 +131,7 @@ fn load_program_with_components(
         &*request.vfs,
         search,
         request.file_resolver,
-        matches!(request.mode, ExecMode::Aot),
+        request.mode.uses_aot(),
         image_cache,
     )?;
     let ctx = assembly::build(
@@ -163,6 +163,14 @@ pub fn execution_available(mode: ExecMode) -> bool {
         ExecMode::Interp => api::execution_available(ExecutionRole::Baseline),
         ExecMode::Jit => api::execution_available(ExecutionRole::Optimizing),
         ExecMode::Aot => api::execution_available(ExecutionRole::Aot),
+        ExecMode::AotJit => {
+            api::execution_available(ExecutionRole::Aot)
+                && api::execution_available(ExecutionRole::Optimizing)
+        }
+        ExecMode::AotInterp => {
+            api::execution_available(ExecutionRole::Aot)
+                && api::execution_available(ExecutionRole::Baseline)
+        }
     }
 }
 

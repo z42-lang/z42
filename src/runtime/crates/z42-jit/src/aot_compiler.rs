@@ -175,8 +175,15 @@ pub unsafe fn compile_object_bytes(
         .set("is_pic", is_pic)
         .map_err(|e| format!("cranelift is_pic: {e}"))?;
 
-    let isa_builder = cranelift_codegen::isa::lookup(triple.clone())
+    let mut isa_builder = cranelift_codegen::isa::lookup(triple.clone())
         .map_err(|e| format!("cranelift ISA lookup for `{triple}`: {e}"))?;
+    if triple.architecture == Architecture::X86_64 {
+        for feat in ["has_ssse3", "has_sse41", "has_sse42", "has_popcnt"] {
+            isa_builder
+                .enable(feat)
+                .map_err(|e| format!("cranelift ISA feature `{feat}` for `{triple}`: {e}"))?;
+        }
+    }
     let isa = isa_builder
         .finish(cranelift_codegen::settings::Flags::new(flag_builder))
         .map_err(|e| format!("cranelift ISA finish for `{triple}`: {e}"))?;
@@ -256,7 +263,7 @@ pub unsafe fn compile_object_bytes(
             .map_err(|e| format!("declare {sym_name} (`{fn_name}`): {e}"))?;
         obj_mod
             .define_function(func_id, &mut codegen_ctx)
-            .map_err(|e| format!("define {sym_name} (`{fn_name}`): {e}"))?;
+            .map_err(|e| format!("define {sym_name} (`{fn_name}`): {e:?}"))?;
         obj_mod.clear_context(&mut codegen_ctx);
 
         let resume = if unit.is_async != 0 {

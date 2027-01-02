@@ -49,6 +49,8 @@ pub enum Z42ExecMode {
     Interp = 1,
     Jit = 2,
     Aot = 3,
+    AotJit = 4,
+    AotInterp = 5,
 }
 
 impl Z42ExecMode {
@@ -59,6 +61,8 @@ impl Z42ExecMode {
             1 => Some(Self::Interp),
             2 => Some(Self::Jit),
             3 => Some(Self::Aot),
+            4 => Some(Self::AotJit),
+            5 => Some(Self::AotInterp),
             _ => None,
         }
     }

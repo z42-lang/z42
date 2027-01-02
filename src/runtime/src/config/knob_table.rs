@@ -23,19 +23,19 @@ const GC_MODES: &[&str] = &[
     "generational", "generational-mark-sweep",
 ];
 
-/// `Z42_MODE` 的合法取值。jit / aot 的**逐值** feature 门控由
-/// `cli.rs::resolve_config_mode` 负责（interp 在任何 build 都可用），
+/// `Z42_MODE` 的合法取值（含简写别名 `interp` / `jit` / `aot`）。jit / aot 的**逐值**
+/// feature 门控由 `cli.rs::resolve_config_mode` 负责（interp 在任何 build 都可用），
 /// 故本旋钮的 `requires` 为空——见 design.md Decision 2 的例外说明。
-const EXEC_MODES: &[&str] = &["interp", "jit", "aot"];
+const EXEC_MODES: &[&str] = &[
+    "full-interp", "full-jit", "full-aot", "aot-jit", "aot-interp",
+    "interp", "jit", "aot",
+];
 
 /// 采样 profiler / native 扩展不适用的平台。wasm 无后台线程、无 dlopen。
 const NOT_WASM: PlatformAvail = PlatformAvail::Except(&["wasm"]);
 
 /// `Z42_STACKALLOC` 的可辨识取值（其余一切值 → on，见 exec/call/stack_alloc.rs）。
 const STACKALLOC_MODES: &[&str] = &["on", "off", "0", "heap", "stats"];
-
-/// `Z42_AOT_FALLBACK` 的合法取值（AOT 模式下缺失 AOT 镜像/函数的回退引擎）。
-const AOT_FALLBACK_MODES: &[&str] = &["auto", "jit", "interp"];
 
 /// `Z42_DEBUG_SYMBOLS` 的合法取值（默认 `auto`；`off` 彻底禁用 `.zsym` 侧车探测）。
 const DEBUG_SYMBOLS_MODES: &[&str] = &["auto", "off"];
@@ -69,16 +69,6 @@ pub(crate) const KNOWN_KNOBS: &[KnobSpec] = &[
         default_hint: "unset; `$CC` or host default C compiler",
         consumed_by: "vm/aot_compile.rs",
         ..DEBUG_KNOB
-    },
-    KnobSpec {
-        name: "Z42_AOT_FALLBACK",
-        toml_key: "aot-fallback",
-        value: ValueKind::Enum(AOT_FALLBACK_MODES),
-        requires: &["aot"],
-        description: "fallback execution engine in `--mode aot` when a package has no AOT image or a function uses baseline-only opcodes (`auto` prefers `jit` when supported, else `interp`)",
-        default_hint: "auto (jit when supported, else interp)",
-        consumed_by: "components/api.rs + exec/engine/aot.rs",
-        ..PUBLIC
     },
     KnobSpec {
         name: "Z42_APP_CONFIG",

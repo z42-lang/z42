@@ -353,6 +353,18 @@ fn rust_and_c_accept_the_same_execution_modes() {
         (Z42ExecMode::Interp, RustMode::Interp, Some(ExecMode::Interp), true),
         (Z42ExecMode::Jit, RustMode::Jit, Some(ExecMode::Jit), cfg!(all(feature = "jit", z42_jit_supported))),
         (Z42ExecMode::Aot, RustMode::Aot, Some(ExecMode::Aot), cfg!(all(feature = "aot", z42_aot_supported))),
+        (
+            Z42ExecMode::AotJit,
+            RustMode::AotJit,
+            Some(ExecMode::AotJit),
+            cfg!(all(feature = "aot", z42_aot_supported, feature = "jit", z42_jit_supported)),
+        ),
+        (
+            Z42ExecMode::AotInterp,
+            RustMode::AotInterp,
+            Some(ExecMode::AotInterp),
+            cfg!(all(feature = "aot", z42_aot_supported, feature = "interp")),
+        ),
     ] {
         let mut config = default_config();
         config.exec_mode = wire as i32;

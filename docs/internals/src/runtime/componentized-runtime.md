@@ -86,7 +86,7 @@ Core 按执行角色选择组件，检查基线引擎的 `BaselineEngineApi`、�
 基线解释器独立维护指令融合与线程局部计划缓存。调用帧的寄存器存储见[VM 总体架构](vm-architecture.md#寄存器池引擎入口-guardframe_id)。
 
 普通执行、断点调试和基线续体恢复共用基线引擎；AOT 原生帧挂起后优先通过 `AotEngineApi::resume_fn` 原生恢复入口（`AsyncResume`）恢复执行。解释器通过派发服务尝试分层调用和循环回边升级；
-优化引擎与 AOT 引擎遇到未编译函数或基线专属指令时按配置（`aot-fallback`）经 Core 组合层回落到 JIT 或基线引擎。三个引擎组件之间无需相互链接。
+优化引擎与 AOT 引擎按运行模式（`aot-jit` / `aot-interp`）经 Core 组合层回落到 JIT 或基线引擎，`full-aot` 模式下禁止任何回退。三个引擎组件之间无需相互链接。
 
 LoadOptions.mode 表达执行模式，native 表达搜索目录与静态/共享链接/运行时装入许可，allow_profiling 控制可选分析能力。私有装配优先使用允许的已链接提供方，再按允许策略搜索运行时库；JIT 与 AOT 请求均同时需要基线解释器，缺失或不支持时明确报错。
 
