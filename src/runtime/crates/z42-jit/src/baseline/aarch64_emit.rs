@@ -361,6 +361,23 @@ impl<'a> Emitter<'a> {
         self.asm.bind(skip_lbl);
     }
 
+    /// Emit a loop back-edge safepoint check that can OSR into Cranelift at `target_block`.
+    fn emit_backedge_safepoint(&mut self, pc: u32, target_block: u32) {
+        let off = self.layout.vm_safepoint_skip_offset;
+        let skip_lbl = self.asm.new_label();
+        self.asm.ldr_w(Reg::X9, Reg::X20, off);
+        self.asm.sub_w_imm12(Reg::X9, Reg::X9, 1);
+        self.asm.str_w(Reg::X9, Reg::X20, off);
+        self.asm.cmp_w_imm12(Reg::X9, 0);
+        self.asm.b_cond(Cond::Gt, skip_lbl);
+        self.call_helper_2u32(self.helpers.tier0_osr_safepoint, pc, target_block);
+        self.asm.uxtb(Reg::X0, Reg::X0);
+        self.asm
+            .cmp_w_imm12(Reg::X0, u16::from(crate::runtime::tier2::TIER0_OSR_CONTINUE));
+        self.asm.b_cond(Cond::Ne, self.epilogue_lbl);
+        self.asm.bind(skip_lbl);
+    }
+
     /// Store `(tag, payload_reg)` into `regs[dst]`. `payload` must not be `X10`/`X11`/`X12`.
     #[inline]
     fn store_slot_reg(&mut self, dst: u32, tag: u8, payload: Reg) {
@@ -765,7 +782,7 @@ impl<'a> Emitter<'a> {
                     .get(t)
                     .ok_or_else(|| format!("Tier0: invalid Br target {t} in `{}`", self.func_name))?;
                 if t <= self.block_idx {
-                    self.emit_safepoint((self.block_idx as u32) + 1);
+                    self.emit_backedge_safepoint((self.block_idx as u32) + 1, target);
                 }
                 self.asm.b(lbl);
             }
@@ -803,12 +820,12 @@ impl<'a> Emitter<'a> {
                     }
                     (true, false) => {
                         self.asm.b_cond(Cond::Eq, else_lbl);
-                        self.emit_safepoint((self.block_idx as u32) + 1);
+                        self.emit_backedge_safepoint((self.block_idx as u32) + 1, true_target);
                         self.asm.b(then_lbl);
                     }
                     (false, true) => {
                         self.asm.b_cond(Cond::Ne, then_lbl);
-                        self.emit_safepoint((self.block_idx as u32) + 1);
+                        self.emit_backedge_safepoint((self.block_idx as u32) + 1, false_target);
                         self.asm.b(else_lbl);
                     }
                 }

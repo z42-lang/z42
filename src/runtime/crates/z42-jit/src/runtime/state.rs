@@ -13,7 +13,6 @@ use z42_abi::types::{
 };
 
 use crate::compiler::LazyCompiler;
-use z42_rs::engine::native::engine::NativeEngineRuntime;
 use z42_rs::engine::native::frame::{
     call_entry, enter_compiled, enter_compiled_resume, FnCodeSlot, FnEntry, JitFrame, ResumeEntry,
 };
@@ -33,6 +32,7 @@ pub(crate) struct JitSlot {
     state: AtomicU8,
     pub(super) tier2_hotness: AtomicU32,
     pub(super) tier2_state: AtomicU8,
+    pub(super) tier0_osr_hits: AtomicU32,
     resume_entry: OnceLock<ResumeEntry>,
     resume_count: AtomicU32,
     resume_state: AtomicU8,
@@ -46,6 +46,7 @@ impl Default for JitSlot {
             state: AtomicU8::new(SLOT_UNTRIED),
             tier2_hotness: AtomicU32::new(0),
             tier2_state: AtomicU8::new(TIER2_IDLE),
+            tier0_osr_hits: AtomicU32::new(0),
             resume_entry: OnceLock::new(),
             resume_count: AtomicU32::new(0),
             resume_state: AtomicU8::new(SLOT_UNTRIED),

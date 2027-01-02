@@ -377,6 +377,71 @@ impl super::state::JitRuntime {
             }
         }
     }
+
+    /// Attempt on-stack replacement from an active Tier 0 loop back-edge into a Cranelift
+    /// OSR entry for `(top_func, target_block)` reusing `frame` in-place.
+    ///
+    /// Returns `Some(status)` (`0` ok, `1` thrown, `2` suspend, `4` internal) when OSR ran
+    /// the remainder of the activation to completion, or `None` to continue in Tier 0.
+    pub(crate) unsafe fn try_tier0_osr(
+        &self,
+        frame: *mut z42_rs::engine::layout::NativeFrame,
+        ctx: z42_abi::types::ThreadHandle,
+        target_block: usize,
+    ) -> Option<u8> {
+        if frame.is_null() {
+            return None;
+        }
+        let fs = unsafe { self.services.frame_stack_ptr(ctx) };
+        if fs.is_null() {
+            return None;
+        }
+        let h = unsafe { &*fs };
+        if h.len == 0 || h.ptr.is_null() {
+            return None;
+        }
+        let top_func = unsafe { (*h.ptr.add(h.len - 1)).func };
+        if top_func.is_null() {
+            return None;
+        }
+        let id = self.id_of_func(ctx, top_func)?;
+        let slot = self.slots.get(id)?;
+        // Each safepoint slow-path firing corresponds to ~1024 back-edge iterations.
+        const SAFEPOINT_STRIDE: u32 = 1024;
+        let prev = slot
+            .tier0_osr_hits
+            .fetch_add(SAFEPOINT_STRIDE, Ordering::Relaxed);
+        if prev.saturating_add(SAFEPOINT_STRIDE) < self.osr_threshold {
+            return None;
+        }
+        let osr_entry = self.resolve_osr_entry(ctx, id, target_block)?;
+        let code_fn: z42_rs::engine::native::frame::JitFn =
+            unsafe { core::mem::transmute(osr_entry.code_ptr()) };
+        Some(unsafe { code_fn(frame, ctx) })
+    }
+}
+
+/// Sentinel returned by [`jit_tier0_osr_safepoint`] when execution should continue in Tier 0.
+pub(crate) const TIER0_OSR_CONTINUE: u8 = 0xFF;
+
+/// Tier 0 loop back-edge safepoint slow path with in-place OSR promotion.
+///
+/// Runs the standard safepoint check and Tier 2 hotness sampling, then attempts OSR into
+/// a Cranelift OSR entry for `target_block`. Returns [`TIER0_OSR_CONTINUE`] (`0xFF`) to
+/// stay in Tier 0, or a final JIT status (`0`/`1`/`2`/`4`) when OSR completed the frame.
+pub(crate) unsafe extern "C" fn jit_tier0_osr_safepoint(
+    frame: *mut z42_rs::engine::layout::NativeFrame,
+    ctx: z42_abi::types::ThreadHandle,
+    pc: u32,
+    target_block: u32,
+) -> u8 {
+    let rt = unsafe { crate::runtime::services::jit_rt(ctx) };
+    {
+        let _pc = unsafe { z42_rs::engine::native::frame::TopPcGuard::new(&rt.services, ctx, pc) };
+        unsafe { (rt.services.frame.check_safepoint_slow)(ctx) };
+        unsafe { rt.sample_tier2_at_safepoint(ctx) };
+    }
+    unsafe { rt.try_tier0_osr(frame, ctx, target_block as usize) }.unwrap_or(TIER0_OSR_CONTINUE)
 }
 
 #[cfg(test)]
