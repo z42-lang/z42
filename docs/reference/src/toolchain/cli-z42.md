@@ -532,6 +532,7 @@ z42 publish graphics/z42.toml -o vendor
 | `--project-dir <dir>` | 显式选择已导出的可信工程，必须与应用名称和 RID 一致，发布目录与工程目录相互独立 |
 | `--no-build` | 直接部署已构建的 zpkg（默认先编译，只重建改动过的） |
 | `--self-contained` | 随应用交付 z42 运行时，由 `[platform.desktop] link` 选择静态链接或附带动态运行库。 |
+| `--trim off\|report\|safe\|strict` | 仅适用于桌面 `--self-contained` 应用。覆盖清单中的标准库裁剪策略。 |
 
 例如 `z42 publish --rid host --project-dir ide -o release` 会在本机用 CMake 构建工程的 `app` 目标，输出启动器与 `payload/`，运行时需要 PATH 上的 z42。Android 和 iOS 会使用指定工程内的 Gradle 或 Xcode 配置。这些原生构建会执行工程脚本，请只选择可信目录。发布前会刷新工程中的应用包为 Release 版本。Web 只从工程读取 `index.html` 和 `index.js`，应用包、依赖和默认 Wasm 模块由发布流程准备。额外静态资源需自行复制。选择工程时不能同时使用 `--entry`、`--bundle-id`、`--app-id` 或 `--self-contained`。
 
@@ -548,6 +549,8 @@ z42 publish graphics/z42.toml -o vendor
 `--self-contained` 输出一个应用目录，包括可执行文件、`app.zbin` 和 `libs/`。动态链接时还包含运行时动态库与其依赖。应用有配置侧车时，发布目录中的文件名为 `app.runtimeconfig.toml`。输出根依次取 `--output`、`[platform.desktop].publish_dir`、`<output_dir>/publish/<rid>`。
 
 自包含发布需要目标 RID 的嵌入式 apphost 和配套标准库。通过工程的 `[build]` 钩子登记这些产物，或把宿主与标准库目录分别传给 `Z42_EMBED_APPHOST` 和 `Z42_EMBED_LIBS`。使用 `[platform.desktop] link = "dynamic"` 时，还须通过钩子或 `Z42_EMBED_DYLIB` 提供运行时动态库。
+
+先执行 `z42 publish --self-contained --trim report`。发布器将一行 JSON 写到标准输出，列出标准库原始字节数、候选字节数、实际省略字节数及每个包的保留原因。候选值不含宿主、运行时和私有包，也不代表最终安装包的缩减比例。核对[动态入口与保留清单](z42-toml.md#标准库裁剪)后用 `--trim safe` 发布。若要恢复完整标准库，用 `--trim off` 重新发布。
 
 复用发布目录时，工具会移除自己登记过、当前不再需要且内容未被修改的文件。
 未登记的文件与用户修改过的文件会保留。托管依赖只发布应用主包 DEPS 可达且已位于 dist 的包；共用 dist 中的其他应用与无关 `.zbin` 不会被带走或阻断发布。可达包损坏仍会报错。indexed 输入的散装字节码随主包和依赖一起发布；dist 中 native 库仍按原生库文件名规则携带。

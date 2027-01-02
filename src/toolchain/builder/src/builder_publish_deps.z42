@@ -7,7 +7,7 @@ using Z42.Binary;
 
 // dist supplies deployment bytes, not package membership: it may be shared by
 // independent applications. Follow only the main package's managed closure.
-DeploymentCopies _pubPlanDistDeps(string distDir, string projName, string targetDir, string appFile, bool embedded = false) {
+DeploymentCopies _pubPlanDistDeps(string distDir, string projName, string targetDir, string appFile, bool embedded = false, LibraryTrim trim = null) {
     if (Path.Normalize(distDir) == Path.Normalize(targetDir)) { return null; }
     DeploymentCopies copies = new DeploymentCopies(targetDir, projName, ".z42-publish-deps-");
     if (appFile.Length > 0) { copies.Keep(appFile); copies.Keep(_pubSidecarOf(appFile)); }
@@ -18,7 +18,8 @@ DeploymentCopies _pubPlanDistDeps(string distDir, string projName, string target
     if (!app.Packed) {
         foreach (var rel in ZpkgReader.ReadIndexedZbcRels(app)) { copies.Keep(rel); }
     }
-    _pubPlanManagedDeps(distDir, projName, app, copies, embedded);
+    if (trim != null) { trim.Observe(projName + ".zbin", app); }
+    _pubPlanManagedDeps(distDir, projName, app, copies, embedded, trim);
     // Native files have no managed DEPS edges and may be supplied manually.
     foreach (var name in Directory.Enumerate(distDir)) {
         string source = Path.Join(distDir, name);
@@ -38,7 +39,7 @@ void _pubRequireEmbeddedPackage(ZpkgInfo info, string source) {
     }
 }
 
-void _pubPlanManagedDeps(string distDir, string projName, ZpkgInfo app, DeploymentCopies copies, bool embedded) {
+void _pubPlanManagedDeps(string distDir, string projName, ZpkgInfo app, DeploymentCopies copies, bool embedded, LibraryTrim trim) {
     string[] selection = RuntimeDeployment.Read(distDir, projName + ".zbin");
     StrMap selected = new StrMap();
     if (selection != null) { foreach (var file in selection) { selected.Put(file, ""); } }
@@ -64,6 +65,7 @@ void _pubPlanManagedDeps(string distDir, string projName, ZpkgInfo app, Deployme
             throw new Exception("cannot read publish dependency: " + source);
         }
         if (embedded) { _pubRequireEmbeddedPackage(info, source); }
+        if (trim != null) { trim.Observe(name, info); }
         copies.Add(name, source, bytes);
         if (!info.Packed) {
             foreach (var rel in ZpkgReader.ReadIndexedZbcRels(info)) {

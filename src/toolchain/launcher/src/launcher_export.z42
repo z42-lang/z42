@@ -156,7 +156,10 @@ bool _deploymentOptions(DeploymentRequest r, string cat, bool publish) {
     bool mobile = cat == "android" || cat == "ios";
     string error = _sdkOptionError(cat, r.SdkVer, r.BaseUrl);
     if (error.Length > 0) { ConsoleError.WriteLine((publish ? "z42 publish: " : "z42 export: ") + error); return false; }
-    if (publish && r.ProjectDir.Length > 0 &&
+    if (r.Trim.Length > 0 && (!r.SelfContained || cat != "desktop" || r.ProjectDir.Length > 0)) {
+        error = "--trim requires desktop --self-contained";
+    }
+    else if (publish && r.ProjectDir.Length > 0 &&
         (r.SelfContained || r.Entry.Length > 0 || r.AppId.Length > 0 || r.BundleId.Length > 0)) {
         error = "--project-dir uses the exported host; omit --self-contained, --entry, --app-id and --bundle-id";
     }
@@ -211,17 +214,18 @@ void _cmdPublish(DeploymentRequest r) {
         Environment.Exit(1); return;
     }
     string stub = _desktopApphostStub(rid);
-    string[] fargv = _publishForwardArgv(tomlPath, rid, output, r.NoBuild, r.SelfContained, r.Bin);
+    string[] fargv = _publishForwardArgv(tomlPath, rid, output, r.NoBuild, r.SelfContained, r.Bin, r.Trim);
     Environment.Exit(_forwardZ42b(fargv, "Z42_APPHOST_TEMPLATE", stub));
 }
 
 string[] _publishForwardArgv(string tomlPath, string rid, string output, bool noBuild,
-                             bool selfContained, string bin) {
+                             bool selfContained, string bin, string trim) {
     bool hasOut = output.Length > 0;
     int n = 4 + (bin.Length > 0 ? 2 : 0) + (hasOut ? 2 : 0) + (noBuild ? 1 : 0) + (selfContained ? 1 : 0);
-    string[] a = new string[n];
+    string[] a = new string[n + (trim.Length > 0 ? 2 : 0)];
     a[0] = "publish"; a[1] = tomlPath; a[2] = "--rid"; a[3] = rid;
     int k = 4;
+    if (trim.Length > 0) { a[k] = "--trim"; a[k + 1] = trim; k = k + 2; }
     if (bin.Length > 0) { a[k] = "--bin"; a[k + 1] = bin; k = k + 2; }
     if (hasOut) { a[k] = "--output"; a[k + 1] = output; k = k + 2; }
     if (noBuild) { a[k] = "--no-build"; k = k + 1; }

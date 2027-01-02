@@ -29,7 +29,7 @@ public static class ManifestKeys {
     // 各段合法键（`/` 分隔）。改这里 = 改清单契约：同步 docs/reference/src/toolchain/z42-toml.md。
     public static string RootKeys() {
         return "project/sources/build/run/dependencies/profile/exe/platform/tests/benches/examples/test/bench/example"
-            + "/optimize/syntax/plugins/lints/native/properties/package";
+            + "/optimize/syntax/plugins/lints/native/properties/package/publish";
     }
     public static string ProjectKeys()   { return "name/version/kind/pack/description/authors/license"; }
     public static string SourcesKeys()   { return "include/exclude"; }
@@ -79,11 +79,39 @@ public static class ManifestKeys {
             a.CheckSub(pf, "android", ManifestKeys.AndroidKeys(), "platform.android");
             a.CheckSub(pf, "wasm",    ManifestKeys.WasmKeys(),    "platform.wasm");
         }
+        ManifestKeys._publish(a, root);
         ManifestKeys._runtimeMode(a, root);
         ManifestKeys._lints(a, root);
         TomlValue syn = null;
         if (root.TryGet("syntax", ref syn) && !syn.IsTable()) { a.Add("[syntax] must be a table"); }
         return a;
+    }
+
+    private static void _publish(KeyAudit a, TomlValue root) {
+        TomlValue pub = null;
+        if (!root.TryGet("publish", ref pub)) { return; }
+        if (!pub.IsTable()) { a.Add("[publish] must be a table"); return; }
+        a.Check(pub, "[publish]", "trim");
+        TomlValue trim = null;
+        if (!pub.TryGet("trim", ref trim)) { return; }
+        if (!trim.IsTable()) { a.Add("[publish.trim] must be a table"); return; }
+        a.Check(trim, "[publish.trim]", "mode/closed_world/keep");
+        TomlValue v = null;
+        if (trim.TryGet("mode", ref v)) {
+            string mode = v.IsString() ? v.AsString() : "";
+            if (mode != "off" && mode != "report" && mode != "safe" && mode != "strict") {
+                a.Add("[publish.trim] mode must be off, report, safe or strict");
+            }
+        }
+        if (trim.TryGet("closed_world", ref v) && !v.IsBool()) { a.Add("[publish.trim] closed_world must be boolean"); }
+        if (trim.TryGet("keep", ref v)) {
+            if (!v.IsArray()) { a.Add("[publish.trim] keep must be an array"); return; }
+            for (int i = 0; i < v.Length(); i++) {
+                if (!v.At(i).IsString() || v.At(i).AsString().Length == 0) {
+                    a.Add("[publish.trim] keep expects non-empty package names");
+                }
+            }
+        }
     }
 
     // [run] supplies defaults. A target table can only contain options

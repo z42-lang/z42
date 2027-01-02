@@ -366,6 +366,18 @@ gc-mode = "stw"
 
 ## 离线 AOT 编译（`z42vm --compile-aot`）
 
+默认尝试编译整个输入包。混合执行可使用 `--aot-trim` 缩小原生镜像。
+
+```sh
+z42vm --compile-aot --aot-trim app.zbin
+z42vm --compile-aot --aot-trim --aot-consumer app.zbin libs/shop.zbin
+z42vm --mode aot --set aot-fallback=interp app.zbin
+```
+
+应用入口自动保留。类库可重复传入 `--aot-consumer 文件`，从每个调用方推导包内入口，也可重复传入 `--aot-root 函数全名` 登记宿主、反射和插件调用的函数。全名必须唯一匹配编译产物中的符号，重载需使用编译器生成的完整名称。无入口且没有可选目标时失败。标准错误报告总数、选中数、原生函数数及需要回退的选中数。
+
+裁剪只影响原生代码，仍需部署对应的字节码包和一个回退引擎。检查完整包的离线降级覆盖时可单独使用 `--compile-aot --aot-require-native`。任一函数无法降级即失败，此选项与 `--aot-trim` 互斥，不能证明外部包或动态实例均可原生执行。
+
 桌面 SDK 的 `z42vm` 提供离线 AOT 编译入口，将 `.zpkg` 或 `.zbc` 包提前编译为原生镜像供 `--mode aot`（或 `Z42_MODE=aot`）装载：
 
 ```console

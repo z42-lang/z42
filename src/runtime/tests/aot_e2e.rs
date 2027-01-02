@@ -585,6 +585,9 @@ mod full_fixtures {
             &["--target", "ios-arm64", "app.zpkg"][..],
             &["--compile-aot", "app.zpkg", "--mode", "aot"][..],
             &["--compile-aot", "app.zpkg", "AotApp.Main"][..],
+            &["--aot-trim", "app.zbin"][..],
+            &["--compile-aot", "--aot-root", "Main", "app.zbin"][..],
+            &["--compile-aot", "--aot-trim", "--aot-require-native", "app.zbin"][..],
         ] {
             let out = run_vm(bad_args);
             assert_eq!(
@@ -617,6 +620,29 @@ mod full_fixtures {
                 &format!("z42vm --mode {mode}"),
             );
             assert_eq!(stdout, EXPECTED_APP_STDOUT, "mode={mode} output mismatch");
+        }
+    }
+
+    #[test]
+    fn trimmed_image_preserves_package_indices_and_rejects_unbound_roots() {
+        let dir = TempDir::new("trim");
+        let (dep, app) = stage_v1_packages(dir.path());
+        let original = fs::read(&app).unwrap();
+        let path = app.to_str().unwrap();
+        let bad = run_vm(&["--compile-aot", "--aot-trim", "--aot-root", "Missing.fn", path]);
+        assert!(!bad.status.success());
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("unknown AOT root"));
+        let no_entry = run_vm(&["--compile-aot", "--aot-trim", dep.to_str().unwrap()]);
+        assert!(!no_entry.status.success());
+        let library = run_vm(&["--compile-aot", "--aot-trim", "--aot-consumer", path, dep.to_str().unwrap()]);
+        assert_vm_ok(&library, "select library methods from application");
+        let trimmed = run_vm(&["--compile-aot", "--aot-trim", path]);
+        assert_vm_ok(&trimmed, "compile selected AOT functions");
+        assert!(String::from_utf8_lossy(&trimmed.stderr).contains("selected"));
+        assert_eq!(fs::read(&app).unwrap(), original);
+        for fallback in ["aot-fallback=interp", "aot-fallback=jit"] {
+            let run = run_vm(&["--mode", "aot", "--set", fallback, path]);
+            assert_eq!(assert_vm_ok(&run, "run trimmed AOT image"), EXPECTED_APP_STDOUT);
         }
     }
 

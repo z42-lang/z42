@@ -14,7 +14,8 @@ int _testBuilderCliFixtures(string root, TargetTooling tt) {
         FixtureSuite s = new FixtureSuite("z42b 命令行与构建夹具", "src/toolchain/builder/tests/fixtures/" + fixtures);
         s.DefaultTool = "z42b";
         s.DefaultLibs = tt.Libs;
-        s.Vars = new FixturePair[]{ new FixturePair("vm", tt.Vm), new FixturePair("rid", _detectHostRid()), new FixturePair("root", root) };
+        s.Vars = new FixturePair[]{ new FixturePair("vm", tt.Vm), new FixturePair("rid", _detectHostRid()),
+            new FixturePair("root", root), new FixturePair("stdlib", tt.Libs) };
         s.Tools = new FixtureTool[]{ builder, run, compiler };
         int[] results = _runFixtureSuite(root, s, 4);
         failed = failed + results[1];

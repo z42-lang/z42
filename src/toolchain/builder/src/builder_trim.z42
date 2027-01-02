@@ -1,0 +1,183 @@
+namespace Z42Builder;
+
+using Std.Collections;
+using Std.Crypto;
+using Std.Encoding;
+using Std.Json;
+using Std.Toml;
+using Z42.Binary;
+using Z42.Build;
+
+// Private packages are already selected by RuntimeDeployment. Every surviving
+// package (including an uncertified library) keeps its entire dependency closure.
+sealed class LibraryTrim {
+    public string Mode;
+    private bool _closed = false;
+    private TomlValue _settings;
+    private Dictionary<string, string[]> _edges = new Dictionary<string, string[]>();
+    private Dictionary<string, string> _why = new Dictionary<string, string>();
+    private List<string> _queue = new List<string>();
+    private Dictionary<string, byte[]> _inputs = new Dictionary<string, byte[]>();
+    private string _blocked = "";
+    private List<string> _omitted = new List<string>();
+
+    public LibraryTrim(TomlValue manifest, string option) {
+        this._settings = TomlValue.OfTable();
+        TomlValue publish = null;
+        TomlValue trim = null;
+        if (manifest.TryGet("publish", ref publish) && publish.TryGet("trim", ref trim)) {
+            if (!trim.IsTable()) { throw new Exception("expected [publish.trim]"); }
+            this._settings = trim;
+        }
+        this.Mode = option;
+        TomlValue v = null;
+        if (option.Length == 0) {
+            this.Mode = this._settings.TryGet("mode", ref v) ? v.AsString() : "off";
+        }
+        if (this.Mode == "off") { return; }
+        if (this.Mode != "safe" && this.Mode != "strict" && this.Mode != "report") {
+            throw new Exception("--trim expects off, report, safe or strict");
+        }
+        foreach (var key in this._settings.Keys()) {
+            if (key != "mode" && key != "closed_world" && key != "keep") {
+                throw new Exception("unknown publish.trim setting: " + key);
+            }
+        }
+        if (this._settings.TryGet("closed_world", ref v)) { this._closed = v.AsBool(); }
+    }
+
+    private void _root(string file, string why) {
+        if (!this._why.ContainsKey(file)) {
+            this._why[file] = why;
+            this._queue.Add(file);
+        }
+    }
+
+    public void Observe(string file, ZpkgInfo info) {
+        if (this.Mode == "off") { return; }
+        if (!info.HasSection("DEPS")) { throw new Exception("missing DEPS: " + file); }
+        this._checkProbes(file, info);
+        this._edges[file] = ZpkgReader.ReadDependencies(info);
+        this._root(file, "application/private");
+    }
+
+    // Removing an optional provider can change available! even without a DEPS edge.
+    private void _checkProbes(string file, ZpkgInfo info) {
+        for (int i = 0; i < info.PoolCount; i++) {
+            if (info.Pool[i] == "__sym_available") {
+                this._block("availability probe in " + file);
+                return;
+            }
+        }
+    }
+
+    private void _block(string reason) {
+        if (this.Mode == "strict") { throw new Exception("trim: " + reason); }
+        if (this._blocked.Length == 0) { this._blocked = reason; }
+    }
+
+    private TomlValue _catalog(string dir) {
+        string path = Path.Join(dir, "z42-trim-v1.toml");
+        if (!File.Exists(path)) {
+            this._block("missing SDK eligibility catalog: " + path);
+            return TomlValue.OfTable();
+        }
+        TomlValue packages = null;
+        if (!TomlValue.Parse(File.ReadAllText(path)).TryGet("package", ref packages) || !packages.IsTable()) {
+            throw new Exception("invalid SDK eligibility catalog: " + path);
+        }
+        return packages;
+    }
+
+    private void _library(string path, TomlValue catalog) {
+        string file = Path.GetFileName(path);
+        if (this._edges.ContainsKey(file)) { throw new Exception("ambiguous publish package: " + file); }
+        byte[] bytes = File.ReadAllBytes(path);
+        this._inputs[file] = bytes;
+        ZpkgInfo info = ZpkgReader.Open(bytes, path);
+        if (info == null || info.Name + ".zbin" != file || info.Section("DEPS") == null) {
+            throw new Exception("invalid trim input: " + path);
+        }
+        _pubRequireEmbeddedPackage(info, path);
+        this._checkProbes(file, info);
+        this._edges[file] = ZpkgReader.ReadDependencies(info);
+        TomlValue pin = null;
+        if (file == "z42.core.zbin") { this._root(file, "runtime"); }
+        else if (!catalog.TryGet(info.Name, ref pin)) { this._root(file, "uncertified"); }
+        else if (pin.AsString() != Hex.Encode(Blake3.HashLen(bytes, 16))) {
+            this._block("SDK eligibility hash mismatch: " + file);
+            this._root(file, "hash mismatch");
+        }
+    }
+
+    private void _mark() {
+        TomlValue keep = null;
+        if (this._settings.TryGet("keep", ref keep)) {
+            if (!keep.IsArray()) { throw new Exception("publish.trim.keep requires package names"); }
+            for (int i = 0; i < keep.Length(); i++) {
+                string file = keep.At(i).AsString() + ".zbin";
+                if (!this._inputs.ContainsKey(file)) { throw new Exception("unknown trim keep package: " + file); }
+                this._root(file, "explicit");
+            }
+        }
+        if (!this._closed) { this._block("dynamic roots unknown: declare publish.trim.closed_world and keep"); }
+        for (int i = 0; i < this._queue.Count; i++) {
+            string from = this._queue[i];
+            foreach (var file in this._edges[from]) {
+                if (!this._edges.ContainsKey(file)) {
+                    throw new Exception("missing trim dependency: " + from + " -> " + file);
+                }
+                this._root(file, from);
+            }
+        }
+    }
+
+    public string Plan(string dir, DeploymentCopies copies) {
+        string[] files = Path.Glob(dir, "*.zbin");
+        Array.Sort(files);
+        if (this.Mode == "off") {
+            foreach (var path in files) { copies.Add(Path.GetFileName(path), path, File.ReadAllBytes(path)); }
+            return "";
+        }
+        TomlValue catalog = this._catalog(dir);
+        foreach (var path in files) { this._library(path, catalog); }
+        if (!this._inputs.ContainsKey("z42.core.zbin")) { throw new Exception("missing z42.core.zbin"); }
+        this._mark();
+        JsonValue report = JsonValue.OfObject();
+        JsonValue packages = JsonValue.OfArray();
+        long total = 0;
+        long omitted = 0;
+        long candidates = 0;
+        foreach (var path in files) {
+            string file = Path.GetFileName(path);
+            byte[] bytes = this._inputs[file];
+            bool live = this._why.ContainsKey(file);
+            bool drop = !live && this.Mode != "report" && this._blocked.Length == 0;
+            if (!live) { candidates = candidates + bytes.Length; }
+            if (drop) { omitted = omitted + bytes.Length; this._omitted.Add(file); }
+            else { copies.Add(file, path, bytes); }
+            total = total + bytes.Length;
+            var item = JsonValue.OfObject();
+            item.Set("file", JsonValue.OfString(file));
+            item.Set("bytes", JsonValue.OfLong(bytes.Length));
+            item.Set("reason", JsonValue.OfString(live ? this._why[file] : "unreachable"));
+            item.Set("omitted", JsonValue.OfBool(drop));
+            packages.Add(item);
+        }
+        report.Set("mode", JsonValue.OfString(this.Mode));
+        report.Set("blocked", JsonValue.OfString(this._blocked));
+        report.Set("stdlib_bytes", JsonValue.OfLong(total));
+        report.Set("candidate_bytes", JsonValue.OfLong(candidates));
+        report.Set("omitted_bytes", JsonValue.OfLong(omitted));
+        report.Set("packages", packages);
+        return JsonValue.Stringify(report);
+    }
+
+    public void Verify(string dir) {
+        foreach (var file in this._omitted) {
+            if (File.Exists(Path.Join(dir, file))) {
+                throw new Exception("trim: unowned or modified library remains in output: " + file + "; use a clean output directory");
+            }
+        }
+    }
+}
