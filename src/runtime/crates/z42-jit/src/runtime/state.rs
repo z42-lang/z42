@@ -22,23 +22,10 @@ use super::tier2::{Tier2Worker, TIER2_DONE, TIER2_IDLE};
 use z42_rs::engine::seg_table::SparseSegTable;
 use super::services::ServiceBundle;
 
-const SLOT_UNTRIED: u8 = 0;
-const SLOT_REJECTED: u8 = 1;
-const SLOT_TIERING: u8 = 2;
+mod attempt;
+use attempt::{TieredAttempt, SLOT_REJECTED, SLOT_UNTRIED};
+
 const DEFAULT_TIER2_MULTIPLIER: u32 = 48;
-
-/// A tiered miss may defer to the interpreter, but must never wait on another
-/// compiler (including a recursive request made during token resolution).
-struct TieredAttempt<'a>(&'a AtomicU8);
-
-impl Drop for TieredAttempt<'_> {
-    fn drop(&mut self) {
-        // A failed preparation or compilation may already have rejected the slot.
-        let _ = self.0.compare_exchange(
-            SLOT_TIERING, SLOT_UNTRIED, Ordering::Release, Ordering::Relaxed,
-        );
-    }
-}
 
 pub(crate) struct JitSlot {
     pub(super) entry: OnceLock<FnEntry>,
@@ -221,12 +208,10 @@ impl JitRuntime {
             }
             // Tier 0 bypasses the Cranelift lock. Claim only this slot and
             // recheck publication in case the previous owner just finished.
-            if slot.state.compare_exchange(
-                SLOT_UNTRIED, SLOT_TIERING, Ordering::Acquire, Ordering::Relaxed,
-            ).is_err() {
+            let Some(owner) = TieredAttempt::try_claim(&slot.state) else {
                 return slot.entry.get();
-            }
-            _attempt = TieredAttempt(&slot.state);
+            };
+            _attempt = owner;
             if let Some(e) = slot.entry.get() {
                 return Some(e);
             }
