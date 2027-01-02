@@ -35,8 +35,8 @@ git clone https://github.com/z42-lang/z42 && cd z42
 - **不想要 apphost** 时（CI 走的就是这条）直接跑 zpkg：
 
   ```bash
-  .z42/bin/z42c build scripts/xtask.z42.toml --release   # → artifacts/xtask/xtask.zpkg
-  .z42/z42 artifacts/xtask/xtask.zpkg -- test            # 任意 xtask 子命令
+  .z42/bin/z42c build scripts/xtask.z42.toml --release   # → artifacts/xtask/xtask.zbin
+  .z42/z42 artifacts/xtask/xtask.zbin -- test            # 任意 xtask 子命令
   ```
 
 - **完全没有 launcher** 时（只有 cargo 编出的 z42vm），用 z42vm 直跑 zpkg：
@@ -44,7 +44,7 @@ git clone https://github.com/z42-lang/z42 && cd z42
   ```bash
   vm="$PWD/artifacts/build/runtime/release-dynamic/z42vm"
   libs="$PWD/artifacts/intermediate/libraries/flat/release"
-  Z42_PORTABLE_VM="$vm" Z42_LIBS="$libs" "$vm" artifacts/xtask/xtask.zpkg -- build stdlib
+  Z42_PORTABLE_VM="$vm" Z42_LIBS="$libs" "$vm" artifacts/xtask/xtask.zbin -- build stdlib
   ```
 
   上例使用宿主 release 动态运行时的输出目录；debug 构建对应 `debug/`。
@@ -53,7 +53,7 @@ git clone https://github.com/z42-lang/z42 && cd z42
 ### 并行 worktree 供种
 
 每个改动在自己的 worktree 里做（`git worktree add -b <branch> ../wt/<branch> origin/main`）。新树不必重走
-上面四步，从一个 warm 树拷种子即可，但 **xtask 必须按本树源码重建**——门禁逻辑编在 `xtask.zpkg` 里，
+上面四步，从一个 warm 树拷种子即可，但 **xtask 必须按本树源码重建**——门禁逻辑编在 `xtask.zbin` 里，
 沿用供体树那份旧的去查本树的新文档 / 新测试，会稳定地假红：
 
 ```bash
@@ -186,7 +186,7 @@ windows-x64 包时用 Git Bash + 原生 `cargo.exe`。
 **行尾是 Windows 上唯一会咬人的地方**。`.gitattributes` 强制这些文件为 LF：
 
 - `*.sh` / `Makefile` —— CRLF 的 `.sh` 在 Git Bash 里报 `bad interpreter`
-- `*.z42` —— z42c 对源文本算 `SHA256` 写进 `.zpkg` 的 `SourceHash`；CRLF checkout 会让 hash
+- `*.z42` —— z42c 对源文本算 `SHA256` 写进 `.zbin` 的 `SourceHash`；CRLF checkout 会让 hash
   相对提交的 LF 基线漂移，`src/tests/{zbc,zpkg}-format/` 的字节基线比对就红了
 - `*expected_output.txt` —— golden 是**逐字节**比对，而 z42vm 的输出永远是 LF；不强制 LF 时
   Windows 上 expected 与 actual 打印出来一模一样却全红，差异全在不可见的 `\r`

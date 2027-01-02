@@ -79,10 +79,10 @@ string _desktopPublishDir(string root, string tomlPath) {
     return Path.Normalize(Path.Join(_tomlLayout(root, tomlPath).OutputDir, "publish"));
 }
 
-// built zpkg path = dist dir + [project].name + ".zpkg".
+// built zpkg path = dist dir + [project].name + ".zbin".
 string _toolchainZpkg(string root, string tomlPath) {
     return Path.Normalize(Path.Join(_toolchainDistDir(root, tomlPath),
-        _tomlField(_absToml(root, tomlPath), "project.name", "") + ".zpkg"));
+        _tomlField(_absToml(root, tomlPath), "project.name", "") + ".zbin"));
 }
 
 // dist 目录（`_toolchainZpkg` 与 payload 完整性门共用）。
@@ -90,7 +90,7 @@ string _toolchainDistDir(string root, string tomlPath) {
     return Path.Normalize(_tomlLayout(root, tomlPath).DistDir);
 }
 
-// z42b（z42.builder.zpkg）的 toml —— packages.toml `[component.z42b].project`（单一真相源），
+// z42b（z42.builder.zbin）的 toml —— packages.toml `[component.z42b].project`（单一真相源），
 // 避免各站点各写一遍字面路径；挪 z42b 的工程位置只改 packages.toml。
 string _z42bToml() { return _pkgcfgFindComponent(_pkgcfgLoad(_root()), "z42b").project; }
 
@@ -99,7 +99,7 @@ string _z42bToml() { return _pkgcfgFindComponent(_pkgcfgLoad(_root()), "z42b").p
 string _z42cDriverToml() { return _pkgcfgFindComponent(_pkgcfgLoad(_root()), "z42c").project; }
 
 // 工具链程序（launcher / z42b / z42d / z42i / workload libs）的**编译期解析面** = 纯 stdlib flat。它们用到的
-// `Z42.Project` / `Z42.Build` / `Z42.Package` / `Z42.Scripting` / `Z42.Syntax` 是 **SDK 库**：清单里按名声明 +
+// `Z42.Project` / `Z42.Build` / `Z42.Binary` / `Z42.Scripting` / `Z42.Syntax` 是 **SDK 库**：清单里按名声明 +
 // `deploy = "sdk"`，编译期由 driver 从编译器目录解析（CompilerDomain 开发树档），不复制进程序的发布包；发布态
 // 运行期靠各自的 `probing-paths = "../z42c"`，开发树里运行 z42b 时由 xtask 经 `_z42bProc` 起进程。
 // 不把编译器包放进 Z42_LIBS：那样它们被当成「框架」不复制——发布包里有没有它们就取决于构建环境而不是清单。

@@ -248,7 +248,50 @@ public sealed partial class ExprParser {
             this._p._advance();       // 只吞 `!`；`(` 交给 postfix 循环建 CallExpr
             return new IdentExpr("$macro:" + t.Text, t.Span);
         }
+        if (this._p._peek().Kind == TokenKind.LParen) {
+            if (t.Text == "nameof") { return this._parseNameof(t); }
+            if (t.Text == "sizeof") {
+                this._p._advance();
+                TypeExpr sty = this._p._typeP._parseType();
+                this._p._expect(TokenKind.RParen, ")");
+                TypeofExpr sx = new TypeofExpr(sty, t.Span);
+                sx.IsSizeof = true;
+                return sx;
+            }
+            if (t.Text == "checked" || t.Text == "unchecked") {
+                this._p._advance();
+                Expr inner = this._parseExpr(0);
+                this._p._expect(TokenKind.RParen, ")");
+                return new UnaryExpr(t.Text, inner, t.Span);
+            }
+        }
         return new IdentExpr(t.Text, t.Span);
+    }
+
+    // nameof(x) / nameof(A.B.C) / nameof(List<int>) / nameof(int)：编译期取末段标识符名。
+    private Expr _parseNameof(Token t) {
+        this._p._advance();   // (
+        string last = "";
+        int depth = 1;
+        while (this._p._peek().Kind != TokenKind.Eof && depth > 0) {
+            Token cur = this._p._peek();
+            if (cur.Kind == TokenKind.LParen) { depth++; this._p._advance(); continue; }
+            if (cur.Kind == TokenKind.RParen) { depth--; this._p._advance(); continue; }
+            if (cur.Kind == TokenKind.Lt) {
+                int gd = 1; this._p._advance();
+                while (this._p._peek().Kind != TokenKind.Eof && gd > 0) {
+                    int gk = this._p._peek().Kind;
+                    if (gk == TokenKind.Lt) { gd++; }
+                    else if (gk == TokenKind.Gt) { gd--; }
+                    else if (gk == TokenKind.GtGt) { gd -= 2; }
+                    this._p._advance();
+                }
+                continue;
+            }
+            if (cur.Kind == TokenKind.Identifier || this._p._isTypeKeyword(cur.Kind)) { last = cur.Text; }
+            this._p._advance();
+        }
+        return new StringLitExpr("\"" + last + "\"", t.Span);
     }
 
     internal Expr _parseAsyncPrefix(Token t) {

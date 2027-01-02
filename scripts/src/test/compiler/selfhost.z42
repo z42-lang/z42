@@ -60,7 +60,7 @@ bool _selfHostSnapshot(string root, string[] members, string profile, string sna
             Console.WriteLine("  ✗ snapshot missing (先跑 build compiler): " + src);
             return false;
         }
-        File.Copy(src, Path.Join(snapDir, m + ".zpkg"));
+        File.Copy(src, Path.Join(snapDir, m + ".zbin"));
     }
     return true;
 }
@@ -69,7 +69,7 @@ int _selfHostCompare(string root, string[] members, string profile, string snapD
                      string fromLabel, string toLabel, bool printAll) {
     int fail = 0;
     foreach (var member in members) {
-        byte[] want = File.ReadAllBytes(Path.Join(snapDir, member + ".zpkg"));
+        byte[] want = File.ReadAllBytes(Path.Join(snapDir, member + ".zbin"));
         byte[] got = File.ReadAllBytes(_compilerMemberZpkg(root, member, profile));
         if (!_sectionsEqualIgnoreBlid(got, want)) {
             if (printAll) {
@@ -116,7 +116,7 @@ int _testJitFixpoint(bool noBuild) {
     foreach (var m in members) {
         string src = _compilerMemberZpkg(root, m, profile);
         if (!File.Exists(src)) { ConsoleError.WriteLine("  ✗ missing interp output: " + src); return 1; }
-        File.Copy(src, Path.Join(interpDir, m + ".zpkg"));
+        File.Copy(src, Path.Join(interpDir, m + ".zbin"));
     }
 
     _ensureDriverSelfContained(root, profile, members);
@@ -128,7 +128,7 @@ int _testJitFixpoint(bool noBuild) {
     foreach (var m in members) {
         string src = _compilerMemberZpkg(root, m, profile);
         if (!File.Exists(src)) { ConsoleError.WriteLine("  ✗ missing jit output: " + src); return 1; }
-        File.Copy(src, Path.Join(jitDir, m + ".zpkg"));
+        File.Copy(src, Path.Join(jitDir, m + ".zbin"));
     }
     _ensureDriverSelfContained(root, profile, members);
 
@@ -136,8 +136,8 @@ int _testJitFixpoint(bool noBuild) {
     int ok = 0;
     int fail = 0;
     foreach (var m in members) {
-        byte[] interpBytes = File.ReadAllBytes(Path.Join(interpDir, m + ".zpkg"));
-        byte[] jitBytes = File.ReadAllBytes(Path.Join(jitDir, m + ".zpkg"));
+        byte[] interpBytes = File.ReadAllBytes(Path.Join(interpDir, m + ".zbin"));
+        byte[] jitBytes = File.ReadAllBytes(Path.Join(jitDir, m + ".zbin"));
         if (_sectionsEqualIgnoreBlid(jitBytes, interpBytes)) {
             Console.WriteLine("  ✓ " + m + ": interp==jit (sections byte-identical, BLID ignored, " + interpBytes.Length.ToString() + "B)");
             ok = ok + 1;

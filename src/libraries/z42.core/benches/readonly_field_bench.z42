@@ -3,9 +3,9 @@
 //   - ReadonlyLoad 开：LICM 把 field_get 提到 pre-header（每次进循环只读一次）+ 块内 CSE 消重。
 //   - ReadonlyLoad 关（`--opt -readonly-load`）：每迭代重复读堆。
 // A/B 跑法（编两份产物比时间）：
-//   z42b bench <z42.core-with-readonly-load.zpkg>   --format json   # 后
-//   z42b bench <z42.core-no-readonly-load.zpkg>     --format json   # 前（--opt -readonly-load 编）
-// 或 `z42 xtask.zpkg bench stdlib z42.core`（release 全开 = 后）。
+//   z42b bench <z42.core-with-readonly-load.zbin>   --format json   # 后
+//   z42b bench <z42.core-no-readonly-load.zbin>     --format json   # 前（--opt -readonly-load 编）
+// 或 `z42 xtask.zbin bench stdlib z42.core`（release 全开 = 后）。
 //
 // 实测（interp，热循环 15000×15000 迭代、每迭代 3 次 this.factor 读；macOS arm64）：
 //   OFF（--no-opt readonly-load）≈ 13.9s   →   ON（默认）≈ 7.43s   ≈ **1.87×**
@@ -15,7 +15,7 @@ namespace Z42ReadonlyBench;
 using Std.Harness;
 
 class RoScaler {
-    readonly int factor;
+    internal readonly int factor;
     public RoScaler(int f) { this.factor = f; }
     // 循环体 3 次读 this.factor（同迭代 CSE 消 2 条 + 跨迭代 LICM 外提）。
     public long Sum(int n) {
@@ -27,6 +27,16 @@ class RoScaler {
         }
         return s;
     }
+    public long SumOther(RoScaler other, int n) {
+        if (other.factor < 0) { return -1L; }
+        long s = 0L;
+        int i = 0;
+        while (i < n) {
+            s = s + (long)(this.factor + other.factor + other.factor + other.factor);
+            i = i + 1;
+        }
+        return s;
+    }
 }
 
 [Benchmark]
@@ -34,6 +44,16 @@ void bench_readonly_field_hot_loop(Bencher b) {
     var sc = new RoScaler(7);
     b.iter(() => {
         long r = sc.Sum(4000);
+        GC.KeepAlive(r);
+    });
+}
+
+[Benchmark]
+void bench_readonly_non_this_hot_loop(Bencher b) {
+    var sc = new RoScaler(1);
+    var other = new RoScaler(7);
+    b.iter(() => {
+        long r = sc.SumOther(other, 4000);
         GC.KeepAlive(r);
     });
 }

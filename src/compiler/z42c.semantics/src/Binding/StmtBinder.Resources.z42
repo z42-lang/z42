@@ -21,6 +21,7 @@ public sealed partial class StmtBinder {
     // 闭包判据复用 `symbols.Implements`（沿 `BaseName` 链 + 接口 BFS 上溯父接口），
     // 不另写一份 —— `class A : B` 而 `B : IDisposable` 时 `A` 也可 dispose。
     private BoundStmt _bindUsing(UsingStmt us, Stmt rest, TypeEnv env, Z42Type ret) {
+            if (us.IsPinned) { return this._bindPinned(us, rest, env, ret); }
             Span sp = us.Span;
             TypeEnv uScope = env.PushScope();
             int diagMark = this._tc._diags.Count();
@@ -100,5 +101,46 @@ public sealed partial class StmtBinder {
         }
         if (t is Z42ClassType) { return StmtBinder._implementsDisposable(symbols, t.Name()); }
         return true;
+    }
+
+    private BoundStmt _bindPinned(UsingStmt us, Stmt rest, TypeEnv env, Z42Type ret) {
+        Span sp = us.Span;
+        TypeEnv probe = env.PushScope();
+        BoundExpr initProbe = this._tc._expr._bindExpr(us.Init, probe);
+        Z42Type rt = initProbe.Type();
+        TypeExpr ptrTy = us.Type;
+        bool isVar = (us.Type is NamedType) && (us.Type as NamedType).Name == "var";
+        if (rt is Z42ArrayType at) {
+            if (isVar) {
+                TypeExpr elemTe = new NamedType(at.Elem.Name(), new TypeExpr[0], 0, sp);
+                ptrTy = new NamedType("Std.Runtime.InteropServices.Ptr", new TypeExpr[] { elemTe }, 1, sp);
+            }
+        } else if (rt.CanonName() == "string") {
+            if (isVar) {
+                TypeExpr byteTe = new NamedType("byte", new TypeExpr[0], 0, sp);
+                ptrTy = new NamedType("Std.Runtime.InteropServices.Ptr", new TypeExpr[] { byteTe }, 1, sp);
+            }
+        } else if (!(rt is Z42ErrorType) && !(rt is Z42UnknownType)) {
+            this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
+                "`pinned` requires an array or string target, got `" + Z42Type.DiagName(rt) + "`", sp);
+        }
+        string suf = sp.Start.ToString();
+        string objName = "__pin_obj_" + suf;
+        string hName = "__pin_h_" + suf;
+        Expr nm = new MemberExpr(
+            new MemberExpr(new MemberExpr(new IdentExpr("Std", sp), "Runtime", sp), "InteropServices", sp),
+            "NativeMarshal", sp);
+        Stmt declObj = new VarDeclStmt(new NamedType("var", new TypeExpr[0], 0, sp), objName, us.Init, sp);
+        Expr pinRoot = new CallExpr(new MemberExpr(nm, "PinRoot", sp), new Expr[] { new IdentExpr(objName, sp) }, 1, sp);
+        Stmt declH = new VarDeclStmt(new NamedType("long", new TypeExpr[0], 0, sp), hName, pinRoot, sp);
+        Expr pinAddr = new CallExpr(new MemberExpr(nm, "PinAddr", sp), new Expr[] { new IdentExpr(objName, sp) }, 1, sp);
+        Expr newPtr = new ObjNewExpr(ptrTy, new Expr[] { pinAddr }, 1, sp);
+        VarDeclStmt declPtr = new VarDeclStmt(ptrTy, us.Name, newPtr, sp);
+        declPtr.IsReadOnly = true;
+        Expr release = new CallExpr(new MemberExpr(nm, "PinRelease", sp), new Expr[] { new IdentExpr(hName, sp) }, 1, sp);
+        Stmt fin = new BlockStmt(new Stmt[] { new ExprStmt(release, sp) }, 1, sp);
+        Stmt tryStmt = new TryCatchStmt(rest, new CatchClause[0], 0, true, fin, sp);
+        Stmt block = new BlockStmt(new Stmt[] { declObj, declH, declPtr, tryStmt }, 4, sp);
+        return this._bindStmt(block, env, ret);
     }
 }

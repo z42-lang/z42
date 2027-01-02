@@ -136,7 +136,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|
-| E0415 | 在允许初始化的位置以外写入 `readonly` 字段 | ✅ `AssignTyper.CheckWrite` | 普通方法里写 `this.RoField = 1;` 或 `this.RoField++;` |
+| E0415 | 在允许初始化的位置以外写入 `readonly` 字段、`readonly struct` 中声明非 `readonly` 实例字段或带 `set` 的实例属性、或在 `struct` 的 `readonly` 实例成员内修改 `this` 的字段与属性 | ✅ `AssignTyper.CheckWrite`、`DeclEnforcer.z42` | 普通方法里写 `this.RoField = 1;`、`readonly struct` 含可变字段、`readonly` 方法内写 `this.X = 1;` |
 | E0416 | `const` 声明缺初始化器 | ✅ StmtBinder.z42（`BoundDeconstructDeclStmt`）、MemberCollector.z42（`Z42FuncType`） | `const int K;` |
 | E0417 | `const` 初始化器不是编译期常量 | ✅ StmtBinder.z42（`BoundDeconstructDeclStmt`）、MemberCollector.z42（`Z42FuncType`） | `const int K = f();` |
 | E0418 | 给 `const` 赋值或对它自增自减 | ✅ `AssignTyper.CheckWrite` | `K = 2;`、`++K;` |
@@ -168,10 +168,10 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | E0435 | 嵌套类型自身标 `partial`（v1 不支持） | ✅ DeclEnforcer.z42（`_checkNestedPartial`） | — |
 | E0451 | `static` 类含实例成员（方法 / 字段 / 属性 / 构造器）、声明了基类、或实现了接口（对标 C# CS0708/0710/0713/0714） | ✅ InheritanceResolver.z42（`_findVirtualOrigin`）、InheritanceResolver.IfaceChecks.z42（`_checkOneIfaceMethod`） | `static class U { public int V; }` |
 | E0469 | 实例构造器没写初始化子句（⇒ 隐式 `: base()`），而基类有实例构造器却**无一可零实参调用** ⇒ 须显式 `: base(...)`（对标 C# CS7036）。派生类**没写任何构造器**时不报 | ✅ DeclBinder.z42（`_accessorSetParams`） | `class B { public B(int x){} } class D : B { public D(){} }` |
-| E0470 | [参数修饰符](../language/parameter-modifiers.md) / [异步与结构化并发](../language/async.md) · `ref` 实参不是可取址的左值（属性 / 索引器 / 静态字段 / 值 struct 的字段 / 字面量 / 调用结果 / 数组虚成员），或在 `async Fn(ref x)` / `scope.Spawn(...)` / `async { ... }` 中传递或捕获 `ref`（禁止栈引用逃逸至子任务） | ✅ `ExprTyper.z42`（`_chkRefArgLvalue`）、`AsyncSemantics.z42` | `void Inc(ref int x){} ... Inc(ref h.P)` / `async Inc(ref x)` |
+| E0470 | [参数修饰符](../language/parameter-modifiers.md) / [异步与结构化并发](../language/async.md) · `ref` 实参、`ref` 局部绑定源或 `return ref` 目标不是可取址的可写左值（属性 / 非 `ref` 索引器 / 静态字段 / 值 struct 的字段 / 只读字段 / 字面量 / 按值调用结果），将当前栈帧局部变量或按值形参按 `ref` 返回逃出栈帧，在可挂起函数中声明 `ref` 返回或跨挂起点持有局部引用，或在 `async Fn(ref x)` / `scope.Spawn(...)` / `async { ... }` / 闭包中传递或捕获 `ref` | ✅ `ExprTyper.z42`（`_chkRefArgLvalue`）、`StmtBinder.z42`、`AsyncSemantics.z42` | `void Inc(ref int x){} ... Inc(ref h.P)` / `ref int Bad(int x) { return ref x; }` / `async Inc(ref x)` |
 | E0471 | [参数修饰符](../language/parameter-modifiers.md) · 使用了 `out` / `in` 作参数修饰符（形参位或调用点）。三态已收敛为单一 `ref`：`out` 的四条规则全为处理「未初始化内存」这一个例外，而槽位自动取零值消灭了该例外；`in` 的只读保证从设计时起就不完整（只约束 slot 不可重赋，不约束指向对象的内部状态）。诊断附迁移写法 | ✅ `MemberParser.z42`（形参侧）/ `ExprParser.z42`（调用点） | `void F(out int v){}` → `void F(ref int v){}` |
-| E0472 | [参数修饰符](../language/parameter-modifiers.md) · 形参是 `ref`，**实参漏写** `ref`。否则方法里的写入会**静默丢失**——被调方改的是自己的形参寄存器，出口 copy-out 没有调用方的 lvalue 可写回 | ✅ `OverloadBinder.z42`（`_checkRefSymmetry`）| `void Inc(ref int x){} ... Inc(v)` |
-| E0473 | [参数修饰符](../language/parameter-modifiers.md) · 形参**不是** `ref`，实参却多写了 `ref`。与 E0472 方向相反但同样有害：写入会**传回调用方**，即「按引用与否由调用点决定」，光看函数声明判断不出参数会不会被改 | ✅ `OverloadBinder.z42`（`_checkRefSymmetry`）| `void ByValue(int x){} ... ByValue(ref v)` |
+| E0472 | [参数修饰符](../language/parameter-modifiers.md) · 形参是 `ref` 而**实参漏写** `ref`，或函数/索引器声明为 `ref` 返回而 `return` 漏写 `ref`（或带 `set` 访问器）。否则写入会静默丢失或退化为值拷贝 | ✅ `OverloadBinder.z42`（`_checkRefSymmetry`）、`StmtBinder.z42` | `void Inc(ref int x){} ... Inc(v)` / `ref int Pick(int[] a) { return a[0]; }` |
+| E0473 | [参数修饰符](../language/parameter-modifiers.md) · 形参**不是** `ref` 而实参多写了 `ref`，或非 `ref` 返回函数中写了 `return ref`。按引用与否必须由声明与调用/返回点双向显式一致 | ✅ `OverloadBinder.z42`（`_checkRefSymmetry`）、`StmtBinder.z42` | `void ByValue(int x){} ... ByValue(ref v)` / `int F(int[] a) { return ref a[0]; }` |
 | E0474 | 属性的两个访问器**混合** auto 与带体（一半 `get;`/`set;`、另一半 `get { }`/`set { }`）。z42 无 C# 的 `field` 关键字，auto 半边读/写合成后备 `__prop_X`、带体半边写自备字段 → 读写错位。须**要么都 auto、要么都带体** | ✅ `MemberParser.z42`（`_parseProperty`，发 `DiagnosticCodes.MixedPropertyAccessors`） | `int P { get; set { _x = value; } }` |
 | E0475 | [空值检查](../language/null-checks.md) · 把可空表达式隐式转给不可空的值类型目标。若放行，运行期才会以 `type mismatch in arithmetic: Null vs I64` 之类的**内部错误**炸出来 | ✅ `TypeChecker.z42`（`CheckImplicitConvert`） | `int? m = null; int y = m;` |
 | E0476 | [空值检查](../language/null-checks.md) · 对**值类型**写 `?`（`int?` / `Guid?` / 值 struct，含泛型 struct 的实例化 `SB<int>?`）。可空只适用引用类型——`?` 对值类型会是个「看起来存在、实际为零」的标注。⚠️ `byte[]?` 这类**数组**不受限（数组是引用类型） | ✅ `TypeParser.z42`（基元关键字）/ `NullableValueTypes.z42`（struct / enum / 泛型 struct 实例化） | `int? m = null;`、`Guid? g;`、`Color? c;`、`SB<int>? s;` |
@@ -362,7 +362,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 > E0913 / E0914 / E0917 防的是**静默降级**——编译器读不到合法实参若取默认值继续走
 > （skip 没理由、超时静默失效、抛出类型永不匹配），会把问题全推到运行期且症状指不回病灶。
 
-### E0921–E0923 `[StructLayout]` / `[FieldOffset]` / 堆外互操作
+### E0921–E0923 `[StructLayout]` / `[FieldOffset]` / `[InlineArray]` / 堆外互操作
 
 发射点在
 [`DeclEnforcer.StructLayout.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.symbols/src/Declarations/DeclEnforcer.StructLayout.z42)、
@@ -373,8 +373,8 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|
-| E0921 | `[StructLayout]` 或 `[FieldOffset]` 形态或配对错：贴在不支持的声明上（`static class`、`interface`、`enum`、方法、`static`/`const` 字段等）；带类型实参；位置实参不是合法的 `LayoutKind` 成员；未知或重复的命名实参；`Pack` 不在 `{0, 1, 2, 4, 8, 16}`；`Align` 不为 `0` 且不是 `1..=64` 的 2 的幂；`Size < 0`；`[FieldOffset]` 实参不是单个非负整数常量；非 `LayoutKind.Explicit` 类型中的字段贴了 `[FieldOffset]`；`LayoutKind.Explicit` 类型中的直接实例字段（或自动属性）缺少 `[FieldOffset]`；或同一类型（含 `partial` 多分片）/ 字段重复贴多个 `[StructLayout]` / `[FieldOffset]` | ✅ DeclEnforcer.StructLayout.z42、StubCollector.z42 | `[StructLayout(LayoutKind.Sequential, Pack = 3)] struct S { public int X; }` |
-| E0922 | `[StructLayout]` 与字段的布局安全或尺寸约束冲突：`CUnion` 或 `Explicit` 用在泛型类型上；`CUnion` 类型的直接字段包含托管引用类型或内含引用的嵌套 `struct`；`Explicit` 类型中的托管引用（或内含引用叶子）未按 8 字节对齐或与其他字段字节区间重叠；含托管引用或型参字段的类型指定了 `Pack < 8`（非 0）；显式 `Size > 0` 小于字段排布所需的字节范围，或未满足引用（8 字节）/ 显式 `Align` 的整数倍要求 | ✅ DeclEnforcer.StructLayout.z42 | `[StructLayout(LayoutKind.CUnion)] struct Bad { public int I; public string S; }` |
+| E0921 | `[StructLayout]`、`[FieldOffset]` 或 `[InlineArray]` 形态或配对错：贴在不支持的声明上（如 `[InlineArray]` 贴在非 `struct`、`[StructLayout]` 贴在 `static class`/`interface`/`enum`）；带类型实参；`[InlineArray(N)]` 实参不是单个正整数常量（`N >= 1`）或与 `Explicit`/`CUnion` 混用；`[StructLayout]` 位置实参不是合法的 `LayoutKind` 成员；未知或重复的命名实参；`Pack` 不在 `{0, 1, 2, 4, 8, 16}`；`Align` 不为 `0` 且不是 `1..=64` 的 2 的幂；`Size < 0`；`[FieldOffset]` 实参不是单个非负整数常量；非 `LayoutKind.Explicit` 类型中的字段贴了 `[FieldOffset]`；`LayoutKind.Explicit` 类型中的直接实例字段（或自动属性）缺少 `[FieldOffset]`；或同一类型（含 `partial` 多分片）/ 字段重复贴多个上述布局特性 | ✅ DeclEnforcer.StructLayout.z42、StubCollector.z42 | `[StructLayout(LayoutKind.Sequential, Pack = 3)] struct S { public int X; }`、`[InlineArray(0)] struct B { int _e; }` |
+| E0922 | `[StructLayout]` 或 `[InlineArray]` 与字段的布局安全或尺寸约束冲突：`[InlineArray(N)]` 结构体的非静态实例字段数不等于 1；`CUnion` 或 `Explicit` 用在泛型类型上；`CUnion` 类型的直接字段包含托管引用类型或内含引用的嵌套 `struct`；`Explicit` 类型中的托管引用（或内含引用叶子）未按 8 字节对齐或与其他字段字节区间重叠；含托管引用或型参字段的类型指定了 `Pack < 8`（非 0）；显式 `Size > 0` 小于字段排布所需的字节范围，或未满足引用（8 字节）/ 显式 `Align` 的整数倍要求 | ✅ DeclEnforcer.StructLayout.z42 | `[StructLayout(LayoutKind.CUnion)] struct Bad { public int I; public string S; }`、`[InlineArray(4)] struct Empty { }` |
 | E0923 | `extern` 实例字段或 `Ptr<T>` 违反堆外非托管内存契约：`extern` 字段声明在 `struct` / `static class` / 泛型类上；`extern` 字段同时带 `static` / `const` 或托管初始化器；`extern` 字段或 `Ptr<T>` 的目标类型不是不含托管引用且非 `LayoutKind.Auto` 的非托管值类型；或含 `extern` 字段的类显式指定 `LayoutKind.Auto` | ✅ DeclEnforcer.NativeInterop.z42、TypeChecker.z42 | `class Bad { public extern string S; }`、`Ptr<string>` |
 
 ---
@@ -421,7 +421,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | W0608 | 重复的 `using`（对标 C# CS0105）：同一文件里写了两次；或包里已有同名 `global using`。级别同样可按码在 `[lints]` 里调 | ✅ `UsingLint.z42` | `using A; using A;` |
 | W0609 | ❌ 已退役：原「`[dependencies]` 的 `path` 用了 `${compiler_libs}` 路径宏」过渡期 warning。宏已删除，旧写法当场报错并给出按名写法；编号不复用（占号常量 `RetiredCompilerLibsMacroDeprecated`） | ❌ | — |
 | W0610 | 清单 `[dependencies]` 声明了标准库包。stdlib 总是可用（从 SDK 的 `libs/` 解析），不需要声明；照常构建，只提示删掉这一行。`path` 依赖、`deploy = "copy"`（要把它复制进 exe 自包含）与 workspace 成员之间的依赖不报 | ✅ `ManifestChecks.z42`（z42c 与 z42b 共用） | `[dependencies]` 里写 `"z42.io" = "0.1.0"` |
-| W0611 | ❌ 已退役：原「`[plugins]` 的**按名**条目与 `.zpkg` path 条目已被 `[dependencies]` 取代」观察期 warning（deps-plugin-routing）。观察期结束形态删除：现在写这两类条目直接按清单错误报并给改法；编号不复用（占号常量 `RetiredPluginsArtifactForm`） | ❌ | — |
+| W0611 | ❌ 已退役：原「`[plugins]` 的**按名**条目与 `.zbin` path 条目已被 `[dependencies]` 取代」观察期 warning（deps-plugin-routing）。观察期结束形态删除：现在写这两类条目直接按清单错误报并给改法；编号不复用（占号常量 `RetiredPluginsArtifactForm`） | ❌ | — |
 | W0612 | ❌ 已退役：原「`[plugins]` 的**源码 path** 形态（单个 `.z42` / 无清单源目录）已被源集条目取代」观察期 warning。同上：形态删除、解析点硬错；编号不复用（占号常量 `RetiredPluginsSourcePath`） | ❌ | — |
 | W0700 | `switch` 不穷尽：对 `bool` / `enum` / 封闭类型做 `switch` 时漏了分支，且没有 `default` | ✅ ExhaustCheck.z42（`_report` / `_reportClosedHierarchy`） | `switch (b) { case true: ... }`，`b` 是 `bool` |
 | W0701 | 解构声明的绑定名遮蔽了当前类的字段 / 属性：`(A, B) = (a, b);`（花括号体里）声明的是两个**新局部**，随即离开作用域，一个成员都没动。局部遮蔽字段本身合法，单看语法挑不出毛病——只能靠「遮蔽了同名成员」这个信号拦。仅在有 `this` 的上下文里查。表达式位置的同一写法由 **E0482** 直接报错 | ✅ `StmtBinder.z42`（发 `DiagnosticCodes.DeconstructShadowsMember`） | `class C { int A; void M(int a) { (A, _) = (a, 0); } }` |
@@ -449,7 +449,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 
 ## WSxxx — 工作区清单（⚠️ 大部分未接线）
 
-> 🔴 这一组码由已删除的 C# `Z42.Package.ManifestErrors` 抛出。自举后只有 WS001 / WS005 / WS031 有发射点。
+> 🔴 这一组码由已删除的 C# `Z42.Binary.ManifestErrors` 抛出。自举后只有 WS001 / WS005 / WS031 有发射点。
 > 下表保留编号登记。WS001 / WS005 / WS031 已由工作区规划以错误行报出；其余**当前不生效**：循环依赖（另有无码的 `circular member dependency` 错误）、policy 冲突、
 > include 环 / 超深 / 路径越界、模板变量错误，工作区构建都不会拦。
 >

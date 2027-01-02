@@ -205,14 +205,15 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 ### 不可变性做在字段上，不做在局部变量上
 
 `readonly` 字段：只能在声明类的实例构造器里（经 `this.<field>`）或字段初始化器赋值，
-其它位置赋值报 **E0415**。`const` 是编译期常量。
+其它位置赋值（含跨包消费方）报 **E0415**。`const` 是无存储的编译期常量，与 `readonly` 均随包元数据跨 `.zbin` 导出。
 
-它是**字段槽位**不可变，不深冻被引用的对象——与 C# `readonly` 同义。
+它是**字段槽位**不可变，不深冻被引用的对象——与 C# `readonly` 同义。优化器据此对同包与跨包 `readonly` 字段执行块内 CSE，并在接收者非空可证或位于循环头必执行前缀时外提循环不变读取。
 
-**已知边界**：跨 zpkg 导入的 readonly（要 zbc / zpkg 格式 bump）、非 `this` 接收者的
-循环不变外提（要非空分析）、`readonly struct` 都还没有。
+`readonly struct` 要求所有实例字段声明为 `readonly` 且禁止含 `set` 的自动属性（违规报 **E0415**）；普通 `struct` 的实例方法、属性 `get` 与索引器 `get` 可单独标 `readonly`，编译期禁止修改 `this` 及其内联值类型字段链，调用未标 `readonly` 的实例方法时自动对接收者做防御性副本。编译器优化管线另对所有静态不挂起函数自动推导并跨包导出只读 `struct` 形参摘要（`$ReadOnlyParam`），在安全调用点消除冗余按值复制。
 
-→ [readonly 字段](https://z42-lang.github.io/z42/reference/language/readonly-fields.html)；
+→ [readonly 字段](https://z42-lang.github.io/z42/reference/language/readonly-fields.html)、
+[const 编译期常量](https://z42-lang.github.io/z42/reference/language/const.html)、
+[结构体（值类型）](https://z42-lang.github.io/z42/reference/language/structs.html)；
 优化侧见[优化管线](runtime/optimization-pipeline.md)
 
 ## 九、并发
@@ -253,7 +254,7 @@ C# / Rust / Python / Go / TS 一致；真正需要团队 prelude 的场景由 `g
 | 产物 | 职责 |
 |---|---|
 | `.zbc` | 编译单元。自带命名空间头与元数据，可独立加载执行；也是增量构建的内容寻址缓存 |
-| `.zpkg` | 分发单元。indexed（开发期，索引 `dist/` 下散放的 `.zbc`）与 packed（发布期，内联模块字节码）两形态 |
+| `.zbin` | 分发单元。indexed（开发期，索引 `dist/` 下散放的 `.zbc`）与 packed（发布期，内联模块字节码）两形态 |
 
 **确定性 zbc**：`.zbc` 是「源内容 + 编译器版本」的纯函数。源哈希不变则重编产出逐字节相同——
 内容寻址增量构建、跨机缓存、自举的 byte-identical 对账全都建立在这条上。
@@ -281,8 +282,8 @@ JIT 只在 cargo feature `jit` 打开且目标支持可执行页时可用；AOT 
 
 ### 单一命令入口
 
-`z42` 是 SDK 的唯一用户命令入口，12 个子命令。没有面向用户的「直接跑一个 `.zbc`」命令面——
-`z42c` / `z42b` / `z42vm` 是 `z42` 背后的三个进程，各自的命令面归工具链。
+`z42` 是 SDK 的统一命令入口。`z42 package` 管理分发包和源码获取，`z42 publish` 可发布应用或类库。
+编译、构建编排和运行分别由 `z42c`、`z42b` 和 `z42vm` 负责。
 
 **为什么收成一个入口**：SDK 是单版本的，launcher 不管理多个运行时版本；
 安装与更新由安装脚本负责，不占命令面。
@@ -408,5 +409,4 @@ List / Dictionary 字面量。
 - hot reload 的 VM 实现（设计页在，`src/` 里零命中）
 - AOT 后端（cranelift-object）
 - VM 组件化 / stdlib 树摇
-- 跨 zpkg 导入的 `readonly`（要格式 bump）、`readonly struct`
 - init-only 属性（`[Record]` 解构声明 `Point(x, y) = p` 与 `with` 非破坏性更新已落地，见语言参考）

@@ -75,19 +75,19 @@ int _verifyDist(string distDir) {
     if (!File.Exists(z42vm))        { ConsoleError.WriteLine("error: z42vm not found at " + z42vm); bad = true; }
     if (!Directory.Exists(libsDir)) { ConsoleError.WriteLine("error: libs not found at " + libsDir); bad = true; }
     if (!File.Exists(launcher))     { ConsoleError.WriteLine("error: launcher (z42) not in package at " + distDir); bad = true; }
-    if (!File.Exists(Path.Join(distDir, "programs/launcher/launcher.zpkg"))) {
-        ConsoleError.WriteLine("error: programs/launcher/launcher.zpkg not in package at " + distDir); bad = true;
+    if (!File.Exists(Path.Join(distDir, "programs/launcher/launcher.zbin"))) {
+        ConsoleError.WriteLine("error: programs/launcher/launcher.zbin not in package at " + distDir); bad = true;
     }
     foreach (var toml in _workloadTomls()) {
         string name = _tomlField(Path.Join(root, toml), "project.name", "");
-        string payload = Path.Join(distDir, "programs/launcher/" + name + ".zpkg");
+        string payload = Path.Join(distDir, "programs/launcher/" + name + ".zbin");
         if (!File.Exists(payload)) { ConsoleError.WriteLine("error: missing launcher dependency " + payload); bad = true; }
     }
     foreach (var receipt in _sdkPublishReceipts(distDir)) {
         ConsoleError.WriteLine("error: publish receipt in SDK: " + receipt);
         bad = true;
     }
-    if (!_verifySharedDistribution(distDir)) { bad = true; }
+    if (!_verifyPackageLibraries(distDir)) { bad = true; }
     // launcher 也包含 publish-runtime-selection，发布时需要显式传入同一份 apphost 模板。
     string apphostTmpl = _distApphostTemplate(root);
     if (apphostTmpl.Length == 0) {
@@ -133,18 +133,23 @@ int _verifyDist(string distDir) {
     return 0;
 }
 
-bool _verifySharedDistribution(string sdkDir) {
-    var component = _pkgcfgFindComponent(_pkgcfgLoad(_root()), "distribution");
+bool _verifyPackageLibraries(string sdkDir) {
+    var component = _pkgcfgFindComponent(_pkgcfgLoad(_root()), "package");
+    string binary = Path.Join(sdkDir, "programs/z42c/z42.binary.zbin");
+    if (!File.Exists(binary)) {
+        ConsoleError.WriteLine("error: missing compiler binary library at " + binary);
+        return false;
+    }
     string name = Path.GetFileName(_toolchainZpkg(_root(), component.project));
     string shared = Path.Join(Path.Join(sdkDir, component.dest), name);
     if (!File.Exists(shared)) {
-        ConsoleError.WriteLine("error: shared distribution library not in package at " + shared);
+        ConsoleError.WriteLine("error: missing shared package library at " + shared);
         return false;
     }
-    foreach (var directory in new string[]{ "programs/launcher", "programs/z42d", "libs" }) {
+    foreach (var directory in new string[]{ "programs/launcher", "programs/z42d", "programs/z42c", "libs" }) {
         string duplicate = Path.Join(Path.Join(sdkDir, directory), name);
         if (File.Exists(duplicate)) {
-            ConsoleError.WriteLine("error: duplicate distribution library at " + duplicate);
+            ConsoleError.WriteLine("error: duplicate package library at " + duplicate);
             return false;
         }
     }

@@ -442,20 +442,21 @@ unsafe fn vcall_impl<R: NativeEngineRuntime>(
             }
         }
     }
-    unsafe {
-        (svc.dispatch.vcall_frame)(
-            frame,
-            ctx,
-            dst,
-            obj,
-            method_ptr,
-            method_len,
-            args_ptr,
-            argc,
-            ic_ptr,
-            caller_offset,
-        )
-    }
+    let req = z42_rs::engine::services::AbiVCallReq {
+        dst,
+        obj,
+        caller_offset,
+        _pad: 0,
+        method: z42_abi::types::AbiStr {
+            ptr: method_ptr,
+            len: method_len,
+        },
+        args_ptr,
+        argc,
+        ic_ptr,
+        mta: z42_abi::types::AbiOpaqueSpan::EMPTY,
+    };
+    unsafe { (svc.dispatch.vcall_frame)(frame, ctx, &req) }
 }
 
 #[allow(clippy::too_many_arguments)]

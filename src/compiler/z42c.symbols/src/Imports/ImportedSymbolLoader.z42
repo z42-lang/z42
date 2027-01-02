@@ -66,6 +66,9 @@ public sealed class ImportedSymbols {
     public string SelfPkg;
     public bool   EnforceDeclaredDeps;
     public StrMap StaticNoSuspend;
+    public StrMap StaticPure;
+    public StrMap StaticSpeculatable;
+    public StrMap ReadOnlyParams;
     public ImportedSymbols() {
         this.Constraints = new StrMap();
         this.ImplOrigins = new StrMap();
@@ -86,6 +89,9 @@ public sealed class ImportedSymbols {
         this.EnumConsts = new StrMap();
         this.DelegatesByFqn = new StrMap();
         this.StaticNoSuspend = new StrMap();
+        this.StaticPure = new StrMap();
+        this.StaticSpeculatable = new StrMap();
+        this.ReadOnlyParams = new StrMap();
     }
 }
 
@@ -318,16 +324,18 @@ public static partial class ImportedSymbolLoader {
         Parallel.ForThreads(0, fill.GroupCount, (int index) => { fill.Run(index); }, ParallelConfig.Jobs(fill.GroupCount));
     }
 
-    // _fillClass 在 Parallel.ForThreads 中跨线程并发执行，共享表 StaticNoSuspend 必须在主线程收集阶段填充。
+    // _fillClass 在 Parallel.ForThreads 中跨线程并发执行，共享表 StaticNoSuspend / StaticPure / StaticSpeculatable 必须在主线程收集阶段填充。
     private static void _importClassStaticNoSuspend(ImportedSymbols r, Z42ClassType ct, ExportedClass cl) {
         if (cl.UnionCases != null || cl.MethodCount == 0) { return; }
         string ownerFqn = ct.Fqn();
         int i = 0;
         while (i < cl.MethodCount) {
             ExportedMethod m = cl.Methods[i];
-            if (m.IsStaticNoSuspend) {
-                r.StaticNoSuspend.Put(ownerFqn + "." + m.Name, "1");
-            }
+            string fn = ownerFqn + "." + m.Name;
+            if (m.IsStaticNoSuspend) { r.StaticNoSuspend.Put(fn, "1"); }
+            if (m.IsPureIr) { r.StaticPure.Put(fn, "1"); }
+            if (m.IsSpeculatableIr) { r.StaticSpeculatable.Put(fn, "1"); }
+            if (m.ReadOnlyParamsIr != null && m.ReadOnlyParamsIr != "") { r.ReadOnlyParams.Put(fn, m.ReadOnlyParamsIr); }
             i = i + 1;
         }
     }
@@ -347,7 +355,7 @@ public static partial class ImportedSymbolLoader {
         if (previous != null) {
             r.ImplDiagnostics.Error(DiagnosticCodes.InvalidImpl,
                 "duplicate `" + key + "` in packages `" + previous.Value + "` and `" + packageName + "`",
-                new Span(0, 0, 1, 1, packageName + ".zpkg"));
+                new Span(0, 0, 1, 1, packageName + ".zbin"));
         } else {
             r.ImplOrigins.Put(key, new StrBox(packageName));
         }
@@ -385,15 +393,20 @@ public static partial class ImportedSymbolLoader {
                 while (j < me.ParamCount) { ps[j] = ImportedSymbolLoader._resolve(r, me.Params[j].TypeName, etps, etpc); j = j + 1; }
                 var sig = new Z42FuncType(ps, me.ParamCount, ImportedSymbolLoader._resolve(r, me.ReturnType, etps, etpc));
                 sig.ParamsFrom = me.ParamsFrom;
-                if (me.IsStaticNoSuspend && me.ImplFunctionName != null && me.ImplFunctionName != "") {
-                    r.StaticNoSuspend.Put(me.ImplFunctionName, "1");
+                if (me.ImplFunctionName != null && me.ImplFunctionName != "") {
+                    if (me.IsStaticNoSuspend) { r.StaticNoSuspend.Put(me.ImplFunctionName, "1"); }
+                    if (me.IsPureIr) { r.StaticPure.Put(me.ImplFunctionName, "1"); }
+                    if (me.IsSpeculatableIr) { r.StaticSpeculatable.Put(me.ImplFunctionName, "1"); }
+                    if (me.ReadOnlyParamsIr != null && me.ReadOnlyParamsIr != "") { r.ReadOnlyParams.Put(me.ImplFunctionName, me.ReadOnlyParamsIr); }
                 }
                 ImportedSymbolLoader._fillParamMeta(sig, me.Params, me.ParamCount, me.RefInfoKnown, me.RetIsNullable, me.ReturnTupleNames);   // PR6：跨包默认值/ caller
                 ImportedSymbolLoader._fillAsyncMeta(sig, me.Params, me.ParamCount, me.IsAsync, me.RetIsAsyncDelegate, me.RetIsNoSuspendDelegate);
                 sig.IsInferredAsync = me.IsInferredAsync;
                 sig.IsNoSuspend = me.IsNoSuspend;
+                sig.IsRefReturn = me.IsRefReturn;
                 if (open) { sig = ImplTargets.NormalizeSignature(sig, classParams, ct); }
                 var sym = new MethodSymbol(me.Name, me.Visibility, sig, me.IsStatic, ct.Name(), false, null);
+                sym.IsReadonlyMember = me.IsReadonlyMember || (ct.IsReadonlyStruct && !me.IsStatic);
                 sym.IsSealed = me.IsSealed;   // impl-sealed-semantics-devirt：跨包方法级 sealed（override 强制）
                 sym.IsDeprecated = me.IsDeprecated; sym.DeprecationMsg = me.DeprecationMsg;   // add-deprecated-directive：跨包方法级弃用
                 sym.TypeParamCount = me.TypeParamCount;   // add-array-paired-sort：跨包方法级泛型形参个数，供 arity 重载过滤
@@ -561,8 +574,11 @@ private static string _fqTrimTypeArgs(string fq) {
                 MaySuspendInfer.ApplyIntrinsicNoSuspendCallbacks(ownerFqn, srcName, srcName == ct.Name(), sig);
                 sig.IsInferredAsync = m.IsInferredAsync;
                 sig.IsNoSuspend = m.IsNoSuspend;
+                sig.IsRefReturn = m.IsRefReturn;
                 var sym = new MethodSymbol(srcName, m.Visibility, sig, m.IsStatic, ct.Name(), false, null);
                 sym.RegKey = m.Name;
+                sym.IsReadonlyMember = m.IsReadonlyMember || (ct.IsReadonlyStruct && !m.IsStatic && srcName != ct.Name());
+                sym.IsInitOnly = m.IsInitOnly;
                 sym.RequiredUnionTypes = m.UnionTypes;
                 sym.IsSharedFloatStructEquals = m.IsSharedFloatStructEquals;
                 sym.IsSealed = m.IsSealed;   // impl-sealed-semantics-devirt：跨包方法级 sealed（override 强制）
@@ -599,6 +615,7 @@ private static string _fqTrimTypeArgs(string fq) {
                     ft = sig;
                 }
                 FieldSymbol fsym = new FieldSymbol(fd.Name, fd.Visibility, ft, fd.IsStatic, ct.Name());
+                fsym.IsImported = true;
                 if (fd.StorageTypeName != null && IrUnionSignature.IsStorageName(fd.StorageTypeName)) {
                     fsym.RequiredUnionType = ft is Z42ArrayType
                         ? fd.TypeName.Substring(0, fd.TypeName.Length - 2) : fd.TypeName;
@@ -606,6 +623,11 @@ private static string _fqTrimTypeArgs(string fq) {
                 fsym.IsDeprecated = fd.IsDeprecated; fsym.DeprecationMsg = fd.DeprecationMsg;
                 fsym.IsNullable = fd.IsNullable;
                 fsym.IsReadonly = fd.IsReadonly;
+                if (fd.IsConst) {
+                    fsym.IsConst = true;
+                    ConstValue cv = new ConstBlobReader(fd.ConstBlob, null).ReadScalar(ft);
+                    if (cv != null) { fsym.ConstVal = cv.DeclaredAs(ft); }
+                }
                 int expOff = 0;
                 if (!fd.IsStatic && cl.StructLayoutSpec != ""
                     && HandlerRegistry.LookupExplicitOffsetInSpec(cl.StructLayoutSpec, fd.Name, ref expOff)) {
@@ -614,6 +636,7 @@ private static string _fqTrimTypeArgs(string fq) {
                 }
                 ct.Fields.Put(fd.Name, fsym);
                 if (!fd.IsStatic) {
+                    if (ct.InlineArrayLength > 0 && ct.InlineArrayElemType == null) { ct.InlineArrayElemType = ft; }
                     Z42Type storage = fsym.FieldType;
                     string spelling = fd.TypeName;
                     // $union.X identifies the VM descriptor. StructLayout needs the

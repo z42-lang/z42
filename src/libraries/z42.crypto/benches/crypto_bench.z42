@@ -1,6 +1,6 @@
 // Micro-benchmarks for z42.crypto hot paths — SHA-256 and BLAKE3 over small and
 // multi-chunk (>1024B, exercises the BLAKE3 tree path — a past bug surface) inputs.
-// Baseline data for the 0.4.x perf stream. Run via `z42 xtask.zpkg bench stdlib z42.crypto`.
+// Baseline data for the 0.4.x perf stream. Run via `z42 xtask.zbin bench stdlib z42.crypto`.
 
 namespace Z42CryptoBench;
 
@@ -146,5 +146,15 @@ void bench_aes_gcm_roundtrip_4k(Bencher b) {
     b.iter(() => {
         byte[] ct = Aes.EncryptGcm(key, iv, aad, msg);
         GC.KeepAlive(Aes.DecryptGcm(key, iv, aad, ct).Length);
+    });
+}
+
+[Benchmark]
+void bench_chacha20_4k(Bencher b) {
+    byte[] key = _mkKey(32);
+    byte[] nonce = _mkKey(12);
+    byte[] msg = _mkPayload(4096);
+    b.iter(() => {
+        GC.KeepAlive(ChaCha20.Crypt(key, nonce, 1, msg).Length);
     });
 }

@@ -44,19 +44,23 @@ fn test_vcall(
     };
     let mut out_callee = std::ptr::null();
     let mut out_this = AbiValue::NULL;
+    let req = z42_rs::engine::services::AbiVCallReq {
+        dst,
+        obj,
+        caller_offset: 0,
+        _pad: 0,
+        method: AbiStr::from_str(method),
+        args_ptr: args.as_ptr(),
+        argc: args.len(),
+        ic_ptr: ic.map_or(std::ptr::null(), |c| (c as *const VCallIc).cast()),
+        mta: AbiOpaqueSpan { ptr: call_mta.as_ptr().cast(), len: call_mta.len() },
+    };
     let rc = unsafe {
         (svc.vcall_interp)(
             &mut nf,
             (ctx as *const VmContext).cast(),
             (module as *const Module).cast(),
-            dst,
-            obj,
-            AbiStr::from_str(method),
-            args.as_ptr(),
-            args.len(),
-            ic.map_or(std::ptr::null(), |c| (c as *const VCallIc).cast()),
-            0,
-            AbiOpaqueSpan { ptr: call_mta.as_ptr().cast(), len: call_mta.len() },
+            &req,
             &mut out_callee,
             &mut out_this,
         )
@@ -256,7 +260,7 @@ fn virtual_walk_stops_on_cycles_without_caching_a_miss() {
 
 fn register_lazy(ctx: &VmContext, f: Function) -> Arc<Function> {
     let f = Arc::new(f);
-    let mut state = ctx.core.loader.lazy_loader.write();
+    let mut state = ctx.core().loader().lazy_loader.write();
     assert!(state.as_mut().unwrap().insert_function(f.name.clone(), Arc::clone(&f)));
     f
 }
@@ -349,7 +353,7 @@ fn interp_vcall_hits_the_pic_for_a_lazy_target() {
     // Fresh name space, seen from a context without a per-ctx lookup cache (shares the
     // core, so the same `FuncTable`): `Pkg.Foo.Run$0` no longer resolves by name.
     ctx.loader().install_lazy_loader(None, 0);
-    let ctx2 = VmContext::new_with_core(Arc::clone(&ctx.core));
+    let ctx2 = VmContext::new_with_core(ctx.core_arc());
     assert!(ctx2.loader().try_lookup_function("Pkg.Foo.Run$0").is_none());
     let mut regs = [Value::Null; 4];
     regs[0] = obj;
@@ -731,6 +735,60 @@ fn template_slot_memory_is_bounded() {
     assert_eq!(ic.template_hit(7, "a1"), Some(9), "a binding seen again is replaced in place");
 }
 
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_template_bindings() {
+    use std::hint::black_box;
+    const N: usize = 200_000;
+    for (label, count, width, spread) in [
+        ("mono", 1, 8, 0), ("full", 8, 8, 0), ("rotate", 9, 8, 0),
+        ("mixed", 9, 8, 7), ("long", 9, 128, 0), ("skew", 9, 4, 512),
+    ] {
+        let keys: Vec<_> = (0..count).map(|i| {
+            let extra = if i == 0 { spread } else { 0 };
+            format!("{}{}", "T".repeat(width + extra), i)
+        }).collect();
+        let ic = VCallIc::for_template_site();
+        let probe = |i: usize| {
+            let key = black_box(keys[i].as_str());
+            ic.template_hit(7, key).unwrap_or_else(|| {
+                ic.template_install(7, key, i);
+                i
+            })
+        };
+        for i in 0..count {
+            assert_eq!(probe(i), i);
+        }
+        let start = std::time::Instant::now();
+        for i in 0..N {
+            black_box(probe(i % count));
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 1e9 / N as f64);
+    }
+}
+
+#[test]
+fn template_eviction_replaces_receiver_bytes_and_target_across_wraps() {
+    let ic = VCallIc::for_template_site();
+    let keys = ["甲", "乙", "long.name<甲>", "", "xyz"];
+    for (round, &key) in keys.iter().enumerate() {
+        let receiver = 7 + round as u32;
+        let id = round * 8;
+        ic.template_install(receiver, key, id);
+        assert_eq!(ic.template_hit(receiver, key), Some(id));
+        if round > 0 {
+            let previous = keys[round - 1];
+            assert_eq!(ic.template_hit(receiver - 1, previous), None);
+            assert_eq!(ic.template_hit(receiver - 1, key), None);
+            assert_eq!(ic.template_hit(receiver, previous), None);
+        }
+        for i in 1..8 {
+            ic.template_install(receiver, &format!("arg{i}"), id + i);
+        }
+        assert_eq!(ic.template_hit(receiver, key), Some(id));
+    }
+}
+
 /// `Demo.W` carrying interned type arguments, as `ObjNew` fills them in.
 fn w_object_with(ctx: &VmContext, aliases: &[(&str, usize)], targs: &[&str]) -> Value {
     let mut vtable_index = NameIndex::new();
@@ -870,9 +928,9 @@ fn erased_interface_slots_follow_the_published_definition() {
     ctx.types().publish(&published);
 
     let closed = object(&ctx, "Demo.Box<int>", "Other", "Demo.Box.Other");
-    assert_eq!(resolve_iface_slot(&ctx, &caller, &closed, "Demo.I#Get", true).as_deref(), Some("Current"));
+    assert_eq!(resolve_iface_slot::<true>(&ctx, &caller, &closed, "Demo.I#Get").as_deref(), Some("Current"));
     let own = object(&ctx, "Demo.Box<int>", "Demo.I#Get", "Demo.Box.Local");
-    assert_eq!(resolve_iface_slot(&ctx, &caller, &own, "Demo.I#Get", true).as_deref(), Some("Demo.I#Get"));
+    assert_eq!(resolve_iface_slot::<true>(&ctx, &caller, &own, "Demo.I#Get").as_deref(), Some("Demo.I#Get"));
 }
 
 #[cfg(feature = "interp")]
@@ -892,8 +950,8 @@ fn imported_receiver_uses_the_bound_virtual_slot_without_caching_a_host_id() {
     let mut caller = module("Caller", vec![]);
     caller.prepare_private_statics(crate::object::identity::AssemblyId(23));
     let imports = &mut caller.private.as_mut().unwrap().imports;
-    imports.bind("lib.zpkg".into(), target, Value::Null);
-    imports.fixture_symbol("lib.zpkg", "Demo.Entry");
+    imports.bind("lib.zbin".into(), target, Value::Null);
+    imports.fixture_symbol("lib.zbin", "Demo.Entry");
     let ic = VCallIc::default();
     let mut regs = [receiver, Value::Null];
     for _ in 0..2 {
@@ -963,14 +1021,180 @@ fn shared_slots_require_a_declared_member_and_compatible_override() {
         let mut caller = module("Caller", vec![]);
         caller.prepare_private_statics(AssemblyId(2));
         let imports = &mut caller.private.as_mut().unwrap().imports;
-        imports.bind("lib.zpkg".into(), target.clone(), Value::Null);
-        imports.fixture_symbol("lib.zpkg", "Base");
+        imports.bind("lib.zbin".into(), target.clone(), Value::Null);
+        imports.fixture_symbol("lib.zbin", "Base");
         let bound = target.bind_virtual(&caller, &td, "Run");
         assert_eq!(bound.as_ref().ok().map(|c| c.function().name.as_str()), expected);
         assert!(target.bind_virtual(&caller, &td, "Extra").is_err());
-        caller.private.as_mut().unwrap().imports.fixture_symbol("lib.zpkg", "Child");
+        caller.private.as_mut().unwrap().imports.fixture_symbol("lib.zbin", "Child");
         if child_flags == 0 {
             assert!(target.bind_virtual(&caller, &td, "Run").unwrap_err().contains("Ambiguous"));
         }
+    }
+}
+
+#[test]
+fn receiver_slot_precedes_definition_and_exact_only_skips_erasure() {
+    let ctx = VmContext::new();
+    let mut caller = module("Caller", vec![]);
+    let key = "Demo.IFoo<string>#Get";
+    let erased = "Demo.IFoo#Get";
+    let Value::Object(def) = object(&ctx, "Demo.Box", key, "Demo.Box.Current") else { panic!() };
+    caller.type_registry.insert("Demo.Box".into(), Arc::new(def.type_desc().clone()));
+    let closed = object(&ctx, "Demo.Box<int>", erased, "Demo.Box.Local");
+    assert_eq!(resolve_iface_slot::<true>(&ctx, &caller, &closed, key).as_deref(), Some(erased));
+    assert_eq!(resolve_iface_slot::<false>(&ctx, &caller, &closed, key).as_deref(), Some(key));
+    let both = w_object(&ctx, &[(key, 1), (erased, 0)]);
+    assert_eq!(resolve_iface_slot::<true>(&ctx, &caller, &both, key).as_deref(), Some("Get$1$string"));
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_interface_slots() {
+    use std::hint::black_box;
+    let ctx = VmContext::new();
+    let mut caller = w_module();
+    let key = "Demo.IFoo<Demo.Box<int>,string>#Get";
+    let erased = "Demo.IFoo#Get";
+    let Value::Object(def) = object(&ctx, "Demo.Box", erased, "Demo.Box.Get") else { panic!() };
+    caller.type_registry.insert("Demo.Box".into(), Arc::new(def.type_desc().clone()));
+    let closed = object(&ctx, "Demo.Box<int>", "Other", "Demo.Box.Other");
+    let exact = w_object(&ctx, &[(key, 1), (erased, 0)]);
+    let fallback = w_object(&ctx, &[(erased, 0)]);
+    for (label, obj, slot, allow, expected) in [
+        ("exact", &exact, key, true, Some("Get$1$string")),
+        ("erased", &fallback, key, true, Some("Get")),
+        ("definition", &closed, key, true, Some(erased)),
+        ("missing", &fallback, "Demo.IMissing<int>#Get", true, None),
+        ("plain", &fallback, erased, true, Some("Get")),
+        ("strict", &fallback, key, false, None),
+    ] {
+        let probe = || if black_box(allow) {
+            resolve_iface_slot::<true>(&ctx, &caller, black_box(obj), black_box(slot))
+        } else {
+            resolve_iface_slot::<false>(&ctx, &caller, black_box(obj), black_box(slot))
+        };
+        assert_eq!(probe().as_deref(), expected);
+        let start = std::time::Instant::now();
+        for _ in 0..500_000 {
+            black_box(probe());
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 2_000.0);
+    }
+}
+
+fn projected_receiver(ctx: &VmContext, obj: Value, source: &str, legacy: &str) -> Value {
+    let heap = ctx.heap();
+    Value::InterfaceRef(crate::object::InterfaceRef::project(
+        heap, obj, heap.alloc_str(source), heap.alloc_str(legacy), heap.alloc_str("Demo.IFoo<@object>"),
+    ).unwrap())
+}
+
+#[test]
+fn projected_slot_keeps_the_original_legacy_owner_after_reprojection() {
+    let ctx = VmContext::with_module(w_module());
+    let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+    let entry = ctx.module().unwrap();
+    let obj = w_object(&ctx, &[("Demo.IFoo<string>#Get", 1), ("Demo.IFoo<@object>#Get", 0)]);
+    let first = projected_receiver(&ctx, obj, "Demo.IFoo<@string>", "Demo.IFoo<string>");
+    let heap = ctx.heap();
+    let view = crate::object::InterfaceRef::project(
+        heap, first, heap.alloc_str("Demo.IFoo<@object>"), heap.alloc_str("Demo.IFoo<object>"),
+        heap.alloc_str("Demo.IFoo<@dynamic>"),
+    ).unwrap();
+    assert!(view.matches_target("Demo.IFoo<@object>"));
+    let second = Value::InterfaceRef(view);
+    for key in ["Demo.IFoo<@string>#Get", "Demo.IFoo<string>#Get", "Demo.IFoo<@object>#Get"] {
+        let result = resolve_vcall(&ctx, entry, &second, key, 1, None).unwrap();
+        assert_eq!(target_name(&result), "Demo.W.Get$1$string");
+        assert!(is_receiver_itself(&result.this, &obj));
+    }
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_projected_slots() {
+    use std::hint::black_box;
+    let ctx = VmContext::with_module(w_module());
+    let entry = ctx.module().unwrap();
+    let obj = w_object(&ctx, &[("Demo.IFoo<@string>#Get", 1), ("Demo.IFoo<@object>#Get", 0)]);
+    let source = projected_receiver(&ctx, obj, "Demo.IFoo<@string>", "Demo.IFoo<string>");
+    let old = w_object(&ctx, &[("Demo.IFoo<string>#Get", 1), ("Demo.IFoo<@object>#Get", 0)]);
+    let legacy = projected_receiver(&ctx, old, "Demo.IFoo<@string>", "Demo.IFoo<string>");
+    for (label, view, key, expected) in [
+        ("same", source, "Demo.IFoo<@string>#Get", "Demo.W.Get$1$string"),
+        ("different", source, "Demo.IFoo<@object>#Get", "Demo.W.Get$1$string"),
+        ("legacy", legacy, "Demo.IFoo<@object>#Get", "Demo.W.Get$1$string"),
+        ("legacy_same", legacy, "Demo.IFoo<string>#Get", "Demo.W.Get$1$string"),
+        ("unrelated", source, "Demo.IBar<int>#Get", "Demo.W.Get"),
+        ("bare", source, "Get", "Demo.W.Get"),
+    ] {
+        let probe = || resolve_vcall(&ctx, entry, black_box(&view), black_box(key), 1, None).unwrap();
+        assert_eq!(target_name(&probe()), expected);
+        let start = std::time::Instant::now();
+        for _ in 0..200_000 {
+            black_box(probe());
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 5_000.0);
+    }
+}
+
+#[test]
+fn projected_slot_borrows_identical_keys_and_preserves_the_member_suffix() {
+    let method = "例.容器<@甲>#取值$1$string";
+    let (interface, _) = method.rsplit_once('#').unwrap();
+    let mut scratch = String::new();
+    let key = projected_slot_key(method, interface, interface, &mut scratch);
+    assert!(std::ptr::eq(key, method));
+    assert_eq!(scratch.capacity(), 0);
+    assert_eq!(projected_slot_key(method, interface, "例.容器<@乙>", &mut scratch), "例.容器<@乙>#取值$1$string");
+    let capacity = scratch.capacity();
+    assert_eq!(projected_slot_key(method, interface, "例.容器", &mut scratch), "例.容器#取值$1$string");
+    assert_eq!(scratch.capacity(), capacity);
+}
+
+#[test]
+fn template_slot_normalizes_nested_and_multiple_arguments_before_lookup() {
+    let ctx = VmContext::with_module(w_module());
+    let entry = ctx.module().unwrap();
+    let obj = w_object(&ctx, &[("例.接口<@Pair<int,string[]>,long?>#Get", 1), ("例.接口#Get", 0)]);
+    let site = "例.接口<@$mta:0,$mta:1>#Get";
+    let args = [Arc::from("Pair<Std.Int32, str[]>"), Arc::from("i64?")];
+    let call = |args: &[Arc<str>]| resolve_frame_vcall(&ctx, entry, &obj, site, 1, None, args, None).unwrap();
+    assert_eq!(target_name(&call(&args)), "Demo.W.Get$1$string");
+    assert_eq!(target_name(&call(&[])), "Demo.W.Get");
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_template_keys() {
+    use std::hint::black_box;
+    const N: usize = 200_000;
+    let ctx = VmContext::with_module(w_module());
+    let entry = ctx.module().unwrap();
+    let obj = w_object(&ctx, &[
+        ("Demo.IFoo<@int>#Get", 1), ("Demo.IFoo<@Pair<int,string[]>>#Get", 1),
+        ("Demo.IFoo<@int,long>#Get", 1), ("Demo.IFoo#Get", 1),
+    ]);
+    let site = "Demo.IFoo<@$mta:0>#Get";
+    for (label, method, args, cached) in [
+        ("plain", site, vec!["int"], false),
+        ("alias", site, vec!["Std.Int32"], false),
+        ("nested", site, vec!["Pair<i32, str[]>"], false),
+        ("multi", "Demo.IFoo<@$mta:0,$mta:1>#Get", vec!["int", "i64"], false),
+        ("unbound", site, vec![], false),
+        ("hit", site, vec!["int"], true),
+    ] {
+        let args: Vec<Arc<str>> = args.into_iter().map(Arc::from).collect();
+        let ic = VCallIc::for_template_site();
+        let probe = || resolve_frame_vcall(
+            &ctx, entry, &obj, black_box(method), 1, cached.then_some(&ic), black_box(&args), None,
+        ).unwrap();
+        assert_eq!(target_name(&probe()), "Demo.W.Get$1$string");
+        let start = std::time::Instant::now();
+        for _ in 0..N {
+            black_box(probe());
+        }
+        println!("{label} {:.2} ns/op", start.elapsed().as_secs_f64() * 1e9 / N as f64);
     }
 }

@@ -99,7 +99,7 @@ fn entry_zpkg_idempotency_keys(file: &str) -> Vec<String> {
         .and_then(|n| n.to_str())
     {
         keys.push(name.to_string());
-        if let Some(stem) = name.strip_suffix(".zpkg") {
+        if let Some(stem) = super::compiled_stem(name) {
             keys.push(format!("__loaded_path__{stem}"));
         }
     }

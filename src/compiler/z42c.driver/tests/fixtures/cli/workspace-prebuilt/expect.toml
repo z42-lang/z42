@@ -23,7 +23,7 @@ exit = 0
 stdout_count = [[": succeeded", "3"]]
 [[step]]
 tool = "run"
-target = "artifacts/probe.app/release/dist/probe.app.zpkg"
+target = "artifacts/probe.app/release/dist/probe.app.zbin"
 env_remove = ["Z42_PROBING_PATHS"]
 exit = 0
 stdout_equals = "43"
@@ -39,7 +39,7 @@ args = ["build", "--workspace", "--package-jobs", "2", "--release"]
 exit = 0
 [[step]]
 tool = "run"
-target = "artifacts/probe.app/release/dist/probe.app.zpkg"
+target = "artifacts/probe.app/release/dist/probe.app.zbin"
 env_remove = ["Z42_PROBING_PATHS"]
 exit = 0
 stdout_equals = "8"
@@ -62,18 +62,18 @@ stdout_count = [[": succeeded", "2"], ["PREBUILT-GRAPH-HOOK: probe.app", "1"]]
 output_not_contains = ["probe.other: succeeded"]
 [[step]]
 tool = "run"
-target = "artifacts/probe.app/release/dist/probe.app.zpkg"
+target = "artifacts/probe.app/release/dist/probe.app.zbin"
 env_remove = ["Z42_PROBING_PATHS"]
 exit = 0
 stdout_equals = "43"
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "framework/"
 [[step]]
 tool = "copy"
-from = "artifacts/probe.other/release/dist/probe.other.zpkg"
-to = "framework/probe.other.zpkg"
+from = "artifacts/probe.other/release/dist/probe.other.zbin"
+to = "framework/probe.other.zbin"
 [[step]]
 tool = "z42b"
 args = ["build", "{case}", "--package-jobs", "2", "--release"]

@@ -350,9 +350,9 @@ impl LazyLoader {
     }
 
     /// Mark `file_name` resident under **both** idempotency keys: the by-name
-    /// (`<pkg>.zpkg`) form and the `__loaded_path__<pkg>` form that
+    /// (`<pkg>.zbin`) form and the `__loaded_path__<pkg>` form that
     /// `register_loaded_program` checks. By-name and by-path loads keep separate
-    /// bookkeeping, and the by-path side already marks this side's `<pkg>.zpkg`
+    /// bookkeeping, and the by-path side already marks this side's `<pkg>.zbin`
     /// key (fix-repl-inmemory-dep-warn). Without the mirror mark a zpkg loaded
     /// lazily by name and then again via `ModuleLoader.Load` registers every
     /// type twice — duplicate-type warnings plus an ambiguous-use-site entry
@@ -361,7 +361,7 @@ impl LazyLoader {
     /// the lazy loader had already pulled it in by name).
     fn mark_zpkg_loaded_both(&mut self, file_name: &str) {
         self.mark_zpkg_loaded(file_name.to_string());
-        if let Some(stem) = file_name.strip_suffix(".zpkg") {
+        if let Some(stem) = crate::loader::compiled_stem(file_name) {
             self.mark_zpkg_loaded(format!("__loaded_path__{stem}"));
         }
     }

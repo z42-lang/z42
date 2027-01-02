@@ -38,7 +38,7 @@ bool _resolvePluginZpkgs(ProjectManifest pm, string projectDir, string consumerT
 }
 
 // 代建一个 `[plugins]` 条目指向的插件工程（清单已由 `PluginResolution.PlanEntries` 校验过）：走整条
-// `z42c build` → 取其 dist 里的 `<name>.zpkg`。失败打印诊断并返回 ""。
+// `z42c build` → 取其 dist 里的 `<name>.zbin`。失败打印诊断并返回 ""。
 string _pluginFromProject(string atoml, string aname, bool isRelease, bool noIncremental, int cliAdd, int cliRemove,
                           IBuildReporter rep) {
     // 代建（插件是宿主进程要加载的东西，恒按本机构建；z42c 无目标 rid 概念，天然如此）。
@@ -49,7 +49,7 @@ string _pluginFromProject(string atoml, string aname, bool isRelease, bool noInc
     }
     ProjectManifest apm = ManifestLoader.Load(atoml);
     string adistDir = BuildLayout.Resolve(apm, Path.GetDirectoryName(atoml), isRelease).DistDir;
-    string cand = Path.Join(adistDir, aname + ".zpkg");
+    string cand = Path.Join(adistDir, aname + ".zbin");
     if (!File.Exists(cand)) {
         rep.Fail("[plugins] `" + aname + "` 构建后仍未见 " + cand + "。");
         return "";

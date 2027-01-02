@@ -132,7 +132,7 @@ pub(super) unsafe fn abi_str<'a>(s: AbiStr) -> Option<&'a str> {
     unsafe { s.try_as_str() }
 }
 
-/// Zero-overhead borrow of an IR-baked UTF-8 string span (validated at `.zpkg` load time).
+/// Zero-overhead borrow of an IR-baked UTF-8 string span (validated at `.zbin` load time).
 #[inline(always)]
 pub(super) unsafe fn baked_str<'a>(ptr: *const u8, len: usize) -> &'a str {
     if len == 0 || ptr.is_null() {

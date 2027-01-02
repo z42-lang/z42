@@ -6,7 +6,7 @@ namespace Z42.Driver;
 using Std.IO;
 using Std.Collections;
 using Z42.Core;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 using Z42.Pipeline;
 
@@ -74,7 +74,7 @@ int _writeExeTarget(ExeTarget ex, string entry, CompileArtifacts art, string dis
         _writeIndexedDist(distDir, effCacheDir, projectDir, srcs, z, art.Mods, art.ModCount, prep);
     } else {
         ZpkgWriteResult wresX = PackageOutput.WritePackedWithSidecar(z, isRelease);
-        string outX = Path.Join(distDir, ex.Name + ".zpkg");
+        string outX = Path.Join(distDir, ex.Name + ".zbin");
         string symX = BuildSession.WriteZpkgDist(outX, wresX);
         BuildLog.Progress("wrote -> " + BuildLayout.Display(outX));
         if (symX.Length > 0) {
@@ -90,7 +90,7 @@ int _writeExeTarget(ExeTarget ex, string entry, CompileArtifacts art, string dis
 // packed：strip-symbols —— 主 zpkg（MODS dbug_len=0 + BLID）+ .zsym sidecar（split-debug）。
 int _writeSingleOutput(ProjectManifest pm, CompileArtifacts art, string distDir, bool isPacked, bool isRelease,
                        string effCacheDir, string projectDir, string[] srcs, IncrPrep prep, PackageReplay replay) {
-    string outPath = Path.Join(distDir, pm.Project.Name + ".zpkg");
+    string outPath = Path.Join(distDir, pm.Project.Name + ".zbin");
     // 循环上界同 _writeExeTarget：indexed dist 必须用 union 模块数（art.ModCount），不能 srcs.Length。
     if (!isPacked) {
         byte[] main = _writeIndexedDist(distDir, effCacheDir, projectDir, srcs, art.Z, art.Mods, art.ModCount, prep);

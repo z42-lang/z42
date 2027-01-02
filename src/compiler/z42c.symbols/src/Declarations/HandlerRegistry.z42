@@ -68,7 +68,8 @@ public static class HandlerRegistry {
             || HandlerRegistry.IsMustDisposeDirective(name)
             || HandlerRegistry.IsNoSuspendDirective(name)
             || HandlerRegistry.IsStructLayoutDirective(name)
-            || HandlerRegistry.IsFieldOffsetDirective(name);
+            || HandlerRegistry.IsFieldOffsetDirective(name)
+            || HandlerRegistry.IsInlineArrayDirective(name);
     }
 
     // PR3c：`[Suppress("Id","reason")]` directive 识别（AnalyzerDriver 读，不持久化）。保留名，用户不可
@@ -84,8 +85,8 @@ public static class HandlerRegistry {
         return name == "Deprecated";
     }
 
-    // PR5：`[Deprecated]` 持久化哨兵常量在 z42.package（叶子库）= `IrDeprecation.Sentinel`（供生产 z42c.semantics
-    // + 消费 z42.package/TsigReconcile 共用；z42.package 不能反依赖 z42c.semantics）。此处不再重复定义。
+    // PR5：`[Deprecated]` 持久化哨兵常量在 z42.binary（叶子库）= `IrDeprecation.Sentinel`（供生产 z42c.semantics
+    // + 消费 z42.binary/TsigReconcile 共用；z42.binary 不能反依赖 z42c.semantics）。此处不再重复定义。
 
     // PR5：某声明是否带 `[Deprecated]`（IrGen 烘 deprecated 位用）。
     public static bool HasDeprecated(Decl rawMem) {
@@ -211,6 +212,13 @@ public static class HandlerRegistry {
     public static void ApplyStructLayoutSpec(Z42ClassType ct, string spec) { StructLayoutDirective.ApplyStructLayoutSpec(ct, spec); }
     public static bool LookupExplicitOffsetInSpec(string spec, string fieldName, ref int offset) {
         return StructLayoutDirective.LookupExplicitOffsetInSpec(spec, fieldName, ref offset);
+    }
+    public static bool IsInlineArrayDirective(string name) { return StructLayoutDirective.IsInlineArrayDirective(name); }
+    public static bool TryReadInlineArray(Decl raw, ref int length, ref Span span) {
+        return StructLayoutDirective.TryReadInlineArray(raw, ref length, ref span);
+    }
+    internal static string _parseInlineArrayAttr(Attr at, ref int length) {
+        return StructLayoutDirective._parseInlineArrayAttr(at, ref length);
     }
 
     // `[MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]`（取 C# 同名写法）：烘进

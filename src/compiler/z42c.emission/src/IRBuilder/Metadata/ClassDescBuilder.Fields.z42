@@ -2,17 +2,23 @@ namespace Z42.Emission;
 
 using Std.Collections;
 using Z42.IR;
+using Z42.Semantics;
 using Z42.Symbols;
 using Z42.Syntax;
 
 public sealed partial class ClassDescBuilder {
-    // 保留声明顺序。实例字段和静态字段独立编号，计算属性的用户标注归入类型。
+    // 保留声明顺序。实例字段和静态字段独立编号，计算属性的用户标注与非私有 const 字段归入类型。
     private IrAttrRef[] _classFields(IrClassDesc cd, ClassDecl c, Z42ClassType owner, IrAttrRef[] attrs) {
         List<IrAttrRef> combined = null;
         for (int i = 0; i < c.MemberCount; i++) {
             Decl raw = c.Members[i];
             Decl member = DeclFacts._unwrap(raw);
             if (member is FieldDecl field) {
+                FieldSymbol symbol = owner != null && owner.Fields != null ? (owner.Fields.Get(field.Name) as FieldSymbol) : null;
+                if (symbol != null && symbol.IsConst) {
+                    combined = this._appendConstFieldAttr(combined, attrs, c, field, symbol);
+                    continue;
+                }
                 this._declaredField(cd, c, owner, field, raw);
             } else if (member is PropertyDecl property) {
                 string backing = FieldSymbol.BackingNameFor(property);
@@ -28,10 +34,34 @@ public sealed partial class ClassDescBuilder {
                 this._computedPropertyAttrs(combined, property.Name, raw as AttributedDecl);
             }
         }
+        if (owner != null && owner.InlineArrayLength > 1 && cd.FieldCount == 1) {
+            string iaElemType = cd.Fields[0].Type;
+            for (int ei = 1; ei < owner.InlineArrayLength; ei = ei + 1) {
+                ClassDescBuilder._appendField(cd, false, IrInlineArray.ElemPrefix + ei.ToString(), iaElemType, 1, new IrAttrRef[0]);
+            }
+        }
         if (owner != null && owner.SynthesizesNativePtr) {
             ClassDescBuilder._appendField(cd, false, "$native_ptr", "nint", 1, new IrAttrRef[0]);
         }
         return combined == null ? attrs : combined.ToArray();
+    }
+
+    private List<IrAttrRef> _appendConstFieldAttr(List<IrAttrRef> combined, IrAttrRef[] attrs,
+                                                  ClassDecl c, FieldDecl field, FieldSymbol symbol) {
+        if (symbol.ConstVal == null || symbol.Visibility == "private") { return combined; }
+        string blob = ConstBlob._encodeScalar(symbol.ConstVal);
+        if (blob == null) { return combined; }
+        string typeName = this._typeFieldName(field.Type, c.TypeParams);
+        if (field.Type is NamedType nt && nt.Name == "var" && !(symbol.FieldType is Z42UnknownType)) {
+            typeName = SigTypeNames.OfResolved(symbol.FieldType);
+        }
+        if (combined == null) {
+            combined = new List<IrAttrRef>();
+            if (attrs != null) { combined.AddRange(attrs); }
+        }
+        combined.Add(new IrAttrRef(IrConstField.Sentinel,
+            IrConstField.Encode(symbol.Visibility, field.Name, typeName, blob)));
+        return combined;
     }
 
     private void _declaredField(IrClassDesc cd, ClassDecl c, Z42ClassType owner, FieldDecl field, Decl raw) {

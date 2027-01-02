@@ -1,4 +1,4 @@
-//! Call-class instruction handlers (`Call`, `Builtin`, `CallIndirect`, `ObjNew`, `VCall`).
+//! Call-class instruction handlers (`Call`, `Builtin`, `CallIndirect`) and suspension helpers.
 
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -11,8 +11,8 @@ use z42_abi::types::{
 };
 
 use crate::exec::{
-    exec_ctor_from_regs, exec_function_from_receiver_regs, exec_function_from_regs, frame_call_failed,
-    locate_error, report_error, take_exception_or_fatal,
+    exec_function_from_receiver_regs, exec_function_from_regs, frame_call_failed, locate_error,
+    report_error, take_exception_or_fatal,
 };
 use crate::runtime::frame::{BoundMtaGuard, InterpFrame};
 use crate::runtime::{BaselineEngine, PreparedPlan};
@@ -58,23 +58,48 @@ pub(super) unsafe fn handle_call_suspended(
         }
         return StepResult::Continue;
     }
-    let st = unsafe {
-        (engine.services.frame.capture_suspend)(
-            thread,
-            caller_func,
-            block_idx as u32,
-            instr_idx as u32,
-            dst,
-            2,
-            core::ptr::null(),
-            0,
-            frame.regs().as_ptr(),
-            frame.regs().len(),
-            frame.native.method_type_args,
-            frame.ref_writebacks.as_ptr(),
-            frame.ref_writebacks.len(),
-        )
+    capture_frame_suspend(
+        engine,
+        thread,
+        caller_func,
+        frame,
+        block_idx,
+        instr_idx,
+        dst,
+        2,
+        core::ptr::null(),
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn capture_frame_suspend(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    func: FuncHandle,
+    frame: &InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+    is_await_task: u8,
+    args_ptr: *const u32,
+    args_len: usize,
+) -> StepResult {
+    let req = z42_rs::engine::services::AbiCaptureSuspendReq {
+        block: block_idx as u32,
+        instr: instr_idx as u32,
+        dst,
+        is_await_task,
+        _pad: [0; 3],
+        args_ptr,
+        args_len,
+        regs_ptr: frame.regs().as_ptr(),
+        regs_len: frame.regs().len(),
+        mta: frame.native.method_type_args,
+        refs: frame.ref_writebacks.as_ptr(),
+        refs_len: frame.ref_writebacks.len(),
     };
+    let st = unsafe { (engine.services.frame.capture_suspend)(thread, func, &req) };
     if st == ComponentStatus::SUSPENDED {
         StepResult::Suspended
     } else {
@@ -339,6 +364,16 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
             }
         }
     }
+    if let Some(site) = target_plan.hash_lookup.as_deref() {
+        if !DEBUG && effective_mta.len == 0 {
+            if let Some(value) =
+                unsafe { site.try_lookup(&engine.services.layout, frame.regs(), args_slice) }
+            {
+                frame.set(dst, value);
+                return StepResult::Continue;
+            }
+        }
+    }
     let outcome = unsafe {
         exec_function_from_regs(
             engine,
@@ -431,27 +466,19 @@ pub(super) unsafe fn exec_builtin(
                 return StepResult::Continue;
             }
         } else if is_async_suspend {
-            let st = unsafe {
-                (engine.services.frame.capture_suspend)(
+            return unsafe {
+                capture_frame_suspend(
+                    engine,
                     thread,
                     func,
-                    block_idx as u32,
-                    instr_idx as u32,
+                    frame,
+                    block_idx,
+                    instr_idx,
                     dst,
                     0,
                     args.ptr,
                     args.len,
-                    frame.regs().as_ptr(),
-                    frame.regs().len(),
-                    frame.native.method_type_args,
-                    frame.ref_writebacks.as_ptr(),
-                    frame.ref_writebacks.len(),
                 )
-            };
-            return if st == ComponentStatus::SUSPENDED {
-                StepResult::Suspended
-            } else {
-                StepResult::InternalError
             };
         }
     }
@@ -471,27 +498,19 @@ pub(super) unsafe fn exec_builtin(
     };
     if rc == 0 {
         if name_str == "__await_task" && unsafe { engine.services.has_async_cont(thread) } {
-            let st = unsafe {
-                (engine.services.frame.capture_suspend)(
+            return unsafe {
+                capture_frame_suspend(
+                    engine,
                     thread,
                     func,
-                    block_idx as u32,
-                    instr_idx as u32,
+                    frame,
+                    block_idx,
+                    instr_idx,
                     dst,
                     1,
                     args.ptr,
                     args.len,
-                    frame.regs().as_ptr(),
-                    frame.regs().len(),
-                    frame.native.method_type_args,
-                    frame.ref_writebacks.as_ptr(),
-                    frame.ref_writebacks.len(),
                 )
-            };
-            return if st == ComponentStatus::SUSPENDED {
-                StepResult::Suspended
-            } else {
-                StepResult::InternalError
             };
         }
         StepResult::Continue
@@ -718,362 +737,4 @@ pub(super) unsafe fn exec_call_indirect(
         }
     };
     apply_call_outcome(engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst, outcome)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-pub(super) unsafe fn exec_obj_new<const DEBUG: bool>(
-    engine: &BaselineEngine,
-    thread: ThreadHandle,
-    module: ModuleHandle,
-    caller_func: FuncHandle,
-    frame: &mut InterpFrame,
-    block_idx: usize,
-    instr_idx: usize,
-    dst: u32,
-    class_name: AbiStr,
-    ctor_name: AbiStr,
-    args: AbiU32Span,
-    object_args_raw: *const c_void,
-    site_ptr: *const c_void,
-    ctor_known: u8,
-    stack_alloc: u8,
-) -> StepResult {
-    frame.ensure_reg(dst);
-    let flags = (ctor_known & 1) | ((stack_alloc & 1) << 1);
-    let mut ctor: FuncHandle = core::ptr::null();
-    let mut obj = AbiValue::NULL;
-    let req = z42_rs::engine::services::AbiObjNewReq {
-        dst,
-        ctor_known: flags,
-        _pad: [0; 3],
-        cls_ptr: class_name.ptr,
-        cls_len: class_name.len,
-        ctor_ptr: ctor_name.ptr,
-        ctor_len: ctor_name.len,
-        args_ptr: args.ptr,
-        argc: args.len,
-        type_args: object_args_raw,
-        site_ptr,
-    };
-    let rc = unsafe {
-        (engine.services.object.obj_new_interp)(
-            &mut frame.native,
-            thread,
-            module,
-            &req,
-            &mut ctor,
-            &mut obj,
-        )
-    };
-    match rc {
-        0 => StepResult::Continue,
-        3 => unsafe {
-            run_interp_ctor::<DEBUG>(
-                engine, thread, module, caller_func, frame, block_idx, instr_idx, dst, args, ctor, obj,
-            )
-        },
-        other => unsafe { frame_call_failed(engine, thread, caller_func, block_idx, instr_idx, other) },
-    }
-}
-
-/// Bytecode slow path for `BcOp::ObjNew`: runs `obj_new_interp`, executes any handed-off
-/// constructor, and returns `(step, resolved_ctor_plan, ctorless_candidate)` so the caller
-/// can warm its `ObjNewFastSlot` when running without an optimizing tier.
-#[allow(clippy::too_many_arguments)]
-#[cold]
-#[inline(never)]
-pub(crate) unsafe fn exec_obj_new_for_bc(
-    engine: &BaselineEngine,
-    thread: ThreadHandle,
-    module: ModuleHandle,
-    caller_func: FuncHandle,
-    frame: &mut InterpFrame,
-    block_idx: usize,
-    instr_idx: usize,
-    dst: u32,
-    class_name: AbiStr,
-    ctor_name: AbiStr,
-    args: AbiU32Span,
-    object_args_raw: *const c_void,
-    site_ptr: *const c_void,
-    ctor_known: u8,
-    stack_alloc: u8,
-) -> (StepResult, Option<*const PreparedPlan>, bool) {
-    frame.ensure_reg(dst);
-    let flags = (ctor_known & 1) | ((stack_alloc & 1) << 1);
-    let mut ctor: FuncHandle = core::ptr::null();
-    let mut obj = AbiValue::NULL;
-    let req = z42_rs::engine::services::AbiObjNewReq {
-        dst,
-        ctor_known: flags,
-        _pad: [0; 3],
-        cls_ptr: class_name.ptr,
-        cls_len: class_name.len,
-        ctor_ptr: ctor_name.ptr,
-        ctor_len: ctor_name.len,
-        args_ptr: args.ptr,
-        argc: args.len,
-        type_args: object_args_raw,
-        site_ptr,
-    };
-    let rc = unsafe {
-        (engine.services.object.obj_new_interp)(
-            &mut frame.native,
-            thread,
-            module,
-            &req,
-            &mut ctor,
-            &mut obj,
-        )
-    };
-    match rc {
-        0 => {
-            let ctorless = args.len == 0 && unsafe { ctor_name.as_str() } != "@default";
-            (StepResult::Continue, None, ctorless)
-        }
-        3 => {
-            let Some(plan) = (unsafe { engine.plan_of(thread, module, ctor) }) else {
-                unsafe {
-                    locate_error(
-                        engine,
-                        thread,
-                        caller_func,
-                        block_idx,
-                        instr_idx,
-                        "failed to prepare constructor IR",
-                    );
-                }
-                return (StepResult::InternalError, None, false);
-            };
-            let plan_ptr: *const PreparedPlan = plan;
-            let step = unsafe {
-                run_interp_ctor_plan::<false>(
-                    engine, thread, module, caller_func, frame, block_idx, instr_idx, dst, args,
-                    plan, obj,
-                )
-            };
-            let cache = matches!(step, StepResult::Continue).then_some(plan_ptr);
-            (step, cache, false)
-        }
-        other => (
-            unsafe { frame_call_failed(engine, thread, caller_func, block_idx, instr_idx, other) },
-            None,
-            false,
-        ),
-    }
-}
-
-/// No safepoints until the caller roots the receiver. A miss can replay
-/// earlier stores: they only set primitive fields on an unpublished object
-/// and the body never reads them. Keep all barrier decisions in fast_mem.
-pub(crate) unsafe fn try_receiver_stores(
-    engine: &BaselineEngine,
-    plan: &PreparedPlan,
-    obj: AbiValue,
-    regs: &[AbiValue],
-    args: &[u32],
-) -> bool {
-    if !args.iter().all(|&r| regs.get(r as usize).is_some_and(|v| {
-        matches!(v.tag, value_tag::I64 | value_tag::F64 | value_tag::BOOL | value_tag::NULL)
-    })) {
-        return false;
-    }
-    let ir = unsafe { plan.ir() };
-    for insn in unsafe { ir.insns() } {
-        if let IrInsn::FieldSet { val, ic_ptr, .. } = *insn {
-            let value = if val < plan.param_count {
-                regs[args[val as usize - 1] as usize]
-            } else {
-                AbiValue::NULL
-            };
-            if !unsafe { super::fast_mem::try_inline_field_set(&engine.services.layout, ir, obj, value, ic_ptr) } {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-/// Finish an `ObjNew` handed back by `obj_new_interp`: run the constructor on `obj`, then
-/// publish `obj` to `dst`. `dst` is written only afterwards because it may alias an argument
-/// register, and a throwing constructor leaves it untouched.
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-unsafe fn run_interp_ctor<const DEBUG: bool>(
-    engine: &BaselineEngine,
-    thread: ThreadHandle,
-    module: ModuleHandle,
-    caller_func: FuncHandle,
-    frame: &mut InterpFrame,
-    block_idx: usize,
-    instr_idx: usize,
-    dst: u32,
-    args: AbiU32Span,
-    ctor: FuncHandle,
-    obj: AbiValue,
-) -> StepResult {
-    let Some(plan) = (unsafe { engine.plan_of(thread, module, ctor) }) else {
-        unsafe {
-            locate_error(
-                engine,
-                thread,
-                caller_func,
-                block_idx,
-                instr_idx,
-                "failed to prepare constructor IR",
-            );
-        }
-        return StepResult::InternalError;
-    };
-    unsafe {
-        run_interp_ctor_plan::<DEBUG>(
-            engine, thread, module, caller_func, frame, block_idx, instr_idx, dst, args, plan, obj,
-        )
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn run_interp_ctor_plan<const DEBUG: bool>(
-    engine: &BaselineEngine,
-    thread: ThreadHandle,
-    module: ModuleHandle,
-    caller_func: FuncHandle,
-    frame: &mut InterpFrame,
-    block_idx: usize,
-    instr_idx: usize,
-    dst: u32,
-    args: AbiU32Span,
-    plan: &PreparedPlan,
-    obj: AbiValue,
-) -> StepResult {
-    let args_slice = unsafe { args.as_slice() };
-    if !DEBUG && plan.stores_only && args_slice.len() + 1 == plan.param_count as usize
-        && unsafe { try_receiver_stores(engine, plan, obj, frame.regs(), args_slice) }
-    {
-        // Publish the only root before polling. The destination can alias an argument.
-        frame.set(dst, obj);
-        unsafe { engine.services.check_safepoint(thread) };
-        return StepResult::Continue;
-    }
-    let outcome =
-        unsafe { exec_ctor_from_regs(engine, thread, module, plan, obj, frame.regs(), args_slice) };
-    match outcome.kind {
-        AbiOutcomeKind::ReturnedVoid | AbiOutcomeKind::ReturnedValue => {
-            frame.set(dst, obj);
-            StepResult::Continue
-        }
-        AbiOutcomeKind::Thrown => StepResult::Thrown(outcome.value),
-        AbiOutcomeKind::InternalError => StepResult::InternalError,
-        AbiOutcomeKind::Suspended => unsafe {
-            (engine.services.frame.reject_suspension)(thread, AbiStr::from_str("constructor"));
-            frame_call_failed(engine, thread, caller_func, block_idx, instr_idx, 1)
-        },
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-#[cold]
-#[inline(never)]
-pub(super) unsafe fn exec_vcall_slow(
-    engine: &BaselineEngine,
-    thread: ThreadHandle,
-    module: ModuleHandle,
-    caller_func: FuncHandle,
-    ir: &IrFunction,
-    frame: &mut InterpFrame,
-    block_idx: usize,
-    instr_idx: usize,
-    dst: u32,
-    obj: u32,
-    method: AbiStr,
-    args: AbiU32Span,
-    site_mta: AbiOpaqueSpan,
-    has_forwarded_mta: u8,
-    ic_ptr: *const c_void,
-    linear_offset: u32,
-) -> StepResult {
-    let mut mta_guard_handle: *mut c_void = core::ptr::null_mut();
-    let effective_mta = if has_forwarded_mta != 0 {
-        let mut bound = site_mta;
-        let st = unsafe {
-            (engine.services.object.bind_forwarded_mta)(
-                thread,
-                site_mta,
-                frame.native.method_type_args,
-                frame.recv0_ptr(),
-                &mut mta_guard_handle,
-                &mut bound,
-            )
-        };
-        if st != ComponentStatus::OK {
-            return unsafe {
-                take_exception_or_fatal(engine, thread, caller_func, block_idx, instr_idx, st)
-            };
-        }
-        bound
-    } else {
-        site_mta
-    };
-    let _mta_guard = BoundMtaGuard::new(engine.services.object.drop_bound_mta, mta_guard_handle);
-
-    frame.ensure_reg(dst);
-    let mut callee: FuncHandle = core::ptr::null();
-    let mut this_val = AbiValue::NULL;
-    let rc = unsafe {
-        (engine.services.dispatch.vcall_interp)(
-            &mut frame.native,
-            thread,
-            module,
-            dst,
-            obj,
-            method,
-            args.ptr,
-            args.len,
-            ic_ptr,
-            linear_offset,
-            effective_mta,
-            &mut callee,
-            &mut this_val,
-        )
-    };
-    match rc {
-        0 => StepResult::Continue,
-        2 => unsafe {
-            handle_call_suspended(engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst)
-        },
-        3 => {
-            let Some(target_plan) = (unsafe { engine.plan_of(thread, module, callee) }) else {
-                unsafe {
-                    locate_error(
-                        engine,
-                        thread,
-                        caller_func,
-                        block_idx,
-                        instr_idx,
-                        "failed to prepare VCall target IR",
-                    );
-                }
-                return StepResult::InternalError;
-            };
-            let args_slice = unsafe { args.as_slice() };
-            let outcome = unsafe {
-                exec_function_from_receiver_regs(
-                    engine,
-                    thread,
-                    module,
-                    target_plan,
-                    this_val,
-                    frame.regs(),
-                    args_slice,
-                    effective_mta,
-                    u32::MAX,
-                )
-            };
-            apply_call_outcome(
-                engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst, outcome,
-            )
-        }
-        other => unsafe { frame_call_failed(engine, thread, caller_func, block_idx, instr_idx, other) },
-    }
 }

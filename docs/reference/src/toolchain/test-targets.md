@@ -109,14 +109,14 @@ final_deps = [dependencies]
 
 冲突解决优先级：`[[target]]` > `[<plural>]` > `[dependencies]`（精确覆盖广泛）。
 
-测试或基准的依赖可以用 `path` 指向源码工程或已有的 `.zpkg`。源码工程按合并后的依赖配置构建，并携带传递源码依赖。`z42 test` 和 `z42 bench` 按部署策略把私有预编译包及其所需文件放进所选目标的产物目录，运行时可以直接加载。
+测试或基准的依赖可以用 `path` 指向源码工程或已有的 `.zbin`。源码工程按合并后的依赖配置构建，并携带传递源码依赖。`z42 test` 和 `z42 bench` 按部署策略把私有预编译包及其所需文件放进所选目标的产物目录，运行时可以直接加载。
 
 **Release 产物**：`z42 build`忽略所有 `[tests]`/`[benches]`/`[examples]`/
 `[[test]]`/`[[bench]]`/`[[example]]` 字段；release zpkg 元数据只含 `[dependencies]`。
 
 ## 编译产物布局
 
-默认情况下，`z42 test` 将目标编译到 `artifacts/test-targets/<目标名>/dist/<包名>.test.<目标名>.zpkg`，`z42 bench` 使用 `artifacts/bench-targets/<目标名>/dist/<包名>.bench.<目标名>.zpkg`，`z42 test --examples` 使用 `artifacts/example-targets/<目标名>/dist/<包名>.example.<目标名>.zpkg`。清单配了 `[build] output_dir`、或属于某个 workspace 时，开头的 `artifacts/` 换成 `<output_dir>/tests`（`z42 bench` 是 `<output_dir>/benches`，`z42 test --examples` 是 `<output_dir>/examples`）。`--out-root <目录>` 可以替换这里的产物根。这些目录都在 `z42 clean` 的范围内。生成的 `.zpkg` 可以交给 `z42 test`、`z42 bench` 或 `z42 run` 直接运行。
+默认情况下，`z42 test` 将目标编译到 `artifacts/test-targets/<目标名>/dist/<包名>.test.<目标名>.zbin`，`z42 bench` 使用 `artifacts/bench-targets/<目标名>/dist/<包名>.bench.<目标名>.zbin`，`z42 test --examples` 使用 `artifacts/example-targets/<目标名>/dist/<包名>.example.<目标名>.zbin`。清单配了 `[build] output_dir`、或属于某个 workspace 时，开头的 `artifacts/` 换成 `<output_dir>/tests`（`z42 bench` 是 `<output_dir>/benches`，`z42 test --examples` 是 `<output_dir>/examples`）。`--out-root <目录>` 可以替换这里的产物根。这些目录都在 `z42 clean` 的范围内。生成的 `.zbin` 可以交给 `z42 test`、`z42 bench` 或 `z42 run` 直接运行。
 
 ## 清单校验（构建期，**不是诊断码**）
 

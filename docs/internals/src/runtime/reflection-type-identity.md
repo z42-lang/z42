@@ -110,11 +110,15 @@ VM 向 `MemberInfo` 的单个 `long` 字段写入 handle。反射子类复用 `M
 `==`、`!=`、`Equals(object)` 和 `GetHashCode()`。`Type.Equals(Type)` 将
 `IEquatable` 的强类型比较转到同一套 handle 比较逻辑。handle 在 VM 内有效。
 普通已链接方法从 `FnId` 取得 handle。
-其他成员的结构键保存在 VM 的反射索引（`ReflectionMembers`：单调 `VecDeque` 按 handle 索引，无需反向 `FxHashMap`）中，托管包装被回收后重新物化会拿到原编号。
+其他成员的结构键保存在 VM 的反射索引（`ReflectionMembers`）中，托管包装被回收后重新物化会拿到原编号。
+负句柄按注册顺序严格递减。新成员追加到连续槽区，查询时从编号减去基址即可定位。
+卸载使槽表稀疏时，索引按原顺序压紧存活项。原位成员仍按编号直接访问，
+其余不在连续尾段中的成员在有序编号表中二分查找。
+新成员继续追加，无需为已经失效的历史编号补齐空槽。压紧只改变存储位置，既不更改存活句柄，也不复用失效句柄。
 
 ### 零拷贝 `mmap` `RMET` 元数据直映
 
-`MemberInfo`（12 B `ZpkgMemberHeader`）、`Type`（40 B `ZpkgTypeDef`）、`FieldInfo`（32 B `ZpkgFieldDef`）与 `MethodBase` / `MethodInfo`（32 B `ZpkgMethodDef`）本身就是映射 `.zpkg` 只读 `mmap` `RMET` 表的双平面类（无额外影子结构体）。
+`MemberInfo`（12 B `ZpkgMemberHeader`）、`Type`（40 B `ZpkgTypeDef`）、`FieldInfo`（32 B `ZpkgFieldDef`）与 `MethodBase` / `MethodInfo`（32 B `ZpkgMethodDef`）本身就是映射 `.zbin` 只读 `mmap` `RMET` 表的双平面类（无额外影子结构体）。
 
 - VM 分配反射对象时通过 `RuntimeLoader::find_{type,field,method}_meta_ptr` 解析对应 `RMET` 行首地址，写入 `$native_ptr` 与快速布尔标记 `_hasNativeMeta`。
 - 绑定态下，`Type` 的 `IsAbstract` / `IsSealed` / `IsValueType` / `IsRecord` / `IsInterface` / `IsEnum` / `IsDelegate` / `IsClass` / `IsGenericType` / `IsGenericTypeDefinition` / `Visibility`（含 6 个 C# 派生可见性属性），以及 `FieldInfo` / `MethodBase` / `MethodInfo` 的静态性、可见性与修饰符属性全部直接读取 `mmap` `extern` 字段，热路径 **0 次 FFI**；数组/合成/接口抽象方法等未绑定对象平滑回退到托管槽或私有 `[Native]` 后备。
@@ -140,6 +144,8 @@ VM 向 `MemberInfo` 的单个 `long` 字段写入 handle。反射子类复用 `M
 `MakeGenericMethod` 复制并保留方法实参数组。闭合声明类型保存在成员键中，查询按各组成类型的
 TypeId 恢复 Type。成员包装持有可回收类型实参的程序集依赖，GC 卸载时沿这些依赖保留对应上下文。
 collectible context 回收时移除依赖其程序集或 TypeId 的索引项，对应编号永久退休。
+成员索引在锁内首次发现直接依赖项时才分配位图，按槽位标记所有直接依赖项。
+参数通过宿主句柄查找原槽位，随已标记的宿主一起移除。删除期间标记保持不变，最后再按需压紧槽位。
 
 `MemberInfo.GetAttributes()` 通过统一的 native 入口按 handle 定位声明，再构造本次查询所需的活实例。
 索引引用当前解析后的 zpkg 元数据行，包格式保持兼容。

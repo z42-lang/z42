@@ -3,7 +3,7 @@
 use z42_abi::component::ComponentStatus;
 use z42_rs::engine::layout::NativeFrame;
 use z42_rs::engine::services::PinOpKind;
-use z42_abi::types::{AbiStr, AbiValue, ModuleHandle, ThreadHandle};
+use z42_abi::types::{AbiValue, ModuleHandle, ThreadHandle};
 
 use crate::object::tokens::UNRESOLVED;
 use crate::object::Value;
@@ -182,25 +182,30 @@ pub(super) unsafe extern "C" fn exec_builtin_frame(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) unsafe extern "C" fn call_native(
     thread: ThreadHandle,
     module: ModuleHandle,
-    mod_name: AbiStr,
-    type_name: AbiStr,
-    symbol: AbiStr,
-    regs_ptr: *const AbiValue,
-    regs_len: usize,
-    arg_indices_ptr: *const u32,
-    arg_indices_len: usize,
+    req: *const z42_rs::engine::services::AbiCallNativeReq,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let z42_rs::engine::services::AbiCallNativeReq {
+        mod_name,
+        type_name,
+        symbol,
+        regs_ptr,
+        regs_len,
+        arg_indices_ptr,
+        arg_indices_len,
+    } = *req;
     let provider = unsafe { abi_str(mod_name) }.unwrap_or("<invalid>");
     let ty_name = unsafe { abi_str(type_name) }.unwrap_or("");
     let sym = unsafe { abi_str(symbol) }.unwrap_or("<invalid>");

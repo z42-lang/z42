@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashSet;
 use crate::zpkg::ir::{BasicBlock, Terminator};
 use crate::exec::{current_tier, frames::VmFrame, refresh_tier};
 use std::sync::{Arc, Barrier, atomic::{AtomicUsize, Ordering}};
@@ -16,6 +17,247 @@ fn module(throws: bool) -> Module {
     Module::new(crate::zpkg::image::ModuleData { name: "Engine".into(),
         string_pool: vec![], classes: vec![], func_index: [("Echo".into(), 0)].into_iter().collect() },
         vec![f], Default::default())
+}
+
+#[cfg(feature = "interp")]
+fn sample_plans(engines: &EngineRegistry) -> Arc<AssemblyPlans> {
+    Arc::new(AssemblyPlans {
+        jit: OnceLock::new(),
+        tier: OnceLock::from(Ok(engines.baseline().unwrap().private_tier().unwrap())),
+        module: Arc::new(module(false)),
+    })
+}
+
+#[cfg(feature = "interp")]
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_private_initialization() {
+    let engines = EngineRegistry::with_test_baseline();
+    let module = Arc::new(module(false));
+    let lookup = |id| {
+        let id = AssemblyId(id);
+        let plans = engines.private_plans(id, &module).unwrap();
+        plans.baseline_tier(&engines, id).unwrap();
+        std::hint::black_box(plans)
+    };
+    lookup(1);
+    let start = std::time::Instant::now();
+    for _ in 0..100000 { lookup(1); }
+    println!("hot {}", start.elapsed().as_nanos() / 100000);
+    for (name, workers, shared) in [("cold", 1, false), ("parallel", 4, false), ("shared", 4, true)] {
+        let gate = Barrier::new(workers + 1);
+        let count = 256;
+        let elapsed = std::thread::scope(|scope| {
+            for worker in 0..workers {
+                let gate = &gate;
+                scope.spawn(move || {
+                    gate.wait();
+                    let offset = if shared { 0 } else { worker * count };
+                    for i in 0..count { lookup((offset + i + 2) as u32); }
+                    gate.wait();
+                });
+            }
+            let start = std::time::Instant::now();
+            gate.wait();
+            gate.wait();
+            start.elapsed()
+        });
+        println!("{name} {}", elapsed.as_nanos() / (workers * count) as u128);
+        assert_eq!(engines.private_plan_count(), 1 + count * if shared { 1 } else { workers });
+        engines.reclaim_assembly_plans(&(2..=(count * workers + 1) as u32).map(AssemblyId).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(feature = "interp")]
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_private_plan_table() {
+    // Share one plan to isolate indexing from backend construction and teardown.
+    let engines = EngineRegistry::with_test_baseline();
+    let plan = sample_plans(&engines);
+    for (total, keep, rounds) in [(1, 0, 10000), (4096, 0, 12), (4096, 1, 12), (4096, 2048, 12)] {
+        *engines.private.lock() = Default::default();
+        let dead: HashSet<_> = (keep + 1..=total).map(AssemblyId).collect();
+        let mut cleanup = std::time::Duration::ZERO;
+        let start = std::time::Instant::now();
+        for _ in 0..rounds {
+            {
+                let mut table = engines.private.lock();
+                for id in 1..=total {
+                    table.entry(AssemblyId(id)).or_insert_with(|| plan.clone());
+                }
+            }
+            let before = std::time::Instant::now();
+            engines.reclaim_assembly_plans(&dead);
+            cleanup += before.elapsed();
+            assert_eq!(engines.private_plan_count(), keep as usize);
+        }
+        println!("cycle_{total}_{keep} {}", start.elapsed().as_nanos() / rounds);
+        println!("cleanup_{total}_{keep} {}", cleanup.as_nanos() / rounds);
+        println!("capacity_{total}_{keep} {}", engines.private.lock().capacity());
+    }
+    for total in [1, 4096] {
+        *engines.private.lock() = Default::default();
+        let ids: Vec<_> = (1..=total).map(AssemblyId).collect();
+        let rounds = if total == 1 { 10000 } else { 12 };
+        let start = std::time::Instant::now();
+        for _ in 0..rounds {
+            {
+                let mut table = engines.private.lock();
+                for &id in &ids {
+                    table.entry(id).or_insert_with(|| plan.clone());
+                }
+            }
+            engines.reclaim_assembly_plans(&ids);
+        }
+        println!("clear_{total} {}", start.elapsed().as_nanos() / rounds);
+    }
+}
+
+#[test]
+fn failed_private_creation_allows_retry_without_evicting_a_replacement() {
+    let engines = EngineRegistry::new();
+    let id = AssemblyId(7);
+    let code = Arc::new(module(false));
+    let failed = engines.private_plans(id, &code).unwrap();
+    assert!(failed.baseline_tier(&engines, id).is_err());
+    assert_eq!(engines.private_plan_count(), 0);
+    let old = engines.private_plans(id, &code).unwrap();
+    assert!(!Arc::ptr_eq(&failed, &old));
+    engines.reclaim_assembly_plans(&[id]);
+    let replacement = engines.private_plans(id, &code).unwrap();
+    assert!(old.baseline_tier(&engines, id).is_err());
+    assert!(Arc::ptr_eq(&replacement, &engines.private_plans(id, &code).unwrap()));
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn private_creation_shares_one_tier_and_never_republishes_a_detached_slot() {
+    let engines = EngineRegistry::with_test_baseline();
+    let code = Arc::new(module(false));
+    let id = AssemblyId(9);
+    let old = engines.private_plans(id, &code).unwrap();
+    assert!(engines.private_plans(id, &Arc::new(module(false))).is_err());
+    engines.reclaim_assembly_plans(&[id]);
+    old.baseline_tier(&engines, id).unwrap();
+    assert_eq!(engines.private_plan_count(), 0);
+
+    let gate = Barrier::new(4);
+    std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..4).map(|_| scope.spawn(|| {
+            gate.wait();
+            let plans = engines.private_plans(id, &code).unwrap();
+            plans.baseline_tier(&engines, id).unwrap();
+            plans
+        })).collect();
+        let current = engines.private_plans(id, &code).unwrap();
+        for call in calls {
+            assert!(Arc::ptr_eq(&call.join().unwrap(), &current));
+        }
+        assert!(!Arc::ptr_eq(&current, &old));
+        assert!(current.tier.get().is_some_and(Result::is_ok));
+    });
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn private_plan_cleanup_shrinks_sparse_tables_and_keeps_active_calls_alive() {
+    let engines = EngineRegistry::with_test_baseline();
+    let keep = sample_plans(&engines);
+    let running = sample_plans(&engines);
+    let weak = Arc::downgrade(&running);
+    let ids: Vec<_> = (2..=4096).map(AssemblyId).collect();
+    {
+        let mut table = engines.private.lock();
+        table.insert(AssemblyId(1), keep.clone());
+        for &id in &ids {
+            table.insert(id, running.clone());
+        }
+        assert!(table.capacity() >= 4096);
+    }
+    engines.reclaim_assembly_plans(&ids);
+    {
+        let table = engines.private.lock();
+        assert_eq!(table.len(), 1);
+        assert!(table.capacity() < 1024);
+        assert!(Arc::ptr_eq(&keep, &table[&AssemblyId(1)]));
+    }
+    assert_eq!(Arc::strong_count(&running), 1);
+    drop(running);
+    assert!(weak.upgrade().is_none());
+    engines.reclaim_assembly_plans(&[AssemblyId(1), AssemblyId(1), AssemblyId(99)]);
+    assert_eq!(engines.private_plan_count(), 0);
+    engines.private.lock().extend(ids.iter().map(|&id| (id, keep.clone())));
+    engines.reclaim_assembly_plans(&ids);
+    assert_eq!(engines.private.lock().capacity(), 0);
+}
+
+#[cfg(feature = "interp")]
+fn private_echo(id: AssemblyId) -> Arc<Module> {
+    let mut code = module(false);
+    code.prepare_private_statics(id);
+    Arc::new(code)
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn nested_private_call_stays_on_active_plans_after_cleanup() {
+    let ctx = VmContext::new();
+    let engines = &ctx.core().exec().engines;
+    let id = AssemblyId(41);
+    let code = private_echo(id);
+    let active = engines.private_plans(id, &code).unwrap();
+    active.baseline_tier(engines, id).unwrap();
+    let echo = || returned(invoke(&ctx, &code, &code.functions[0], &[Value::I64(17)]));
+    ctx.exec().with_execution_context(Some((id, &active)), None, || {
+        assert_eq!(echo(), Value::I64(17));
+        std::thread::scope(|scope| {
+            scope.spawn(|| engines.reclaim_assembly_plans(&[id])).join().unwrap();
+        });
+        assert_eq!(echo(), Value::I64(17));
+        assert_eq!(engines.private_plan_count(), 0);
+        let next = std::thread::scope(|scope| {
+            scope.spawn(|| engines.private_plans(id, &code).unwrap()).join().unwrap()
+        });
+        assert!(!Arc::ptr_eq(&active, &next));
+        let host = module(false);
+        assert_eq!(returned(invoke(&ctx, &host, &host.functions[0], &[Value::I64(9)])), Value::I64(9));
+        let other = AssemblyId(42);
+        let mut throwing = module(true);
+        throwing.prepare_private_statics(other);
+        let thrown = engines.invoke_private(&ctx, other, &Arc::new(throwing), 0, &[Value::I64(8)]).unwrap();
+        assert!(matches!(thrown, ExecOutcome::Thrown(Value::I64(8))));
+        assert_eq!(ctx.exec().private_assembly(), id);
+        assert!(Arc::ptr_eq(&active, &ctx.exec().active_private_plans().unwrap()));
+        assert_eq!(echo(), Value::I64(17));
+        assert!(next.tier.get().is_none(), "nested call initialized the replacement tier");
+    });
+    assert_eq!(ctx.exec().private_assembly(), AssemblyId(0));
+    assert!(ctx.exec().active_private_plans().is_none());
+    assert_eq!(Arc::strong_count(&active), 1);
+}
+
+#[cfg(feature = "interp")]
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_nested_private_call() {
+    let ctx = VmContext::new();
+    let engines = &ctx.core().exec().engines;
+    let id = AssemblyId(41);
+    let code = private_echo(id);
+    let args = [Value::I64(17)];
+    let enter = || returned(engines.invoke_private(&ctx, id, &code, 0, &args));
+    let nested = || returned(invoke(&ctx, &code, &code.functions[0], &args));
+    let measure = |name: &str, call: &dyn Fn() -> Value| {
+        assert_eq!(call(), args[0]);
+        let start = std::time::Instant::now();
+        for _ in 0..20000 { std::hint::black_box(call()); }
+        println!("{name} {}", start.elapsed().as_nanos() / 20000);
+    };
+    measure("entry", &enter);
+    let active = engines.private_plans(id, &code).unwrap();
+    ctx.exec().with_execution_context(Some((id, &active)), None, || measure("nested", &nested));
+    drop(active);
 }
 
 fn returned(result: Result<ExecOutcome>) -> Value {
@@ -86,19 +328,19 @@ fn tier_registry_race_publishes_one_owner_and_reclaims_losers() {
 #[test]
 fn worker_contexts_share_their_vm_tier_and_refresh_only_at_entry() {
     let a = VmContext::new(); let b = VmContext::new();
-    let worker = VmContext::new_with_core(a.core.clone());
+    let worker = VmContext::new_with_core(a.core_arc());
     assert!(current_tier(&a).is_none());
     assert!(current_tier(&b).is_none());
     assert!(current_tier(&worker).is_none());
     let backend = ProbeTier { id: 5, dropped: Arc::new(AtomicUsize::new(0)) };
-    assert!(a.core.exec().engines.install_tier(ActiveTier::new(backend)).is_ok());
-    assert!(b.core.exec().engines.tier().is_none());
+    assert!(a.core().exec().engines.install_tier(ActiveTier::new(backend)).is_ok());
+    assert!(b.core().exec().engines.tier().is_none());
     refresh_tier(&a);
     refresh_tier(&b);
     assert!(current_tier(&b).is_none());
     #[cfg(feature = "jit")]
     assert!(current_tier(&worker).is_none(), "pre-existing context refreshes at its bottom frame push");
-    let core = a.core.clone();
+    let core = a.core_arc();
     let id = std::thread::spawn(move || {
         let ctx = VmContext::new_with_core(core);
         current_tier(&ctx).unwrap().backend::<ProbeTier>().unwrap().id
@@ -181,6 +423,62 @@ mod collectible_alc_jit_tests {
         };
         let (api, instance) = ctx.core().exec().engines.optimizing_factory().expect("optimizing factory");
         let _ = (api, instance, cfg);
+    }
+
+    #[test]
+    fn private_promotion_reclaims_the_owning_baseline_only() {
+        let ctx = VmContext::new();
+        bind_jit(&ctx, 0);
+        let exec = ctx.core().exec();
+        let engines = &exec.engines;
+        let id = AssemblyId(42);
+        let mut plugin = private_add_module("Plugin", 37);
+        Arc::get_mut(&mut plugin).unwrap().prepare_private_statics(id);
+        let plans = engines.private_plans(id, &plugin).unwrap();
+        let baseline = plans.baseline_tier(engines, id).unwrap();
+        let func = &plugin.functions[0];
+        let args = &[Value::I64(5)];
+        let fallback = || ctx.exec().with_execution_context(Some((id, &plans)), None, || {
+            returned(baseline.invoke(&ctx, &plugin, func, CallArgs::Values(args), &[]))
+        });
+        assert_eq!(fallback(), Value::I64(42));
+        let jit = plans.optimizing_tier(engines, &ctx).unwrap();
+        ctx.exec().with_execution_context(Some((id, &plans)), Some(jit), || {
+            let opt = jit.backend::<OptimizingTier>().unwrap();
+            assert_eq!(returned(opt.invoke_entry(&ctx, &plugin, func, args)), Value::I64(42));
+        });
+        assert_eq!(exec.pending_plan_reclaim_len(), 1);
+        assert_eq!(exec.reclaim_inactive_plans(&[func as *const Function as usize]), 0);
+        assert!(exec.has_pending_plan_reclaim());
+        // ClearCaches may replace the slot while the original call still holds it.
+        engines.reclaim_assembly_plans(&[id]);
+        let replacement = engines.private_plans(id, &plugin).unwrap();
+        let other = replacement.baseline_tier(engines, id).unwrap();
+        ctx.exec().with_execution_context(Some((id, &replacement)), None, || {
+            assert_eq!(returned(other.invoke(&ctx, &plugin, func, CallArgs::Values(args), &[])), Value::I64(42));
+        });
+        ctx.heap().force_collect();
+        assert_eq!(exec.pending_plan_reclaim_len(), 0);
+        assert_eq!(exec.reclaimed_plan_count(), 1);
+        let ir_id = func.lowered_ir.get().unwrap().ir_id();
+        assert_eq!(other.reclaim_plans(&[ir_id]), 1);
+        assert_eq!(fallback(), Value::I64(42));
+    }
+
+    #[test]
+    fn private_promotion_does_not_pin_unloaded_plans() {
+        let ctx = VmContext::new();
+        let exec = ctx.core().exec();
+        let plans = sample_plans(&exec.engines);
+        let weak = Arc::downgrade(&plans);
+        exec.enqueue_private_reclaim(&plans, 1, 1);
+        exec.enqueue_private_reclaim(&plans, 1, 1);
+        exec.enqueue_plan_reclaim(2, 1);
+        assert_eq!(exec.pending_plan_reclaim_len(), 2);
+        drop(plans);
+        assert!(weak.upgrade().is_none());
+        assert_eq!(exec.reclaim_inactive_plans(&[1]), 0);
+        assert!(!exec.has_pending_plan_reclaim());
     }
 
     #[test]

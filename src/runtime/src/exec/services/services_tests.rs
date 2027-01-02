@@ -143,23 +143,21 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
     let arr_svc = unsafe { &*lookup(ArrayService::ID, ArrayService::VERSION).unwrap().cast::<ArrayService>() };
     let mut arr = AbiValue::NULL;
     let mut frame_id = 0u32;
+    let arr_req = z42_rs::engine::services::AbiArrayNewReq {
+        size_val: AbiValue::from_i64(3),
+        elem_tag: type_tag::I64,
+        stack_alloc: 0,
+        tp_kind: 0,
+        _pad: 0,
+        tp_index: -1,
+        frame_id_ptr: &mut frame_id,
+        elem_type_raw: ElemType::empty().as_raw().cast(),
+        owner: AbiStr::EMPTY,
+        mta: AbiOpaqueSpan::EMPTY,
+        recv0: core::ptr::null(),
+    };
     assert_eq!(
-        unsafe {
-            (arr_svc.array_new)(
-                thread,
-                AbiValue::from_i64(3),
-                type_tag::I64,
-                0,
-                &mut frame_id,
-                ElemType::empty().as_raw().cast(),
-                -1,
-                0,
-                AbiStr::EMPTY,
-                AbiOpaqueSpan::EMPTY,
-                core::ptr::null(),
-                &mut arr,
-            )
-        },
+        unsafe { (arr_svc.array_new)(thread, &arr_req, &mut arr) },
         ComponentStatus::OK
     );
     let mut len = 0i64;

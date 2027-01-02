@@ -2,7 +2,7 @@
 
 ## 职责
 编译期 **IR → IR 优化管线**：常量折叠 / 复制传播 / CSE / LICM / 内联 / 逃逸分析栈上分配与局部数组标量替换 / 循环内分配复用 /
-死分支消除 / 纯函数推断，以及决定开哪些优化的具名位集 `Opt`。只依赖 IR 模型（`z42.package`），不碰语法树、
+死分支消除 / 纯函数推断，以及决定开哪些优化的具名位集 `Opt`。只依赖 IR 模型（`z42.binary`），不碰语法树、
 符号表或 Bound 树——输入输出都是 `IrModule`。
 
 **不做**：Bound 树 → IR 的代码生成（[`z42c.emission`](../z42c.emission/README.md) 的 `IrGen`）；
@@ -43,7 +43,7 @@
 ## 核心文件
 | 文件 | 职责 |
 |---|---|
-| `src/Analysis/IrOptInfo.z42` | **IR 优化基石**：逐 opcode 的写寄存器 `DstId`/`AddDef` / 读寄存器 `AddReads`+`AddTermReads`（经 z42.package 统一操作数接口 `DefReg`/`ReadAt`/`ReadReg` 枚举）/ **读操作数重写 `ReplaceReads`+`ReplaceTermReads`**（按 remap 改写读操作数，供 use-site copy-prop / CSE 复用）/ **CSE value-number `CseKey`+`DstReg`**（单赋值常量与纯计算 op 的 value-number key + dst 提取）/ 可删性 `IsPure`（白名单，未知 opcode 保留）/ retarget `SetDst`（copy-prop）/ `TryConstFold`（分离恒等转换、整数双常量求值、比较和单常量恒等式，先检查操作数和结果类型） |
+| `src/Analysis/IrOptInfo.z42` | **IR 优化基石**：逐 opcode 的写寄存器 `DstId`/`AddDef` / 读寄存器 `AddReads`+`AddTermReads`（经 z42.binary 统一操作数接口 `DefReg`/`ReadAt`/`ReadReg` 枚举）/ **读操作数重写 `ReplaceReads`+`ReplaceTermReads`**（按 remap 改写读操作数，供 use-site copy-prop / CSE 复用）/ **CSE value-number `CseKey`+`DstReg`**（单赋值常量与纯计算 op 的 value-number key + dst 提取）/ 可删性 `IsPure`（白名单，未知 opcode 保留）/ retarget `SetDst`（copy-prop）/ `TryConstFold`（分离恒等转换、整数双常量求值、比较和单常量恒等式，先检查操作数和结果类型） |
 | `src/Passes/OptSet.z42` | **可独立开关的具名优化位集**（`Opt` static class）：`ConstFold=1/CopyProp=2/Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/PureCall=512/DeadBranch=1024/Devirt=2048/CompactRegs=4096/LoopRotate=8192/All=16383`、`KnownNames` + `Has`/`ByName`/`ProfileDefault(isRelease)`（debug=None/-O0、release=All）/`Resolve`（CLI>toml>profile）|
 | `src/Transform/IrLoopRotate.z42` | 在循环不变量与循环分配复用外提后，将具有干净 pre-header 的顶测纯条件自然循环旋转为底测循环，并合并可达单前驱无条件跳转链。 |
 | `src/Analysis/IrIntegerTemps.z42` | 按生存区间规划整数一元及二元运算的临时槽，固定调试局部变量。 |
@@ -66,6 +66,8 @@
 | `src/Analysis/IrEscapeAnalysis.z42` | **逃逸分析栈上分配 pass**（`Opt.StackAlloc`，入 All）：CFG-free 流不敏感 may-escape 过近似——`ComputeEscapedRegs(m,f,table)`（Pass A 角色感知逃逸汇点规则表 `_markEscaping` 入种子 + `IrSuspendLiveness` 跨挂起活跃寄存器标逃逸 + Pass B copy 传递闭包）。**跨过程摘要**：`CallInstr`(args[i]→槽 i)/`ObjNew`(args[i]→ctor 槽 i+1) 实参按 `ParamEscapeTable` 逐判；VCall/CallIndirect/builtin/闭包/跨包保守全标。对象合格前提 = ctor 摘要槽 0 不逃逸（原 `_ctorLeaksThis` 并入）。不逃逸+单赋值 `ObjNew`/`ArrayNew`/`ArrayNewLit`→`StackAlloc=true`。见 book escape-analysis-stack-alloc |
 | `src/Analysis/IrSuspendLiveness.z42` | **异步挂起位点反向活跃与效应屏障**：结合 `IrNoSuspendTable` 对含 `__await_task`、可挂起内建或潜在挂起调用的函数按 CFG + 异常表（`IrExcEntry`）求反向活跃不动点，把跨挂起存活的寄存器标入逃逸集（经 `IrEscapeSummary` 自动传导到调用方），并为 `IrLoopAllocReuse`、`IrLicm`、`_passCse` 提供统一挂起屏障判据 |
 | `src/Analysis/IrNoSuspendTable.z42` | **静态不挂起分析与跨包反极性打标**：计算模块内具体函数的静态不挂起不动点，融合导入包的 `ImportedStaticNoSuspend` 证明，并在包编译期（`ComputeAndStamp`）对未能证明不挂起且未标 `$InferredAsync`/`NoInlining` 的具体函数打 `$MaySuspendIr` 哨兵 |
+| `src/Analysis/IrStructReadOnlyTable.z42` | **跨过程只读 struct 物理形参推断与打标**：对静态不挂起的非虚具体函数按单调不动点证明仅发生只读访问的物理参数槽，并在包编译期追加 `$ReadOnlyParam` 跨包摘要哨兵 |
+| `src/Transform/IrStructParamAlias.z42` | **只读 struct 按值传参零拷贝别名替换**（`Opt.CopyProp`）：对静态不挂起 callee 的已证只读物理形参槽，在源 struct 为当前帧独立分配或未修改形参且无别名改写时消除调用前 `StructAlloc` + `StructCopy` |
 | `src/Analysis/IrLoopUtil.z42` | **自然循环分析共享机件**（供 IrLicm + IrLoopAllocReuse）：`LoopCfg`（后继/稀疏前驱/支配）+ `BuildCfg`（<2 块 / 有异常表 → null）+ `BuildCfgWithExceptions`（计入 `[TryStart, TryEnd) -> CatchLabel` 异常隐式边）+ `Headers`（回边目标）+ `LoopBody`（并同 header 多回边体）+ `CleanPreheader`（唯一循环外 `br h` 前驱）+ `BlockIdx`。≥128 块时建立 first-wins 标签索引，小函数保留直接扫描 |
 | `src/Transform/IrLicm.z42` | **循环不变量外提 pass**（`Opt.Licm`，入 All）：CFG/循环机件复用 `IrLoopUtil` + 不变量（IsPure + 非参数单赋值 dst + 输入在循环外定义或已判定外提）+ 外提。`ExcCount>0` 时经 `BuildCfgWithExceptions` 仅外提 `IsPure` 不变量；`ExcCount==0` 时另含 `_isHoistableReadonlyFget`（`Opt.ReadonlyLoad` 门控）与 `_isHoistablePureCall`（`Opt.PureCall` 门控）。见 book optimization-pipeline |
 | `src/Verification/LoopReuseSafety.z42` | 对象、定长数组和数组字面量的循环复用资格检查，读取当前 IR 和分析结果，检查迭代内使用、构造器字段先写后读和数组重新初始化条件 |
@@ -84,7 +86,7 @@
 | `src/Transform/IrInline.z42` | **函数内联 pass**（`Opt.Inline`）：模块级（`Run`）与整包装配期跨 CU 写时复制（`RunPackage`）逐 caller 展开合格直接调用点。curated 集覆盖常量、拷贝、算术/比较/位·一元/转换、字段与具体值类型（`struct_alloc`/`struct_copy`/`struct_fget_prim`/`struct_fset_prim` 含 `sret` 返回槽）、数组、字符串与具体目标 `is_instance`·`as_cast`；支持 `[MethodImpl(AggressiveInlining)]` 扩展阈值与 `IrInlineRef` 同块局部 `LoadLocalAddr` `ref` 消除。 |
 
 ## 依赖关系
-`z42.package`（IR 模型 `Z42.IR`；常量折叠复用 `NumericLiteral.ParseInteger` 的权威字面量解析）。
+`z42.binary`（IR 模型 `Z42.IR`；常量折叠复用 `NumericLiteral.ParseInteger` 的权威字面量解析）。
 被依赖：`z42c.emission`（`IrGen` 调管线、`Opt` 供 devirt 门控）、`z42c.pipeline`（`ManifestKnobs` / `PackageCompile` 解析开关）、
 `z42c.driver`（`--opt` / `--no-opt` / `--opt-all`）。
 

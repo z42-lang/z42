@@ -16,7 +16,7 @@
 ```
 
 `kind = "exe"` 和 `pack = true` 让工程构建出包含入口的单文件应用包。`bundle_id` 是 iOS 应用的标识，`app_id` 是 Android 应用的标识。两处 `display_name` 设置显示名称。
-导出的 Android 工程把应用和所需的包放在 `app/src/main/assets/`。iOS 工程把应用放在源码目录下，依赖放在同级的 `libs/`。两端都包含运行时启动必需的 `z42.core.zpkg`。添加或删除依赖后，可再次导出到同一目录。工具会更新应用包和未修改的模板，保留你编辑过的源文件。
+导出的 Android 工程把应用和所需的包放在 `app/src/main/assets/`。iOS 工程把应用放在源码目录下，依赖放在同级的 `libs/`。两端都包含运行时启动必需的 `z42.core.zbin`。添加或删除依赖后，可再次导出到同一目录。工具会更新应用包和未修改的模板，保留你编辑过的源文件。
 
 下面以 nightly SDK 为例。使用其他发行版时，将命令里的 `nightly` 改为对应版本。`z42 workload install` 会下载相应平台的运行时。
 

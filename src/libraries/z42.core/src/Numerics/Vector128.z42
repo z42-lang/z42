@@ -1,0 +1,658 @@
+namespace Std.Numerics;
+using Std.Buffers;
+
+/// 128 位（16 字节）可移植 SIMD 向量值类型。
+///
+/// 内部以两个小端 64 位车道（`LowerBits` 对应字节 0..7，`UpperBits` 对应字节 8..15）承载
+/// 16×8 位、4×32 位或 2×64 位标量车道，在解释器与 Cranelift JIT 下产出逐位一致的结果。
+[StructLayout(LayoutKind.Sequential)]
+public readonly struct Vector128<T> {
+    internal readonly ulong _lo;
+    internal readonly ulong _hi;
+
+    internal Vector128(ulong lo, ulong hi) {
+        this._lo = lo;
+        this._hi = hi;
+    }
+
+    /// 全零 128 位向量。
+    public static Vector128<T> Zero {
+        get { return new Vector128<T>((ulong)0, (ulong)0); }
+    }
+
+    /// 所有位均为 1 的 128 位向量。
+    public static Vector128<T> AllBitsSet {
+        get { return new Vector128<T>((ulong)(-1L), (ulong)(-1L)); }
+    }
+
+    /// 低 64 位原始位模式（小端字节 0..7）。
+    public ulong LowerBits { get { return this._lo; } }
+
+    /// 高 64 位原始位模式（小端字节 8..15）。
+    public ulong UpperBits { get { return this._hi; } }
+
+    /// 按位重解释为另一元素类型的 128 位向量（零拷贝）。
+    public Vector128<U> As<U>() {
+        return new Vector128<U>(this._lo, this._hi);
+    }
+
+    /// 按位重解释为 `Vector128<byte>`。
+    public Vector128<byte> AsByte() { return new Vector128<byte>(this._lo, this._hi); }
+    /// 按位重解释为 `Vector128<int>`。
+    public Vector128<int> AsInt32() { return new Vector128<int>(this._lo, this._hi); }
+    /// 按位重解释为 `Vector128<uint>`。
+    public Vector128<uint> AsUInt32() { return new Vector128<uint>(this._lo, this._hi); }
+    /// 按位重解释为 `Vector128<long>`。
+    public Vector128<long> AsInt64() { return new Vector128<long>(this._lo, this._hi); }
+    /// 按位重解释为 `Vector128<ulong>`。
+    public Vector128<ulong> AsUInt64() { return new Vector128<ulong>(this._lo, this._hi); }
+    /// 按位重解释为 `Vector128<double>`。
+    public Vector128<double> AsDouble() { return new Vector128<double>(this._lo, this._hi); }
+
+    /// 按 128 位原始位模式判断两个向量是否逐位相等。
+    public bool Equals(Vector128<T> other) {
+        return this._lo == other._lo && this._hi == other._hi;
+    }
+
+    /// 返回 128 位向量的哈希码。
+    public int GetHashCode() {
+        ulong x = this._lo ^ BitOperations.RotateLeft(this._hi, 31);
+        return (int)(x ^ (x >> 32));
+    }
+}
+
+/// `Vector128<T>` 的静态构造、加载存储与 128 位车道运算原语。
+public static class Vector128 {
+    [Native("__simd128_movemask8")]
+    private static extern uint _movemask8(ulong lo, ulong hi);
+
+    [Native("__simd128_add8")]
+    private static extern ulong _add8(ulong a, ulong b);
+
+    [Native("__simd128_sub8")]
+    private static extern ulong _sub8(ulong a, ulong b);
+
+    [Native("__simd128_cmpeq8")]
+    private static extern ulong _cmpeq8(ulong a, ulong b);
+
+    [Native("__simd128_cmplt_u8")]
+    private static extern ulong _cmpltU8(ulong a, ulong b);
+
+    [Native("__simd128_cmplt_s8")]
+    private static extern ulong _cmpltS8(ulong a, ulong b);
+
+    [Native("__simd128_shl8")]
+    private static extern ulong _shl8(ulong a, int count);
+
+    [Native("__simd128_shr_u8")]
+    private static extern ulong _shrU8(ulong a, int count);
+
+    [Native("__simd128_shuffle8")]
+    private static extern ulong _shuffle8(ulong vLo, ulong vHi, ulong idxHalf);
+
+    [Native("__simd128_add32")]
+    private static extern ulong _add32(ulong a, ulong b);
+
+    [Native("__simd128_sub32")]
+    private static extern ulong _sub32(ulong a, ulong b);
+
+    [Native("__simd128_mul32")]
+    private static extern ulong _mul32(ulong a, ulong b);
+
+    [Native("__simd128_cmpeq32")]
+    private static extern ulong _cmpeq32(ulong a, ulong b);
+
+    [Native("__simd128_cmplt_s32")]
+    private static extern ulong _cmpltS32(ulong a, ulong b);
+
+    [Native("__simd128_cmplt_u32")]
+    private static extern ulong _cmpltU32(ulong a, ulong b);
+
+    [Native("__simd128_shl32")]
+    private static extern ulong _shl32(ulong a, int count);
+
+    [Native("__simd128_shr_u32")]
+    private static extern ulong _shrU32(ulong a, int count);
+
+    // ── Broadcast & Lane Creation ────────────────────────────────────────────
+
+    /// 将单字节广播到全部 16 个字节车道。
+    public static Vector128<byte> Create(byte value) {
+        ulong u = (ulong)((ulong)value * (ulong)0x0101010101010101L);
+        return new Vector128<byte>(u, u);
+    }
+
+    /// 将 32 位有符号整数广播到全部 4 个车道。
+    public static Vector128<int> Create(int value) {
+        ulong lo = (ulong)(uint)value;
+        ulong u = (ulong)(lo | (lo << 32));
+        return new Vector128<int>(u, u);
+    }
+
+    /// 将 32 位无符号整数广播到全部 4 个车道。
+    public static Vector128<uint> Create(uint value) {
+        ulong lo = (ulong)value;
+        ulong u = (ulong)(lo | (lo << 32));
+        return new Vector128<uint>(u, u);
+    }
+
+    /// 将 64 位有符号整数广播到全部 2 个车道。
+    public static Vector128<long> Create(long value) {
+        return new Vector128<long>((ulong)value, (ulong)value);
+    }
+
+    /// 将 64 位无符号整数广播到全部 2 个车道。
+    public static Vector128<ulong> Create(ulong value) {
+        return new Vector128<ulong>(value, value);
+    }
+
+    /// 将双精度浮点数广播到全部 2 个车道。
+    public static Vector128<double> Create(double value) {
+        ulong bits = (ulong)BitConverter.DoubleToBits(value);
+        return new Vector128<double>(bits, bits);
+    }
+
+    /// 以两个 64 位无符号整数构造 `Vector128<ulong>`（`e0` 在低车道，`e1` 在高车道）。
+    public static Vector128<ulong> Create(ulong e0, ulong e1) {
+        return new Vector128<ulong>(e0, e1);
+    }
+
+    /// 以两个 64 位有符号整数构造 `Vector128<long>`。
+    public static Vector128<long> Create(long e0, long e1) {
+        return new Vector128<long>((ulong)e0, (ulong)e1);
+    }
+
+    /// 以两个双精度浮点数构造 `Vector128<double>`。
+    public static Vector128<double> Create(double e0, double e1) {
+        return new Vector128<double>((ulong)BitConverter.DoubleToBits(e0), (ulong)BitConverter.DoubleToBits(e1));
+    }
+
+    /// 以四个 32 位有符号整数构造 `Vector128<int>`。
+    public static Vector128<int> Create(int e0, int e1, int e2, int e3) {
+        ulong lo = (ulong)((ulong)(uint)e0 | ((ulong)(uint)e1 << 32));
+        ulong hi = (ulong)((ulong)(uint)e2 | ((ulong)(uint)e3 << 32));
+        return new Vector128<int>(lo, hi);
+    }
+
+    /// 以四个 32 位无符号整数构造 `Vector128<uint>`。
+    public static Vector128<uint> Create(uint e0, uint e1, uint e2, uint e3) {
+        ulong lo = (ulong)((ulong)e0 | ((ulong)e1 << 32));
+        ulong hi = (ulong)((ulong)e2 | ((ulong)e3 << 32));
+        return new Vector128<uint>(lo, hi);
+    }
+
+    /// 以 16 个字节构造 `Vector128<byte>`。
+    public static Vector128<byte> Create(
+        byte e0, byte e1, byte e2, byte e3, byte e4, byte e5, byte e6, byte e7,
+        byte e8, byte e9, byte e10, byte e11, byte e12, byte e13, byte e14, byte e15
+    ) {
+        ulong lo = (ulong)((ulong)e0
+            | ((ulong)e1 << 8)
+            | ((ulong)e2 << 16)
+            | ((ulong)e3 << 24)
+            | ((ulong)e4 << 32)
+            | ((ulong)e5 << 40)
+            | ((ulong)e6 << 48)
+            | ((ulong)e7 << 56));
+        ulong hi = (ulong)((ulong)e8
+            | ((ulong)e9 << 8)
+            | ((ulong)e10 << 16)
+            | ((ulong)e11 << 24)
+            | ((ulong)e12 << 32)
+            | ((ulong)e13 << 40)
+            | ((ulong)e14 << 48)
+            | ((ulong)e15 << 56));
+        return new Vector128<byte>(lo, hi);
+    }
+
+    // ── Load & Store ─────────────────────────────────────────────────────────
+
+    /// 从 `source[byteOffset..byteOffset+16)` 加载 16 字节向量。
+    public static Vector128<byte> Load(byte[] source, int byteOffset) {
+        if (source == null) throw new ArgumentNullException("source");
+        if (byteOffset < 0 || byteOffset > source.Length - 16) throw new ArgumentOutOfRangeException("byteOffset");
+        ulong lo = BinaryPrimitives.ReadUInt64LittleEndian(source, byteOffset);
+        ulong hi = BinaryPrimitives.ReadUInt64LittleEndian(source, byteOffset + 8);
+        return new Vector128<byte>(lo, hi);
+    }
+
+    /// 从只读字节视图前 16 字节加载向量（长度不足 16 抛 `ArgumentOutOfRangeException`）。
+    public static Vector128<byte> Load(ReadOnlySpan<byte> source) {
+        if (source.Length < 16) throw new ArgumentOutOfRangeException("source");
+        byte[] arr = source.RawArray;
+        if (arr != null) {
+            int off = source.RawStart;
+            return new Vector128<byte>(
+                BinaryPrimitives.ReadUInt64LittleEndian(arr, off),
+                BinaryPrimitives.ReadUInt64LittleEndian(arr, off + 8)
+            );
+        }
+        string? utf8 = source.RawUtf8;
+        if (utf8 != null) {
+            int off = source.RawStart;
+            return new Vector128<byte>(
+                BinaryPrimitives._readUtf8U64Le(utf8, off),
+                BinaryPrimitives._readUtf8U64Le(utf8, off + 8)
+            );
+        }
+        return new Vector128<byte>(
+            BinaryPrimitives.ReadUInt64LittleEndian(source),
+            BinaryPrimitives.ReadUInt64LittleEndian(source.Slice(8))
+        );
+    }
+
+    /// 直接从字符串底层 UTF-8 存储的 `byteOffset..byteOffset+16` 零拷贝加载 16 字节向量。
+    public static Vector128<byte> LoadUtf8(string source, int byteOffset) {
+        if (source == null) throw new ArgumentNullException("source");
+        if (byteOffset < 0 || byteOffset > source.ByteLength - 16) throw new ArgumentOutOfRangeException("byteOffset");
+        ulong lo = BinaryPrimitives._readUtf8U64Le(source, byteOffset);
+        ulong hi = BinaryPrimitives._readUtf8U64Le(source, byteOffset + 8);
+        return new Vector128<byte>(lo, hi);
+    }
+
+    /// 将 16 字节向量写入 `destination[byteOffset..byteOffset+16)`。
+    public static void Store(Vector128<byte> vector, byte[] destination, int byteOffset) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        if (byteOffset < 0 || byteOffset > destination.Length - 16) throw new ArgumentOutOfRangeException("byteOffset");
+        BinaryPrimitives.WriteUInt64LittleEndian(destination, byteOffset, vector._lo);
+        BinaryPrimitives.WriteUInt64LittleEndian(destination, byteOffset + 8, vector._hi);
+    }
+
+    /// 将 16 字节向量写入可写字节视图前 16 字节。
+    public static void Store(Vector128<byte> vector, Span<byte> destination) {
+        if (destination.Length < 16) throw new ArgumentOutOfRangeException("destination");
+        byte[] arr = destination.RawArray;
+        if (arr != null) {
+            int off = destination.RawStart;
+            BinaryPrimitives.WriteUInt64LittleEndian(arr, off, vector._lo);
+            BinaryPrimitives.WriteUInt64LittleEndian(arr, off + 8, vector._hi);
+            return;
+        }
+        BinaryPrimitives.WriteUInt64LittleEndian(destination, vector._lo);
+        BinaryPrimitives.WriteUInt64LittleEndian(destination.Slice(8), vector._hi);
+    }
+
+    // ── Bitwise Operations ───────────────────────────────────────────────────
+
+    /// 按位与（`left & right`）。
+    public static Vector128<T> BitwiseAnd<T>(Vector128<T> left, Vector128<T> right) {
+        return new Vector128<T>((ulong)(left._lo & right._lo), (ulong)(left._hi & right._hi));
+    }
+
+    /// 按位或（`left | right`）。
+    public static Vector128<T> BitwiseOr<T>(Vector128<T> left, Vector128<T> right) {
+        return new Vector128<T>((ulong)(left._lo | right._lo), (ulong)(left._hi | right._hi));
+    }
+
+    /// 按位异或（`left ^ right`）。
+    public static Vector128<T> Xor<T>(Vector128<T> left, Vector128<T> right) {
+        return new Vector128<T>((ulong)(left._lo ^ right._lo), (ulong)(left._hi ^ right._hi));
+    }
+
+    /// 按位取反（`~vector`）。
+    public static Vector128<T> OnesComplement<T>(Vector128<T> vector) {
+        return new Vector128<T>((ulong)(~vector._lo), (ulong)(~vector._hi));
+    }
+
+    /// 按位与非（`left & ~right`）。
+    public static Vector128<T> AndNot<T>(Vector128<T> left, Vector128<T> right) {
+        return new Vector128<T>((ulong)(left._lo & (~right._lo)), (ulong)(left._hi & (~right._hi)));
+    }
+
+    /// 按位掩码选择（`(condition & left) | (~condition & right)`）。
+    public static Vector128<T> ConditionalSelect<T>(Vector128<T> condition, Vector128<T> left, Vector128<T> right) {
+        ulong lo = (ulong)((condition._lo & left._lo) | ((~condition._lo) & right._lo));
+        ulong hi = (ulong)((condition._hi & left._hi) | ((~condition._hi) & right._hi));
+        return new Vector128<T>(lo, hi);
+    }
+
+    // ── ExtractMostSignificantBits (movemask) ────────────────────────────────
+
+    /// 提取 16 个字节车道的最高有效位（bit 7），打包为 16 位无符号掩码（低位对应低索引字节）。
+    public static uint ExtractMostSignificantBits(Vector128<byte> vector) {
+        return Vector128._movemask8(vector._lo, vector._hi);
+    }
+
+    /// 提取 4 个 32 位有符号整数车道的符号位，打包为 4 位掩码。
+    public static uint ExtractMostSignificantBits(Vector128<int> vector) {
+        uint b0 = (uint)((vector._lo >> 31) & (ulong)1);
+        uint b1 = (uint)((vector._lo >> 63) & (ulong)1);
+        uint b2 = (uint)((vector._hi >> 31) & (ulong)1);
+        uint b3 = (uint)((vector._hi >> 63) & (ulong)1);
+        return (uint)(b0 | (b1 << 1) | (b2 << 2) | (b3 << 3));
+    }
+
+    /// 提取 4 个 32 位无符号整数车道的最高位，打包为 4 位掩码。
+    public static uint ExtractMostSignificantBits(Vector128<uint> vector) {
+        return Vector128.ExtractMostSignificantBits(vector.AsInt32());
+    }
+
+    /// 提取 2 个 64 位有符号整数车道的符号位，打包为 2 位掩码。
+    public static uint ExtractMostSignificantBits(Vector128<long> vector) {
+        return (uint)(((vector._lo >> 63) & (ulong)1) | (((vector._hi >> 63) & (ulong)1) << 1));
+    }
+
+    /// 提取 2 个 64 位无符号整数车道的最高位，打包为 2 位掩码。
+    public static uint ExtractMostSignificantBits(Vector128<ulong> vector) {
+        return Vector128.ExtractMostSignificantBits(vector.AsInt64());
+    }
+
+    /// 提取 2 个双精度浮点车道的符号位，打包为 2 位掩码。
+    public static uint ExtractMostSignificantBits(Vector128<double> vector) {
+        return Vector128.ExtractMostSignificantBits(vector.AsInt64());
+    }
+
+    // ── Lane Arithmetic ──────────────────────────────────────────────────────
+
+    /// 16×8 位无符号字节车道回绕加法。
+    public static Vector128<byte> Add(Vector128<byte> left, Vector128<byte> right) {
+        return new Vector128<byte>(Vector128._add8(left._lo, right._lo), Vector128._add8(left._hi, right._hi));
+    }
+
+    /// 4×32 位有符号整数车道回绕加法。
+    public static Vector128<int> Add(Vector128<int> left, Vector128<int> right) {
+        return new Vector128<int>(Vector128._add32(left._lo, right._lo), Vector128._add32(left._hi, right._hi));
+    }
+
+    /// 4×32 位无符号整数车道回绕加法。
+    public static Vector128<uint> Add(Vector128<uint> left, Vector128<uint> right) {
+        return new Vector128<uint>(Vector128._add32(left._lo, right._lo), Vector128._add32(left._hi, right._hi));
+    }
+
+    /// 2×64 位有符号整数车道回绕加法。
+    public static Vector128<long> Add(Vector128<long> left, Vector128<long> right) {
+        return new Vector128<long>((ulong)(left._lo + right._lo), (ulong)(left._hi + right._hi));
+    }
+
+    /// 2×64 位无符号整数车道回绕加法。
+    public static Vector128<ulong> Add(Vector128<ulong> left, Vector128<ulong> right) {
+        return new Vector128<ulong>((ulong)(left._lo + right._lo), (ulong)(left._hi + right._hi));
+    }
+
+    /// 2×64 位双精度浮点车道加法。
+    public static Vector128<double> Add(Vector128<double> left, Vector128<double> right) {
+        double d0 = BitConverter.DoubleFromBits((long)left._lo) + BitConverter.DoubleFromBits((long)right._lo);
+        double d1 = BitConverter.DoubleFromBits((long)left._hi) + BitConverter.DoubleFromBits((long)right._hi);
+        return Vector128.Create(d0, d1);
+    }
+
+    /// 16×8 位无符号字节车道回绕减法。
+    public static Vector128<byte> Subtract(Vector128<byte> left, Vector128<byte> right) {
+        return new Vector128<byte>(Vector128._sub8(left._lo, right._lo), Vector128._sub8(left._hi, right._hi));
+    }
+
+    /// 4×32 位有符号整数车道回绕减法。
+    public static Vector128<int> Subtract(Vector128<int> left, Vector128<int> right) {
+        return new Vector128<int>(Vector128._sub32(left._lo, right._lo), Vector128._sub32(left._hi, right._hi));
+    }
+
+    /// 4×32 位无符号整数车道回绕减法。
+    public static Vector128<uint> Subtract(Vector128<uint> left, Vector128<uint> right) {
+        return new Vector128<uint>(Vector128._sub32(left._lo, right._lo), Vector128._sub32(left._hi, right._hi));
+    }
+
+    /// 2×64 位有符号整数车道回绕减法。
+    public static Vector128<long> Subtract(Vector128<long> left, Vector128<long> right) {
+        return new Vector128<long>((ulong)(left._lo - right._lo), (ulong)(left._hi - right._hi));
+    }
+
+    /// 2×64 位无符号整数车道回绕减法。
+    public static Vector128<ulong> Subtract(Vector128<ulong> left, Vector128<ulong> right) {
+        return new Vector128<ulong>((ulong)(left._lo - right._lo), (ulong)(left._hi - right._hi));
+    }
+
+    /// 2×64 位双精度浮点车道减法。
+    public static Vector128<double> Subtract(Vector128<double> left, Vector128<double> right) {
+        double d0 = BitConverter.DoubleFromBits((long)left._lo) - BitConverter.DoubleFromBits((long)right._lo);
+        double d1 = BitConverter.DoubleFromBits((long)left._hi) - BitConverter.DoubleFromBits((long)right._hi);
+        return Vector128.Create(d0, d1);
+    }
+
+    /// 4×32 位有符号整数车道低 32 位回绕乘法。
+    public static Vector128<int> Multiply(Vector128<int> left, Vector128<int> right) {
+        return new Vector128<int>(Vector128._mul32(left._lo, right._lo), Vector128._mul32(left._hi, right._hi));
+    }
+
+    /// 4×32 位无符号整数车道低 32 位回绕乘法。
+    public static Vector128<uint> Multiply(Vector128<uint> left, Vector128<uint> right) {
+        return new Vector128<uint>(Vector128._mul32(left._lo, right._lo), Vector128._mul32(left._hi, right._hi));
+    }
+
+    /// 2×64 位有符号整数车道低 64 位回绕乘法。
+    public static Vector128<long> Multiply(Vector128<long> left, Vector128<long> right) {
+        return new Vector128<long>((ulong)(left._lo * right._lo), (ulong)(left._hi * right._hi));
+    }
+
+    /// 2×64 位无符号整数车道低 64 位回绕乘法。
+    public static Vector128<ulong> Multiply(Vector128<ulong> left, Vector128<ulong> right) {
+        return new Vector128<ulong>((ulong)(left._lo * right._lo), (ulong)(left._hi * right._hi));
+    }
+
+    /// 2×64 位双精度浮点车道乘法。
+    public static Vector128<double> Multiply(Vector128<double> left, Vector128<double> right) {
+        double d0 = BitConverter.DoubleFromBits((long)left._lo) * BitConverter.DoubleFromBits((long)right._lo);
+        double d1 = BitConverter.DoubleFromBits((long)left._hi) * BitConverter.DoubleFromBits((long)right._hi);
+        return Vector128.Create(d0, d1);
+    }
+
+    // ── Lane Comparisons (true -> all 1s in lane, false -> 0) ───────────────
+
+    /// 逐字节比较相等，相等车道置 `0xFF`，不等置 `0x00`。
+    public static Vector128<byte> Equals(Vector128<byte> left, Vector128<byte> right) {
+        return new Vector128<byte>(Vector128._cmpeq8(left._lo, right._lo), Vector128._cmpeq8(left._hi, right._hi));
+    }
+
+    /// 逐 32 位有符号整数车道比较相等，相等置全 1，不等置 0。
+    public static Vector128<int> Equals(Vector128<int> left, Vector128<int> right) {
+        return new Vector128<int>(Vector128._cmpeq32(left._lo, right._lo), Vector128._cmpeq32(left._hi, right._hi));
+    }
+
+    /// 逐 32 位无符号整数车道比较相等，相等置全 1，不等置 0。
+    public static Vector128<uint> Equals(Vector128<uint> left, Vector128<uint> right) {
+        return new Vector128<uint>(Vector128._cmpeq32(left._lo, right._lo), Vector128._cmpeq32(left._hi, right._hi));
+    }
+
+    /// 逐 64 位有符号整数车道比较相等，相等置全 1，不等置 0。
+    public static Vector128<long> Equals(Vector128<long> left, Vector128<long> right) {
+        ulong lo = left._lo == right._lo ? (ulong)(-1L) : (ulong)0;
+        ulong hi = left._hi == right._hi ? (ulong)(-1L) : (ulong)0;
+        return new Vector128<long>(lo, hi);
+    }
+
+    /// 逐 64 位无符号整数车道比较相等，相等置全 1，不等置 0。
+    public static Vector128<ulong> Equals(Vector128<ulong> left, Vector128<ulong> right) {
+        ulong lo = left._lo == right._lo ? (ulong)(-1L) : (ulong)0;
+        ulong hi = left._hi == right._hi ? (ulong)(-1L) : (ulong)0;
+        return new Vector128<ulong>(lo, hi);
+    }
+
+    /// 逐字节按无符号比较 `left < right`，满足车道置 `0xFF`，否则置 `0x00`。
+    public static Vector128<byte> LessThan(Vector128<byte> left, Vector128<byte> right) {
+        return new Vector128<byte>(Vector128._cmpltU8(left._lo, right._lo), Vector128._cmpltU8(left._hi, right._hi));
+    }
+
+    /// 逐字节按有符号（`sbyte`）比较 `left < right`，满足车道置 `0xFF`，否则置 `0x00`。
+    public static Vector128<byte> LessThanSigned(Vector128<byte> left, Vector128<byte> right) {
+        return new Vector128<byte>(Vector128._cmpltS8(left._lo, right._lo), Vector128._cmpltS8(left._hi, right._hi));
+    }
+
+    /// 逐 32 位有符号整数车道比较 `left < right`。
+    public static Vector128<int> LessThan(Vector128<int> left, Vector128<int> right) {
+        return new Vector128<int>(Vector128._cmpltS32(left._lo, right._lo), Vector128._cmpltS32(left._hi, right._hi));
+    }
+
+    /// 逐 32 位无符号整数车道比较 `left < right`。
+    public static Vector128<uint> LessThan(Vector128<uint> left, Vector128<uint> right) {
+        return new Vector128<uint>(Vector128._cmpltU32(left._lo, right._lo), Vector128._cmpltU32(left._hi, right._hi));
+    }
+
+    /// 逐 64 位有符号整数车道比较 `left < right`。
+    public static Vector128<long> LessThan(Vector128<long> left, Vector128<long> right) {
+        ulong lo = (long)left._lo < (long)right._lo ? (ulong)(-1L) : (ulong)0;
+        ulong hi = (long)left._hi < (long)right._hi ? (ulong)(-1L) : (ulong)0;
+        return new Vector128<long>(lo, hi);
+    }
+
+    /// 逐 64 位无符号整数车道比较 `left < right`。
+    public static Vector128<ulong> LessThan(Vector128<ulong> left, Vector128<ulong> right) {
+        ulong lo = left._lo < right._lo ? (ulong)(-1L) : (ulong)0;
+        ulong hi = left._hi < right._hi ? (ulong)(-1L) : (ulong)0;
+        return new Vector128<ulong>(lo, hi);
+    }
+
+    /// 逐字节按无符号比较 `left > right`。
+    public static Vector128<byte> GreaterThan(Vector128<byte> left, Vector128<byte> right) {
+        return Vector128.LessThan(right, left);
+    }
+
+    /// 逐 32 位有符号整数车道比较 `left > right`。
+    public static Vector128<int> GreaterThan(Vector128<int> left, Vector128<int> right) {
+        return Vector128.LessThan(right, left);
+    }
+
+    /// 逐 32 位无符号整数车道比较 `left > right`。
+    public static Vector128<uint> GreaterThan(Vector128<uint> left, Vector128<uint> right) {
+        return Vector128.LessThan(right, left);
+    }
+
+    /// 逐 64 位有符号整数车道比较 `left > right`。
+    public static Vector128<long> GreaterThan(Vector128<long> left, Vector128<long> right) {
+        return Vector128.LessThan(right, left);
+    }
+
+    /// 逐 64 位无符号整数车道比较 `left > right`。
+    public static Vector128<ulong> GreaterThan(Vector128<ulong> left, Vector128<ulong> right) {
+        return Vector128.LessThan(right, left);
+    }
+
+    // ── Shifts & Byte Shuffle ────────────────────────────────────────────────
+
+    /// 每个 8 位字节车道逻辑左移 `shiftCount` 位（`shiftCount` 按 `& 7` 掩码）。
+    public static Vector128<byte> ShiftLeft(Vector128<byte> vector, int shiftCount) {
+        return new Vector128<byte>(Vector128._shl8(vector._lo, shiftCount), Vector128._shl8(vector._hi, shiftCount));
+    }
+
+    /// 每个 32 位有符号车道逻辑左移 `shiftCount` 位（`shiftCount` 按 `& 31` 掩码）。
+    public static Vector128<int> ShiftLeft(Vector128<int> vector, int shiftCount) {
+        return new Vector128<int>(Vector128._shl32(vector._lo, shiftCount), Vector128._shl32(vector._hi, shiftCount));
+    }
+
+    /// 每个 32 位无符号车道逻辑左移 `shiftCount` 位（`shiftCount` 按 `& 31` 掩码）。
+    public static Vector128<uint> ShiftLeft(Vector128<uint> vector, int shiftCount) {
+        return new Vector128<uint>(Vector128._shl32(vector._lo, shiftCount), Vector128._shl32(vector._hi, shiftCount));
+    }
+
+    /// 每个 64 位有符号车道逻辑左移 `shiftCount` 位（`shiftCount` 按 `& 63` 掩码）。
+    public static Vector128<long> ShiftLeft(Vector128<long> vector, int shiftCount) {
+        int s = shiftCount & 63;
+        return new Vector128<long>((ulong)(vector._lo << s), (ulong)(vector._hi << s));
+    }
+
+    /// 每个 64 位无符号车道逻辑左移 `shiftCount` 位（`shiftCount` 按 `& 63` 掩码）。
+    public static Vector128<ulong> ShiftLeft(Vector128<ulong> vector, int shiftCount) {
+        int s = shiftCount & 63;
+        return new Vector128<ulong>((ulong)(vector._lo << s), (ulong)(vector._hi << s));
+    }
+
+    /// 每个 8 位字节车道逻辑右移 `shiftCount` 位（`shiftCount` 按 `& 7` 掩码）。
+    public static Vector128<byte> ShiftRightLogical(Vector128<byte> vector, int shiftCount) {
+        return new Vector128<byte>(Vector128._shrU8(vector._lo, shiftCount), Vector128._shrU8(vector._hi, shiftCount));
+    }
+
+    /// 每个 32 位有符号车道逻辑右移 `shiftCount` 位（`shiftCount` 按 `& 31` 掩码）。
+    public static Vector128<int> ShiftRightLogical(Vector128<int> vector, int shiftCount) {
+        return new Vector128<int>(Vector128._shrU32(vector._lo, shiftCount), Vector128._shrU32(vector._hi, shiftCount));
+    }
+
+    /// 每个 32 位无符号车道逻辑右移 `shiftCount` 位（`shiftCount` 按 `& 31` 掩码）。
+    public static Vector128<uint> ShiftRightLogical(Vector128<uint> vector, int shiftCount) {
+        return new Vector128<uint>(Vector128._shrU32(vector._lo, shiftCount), Vector128._shrU32(vector._hi, shiftCount));
+    }
+
+    /// 每个 64 位有符号车道逻辑右移 `shiftCount` 位（`shiftCount` 按 `& 63` 掩码）。
+    public static Vector128<long> ShiftRightLogical(Vector128<long> vector, int shiftCount) {
+        int s = shiftCount & 63;
+        return new Vector128<long>((ulong)(vector._lo >> s), (ulong)(vector._hi >> s));
+    }
+
+    /// 每个 64 位无符号车道逻辑右移 `shiftCount` 位（`shiftCount` 按 `& 63` 掩码）。
+    public static Vector128<ulong> ShiftRightLogical(Vector128<ulong> vector, int shiftCount) {
+        int s = shiftCount & 63;
+        return new Vector128<ulong>((ulong)(vector._lo >> s), (ulong)(vector._hi >> s));
+    }
+
+    /// 按 `indices` 逐字节从 `vector` 选择字节构造新向量。
+    ///
+    /// 索引字节 `>= 16`（含最高位为 1）的输出车道统一置 `0`。
+    public static Vector128<byte> Shuffle(Vector128<byte> vector, Vector128<byte> indices) {
+        return new Vector128<byte>(
+            Vector128._shuffle8(vector._lo, vector._hi, indices._lo),
+            Vector128._shuffle8(vector._lo, vector._hi, indices._hi)
+        );
+    }
+
+    // ── Element Access ───────────────────────────────────────────────────────
+
+    /// 读取第 `index`（`0..15`）个字节车道。
+    public static byte GetElement(Vector128<byte> vector, int index) {
+        if ((uint)index >= (uint)16) throw new ArgumentOutOfRangeException("index");
+        if (index < 8) return (byte)((vector._lo >> (index * 8)) & (ulong)0xFF);
+        return (byte)((vector._hi >> ((index - 8) * 8)) & (ulong)0xFF);
+    }
+
+    /// 读取第 `index`（`0..3`）个 32 位有符号车道。
+    public static int GetElement(Vector128<int> vector, int index) {
+        if ((uint)index >= (uint)4) throw new ArgumentOutOfRangeException("index");
+        if (index == 0) return (int)vector._lo;
+        if (index == 1) return (int)(vector._lo >> 32);
+        if (index == 2) return (int)vector._hi;
+        return (int)(vector._hi >> 32);
+    }
+
+    /// 读取第 `index`（`0..3`）个 32 位无符号车道。
+    public static uint GetElement(Vector128<uint> vector, int index) {
+        return (uint)Vector128.GetElement(vector.AsInt32(), index);
+    }
+
+    /// 读取第 `index`（`0..1`）个 64 位有符号车道。
+    public static long GetElement(Vector128<long> vector, int index) {
+        if ((uint)index >= (uint)2) throw new ArgumentOutOfRangeException("index");
+        return index == 0 ? (long)vector._lo : (long)vector._hi;
+    }
+
+    /// 读取第 `index`（`0..1`）个 64 位无符号车道。
+    public static ulong GetElement(Vector128<ulong> vector, int index) {
+        if ((uint)index >= (uint)2) throw new ArgumentOutOfRangeException("index");
+        return index == 0 ? vector._lo : vector._hi;
+    }
+
+    /// 读取第 `index`（`0..1`）个双精度浮点车道。
+    public static double GetElement(Vector128<double> vector, int index) {
+        if ((uint)index >= (uint)2) throw new ArgumentOutOfRangeException("index");
+        ulong bits = index == 0 ? vector._lo : vector._hi;
+        return BitConverter.DoubleFromBits((long)bits);
+    }
+
+    /// 返回替换第 `index`（`0..15`）个字节车道后的新向量。
+    public static Vector128<byte> WithElement(Vector128<byte> vector, int index, byte value) {
+        if ((uint)index >= (uint)16) throw new ArgumentOutOfRangeException("index");
+        if (index < 8) {
+            int sh = index * 8;
+            ulong mask = ~((ulong)0xFF << sh);
+            return new Vector128<byte>((ulong)((vector._lo & mask) | ((ulong)value << sh)), vector._hi);
+        }
+        int shHi = (index - 8) * 8;
+        ulong maskHi = ~((ulong)0xFF << shHi);
+        return new Vector128<byte>(vector._lo, (ulong)((vector._hi & maskHi) | ((ulong)value << shHi)));
+    }
+
+    /// 返回替换第 `index`（`0..3`）个 32 位有符号车道后的新向量。
+    public static Vector128<int> WithElement(Vector128<int> vector, int index, int value) {
+        if ((uint)index >= (uint)4) throw new ArgumentOutOfRangeException("index");
+        ulong v = (ulong)(uint)value;
+        if (index == 0) return new Vector128<int>((ulong)((vector._lo & ~(ulong)0xFFFFFFFFL) | v), vector._hi);
+        if (index == 1) return new Vector128<int>((ulong)((vector._lo & (ulong)0xFFFFFFFFL) | (v << 32)), vector._hi);
+        if (index == 2) return new Vector128<int>(vector._lo, (ulong)((vector._hi & ~(ulong)0xFFFFFFFFL) | v));
+        return new Vector128<int>(vector._lo, (ulong)((vector._hi & (ulong)0xFFFFFFFFL) | (v << 32)));
+    }
+}

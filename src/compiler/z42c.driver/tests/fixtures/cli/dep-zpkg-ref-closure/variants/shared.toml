@@ -7,7 +7,7 @@ kind = "lib"
 include = ["api.z42"]
 
 [dependencies]
-"ncmid" = { path = "../vendor/ncmid.zpkg", deploy = "shared" }
+"ncmid" = { path = "../vendor/ncmid.zbin", deploy = "shared" }
 
 [plugins]
 "z42.harness.lint" = false

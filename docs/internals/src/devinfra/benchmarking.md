@@ -121,7 +121,7 @@ PR 新增或改名的基准在 base 无对应 ⇒ 信息性 skip。
     --pr-vm <head-vm> --pr-libs <head-flat-libs> --threshold-time 0.15
 ```
 
-`--base-driver` / `--pr-driver` 可显式指定；默认取对应 libs 下的 `z42c.driver.zpkg`。
+`--base-driver` / `--pr-driver` 可显式指定；默认取对应 libs 下的 `z42c.driver.zbin`。
 两侧各自启动独立 xtask 捕获进程，避免仓库根与工具探测缓存跨树复用。首轮先采 PR，之后逐轮交换先跑的一侧。
 首轮无可疑项直接通过；否则两侧各重采两轮，再由 `--micro-diff` 判定。捕获失败立即返回其退出码，
 结果缺失或判定输入错误不会按“无回归”放行；报告仍写入 `artifacts/reports/benches/micro-*.json`。
@@ -460,14 +460,14 @@ zbc/zpkg 格式 bump 的 PR 上，e2e / micro A/B **结构上不可测**——�
 建 base 工具链：PR driver 编 base-src/src/compiler → base driver
                PR stdlib 塞进 BASEALL（base driver 要它才跑得起来）
                base driver 编 base-src/src/libraries → base stdlib
-                  └─ 写出格式由「运行时加载的 z42.package」决定 = PR 的 z42.package ⇒ PR 格式
+                  └─ 写出格式由「运行时加载的 z42.binary」决定 = PR 的 z42.binary ⇒ PR 格式
 实测：         BASEVM（base 源码建的 z42vm，钉 base 格式）读 base stdlib
                   └─ zpkg minor <PR> not supported (writer is at <base>)  ✗
 ```
 
-格式常量住在 `z42.package`（`src/compiler/z42.package`），**谁的 z42.package 在跑、就写谁的格式**。
+格式常量住在 `z42.binary`（`src/compiler/z42.binary`），**谁的 z42.binary 在跑、就写谁的格式**。
 
-**处置**：读两棵树 `z42.package` 的 writer 常量（`ZbcFormat.z42` / `ZpkgWriter.z42` 的 Major/Minor），
+**处置**：读两棵树 `z42.binary` 的 writer 常量（`ZbcFormat.z42` / `ZpkgWriter.z42` 的 Major/Minor），
 不同 ⇒ 跳过**依赖 base 产物**的四步（建 base 工具链 / e2e A/B / 两侧 micro 捕获 / micro 判定），
 打 `::warning::` + job summary 明示「本次没测」——**不能静默变绿**。常量读不出来 ⇒ 直接失败
 （不按「无代差」放行）。不读 base zpkg 的两步照跑：判定逻辑自检、criterion A/B。

@@ -1,4 +1,4 @@
-//! Lazy per-function ZBC body decoder for packed `.zpkg` inner modules.
+//! Lazy per-function ZBC body decoder for packed `.zbin` inner modules.
 //!
 //! Scans each member's `FUNC` section once in O(1) per function (using the
 //! existing `instr_len` varint) to record `(start, end)` byte slices, deferring
@@ -13,7 +13,7 @@ use super::*;
 use crate::ir::Function;
 
 /// Shared raw `FUNC` section + symbol tables for lazily decoding individual
-/// function bodies on demand within one `.zpkg` inner module.
+/// function bodies on demand within one `.zbin` inner module.
 #[derive(Debug)]
 pub struct LazyMemberBodies {
     pool: Arc<LazyStrings>,

@@ -1,0 +1,158 @@
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.Symbols;
+using Z42.Syntax;
+
+internal static class YieldLower {
+    internal static bool ContainsYield(Stmt s) {
+        if (s == null || s is LocalFunctionStmt) { return false; }
+        if (s is ReturnStmt r) { return r.YieldKind == 1 || r.YieldKind == 2; }
+        if (s is BlockStmt b) {
+            for (int i = 0; i < b.Count; i++) {
+                if (YieldLower.ContainsYield(b.Stmts[i])) { return true; }
+            }
+            return false;
+        }
+        if (s is IfStmt f) {
+            return YieldLower.ContainsYield(f.Then) || (f.HasElse && YieldLower.ContainsYield(f.Else));
+        }
+        if (s is WhileStmt w) { return YieldLower.ContainsYield(w.Body); }
+        if (s is DoWhileStmt dw) { return YieldLower.ContainsYield(dw.Body); }
+        if (s is ForStmt fr) { return YieldLower.ContainsYield(fr.Body); }
+        if (s is ForeachStmt fe) { return YieldLower.ContainsYield(fe.Body); }
+        if (s is UsingStmt u) { return YieldLower.ContainsYield(u.Body); }
+        if (s is SwitchStmt sw) { return YieldLower._switchContainsYield(sw); }
+        if (s is TryCatchStmt tc) { return YieldLower._tryContainsYield(tc); }
+        return false;
+    }
+
+    private static bool _switchContainsYield(SwitchStmt sw) {
+        for (int i = 0; i < sw.CaseCount; i++) {
+            SwitchCase sc = sw.Cases[i];
+            for (int j = 0; j < sc.BodyCount; j++) {
+                if (YieldLower.ContainsYield(sc.Body[j])) { return true; }
+            }
+        }
+        return false;
+    }
+
+    private static bool _tryContainsYield(TryCatchStmt tc) {
+        if (YieldLower.ContainsYield(tc.TryBody)) { return true; }
+        for (int i = 0; i < tc.CatchCount; i++) {
+            if (YieldLower.ContainsYield(tc.Catches[i].Body)) { return true; }
+        }
+        return tc.HasFinally && YieldLower.ContainsYield(tc.Finally);
+    }
+
+    internal static BoundStmt BindGenerator(StmtBinder binder, TypeChecker tc, Stmt rawBody, TypeEnv env, Z42Type ret) {
+        Span sp = rawBody.Span;
+        Z42Type elemType = null;
+        bool isEnumerator = false;
+        if (ret is Z42InstantiatedInterfaceType inst && inst.ArgCount == 1 && inst.Def != null) {
+            string fqn = inst.Def.Fqn();
+            if (fqn == "Std.IEnumerable" || fqn == "IEnumerable") {
+                elemType = inst.TypeArgs[0];
+            } else if (fqn == "Std.IEnumerator" || fqn == "IEnumerator") {
+                elemType = inst.TypeArgs[0];
+                isEnumerator = true;
+            }
+        }
+        if (elemType == null) {
+            tc._diags.Error(DiagnosticCodes.TypeMismatch,
+                "iterator method using `yield` must return `IEnumerable<T>` or `IEnumerator<T>`, got `"
+                + Z42Type.DiagName(ret) + "`", sp);
+            return binder._bindStmt(rawBody, env, ret);
+        }
+        string colName = "$__yield";
+        TypeExpr listTe = new NamedType("Std.Collections.List",
+            new TypeExpr[] { new ResolvedTypeExpr(elemType, sp) }, 1, sp);
+        Stmt declCol = new VarDeclStmt(listTe, colName, new ObjNewExpr(listTe, new Expr[0], 0, sp), sp);
+        Stmt rewritten = YieldLower._rewrite(rawBody, colName, isEnumerator, tc);
+        Stmt endRet = YieldLower._makeFinalReturn(colName, isEnumerator, sp);
+        Stmt wrapped = new BlockStmt(new Stmt[] { declCol, rewritten, endRet }, 3, sp);
+        return binder._bindStmt(wrapped, env, ret);
+    }
+
+    private static Stmt _makeFinalReturn(string colName, bool isEnumerator, Span sp) {
+        Expr res = new IdentExpr(colName, sp);
+        if (isEnumerator) {
+            res = new CallExpr(new MemberExpr(res, "GetEnumerator", sp), new Expr[0], 0, sp);
+        }
+        return new ReturnStmt(true, res, sp);
+    }
+
+    private static Stmt _rewrite(Stmt s, string colName, bool isEnumerator, TypeChecker tc) {
+        if (s == null || s is LocalFunctionStmt) { return s; }
+        if (s is ReturnStmt r) {
+            if (r.YieldKind == 1) {
+                Expr addCall = new CallExpr(new MemberExpr(new IdentExpr(colName, r.Span), "Add", r.Span),
+                    new Expr[] { r.Value }, 1, r.Span);
+                return new ExprStmt(addCall, r.Span);
+            }
+            if (r.YieldKind == 2) {
+                return YieldLower._makeFinalReturn(colName, isEnumerator, r.Span);
+            }
+            tc._diags.Error(DiagnosticCodes.TypeMismatch,
+                "cannot use `return` inside an iterator method; use `yield break` instead", r.Span);
+            return YieldLower._makeFinalReturn(colName, isEnumerator, r.Span);
+        }
+        if (s is BlockStmt b) {
+            Stmt[] arr = new Stmt[b.Count];
+            for (int i = 0; i < b.Count; i++) { arr[i] = YieldLower._rewrite(b.Stmts[i], colName, isEnumerator, tc); }
+            BlockStmt nb = new BlockStmt(arr, b.Count, b.Span);
+            nb.CheckedMode = b.CheckedMode;
+            return nb;
+        }
+        if (s is IfStmt f) {
+            Stmt nt = YieldLower._rewrite(f.Then, colName, isEnumerator, tc);
+            Stmt ne = f.HasElse ? YieldLower._rewrite(f.Else, colName, isEnumerator, tc) : f.Else;
+            return new IfStmt(f.Cond, nt, f.HasElse, ne, f.Span);
+        }
+        if (s is WhileStmt w) { return new WhileStmt(w.Cond, YieldLower._rewrite(w.Body, colName, isEnumerator, tc), w.Span); }
+        if (s is DoWhileStmt dw) { return new DoWhileStmt(YieldLower._rewrite(dw.Body, colName, isEnumerator, tc), dw.Cond, dw.Span); }
+        if (s is ForStmt fr) {
+            return new ForStmt(fr.HasInit, fr.Init, fr.HasCond, fr.Cond, fr.HasIncr, fr.Incr,
+                YieldLower._rewrite(fr.Body, colName, isEnumerator, tc), fr.Span);
+        }
+        if (s is ForeachStmt fe) {
+            return new ForeachStmt(fe.Type, fe.Name, fe.Iter, YieldLower._rewrite(fe.Body, colName, isEnumerator, tc), fe.Span);
+        }
+        if (s is UsingStmt u) { return YieldLower._rewriteUsing(u, colName, isEnumerator, tc); }
+        if (s is SwitchStmt sw) { return YieldLower._rewriteSwitch(sw, colName, isEnumerator, tc); }
+        if (s is TryCatchStmt tcStmt) { return YieldLower._rewriteTry(tcStmt, colName, isEnumerator, tc); }
+        return s;
+    }
+
+    private static Stmt _rewriteUsing(UsingStmt u, string colName, bool isEnumerator, TypeChecker tc) {
+        UsingStmt nu = new UsingStmt(u.HasDecl, u.Type, u.Name, u.Init, u.IsScoped,
+            YieldLower._rewrite(u.Body, colName, isEnumerator, tc), u.Span);
+        nu.IsPinned = u.IsPinned;
+        return nu;
+    }
+
+    private static Stmt _rewriteSwitch(SwitchStmt sw, string colName, bool isEnumerator, TypeChecker tc) {
+        SwitchCase[] cases = new SwitchCase[sw.CaseCount];
+        for (int i = 0; i < sw.CaseCount; i++) {
+            SwitchCase sc = sw.Cases[i];
+            Stmt[] nb = new Stmt[sc.BodyCount];
+            for (int j = 0; j < sc.BodyCount; j++) {
+                nb[j] = YieldLower._rewrite(sc.Body[j], colName, isEnumerator, tc);
+            }
+            cases[i] = new SwitchCase(sc.HasPattern, sc.Pattern, sc.Guard, nb, sc.BodyCount, sc.Span);
+        }
+        return new SwitchStmt(sw.Subject, cases, sw.CaseCount, sw.Span);
+    }
+
+    private static Stmt _rewriteTry(TryCatchStmt ts, string colName, bool isEnumerator, TypeChecker tc) {
+        Stmt nTry = YieldLower._rewrite(ts.TryBody, colName, isEnumerator, tc);
+        CatchClause[] cs = new CatchClause[ts.CatchCount];
+        for (int i = 0; i < ts.CatchCount; i++) {
+            CatchClause cc = ts.Catches[i];
+            cs[i] = new CatchClause(cc.HasType, cc.ExType, cc.HasVar, cc.VarName,
+                YieldLower._rewrite(cc.Body, colName, isEnumerator, tc), cc.Span);
+        }
+        Stmt nFin = ts.HasFinally ? YieldLower._rewrite(ts.Finally, colName, isEnumerator, tc) : ts.Finally;
+        return new TryCatchStmt(nTry, cs, ts.CatchCount, ts.HasFinally, nFin, ts.Span);
+    }
+}

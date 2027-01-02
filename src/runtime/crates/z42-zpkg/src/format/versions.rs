@@ -6,11 +6,11 @@ use super::{ZBC_MAGIC, ZPKG_MAGIC};
 // Strict-pin policy (freeze-zbc-v1):
 // reader accepts exactly major == ZBC_VERSION_MAJOR && minor == ZBC_VERSION_MINOR.
 // Bumping either requires synchronized update of:
-//   1. src/compiler/z42.package/src/Zbc/ZbcFormat.z42 (ZbcVersion.Major / .Minor)
+//   1. src/compiler/z42.binary/src/Zbc/ZbcFormat.z42 (ZbcVersion.Major / .Minor)
 //   2. these two constants
 //   3. docs/internals/src/formats/zbc.md "Minor changelog" table
-//   4. the committed byte baselines — BOTH src/compiler/z42.package/tests/fixtures/zbc-format/ AND
-//      src/compiler/z42.package/tests/fixtures/zpkg-format/; they regen by different commands
+//   4. the committed byte baselines — BOTH src/compiler/z42.binary/tests/fixtures/zbc-format/ AND
+//      src/compiler/z42.binary/tests/fixtures/zpkg-format/; they regen by different commands
 //
 // ⚠️ This list is a convenience pointer, NOT the procedure. The procedure lives in
 // docs/internals/src/devinfra/format-bump.md §一 — notably the self-check
@@ -20,7 +20,7 @@ use super::{ZBC_MAGIC, ZPKG_MAGIC};
 //
 // 🔴  （type-section-flags2-and-struct-fields）：四条里有两条指向不存在的东西 ——
 // 第 1 条指 `src/compiler/z42.IR/BinaryFormat/ZbcWriter.cs`（**C# 编译器已整体
-// 删除**），第 4 条指 `src/compiler/z42.package/tests/fixtures/zbc-format/generate-fixtures.sh`（**该脚本不存在**）。
+// 删除**），第 4 条指 `src/compiler/z42.binary/tests/fixtures/zbc-format/generate-fixtures.sh`（**该脚本不存在**）。
 // 这就是「摘录一份规范放进代码注释」的必然结局：正本更新了，副本不会跟。
 
 pub const ZBC_VERSION_MAJOR: u16 = 1;
@@ -416,7 +416,7 @@ pub(crate) fn verify_zpkg_version(data: &[u8]) -> Result<()> {
 //
 // Why a distinct error type rather than the former `bail!("…")` strings: the
 // strict-pin policy above makes a version mismatch **unrecoverable** — a z42vm
-// can read exactly one format generation, so a mismatched .zpkg can never be
+// can read exactly one format generation, so a mismatched .zbin can never be
 // substituted or partially used. Callers that (correctly) downgrade an ordinary
 // "could not read this artifact" to a warning must NOT do so here: continuing
 // boots a world without a stdlib and the failure resurfaces much later as a
@@ -429,7 +429,7 @@ pub(crate) fn verify_zpkg_version(data: &[u8]) -> Result<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatKind { Zbc, Zpkg }
 
-/// A .zbc / .zpkg whose format version is not the one this runtime is pinned to.
+/// A .zbc / .zbin whose format version is not the one this runtime is pinned to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormatVersionMismatch {
     pub kind: FormatKind,

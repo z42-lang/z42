@@ -2,9 +2,9 @@
 
 ## 职责
 
-承载按需下载的 **workload**，分两类：**平台 workload**（`ios` / `android` / `wasm` / `desktop`）把 runtime 产的平台无关 `app.zpkg` + 原始库包装成各平台可发布/可导出的工程与产物；**能力 workload**（`dev`）提供跨平台共享的开发脚手架模板（`templates/`）与 on-device test-agent（`z42.testagent.zpkg`），外加各平台嵌入契约测试共用的 `fixtures/`。**按需 `z42 workload install <name>`** 下载。
+承载按需下载的 **workload**，分两类：**平台 workload**（`ios` / `android` / `wasm` / `desktop`）把 runtime 产的平台无关 `app.zbin` + 原始库包装成各平台可发布/可导出的工程与产物；**能力 workload**（`dev`）提供跨平台共享的开发脚手架模板（`templates/`）与 on-device test-agent（`z42.testagent.zbin`），外加各平台嵌入契约测试共用的 `fixtures/`。**按需 `z42 workload install <name>`** 下载。
 
-立柱（见 [platform-export-lifecycle.md](../../../docs/internals/src/toolchain/platform-export.md)）：**`z42 build` 一次产平台无关 `app.zpkg`，零 workload；`export`/`publish`/on-platform `test` 才分叉并门控对应平台 workload。**
+立柱（见 [platform-export-lifecycle.md](../../../docs/internals/src/toolchain/platform-export.md)）：**`z42 build` 一次产平台无关 `app.zbin`，零 workload；`export`/`publish`/on-platform `test` 才分叉并门控对应平台 workload。**
 
 Runtime 提供 VM、宿主接口和各目标的原生库。workload 提供平台绑定、发布管线、脚手架及 R1–R7 契约测试。各平台 README 记录实际支持的执行模式和组装方式。 [统一 C SDK](../../runtime/include/README.md) · [平台嵌入契约](../../../docs/internals/src/toolchain/platform-contract.md)
 与 `launcher/`（SDK）的区别：launcher = `z42` CLI core（install/build/run...），引导关键、baked-in；本模块 = 平台命令（publish/export/工程生成），目录发现、按需装。
@@ -41,7 +41,7 @@ workload/<plat>/          # ios / android / wasm（desktop 见下）
 > 另有一个**非平台的能力 workload**：[`workload/dev/`](dev)——「开发脚手架与测试运行」能力
 > （`z42 workload install dev`；平台无关，`host:["*"]`，无 per-RID runtime pack），内含：
 > - `templates/`：`hello-world` / `lib` / `plugin` / `workspace` 工程模板集，由 `z42 new` 发现与渲染；
-> - `agent/`：on-device test-agent（`z42.testagent.zpkg`），一份字节码全平台共享；
+> - `agent/`：on-device test-agent（`z42.testagent.zbin`），一份字节码全平台共享；
 > - `fixtures/`：各平台 R1–R7 嵌入契约测试**共用**的 z42 夹具（`hello.z42` / `multi_line.z42` 及其 `.z42.toml`），由 `xtask test app <plat> assets` 编译并喂给各平台测试壳。
 
 ## 如何测试验证

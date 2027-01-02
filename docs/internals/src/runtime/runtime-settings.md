@@ -56,7 +56,7 @@ CLI 合并命令行参数、环境变量、应用配置、用户配置与内置�
 
 ### 谁在什么时候写 L4
 
-`z42c build` 产 `dist/<name>.zpkg` 时同产 `dist/<name>.runtimeconfig.toml`，把
+`z42c build` 产 `dist/<name>.zbin` 时同产 `dist/<name>.runtimeconfig.toml`，把
 manifest 里生效 profile（release 构建取 `[profile.release]`，否则 `[profile.debug]`）的
 **运行时**旋钮烤成 `[runtime]` 表：
 
@@ -93,7 +93,7 @@ gc-mode = "stw"
 
 ### 侧车怎么到达已发布的 app
 
-`z42 publish` 把侧车与 zpkg 一起搬进部署布局（自包含布局把 zpkg 改名成 `app.zpkg`，
+`z42 publish` 把侧车与 zpkg 一起搬进部署布局（自包含布局把 zpkg 改名成 `app.zbin`，
 侧车跟着改成 `app.runtimeconfig.toml`）。
 
 运行时按应用名发现同目录的 `<app>.runtimeconfig.toml`。CLI、Rust 和 C 一次性入口从文件系统读取。

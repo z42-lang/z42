@@ -1,8 +1,8 @@
 namespace Std;
 using Std.Buffers;
 
-/// 内置 `int` 类型（32 位有符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
-public struct Int32 : IComparable, IEquatable, INumber {
+/// 内置 `int` 类型（32 位有符号整数）的包装结构体，实现 IComparable / IEquatable / IBinaryInteger。
+public struct Int32 : IComparable, IEquatable, IBinaryInteger {
     /// 最大值：2147483647。
     public static int MaxValue = 2147483647;
     /// 最小值：-2147483648。
@@ -33,15 +33,31 @@ public struct Int32 : IComparable, IEquatable, INumber {
 
     // INumber 静态运算符覆盖：VCall 以 (a, b) 传入，a + b 走基元加法快路径。
     /// 加法。
-    public static int op_Add(int a, int b)      { return a + b; }
+    public static int op_Add(int a, int b)           { return a + b; }
     /// 减法。
-    public static int op_Subtract(int a, int b) { return a - b; }
+    public static int op_Subtract(int a, int b)      { return a - b; }
     /// 乘法。
-    public static int op_Multiply(int a, int b) { return a * b; }
+    public static int op_Multiply(int a, int b)      { return a * b; }
     /// 除法。
-    public static int op_Divide(int a, int b)   { return a / b; }
+    public static int op_Divide(int a, int b)        { return a / b; }
     /// 取模。
-    public static int op_Modulo(int a, int b)   { return a % b; }
+    public static int op_Modulo(int a, int b)        { return a % b; }
+    /// 加法单位元（0）。
+    public static int Zero()                         { return 0; }
+    /// 乘法单位元（1）。
+    public static int One()                          { return 1; }
+    /// 按位与。
+    public static int op_BitwiseAnd(int a, int b)    { return a & b; }
+    /// 按位或。
+    public static int op_BitwiseOr(int a, int b)     { return a | b; }
+    /// 按位异或。
+    public static int op_ExclusiveOr(int a, int b)   { return a ^ b; }
+    /// 按位取反。
+    public static int op_OnesComplement(int a)       { return ~a; }
+    /// 左移。
+    public static int op_LeftShift(int a, int shift) { return a << shift; }
+    /// 右移。
+    public static int op_RightShift(int a, int shift){ return a >> shift; }
 
     /// 将只读字符视图解析为 Int32，解析失败时抛出异常。
     public static int ParseSpan(ReadOnlySpan<char> s) {

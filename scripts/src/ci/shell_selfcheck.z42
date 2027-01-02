@@ -33,7 +33,7 @@ void _ciBootstrapChecks() {
     string dir = _xtaskWork(_root(), "ci bootstrap");
     foreach (var scenario in new string[]{ "tool", "gap-tool", "missing-format-tool", "compiler-failed", "full", "bridge", "missing-format-full" }) {
         _resetDir(dir); _scGit(dir, new string[]{ "init", "-q" });
-        foreach (var file in new string[]{ ".z42/programs/z42c/z42c.driver.zpkg", ".z42/libs/z42.core.zpkg" }) {
+        foreach (var file in new string[]{ ".z42/programs/z42c/z42c.driver.zbin", ".z42/libs/z42.core.zbin" }) {
             Directory.Create(Path.GetDirectoryName(Path.Join(dir, file)));
             File.WriteAllBytes(Path.Join(dir, file), new byte[]{ 90, 80, 75, 71, 0, 0, 1, 0 });
         }
@@ -41,7 +41,7 @@ void _ciBootstrapChecks() {
         foreach (var file in new string[]{ ".z42/bin/z42c", ".z42/bin/z42vm", ".github/ci/xtask" }) { _ciProbe(dir, file, "scripts/src/ci/testdata/bootstrap-probe.sh"); }
         int minor = scenario == "bridge" || scenario == "gap-tool" ? 2 : 1;
         if (scenario != "missing-format-tool") {
-            _scWrite(dir, "src/compiler/z42.package/src/ZpkgWriter.z42", scenario == "missing-format-full" ? "// missing\n" : "public static int Minor = " + minor.ToString() + ";\n");
+            _scWrite(dir, "src/compiler/z42.binary/src/ZpkgWriter.z42", scenario == "missing-format-full" ? "// missing\n" : "public static int Minor = " + minor.ToString() + ";\n");
         }
         Directory.Create(Path.Join(dir, "src/libraries"));
         bool full = scenario == "full" || scenario == "bridge" || scenario == "missing-format-full";
@@ -90,7 +90,7 @@ void _ciGoldenChecks() {
             string library = "libraries/z42.core/release/tests/ordering/source.zbc";
             _scWrite(dir, "artifacts/build/" + language, "language bytes");
             if (includeLibrary) { _scWrite(dir, "artifacts/build/" + library, "library bytes"); }
-            _scWrite(dir, "artifacts/build/libraries/z42.core/release/dist/z42.core.zpkg", "not a golden");
+            _scWrite(dir, "artifacts/build/libraries/z42.core/release/dist/z42.core.zbin", "not a golden");
             string sdkOut = Path.Join(dir, "z42sdk");
             Directory.Create(sdkOut);
             _gateAssert(_devSdkBundleGoldens(dir, sdkOut) == 0, "dev-sdk bundles golden mirrors");
@@ -101,28 +101,28 @@ void _ciGoldenChecks() {
                 _gateAssert(_extractGoldensArchive(target, ".z42-dl/goldens.tar") == 0, "extract bundled goldens");
                 _gateAssert(File.ReadAllText(Path.Join(target, "artifacts/build/" + language)) == "language bytes", "language golden roundtrip");
                 _gateAssert(File.Exists(Path.Join(target, "artifacts/build/" + library)) == includeLibrary, "library golden mirror preserved");
-                _gateAssert(!File.Exists(Path.Join(target, "artifacts/build/libraries/z42.core/release/dist/z42.core.zpkg")), "transfer excludes unrelated product");
+                _gateAssert(!File.Exists(Path.Join(target, "artifacts/build/libraries/z42.core/release/dist/z42.core.zbin")), "transfer excludes unrelated product");
                 File.Delete(Path.Join(target, ".z42-dl/goldens.tar"));
                 _gateAssert(_extractGoldensArchive(target, ".z42-dl/goldens.tar") != 0, "missing golden archive fails");
             }
         }
-        // Verify .github/ci/xtask auto-compiles xtask.zpkg when .z42 only has bin/z42vm + programs/z42c/z42c.driver.zpkg.
+        // Verify .github/ci/xtask auto-compiles xtask.zbin when .z42 only has bin/z42vm + programs/z42c/z42c.driver.zbin.
         string autoDir = Path.Join(dir, "auto-shim");
         _resetDir(autoDir);
         _ciProbe(autoDir, ".github/ci/xtask", ".github/ci/xtask");
-        _scWrite(autoDir, ".z42/programs/z42c/z42c.driver.zpkg", "driver");
-        _scWrite(autoDir, ".z42/libs/z42.core.zpkg", "core");
+        _scWrite(autoDir, ".z42/programs/z42c/z42c.driver.zbin", "driver");
+        _scWrite(autoDir, ".z42/libs/z42.core.zbin", "core");
         _scWrite(autoDir, ".z42/bin/z42vm",
             "#!/usr/bin/env bash\nset -eu\n"
-            + "if [[ \"$1\" == *z42c.driver.zpkg ]]; then\n"
+            + "if [[ \"$1\" == *z42c.driver.zbin ]]; then\n"
             + "  mkdir -p \"$PWD/artifacts/xtask\"\n"
-            + "  printf 'compiled-xtask' > \"$PWD/artifacts/xtask/xtask.zpkg\"\n"
+            + "  printf 'compiled-xtask' > \"$PWD/artifacts/xtask/xtask.zbin\"\n"
             + "  exit 0\n"
             + "fi\n"
             + "printf 'ran:%s:%s\\n' \"$(cat \"$1\")\" \"$3\"\n");
         ProcessResult shimRun = new Process(Path.Join(autoDir, ".github/ci/xtask")).Arg("test-arg").WorkingDirectory(autoDir).Run();
         _gateAssert(shimRun.ExitCode == 0 && shimRun.Stdout.Trim() == "ran:compiled-xtask:test-arg",
-            "CI xtask shim auto-compiles and runs xtask.zpkg from driver-only .z42: " + shimRun.Stdout + shimRun.Stderr);
+            "CI xtask shim auto-compiles and runs xtask.zbin from driver-only .z42: " + shimRun.Stdout + shimRun.Stderr);
     } finally { Directory.Delete(dir, true); }
     Console.WriteLine("  ✓ CI goldens & shim: dev-sdk bundle/extract roundtrip and driver-only xtask auto-compile");
 }

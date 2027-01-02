@@ -1,0 +1,82 @@
+namespace Wave3ConstReadonlyPureTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.IR;
+using Z42.Optimization;
+
+void _assertFieldHoisted(string source, int opts, string fieldToken, bool expectedHoisted) {
+    string ir = IrDump.DumpFuncOpt(source, "F", opts);
+    int body = ir.IndexOf("\nbody_");
+    Assert.True(body > 0);
+    bool beforeBody = ir.Substring(0, body).IndexOf(fieldToken) >= 0;
+    bool insideBody = ir.Substring(body).IndexOf(fieldToken) >= 0;
+    if (expectedHoisted) {
+        Assert.True(beforeBody && !insideBody);
+    } else {
+        Assert.True(!beforeBody && insideBody);
+    }
+}
+
+[Test]
+void test_licm_hoists_non_this_readonly_for_objnew_prederef_and_header_prefix() {
+    string localNewSrc = "class Box { public readonly int Scale; public Box(int s) { this.Scale = s; } } "
+        + "int F(int n) { Box b = new Box(7); int s = 0; for (int i = 0; i < n; i++) { s = s + b.Scale; } return s; }";
+    _assertFieldHoisted(localNewSrc, Opt.Licm | Opt.ReadonlyLoad, ".Scale", true);
+
+    string preDerefSrc = "class Box { public readonly int Len; public readonly int Scale; } "
+        + "int F(Box b, int n) { if (b.Len < 0) { return -1; } int s = 0; for (int i = 0; i < n; i++) { s = s + b.Scale; } return s; }";
+    _assertFieldHoisted(preDerefSrc, Opt.All, ".Scale", true);
+
+    string headerPrefixSrc = "class Box { public readonly int Limit; } "
+        + "int F(Box b) { int i = 0; while (i < b.Limit) { i = i + 1; } return i; }";
+    _assertFieldHoisted(headerPrefixSrc, Opt.All, ".Limit", true);
+}
+
+[Test]
+void test_licm_does_not_speculate_undereferenced_non_this_readonly_on_zero_trip_loop() {
+    string zeroTripSrc = "class Box { public readonly int Scale; } "
+        + "int F(Box b, int n) { int s = 0; for (int i = 0; i < n; i++) { s = s + b.Scale; } return s; }";
+    _assertFieldHoisted(zeroTripSrc, Opt.All, ".Scale", false);
+}
+
+[Test]
+void test_ir_const_fold_folds_constant_string_length_and_byte_length() {
+    string src = "namespace Std; "
+        + "class String { public int Length { get { return 0; } } public int ByteLength { get { return 0; } } } "
+        + "int Chars() { string s = \"a—b\"; return s.Length; } "
+        + "int Bytes() { string s = \"a—b\"; return s.ByteLength; }";
+    string charsIr = IrDump.DumpFuncOpt(src, "Std.Chars", Opt.CopyProp | Opt.ConstFold);
+    string bytesIr = IrDump.DumpFuncOpt(src, "Std.Bytes", Opt.CopyProp | Opt.ConstFold);
+    Assert.False(charsIr.Contains("get_Length"));
+    Assert.Contains("const.i64 3", charsIr);
+    Assert.False(bytesIr.Contains("get_ByteLength"));
+    Assert.Contains("const.i64 5", bytesIr);
+}
+
+[Test]
+void test_pure_call_cse_distinguishes_method_type_args_and_avoids_nullable_this_speculation() {
+    TypedReg p0 = new TypedReg(0, IrType.Ref);
+    TypedReg r1 = new TypedReg(1, IrType.Bool);
+    TypedReg r2 = new TypedReg(2, IrType.Bool);
+    TypedReg r3 = new TypedReg(3, IrType.Bool);
+    CallInstr cInt1 = new CallInstr(r1, "Ext.Ops.Is", new TypedReg[] { p0 }, 1);
+    cInt1.MethodTypeArgs = new string[] { "Std.Int32" }; cInt1.MethodTypeArgCount = 1;
+    CallInstr cStr = new CallInstr(r2, "Ext.Ops.Is", new TypedReg[] { p0 }, 1);
+    cStr.MethodTypeArgs = new string[] { "Std.String" }; cStr.MethodTypeArgCount = 1;
+    CallInstr cInt2 = new CallInstr(r3, "Ext.Ops.Is", new TypedReg[] { p0 }, 1);
+    cInt2.MethodTypeArgs = new string[] { "Std.Int32" }; cInt2.MethodTypeArgCount = 1;
+    StrMap extPure = new StrMap(); extPure.Put("Ext.Ops.Is", "1");
+    PureTable pt = new PureTable(new StrMap(), new StrMap(), extPure, null);
+    int[] defs = new int[] { 0, 1, 1, 1 };
+    string kInt1 = IrOptInfo.CseKey(cInt1, defs, 1, Opt.PureCall, pt);
+    string kStr = IrOptInfo.CseKey(cStr, defs, 1, Opt.PureCall, pt);
+    string kInt2 = IrOptInfo.CseKey(cInt2, defs, 1, Opt.PureCall, pt);
+    Assert.True(kInt1 != null && kStr != null && kInt1 != kStr && kInt1 == kInt2);
+
+    string sealedInstSrc = "sealed class Box { public int Add1(int x) { "
+        + "int a = x + 1; int b = a + 2; int c = b + 3; int d = c + 4; int e = d + 5; return e + 6; } } "
+        + "int F(Box b, int n) { int s = 0; for (int i = 0; i < n; i++) { s = s + b.Add1(1); } return s; }";
+    _assertFieldHoisted(sealedInstSrc, Opt.All - Opt.Inline, "Box.Add1", false);
+}
+

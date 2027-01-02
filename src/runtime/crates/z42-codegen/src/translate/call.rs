@@ -11,6 +11,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             IrInsn::Call { dst, site } => {
                 let cs = self.call_sites[site as usize];
                 let args_slice = unsafe { cs.args.as_slice() };
+                if self.try_emit_num_call(dst, &cs, args_slice) {
+                    return Ok(());
+                }
                 if let Some(k) = self.str_intrinsic_of_call(cs.str_intrinsic, cs.mta, args_slice) {
                     self.emit_str_intrinsic(k, dst, args_slice, true, |cx| {
                         cx.emit_call_helper(
@@ -175,7 +178,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 };
                 let name_str = unsafe { name.as_str() };
                 let args_slice = unsafe { args.as_slice() };
-                if self.try_emit_native_mem_builtin(name_str, dst, args_slice, name, args, builtin_id) {
+                if self.try_emit_native_mem_builtin(name_str, dst, args_slice, name, args, builtin_id)
+                    || self.try_emit_num_builtin(name_str, dst, args_slice, name, args, builtin_id)
+                {
                     return Ok(());
                 }
                 if (name_str == "__async_suspend" || name_str == "__sync_await")

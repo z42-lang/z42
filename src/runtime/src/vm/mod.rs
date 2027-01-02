@@ -10,6 +10,12 @@
 //! ```compile_fail
 //! fn bypass(ctx: &z42::vm::VmContext) { let _ = &ctx.exec; }
 //! ```
+//! ```compile_fail
+//! fn bypass_core(ctx: &z42::vm::VmContext) { let _ = &ctx.core; }
+//! ```
+//! ```compile_fail
+//! fn bypass_core_fields(core: &z42::vm::VmCore) { let _ = (&core.heap, &core.runtime, &core.loader); }
+//! ```
 //! The retired aggregate namespace has no compatibility export:
 //! ```compile_fail
 //! use z42::context::VmContext;
@@ -78,6 +84,8 @@ pub(crate) use program::LoadedProgram;
 #[cfg(test)]
 mod program_tests;
 
+pub(crate) type VmObjectProtocol = crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError, Arc<str>>;
+
 /// State shared by all contexts of one VM, owned through `Arc<VmCore>`.
 /// Subsystems own their synchronization and teardown; contexts retain thread-local
 /// frames, pending exceptions and allocation arenas. Concrete core-library and
@@ -93,12 +101,12 @@ pub struct VmCore {
     vm_thread_stack_size: usize,
     /// Shared execution state, including engine registrations and backend code lifetime.
     exec: crate::exec::ExecState,
-    object_protocol: crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError>,
+    object_protocol: VmObjectProtocol,
     /// Owned heap. Its root providers keep Weak<VmCore> to avoid ownership cycles.
     /// Metadata and interop providers remain alive until after heap teardown.
-    pub(crate) heap:               Box<Heap>,
-    pub(crate) runtime: crate::metadata::MetadataState,
-    pub(crate) loader: crate::loader::LoaderState,
+    heap: Box<Heap>,
+    runtime: crate::metadata::MetadataState,
+    loader: crate::loader::LoaderState,
 
     /// Observation state shared by this VM; per-thread counters stay on each context.
     diagnostics: crate::diagnostics::DiagnosticsState,
@@ -114,7 +122,7 @@ pub struct VmCore {
 /// One pinned per-thread view of a VM. Subsystems retain their own synchronization;
 /// the aggregate adds no lock. Core remains shared while all other state is private.
 pub struct VmContext {
-    pub(crate) core: Arc<VmCore>,
+    core: Arc<VmCore>,
     exec: crate::exec::ThreadExecState,
     diagnostics: crate::diagnostics::ThreadDiagnosticsState,
     runtime: crate::metadata::ThreadMetadataState,
@@ -170,7 +178,7 @@ impl VmContext {
 impl VmCore {
     #[inline] pub(crate) fn id(&self) -> u64 { self.id }
     #[inline] pub(crate) fn vm_thread_stack_size(&self) -> usize { self.vm_thread_stack_size }
-    #[inline] pub(crate) fn object_protocol(&self) -> &crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError> { &self.object_protocol }
+    #[inline] pub(crate) fn object_protocol(&self) -> &VmObjectProtocol { &self.object_protocol }
     #[inline] pub(crate) fn profiling(&self) -> &crate::components::api::ProfilingState { &self.profiling }
     #[inline] pub(crate) fn components(&self) -> &std::sync::OnceLock<crate::components::api::VmComponents> { &self.components }
     #[inline] pub(crate) fn exec(&self) -> &crate::exec::ExecState { &self.exec }
@@ -220,7 +228,7 @@ impl VmContext {
     /// Clone the shared `Arc<VmCore>` — needed by external integration
     /// tests / embedders that spawn raw OS threads and want to construct
     /// a child VmContext via [`new_with_core`](Self::new_with_core). The
-    /// `core` field itself is `pub`; this is the public escape hatch.
+    /// `core` field itself is private; this is the public cloning accessor.
     pub fn core_arc(&self) -> Arc<VmCore> {
         Arc::clone(&self.core)
     }
@@ -241,7 +249,7 @@ impl VmContext {
 struct RuntimeInputs {
     extensions: crate::vm::ExtensionState,
     config: crate::config::VmConfig,
-    object_protocol: crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError>,
+    object_protocol: VmObjectProtocol,
     engines: crate::exec::EngineRegistry,
     builtins: &'static [crate::exec::builtin_abi::BuiltinDesc],
     catalog: &'static crate::metadata::builtin_catalog::BuiltinCatalog,

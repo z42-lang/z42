@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{
     value_tag, AbiCallArgs, AbiCallArgsKind, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind,
-    AbiRefWriteback, AbiStr, AbiValue, ThreadHandle,
+    AbiRefWriteback, AbiValue, ThreadHandle,
 };
 use z42_rs::engine::ir::{IrAuxSite, IrFunction, IrInsn};
 use z42_rs::engine::layout::NativeFrame;
@@ -255,19 +255,9 @@ pub unsafe fn call_entry_with_refs<R: NativeEngineRuntime>(
             let idx = v.payload as u32;
             let mut ref_fid = (v.payload >> 32) as u32;
             let mut deref_val = AbiValue::NULL;
-            let st = unsafe {
-                (svc.structs.ref_op)(
-                    ctx,
-                    module,
-                    RefOpKind::CopyIn,
-                    &mut ref_fid,
-                    AbiValue::NULL,
-                    AbiValue::NULL,
-                    idx,
-                    AbiStr::EMPTY,
-                    &mut deref_val,
-                )
-            };
+            let mut req = z42_rs::engine::services::AbiRefOpReq::new(RefOpKind::CopyIn, &mut ref_fid);
+            req.slot_or_idx = idx;
+            let st = unsafe { (svc.structs.ref_op)(ctx, module, &req, &mut deref_val) };
             if st != ComponentStatus::OK {
                 return NativeOutcome::InternalError;
             }
@@ -282,7 +272,7 @@ pub unsafe fn call_entry_with_refs<R: NativeEngineRuntime>(
 
     let outcome = {
         let _active = ActiveRefGuard::push(frame as *const NativeFrame, wbs.as_slice());
-        unsafe { enter_compiled(svc, ctx, entry.code_ptr(), entry.func, frame, true) }
+        unsafe { enter_compiled(svc, module, ctx, entry.code_ptr(), entry.func, frame, true) }
     };
 
     if matches!(outcome, NativeOutcome::Returned(_) | NativeOutcome::Threw) {
@@ -297,18 +287,12 @@ pub unsafe fn call_entry_with_refs<R: NativeEngineRuntime>(
             } else {
                 AbiValue::NULL
             };
+            let mut req =
+                z42_rs::engine::services::AbiRefOpReq::new(RefOpKind::WriteBack, &mut ref_fid);
+            req.slot_or_idx = idx;
+            req.a = final_val;
             let st = unsafe {
-                (svc.structs.ref_op)(
-                    ctx,
-                    module,
-                    RefOpKind::WriteBack,
-                    &mut ref_fid,
-                    final_val,
-                    AbiValue::NULL,
-                    idx,
-                    AbiStr::EMPTY,
-                    core::ptr::null_mut(),
-                )
+                (svc.structs.ref_op)(ctx, module, &req, core::ptr::null_mut())
             };
             if st != ComponentStatus::OK {
                 return NativeOutcome::InternalError;

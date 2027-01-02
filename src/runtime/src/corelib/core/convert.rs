@@ -59,7 +59,7 @@ fn try_int(ctx: &VmContext, s: Option<&str>, out: abi::RefArg<'_>, ty: &str, min
 
 /// The typed convert builtins. The integer parsers differ only in range; each `[Native]`
 /// name maps to one function here.
-/// native-hash：MurmurHash3_x86_128、seed 0——逐字面镜像 z42.package 的
+/// native-hash：MurmurHash3_x86_128、seed 0——逐字面镜像 z42.binary 的
 /// `Murmur3.z42`（smhasher 参考实现；z42 侧有对拍金向量，两侧哈希值必须一致，等值单测双向盯：
 /// 编译器侧 `murmur3.z42` 测试 + 本文件 `mmh3_x86_128_tests`）。供编译器源文本哈希
 /// （`ZpkgBuilder.SourceHashHex`）省掉 z42 侧 GetBytes 物化 + 解释执行的哈希内环。
@@ -291,7 +291,7 @@ mod convert_tests;
 mod mmh3_x86_128_tests {
     use super::{hex_str, mmh3_x86_128};
     fn h(s: &str) -> String { hex_str(&mmh3_x86_128(s.as_bytes())) }
-    // 向量与 z42.package/tests/murmur3.z42 同源（smhasher 参考实现，seed 0，h1..h4 小端拼接）：
+    // 向量与 z42.binary/tests/murmur3.z42 同源（smhasher 参考实现，seed 0，h1..h4 小端拼接）：
     // 两侧必须逐字相等——这就是编译器源文本哈希换到 native 后缓存键仍可比的依据。
     #[test]
     fn matches_z42_murmur3_vectors() {

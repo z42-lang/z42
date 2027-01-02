@@ -1,6 +1,6 @@
 // Micro-benchmarks for z42.text hot paths — StringBuilder growth, Levenshtein DP,
 // Strings helpers. Baseline data for the 0.4.x perf stream; modest sample counts
-// keep the correctness wave fast. Run via `z42 xtask.zpkg bench stdlib z42.text`
+// keep the correctness wave fast. Run via `z42 xtask.zbin bench stdlib z42.text`
 // (add `--format json` on z42b for structured bench_stats).
 
 namespace Z42TextBench;

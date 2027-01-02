@@ -15,7 +15,7 @@ z42 run greet.z42 -- 小明
 | `appendix/` | [附录](../docs/learn/src/appendix)：`from-csharp` / `from-rust` / `errors` |
 | `advanced/` | [初始化顺序](../docs/learn/src/advanced/initialization.md) / [异步函数](../docs/learn/src/advanced/async.md) |
 | `stdlib/` | [标准库](../docs/learn/src/stdlib)：`files` / `streams` / `data-formats` / `text` / `cli` |
-| `practice/` | [工程实践](../docs/learn/src/practice)：`dev-tools` / `doc-comments` / `testing` / `workspaces` / `publishing` / `runtime-config` / `plugins` |
+| `practice/` | [工程实践](../docs/learn/src/practice)：`dev-tools` / `doc-comments` / `testing` / `workspaces` / [`packages`](practice/packages/) / `publishing` / `runtime-config` / `plugins` |
 
 ## 给贡献者
 

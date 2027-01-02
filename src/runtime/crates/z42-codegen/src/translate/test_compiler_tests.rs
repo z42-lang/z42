@@ -58,6 +58,7 @@ pub(crate) struct TestCompiler {
     fb_ctx: FunctionBuilderContext,
     debug_promote: bool,
     ics: IcArena,
+    last_compiled_body_len: usize,
 }
 
 impl Drop for TestCompiler {
@@ -70,6 +71,14 @@ impl Drop for TestCompiler {
 }
 
 impl TestCompiler {
+    pub(crate) fn test_ic_counts_and_last_body_len(&self) -> (usize, usize, usize) {
+        (
+            self.ics.append_ics.len(),
+            self.ics.direct_call_ics.len(),
+            self.last_compiled_body_len,
+        )
+    }
+
     pub(crate) fn setup(
         layout: VmLayout,
         symbols: &[HelperSymbol],
@@ -106,6 +115,7 @@ impl TestCompiler {
             fb_ctx: FunctionBuilderContext::new(),
             debug_promote: config.debug_promote != 0,
             ics: IcArena::default(),
+            last_compiled_body_len: 0,
         })
     }
 
@@ -160,6 +170,11 @@ impl TestCompiler {
         self.jit
             .define_function(func_id, &mut self.codegen_ctx)
             .map_err(|e| format!("define {sym_name}: {e}"))?;
+        self.last_compiled_body_len = self
+            .codegen_ctx
+            .compiled_code()
+            .map(|c| c.code_buffer().len())
+            .unwrap_or(0);
         self.jit.clear_context(&mut self.codegen_ctx);
         self.jit
             .finalize_definitions()

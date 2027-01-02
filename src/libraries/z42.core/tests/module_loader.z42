@@ -40,7 +40,7 @@ void test_invoke_free_function_by_fqn() {
 [Test]
 void test_load_missing_path_throws() {
     bool threw = false;
-    try { ModuleLoader.Load("/no/such/dir/no_such_module.zpkg"); } catch (Exception e) { threw = true; }
+    try { ModuleLoader.Load("/no/such/dir/no_such_module.zbin"); } catch (Exception e) { threw = true; }
     Assert.True(threw);
 }
 

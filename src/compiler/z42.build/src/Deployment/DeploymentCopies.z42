@@ -147,6 +147,17 @@ public sealed class DeploymentCopies {
         }
     }
 
+    /// Retire receipt-owned copies in a dedicated cache directory, retaining edits.
+    public static void RetireAll(string dist, string prefix) {
+        if (prefix == "") { throw new Exception("expected a deployment receipt prefix"); }
+        var copies = new DeploymentCopies(dist, "", prefix);
+        foreach (var name in Directory.Enumerate(dist)) {
+            if (!name.StartsWith(prefix) || name.Length != copies._receipt.Length) { continue; }
+            copies._receipt = name;
+            copies.Apply();
+        }
+    }
+
     public void Apply() { this._apply(false); }
 
     public void ApplyEditable() { this._apply(true); }

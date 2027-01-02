@@ -2,7 +2,7 @@ namespace Z42.Pipeline;
 
 using Z42.Core;
 using Z42.IR;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Optimization;
 using Z42.Emission;
 
@@ -61,31 +61,17 @@ public static partial class PackageCompile {
         CtorKnownFixup.Apply(irms, srcCount, deps.DepIndex);
         if (Opt.Has(optSet, Opt.Inline) && srcCount > 1) {
             StrMap extNoSuspend = deps.Imported != null ? deps.Imported.StaticNoSuspend : null;
-            IrInline.RunPackage(irms, srcCount, optSet, extNoSuspend);
+            StrMap extPure = deps.Imported != null ? deps.Imported.StaticPure : null;
+            StrMap extSpec = deps.Imported != null ? deps.Imported.StaticSpeculatable : null;
+            IrInline.RunPackage(irms, srcCount, optSet, extNoSuspend, extPure, extSpec);
         }
 
         // Benchmarks may also expose a standalone Main for profiling. The annotated cases own a harness invocation.
         bool detectEntry = inp.HarnessUnit ? !PackageCompile._hasHarnessCases(irms) : inp.Kind == "exe";
-        ZbcFile[] mods = new ZbcFile[srcCount];
-        int i = 0;
-        while (i < srcCount) {
-            CompiledModule cm = cms[i];
-            IrModule irm = irms[i];
-            string rel = files[i];   // SourceFile = 发现到的完整路径原样（generated CU 用其合成文件名）
-            string[] exports = new string[irm.FuncCount];
-            int e = 0;
-            while (e < irm.FuncCount) { exports[e] = irm.Functions[e].Name; e = e + 1; }
-            string modNs = cm.Namespace;
-            if (modNs == "") { modNs = "main"; }   // no-ns 单元 ns="main"（C# build 字节实证）
-            mods[i] = new ZbcFile(rel, hashes[i], modNs, exports, irm.FuncCount, irm);
-            mods[i].Usings = cm.Usings;       mods[i].UsingCount = cm.UsingCount;
-            mods[i].UsedDepNs = cm.UsedDepNs; mods[i].UsedDepNsCount = cm.UsedDepNsCount;
-            i = i + 1;
-        }
+        ZbcFile[] mods = PackageCompile._buildZbcFiles(cms, irms, srcCount, files, hashes);
         // TSIG：BuildPackageCus 已产 per-file Exported（PS-1）
         ExportedModule[] exported = new ExportedModule[srcCount];
-        i = 0;
-        while (i < srcCount) { exported[i] = cms[i].Exported; i = i + 1; }
+        for (int i = 0; i < srcCount; i++) { exported[i] = cms[i].Exported; }
         // DEPS 记录符号引用、已应用的跨包 impl 及测试或 benchmark 的父包。
         DepScanResult scan = deps.Scan;
         ZpkgDepList depList = new ZpkgDepList(new ZpkgDep[0], 0);
@@ -110,6 +96,22 @@ public static partial class PackageCompile {
         okArt.CuDiags = snap;
         okArt.Scan = scan;   // perf ②：回显 scan 供调用方缓存 + 后续 ExtendWithPackage
         return okArt;
+    }
+
+    private static ZbcFile[] _buildZbcFiles(CompiledModule[] cms, IrModule[] irms, int srcCount,
+                                            string[] files, string[] hashes) {
+        ZbcFile[] mods = new ZbcFile[srcCount];
+        for (int i = 0; i < srcCount; i++) {
+            CompiledModule cm = cms[i];
+            IrModule irm = irms[i];
+            string[] exports = new string[irm.FuncCount];
+            for (int e = 0; e < irm.FuncCount; e++) { exports[e] = irm.Functions[e].Name; }
+            string modNs = cm.Namespace == "" ? "main" : cm.Namespace;
+            mods[i] = new ZbcFile(files[i], hashes[i], modNs, exports, irm.FuncCount, irm);
+            mods[i].Usings = cm.Usings;       mods[i].UsingCount = cm.UsingCount;
+            mods[i].UsedDepNs = cm.UsedDepNs; mods[i].UsedDepNsCount = cm.UsedDepNsCount;
+        }
+        return mods;
     }
 
     // 检查本目标编译后的方法元数据，不加载模块，也不调用用户的属性构造函数。

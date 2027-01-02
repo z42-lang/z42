@@ -24,6 +24,7 @@
 namespace Std.Json;
 using Std.IO;
 using Std.Collections;
+using Std.Threading;
 
 /// 值树的唯一节点类型与包的入口点：一个 `JsonValue` 属于七种 kind 之一。
 ///
@@ -49,6 +50,9 @@ public class JsonValue {
     internal static readonly JsonValue[] _smallInts = JsonValue.MakeSmallInts();
     internal static readonly JsonValue[] _negSmallInts = JsonValue.MakeNegSmallInts();
     internal static readonly JsonValue[] _asciiCharValues = JsonValue.MakeAsciiCharValues();
+    private static readonly AtomicReference<JsonParser> _parserPool = new AtomicReference<JsonParser>(null);
+    private static readonly AtomicReference<JsonWriteBuffer> _writerPool = new AtomicReference<JsonWriteBuffer>(null);
+    private static readonly AtomicReference<JsonWriteBuffer> _prettyWriterPool = new AtomicReference<JsonWriteBuffer>(null);
 
     private static JsonValue MakeNull() { JsonValue v = new JsonValue(); v._kind = 0; return v; }
     private static JsonValue MakeBool(bool b) { JsonValue v = new JsonValue(); v._kind = 1; v._count = b ? 1 : 0; return v; }
@@ -96,8 +100,18 @@ public class JsonValue {
     /// 严格按 RFC 8259 解析 JSON 文本为根值；语法错误抛带行 / 列的 `JsonException`，
     /// 空输入按 RFC 8259 视为非法。
     public static JsonValue Parse(string text) {
-        JsonParser p = new JsonParser(text);
-        return (JsonValue)p.ParseDocument();
+        JsonParser p = JsonValue._parserPool.Exchange(null, MemoryOrder.Acquire);
+        if (p == null) {
+            p = new JsonParser(text);
+        } else {
+            p.ResetStrict(text);
+        }
+        JsonValue doc = (JsonValue)p.ParseDocument();
+        if (p.CanPool()) {
+            p.ClearTransient();
+            JsonValue._parserPool.Store(p, MemoryOrder.Release);
+        }
+        return doc;
     }
 
     /// 宽松（JSON5 风格）解析：额外接受注释与尾逗号，适合工具配置。
@@ -111,14 +125,40 @@ public class JsonValue {
 
     /// 序列化为紧凑 JSON（无空白）。
     public static string Stringify(JsonValue v) {
-        JsonWriteBuffer w = new JsonWriteBuffer(false, JsonWriteBuffer.EstimateCap(v, false));
-        return w.Write(v);
+        if (v != null && v._kind == 4 && v._str != null && v._str.IndexOfAnyAscii(JsonWriteBuffer._escapeChars) < 0) {
+            return "\"" + v._str + "\"";
+        }
+        int cap = JsonWriteBuffer.EstimateCap(v, false);
+        JsonWriteBuffer w = JsonValue._writerPool.Exchange(null, MemoryOrder.Acquire);
+        if (w == null) {
+            w = new JsonWriteBuffer(false, cap);
+        } else {
+            w.Reset(cap);
+        }
+        string text = w.Write(v);
+        if (w.CanPool()) {
+            JsonValue._writerPool.Store(w, MemoryOrder.Release);
+        }
+        return text;
     }
 
     /// 序列化为缩进 JSON（2 空格缩进 + 换行）。
     public static string StringifyPretty(JsonValue v) {
-        JsonWriteBuffer w = new JsonWriteBuffer(true, JsonWriteBuffer.EstimateCap(v, true));
-        return w.Write(v);
+        if (v != null && v._kind == 4 && v._str != null && v._str.IndexOfAnyAscii(JsonWriteBuffer._escapeChars) < 0) {
+            return "\"" + v._str + "\"";
+        }
+        int cap = JsonWriteBuffer.EstimateCap(v, true);
+        JsonWriteBuffer w = JsonValue._prettyWriterPool.Exchange(null, MemoryOrder.Acquire);
+        if (w == null) {
+            w = new JsonWriteBuffer(true, cap);
+        } else {
+            w.Reset(cap);
+        }
+        string text = w.Write(v);
+        if (w.CanPool()) {
+            JsonValue._prettyWriterPool.Store(w, MemoryOrder.Release);
+        }
+        return text;
     }
 
     // ── Stream 重载 ──

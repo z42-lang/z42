@@ -8,7 +8,7 @@
 // 期望报错今天仍靠手工验证 fixture + README 描述步骤，**没有自动门**」。下面的 `dupImports`
 // 就是补上的那条原语：用 `IrDump.ExtractExports` 把源码合成 `ExportedModule`（= 一个依赖包的
 // 导出面），配上**包名**喂给 `ImportedSymbolLoader.Load`，即可在单测里造出任意跨包形状。
-// 它不依赖磁盘上的 .zpkg，故可复用于任何「跨包期望报错」的用例。
+// 它不依赖磁盘上的 .zbin，故可复用于任何「跨包期望报错」的用例。
 namespace Z42cSemanticsCrossPkgDuplicateTests;
 
 using Z42.Semantics;

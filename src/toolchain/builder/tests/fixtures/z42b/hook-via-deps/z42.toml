@@ -1,4 +1,4 @@
-# deps-plugin-routing：独立分发的 hook 插件在 [dependencies] 里按 .zpkg path 声明——z42b 读头
+# deps-plugin-routing：独立分发的 hook 插件在 [dependencies] 里按 .zbin path 声明——z42b 读头
 # 分流加载 BuildHooks（expect.toml 断言两条标记都在：两个 hook 都要执行）。
 [project]
 name    = "hp.app"
@@ -10,6 +10,6 @@ include = ["src/**/*.z42"]
 
 [dependencies]
 # deps-plugin-routing：独立分发的 hook 插件按普通依赖声明——z42b 读 zpkg 头分流加载 BuildHooks。
-"hp.a" = { path = "pluga/artifacts/debug/dist/hp.a.zpkg" }
-"hp.b" = { path = "plugb/artifacts/debug/dist/hp.b.zpkg" }
-"hp.lib" = { path = "ordinary/artifacts/debug/dist/hp.lib.zpkg" }
+"hp.a" = { path = "pluga/artifacts/debug/dist/hp.a.zbin" }
+"hp.b" = { path = "plugb/artifacts/debug/dist/hp.b.zbin" }
+"hp.lib" = { path = "ordinary/artifacts/debug/dist/hp.lib.zbin" }

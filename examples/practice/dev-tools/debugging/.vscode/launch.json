@@ -5,7 +5,7 @@
       "name": "Debug z42",
       "type": "z42",
       "request": "launch",
-      "program": "${workspaceFolder}/artifacts/debug/dist/debug-demo.zpkg",
+      "program": "${workspaceFolder}/artifacts/debug/dist/debug-demo.zbin",
       "sourceRoot": "${workspaceFolder}",
       "cwd": "${workspaceFolder}"
     }

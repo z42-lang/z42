@@ -31,7 +31,7 @@ z42 源码 ──z42c──> z42 IR
 | 加载后才能确定的绑定或引擎内部表示 | VM 加载或准备函数时处理，复用结果 | 解析调用目标、将指令解码为解释器内部表示 |
 | 实际接收者类型、调用频率等动态信息 | VM 按需收集和使用，假设失效时回退 | 调用点缓存、热点方法的 JIT 编译 |
 
-跨包时，定义方可以在 `.zpkg` 中提供可验证的优化摘要，让调用方编译器据此选择指令。
+跨包时，定义方可以在 `.zbin` 中提供可验证的优化摘要，让调用方编译器据此选择指令。
 [构造函数的设计示例](../compiler/architecture.md#用指令和跨包摘要表达优化机会)说明了如何将分析前置，以及依赖变化时如何保证正确性。
 
 **特化以运算语义为依据。** 可以借鉴其他语言的类型化指令、指令融合和循环不变量外提等通用技术。
@@ -90,7 +90,7 @@ z42 源码 ──z42c──> z42 IR
 **位置**：`src/compiler/z42c.optimization/src/`。
 `Pipeline` 管理开关、执行顺序与行表更新，`Analysis` 计算寄存器、逃逸和循环信息，`Transform` 实施改写。
 循环分配复用在改写前调用 `Verification/LoopReuseSafety.z42` 判断对象和数组能否安全复用。
-优化包只依赖 IR 模型 `z42.package`，
+优化包只依赖 IR 模型 `z42.binary`，
 由 `z42c.emission` 的 `IrGen.Generate` 在出 IR 后调用。挂
 `IrGen.Generate` 末尾。
 
@@ -160,7 +160,7 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 
 > **dump / golden 路径特例**：`IrDump.BuildModuleD`（`dump ir` / `emit-zbc`、golden .zbc regen 与单文件基准）用 `IrDump.EmitZbcDefaultOpt()`（`Opt.All` 去掉内联、逃逸分析等跨函数 pass；`--opt-all` 开全集）；`IrDump._buildF`（`DumpFunc`/`DumpZbcHex` 单测）另减去 `Opt.LoopRotate` 以保持单函数文本断言的原始块标签稳定。内联行为由真实 release 自建（D7）+ `DumpFuncOpt(src,key,optSet)` 专项单测覆盖。
 
-**读/写计数**（`IrRegCounts.Reads` / `Defs`，各 pass 唯一实现）：一趟扫全函数，`reads[reg]`（每指令读操作数 + 每块终结子读）、`defs[reg]`（每指令定义寄存器）。**枚举来源 = z42.package 的统一操作数接口**
+**读/写计数**（`IrRegCounts.Reads` / `Defs`，各 pass 唯一实现）：一趟扫全函数，`reads[reg]`（每指令读操作数 + 每块终结子读）、`defs[reg]`（每指令定义寄存器）。**枚举来源 = z42.binary 的统一操作数接口**
 （`IrInstr.DefReg / ReadCount / ReadAt`、`IrTerminator.ReadReg`）——每条指令自己回答操作数，
 `IrOptInfo` 不逐 opcode 镜像 `ZbcWriter._regtInstr`（REGT 收集同走该接口），新增指令实现接口即被所有 pass 正确计入。参数寄存器 seed 为 live-out（out/ref 参数最终值由调用方读，函数内看不到）。
 
@@ -308,36 +308,33 @@ pre-header）。
 **pass 2f readonly 字段读优化（`Opt.ReadonlyLoad=256`；piggyback CSE + LICM，`ReadonlyLoad` 单独门控）**：
 `readonly` 字段构造后不变（类型检查强制：仅声明类实例 ctor 内经 `this` 或字段初始化器可赋值，否则 `E0415`），给
 优化器一个可信契约——`FieldGet` 从「不可 CSE/LICM」（`IsPure` 因 NPE/可变排除）解禁为可消重/可外提。
-- **信息通路（无 zbc 格式 bump）**：`FieldGetInstr.Readonly` 是**纯内存标志**，emit 时由 `ExprEmitter` 从
-  `FieldSymbol.IsReadonly` 填；优化器在 `ZbcWriter` **之前**消费，序列化的 `field_get` 字节不变 → 不 bump zbc/zpkg、
-  不触发两代自举。代价：跨 zpkg 导入字段拿不到 readonly（保守当非 readonly，Deferred）。
+- **信息通路（无 zbc 格式 bump）**：`FieldGetInstr.Readonly` 是内存标志，emit 时由 `ExprEmitter` 从
+  `FieldSymbol.IsReadonly` 填充；跨包字段经 TYPE 字段类型后缀中的 `$Readonly` 标记在 `TsigReconcile` / `ImportedSymbolLoader` 恢复 `IsReadonly`，序列化的 `field_get` 指令字节不变。
 - **块内 CSE**（`IrOptInfo.CseKey` 的 `fget|<objId>|<field>` 分支）：同一稳定接收者上对同一 readonly 字段的重复
   `field_get` ⇒ 同值 ⇒ 复用首个。**失效**：函数内该字段有任何 `field_set`（即 ctor 内多次写）时跳过其 readonly
   CSE（`_collectWrittenFields`，保守正确——普通方法无 readonly 写 → 全消重）。
-- **LICM 外提**（`IrLicm._isHoistableReadonlyFget`）：仅提**接收者 = `this`（reg0，实例方法恒非空）**的 readonly
-  `field_get` 到 pre-header——`this` 非空杜绝「零迭代时 NPE 时机漂移」；且循环体内该字段无 `field_set`（值不变）。
-  params/locals 接收者留 Deferred（需非空/支配分析）。
+- **LICM 外提**（`IrLicm._isHoistableReadonlyFget`）：要求接收者寄存器在循环内不变且该字段在循环内无 `field_set`，并满足以下三项非空 / 零次迭代等价证明之一以杜绝零迭代 NPE 时机漂移：① 实例方法中的 `this`（`reg0` 恒非空）；② 接收者在支配 pre-header 的基本块中由 `ObjNew` 分配或已被 `FieldGet` / `FieldSet` / `VCall` 解引用；③ 读取位于循环头首个出口分支前的必执行纯前缀中（即使循环零次迭代也必然求值）。
 - **正确性主门**：`src/tests/optimization/readonly_field_hoist.z42`（开/关输出必须一致）。**实测 interp ~1.87×**
   （热循环每迭代 3 次 `this.x` 读被外提+消重到 ~0；bench `readonly_field_bench.z42`）。
 
 **pass 2g 纯函数调用优化（`Opt.PureCall=512`；piggyback CSE + LICM，`PureCall` 单独门控）**：
-`IsPure` 白名单把**任何 `Call` 判为不纯** → 用户函数调用永不进 CSE/LICM。**自动推断**同模块函数纯度
+`IsPure` 白名单把**任何 `Call` 判为不纯** → 用户函数调用永不进 CSE/LICM。**自动推断**同模块函数纯度并跨包导出具体非虚函数摘要
 （`IrPureFunctionTable`），解禁纯调用的消重/外提。**无用户标注**（`pure` 关键字 Deferred）。
-- **纯度推断（模块不动点）**：`IrPureFunctionTable.Compute(m)` 对标 `IrEscapeSummary`，方向相反——**乐观全纯 →
-  发现副作用降级 → 单调收缩收敛**（递归纯函数因乐观初值自然判纯；StrMap 无 Remove → 每轮重建）。
+- **纯度推断（模块不动点 + 跨包摘要）**：`IrPureFunctionTable.Compute(m, extPure, extSpec)` 对标 `IrEscapeSummary`，方向相反——**乐观全纯 →
+  发现副作用降级 → 单调收缩收敛**（递归纯函数因乐观初值自然判纯；StrMap 无 Remove → 每轮重建）；启用 `PureCall` 的包构建通过 `ComputeAndStamp` 在具体非虚函数的 SIGS `Attrs` 上标记 `$PureIr` 与 `$SpeculatableIr`，消费包经 `ImportedStaticPure` / `ImportedStaticSpeculatable` 注入外部已证集合。
   收敛对象是函数名字集合：某份函数体未通过但同名的另一份仍通过时，不代表名字被移除。由于集合单调收缩，比较重建前后的元素个数即可判断稳定。
-  小模块和短依赖链保留扫描。至少 256 个函数、四轮后名字集仍收缩且非空时，先确认短尾是否已稳定；只有后续两次候选检查仍未收敛，才按需构建本次 `Compute` 的反向调用图：记录每个函数体是否仍有效、每个名字还有多少活跃候选；非纯名字只在最后一个候选失效时移除，再通知调用者。每个函数体最多失效一次，重复调用边不重复扣减候选数。没有非纯来源的递归环保持纯；缺失 callee、无体和 `NoInlining` 仍不提供纯摘要。图不跨 `Compute` 保留。 图节点编号复用不再写入的候选名字表的哈希槽位；图存活期间原表不能扩容或写入，需要移除名字时构建新的结果表。
-  `pure(f)` ⟺ f 每条指令是「`IsPure` 白名单内」或「对纯函数的 `CallInstr`」或「**readonly 字段读**
+  小模块和短依赖链保留扫描。至少 256 个函数、四轮后名字集仍收缩且非空时，先确认短尾是否已稳定；只有后续两次候选检查仍未收敛，才按需构建本次 `Compute` 的反向调用图：记录每个函数体是否仍有效、每个名字还有多少活跃候选；非纯名字只在最后一个候选失效时移除，再通知调用者。每个函数体最多失效一次，重复调用边不重复扣减候选数。没有非纯来源的递归环保持纯；缺失且未在 `extPure` 登记的 callee、无体和 `NoInlining` 仍不提供纯摘要。图不跨 `Compute` 保留。 图节点编号复用不再写入的候选名字表的哈希槽位；图存活期间原表不能扩容或写入，需要移除名字时构建新的结果表。
+  `pure(f)` ⟺ f 每条指令是「`IsPure` 白名单内」或「对本模块/跨包已证纯函数的 `CallInstr`」或「**readonly 字段读**
   （`FieldGetInstr.Readonly`，**复用 readonly 标志**——`int scale(C c,int k){return k*c.f;}` 读
   readonly `c.f` 即纯）」，**且无块以 `throw` 终结**。其余（写字段/静态/数组、读非 readonly 字段·静态·数组、
-  **分配**、`Div/Rem`、IO、`VCall`/动态派发、调非纯）→ 非纯。imported/无体 → 保守非纯。
+  **分配**、`Div/Rem`、IO、`VCall`/动态派发、调非纯）→ 非纯。未带 `$PureIr` 的外部函数或无体桩 → 保守非纯。
 - **纯度定义为何这么窄**：CSE/LICM 假设「同参同结果」——读可变外部状态会破坏它，故排除非 readonly 字段/数组读；
   **分配排除**因 CSE 消重会改对象身份（`==`/GC）；**no-throw** 因 LICM 提到可能零迭代 pre-header，会抛的
   「纯」函数提前执行 = 异常时机漂移。
 - **「纯」不等于「可投机执行」**：「无 `throw` 终结子」挡不住所有异常——readonly
   字段读的接收者（形参）可能是 null ⇒ NPE；乐观初值还会把含死循环的函数判纯 ⇒ 投机调用挂死。CSE 不受影响
   （同一处第二次调用，第一次抛/不返回就到不了），LICM 受影响（循环零迭代时原程序根本不调用）。故 LICM 另用
-  `PureTable.IsSpeculatable`：纯 ∧ **不含 `FieldGet`** ∧ **块图无环** ∧ **不递归** ∧ 只调可投机函数。用**最小**不动点
+  `PureTable.IsSpeculatable`：纯 ∧ **不含 `FieldGet`** ∧ **块图无环** ∧ **不递归** ∧ 只调本模块或 `extSpec` 中已证可投机的函数。用**最小**不动点
   （从空集往上长：callee 全在集中才入集）⇒ 直接 / 互相递归的函数永远入不了集（正确性优先）。代价：`fib` 这类递归纯函数不外提；CSE 消重不受影响。
   不动点计算期间函数体和纯函数集合不变，因此按函数位置惰性缓存「无字段读且 CFG 无环」的局部判据，避免等待 callee 时反复扫描函数体和分配遍历数组。缓存仅存在于本次计算；再次 `Compute` 时重算。小模块沿用扫描；至少 64 个函数且两轮扫描后仍有进展时，按需建立反向调用图：按函数体统计尚未入集的直接调用次数，名字入集后沿反向边递减等待计数，归零的函数体发布其名字。每个名字只发布一次，每条等待边只消费一次；重复调用边分别计数，重复函数名由任一合格函数体发布即可。没有来源的 callee 不能解锁，递归环仍不能自行入集。图与缓存均不跨 `Compute` 复用。两类不动点分别按需传播：纯度最大不动点由非纯来源向调用者移除名字，可投机最小不动点由可投机叶子向调用者增加名字；二者的递归边界不同。图传播每条边只处理一次，不将其等同于整个编译流程线性化。
   门：`src/tests/optimization/pure_call_no_speculation.z42`（`opt_all`）。
@@ -345,7 +342,7 @@ pre-header）。
   可变状态 → **无需失效表**，比 readonly 简单）。**LICM**（`IrLicm._isHoistablePureCall`）：全 args 循环不变的
   **可投机**（见上）的纯调用提到 pre-header。
 - **与 inline 的分工**：小函数被 `Inline` 抢先消化（展开成算术，常规 CSE/LICM 处理）；pure-call 的价值在
-  **非内联函数**（大 / **递归**）。**正确性主门** `src/tests/optimization/pure_call_hoist.z42`（开/关一致）。
+  **非内联或跨包函数**（大 / **递归** / 跨 `.zbin` 辅助函数）。**正确性主门** `src/tests/optimization/pure_call_hoist.z42`（开/关一致）。
 
 **pass 2h 常量条件死分支消除与短路跳线（`Opt.DeadBranch=1024`；跑在 const-fold 后、licm/cse 前）**：
 喂料来自 [`const` 编译期常量](https://z42-lang.github.io/z42/reference/language/const.html)替换（`const bool` 引用 → `ConstBoolInstr`）、const-fold（常量比较 → `ConstBoolInstr`）与 `&&`/`||` 短路求值。分步迭代：
@@ -382,7 +379,7 @@ Div/Rem(除零陷阱)、FieldGet/ArrayGet(NPE/越界)、Call*/*Set 等不在白�
   `IrInlineForward` 还会合成至多四层只转发寄存器的包装调用，每层成本为一次调用加实参数，累计成本受单个候选和调用者剩余预算约束。整条链必须到达可验证的叶函数，递归、取址、挂起屏障、禁止内联的中间函数和超预算路径均保留原调用。
   单块扫描没有发现合格的多块目标时跳过第二轮扫描。
 - **curated 指令集**：内联通过统一操作数接口 `Clone` + `SetDefReg` / `SetReadAt` 克隆并重命名寄存器，`IsInlinable` 只表达「哪些指令内联安全」的**策略**。允许集合覆盖：const*（i32/i64/f64/bool/char/str/null）/ copy / 算术（add/sub/mul/div/rem）/ 比较（eq/ne/lt/le/gt/ge）/ 位·一元（bit_and/or/xor/shl/shr/not/neg/bit_not/convert）/ 对象与具体值类型操作（field_get/field_set 及不含 `$mta:`/`$cta:` 型参标记的 `struct_alloc`/`struct_copy`/`struct_fget_prim`/`struct_fset_prim`）/ 数组操作（array_get/array_set/array_len）/ 字符串操作（str_concat/to_str）/ 目标不含 `$mta:` 或 `$cta:` 型参标记的 `is_instance` 与 `as_cast`。共享泛型体中的方法级或类级型参仍由原激活解析。其他指令（包括堆分配和普通调用）会阻止整个函数内联。
-- **整包装配期跨 CU 写时复制内联（`IrInline.RunPackage`）**：多文件包在 `PackageCompile._assembleZpkg` 中对无歧义跨 CU 直接调用执行写时复制内联——仅在实际发生跨 CU 内联时深克隆目标 `IrFunction` 与浅克隆目标 `IrModule`，把来自被调模块的 `ConstStrInstr` 字符串池条目驻留重映射到调用方模块池，并对修改函数重跑 `IrFunctionPasses`、`IrCompactRegs` 与 `IrLineTable.RebuildFunc`。文件级增量缓存（`IncrementalCacheWriter`）始终持久化未混入跨 CU 体的原始 `cms[i].Module`，保证增量命中与全量重编产出逐字节一致的 `.zpkg`。
+- **整包装配期跨 CU 写时复制内联（`IrInline.RunPackage`）**：多文件包在 `PackageCompile._assembleZpkg` 中对无歧义跨 CU 直接调用执行写时复制内联——仅在实际发生跨 CU 内联时深克隆目标 `IrFunction` 与浅克隆目标 `IrModule`，把来自被调模块的 `ConstStrInstr` 字符串池条目驻留重映射到调用方模块池，并对修改函数重跑 `IrFunctionPasses`、`IrCompactRegs` 与 `IrLineTable.RebuildFunc`。文件级增量缓存（`IncrementalCacheWriter`）始终持久化未混入跨 CU 体的原始 `cms[i].Module`，保证增量命中与全量重编产出逐字节一致的 `.zbin`。
 - **字符串包装函数**：接收者为 `IrType.Str` 时，允许函数体保留无参虚调用 `get_Length` 或对包外 `Std.String` 的 `get_Length`、`get_ByteLength`、`IndexOfAnyAscii` 直接调用。仅接受参数数量匹配且不带方法类型实参的调用。内联只移除包装函数这一层，保留字符串操作的分派、异常和执行顺序。同模块/同包同名函数不走这条例外。
 - **展开（D5）**：`offset = caller.MaxReg`（fresh reg 区，> 所有 caller reg → 无碰撞）；callee reg `r` → caller
   reg `r+offset`。① **形参绑定**：`ref` 形参（`IrInlineRef` 已消去同块 `load_local_addr`）直映射到调用方局部槽位，并强制同调用点所有非 `ref` 逻辑形参在入口拷贝快照以保留读写别名（如 `AddSelf(ref a, a)`）语义；**只读**形参及末尾 `sret` 槽 → body 中直接**代入调用方
@@ -416,8 +413,7 @@ Div/Rem(除零陷阱)、FieldGet/ArrayGet(NPE/越界)、Call*/*Set 等不在白�
   扫 callee body）判定——callee body 全可见时无需注解。
 
 > **语言侧使能优化**：`readonly` / 不可变注解在**分析够不到**处解锁更多优化——
-> ① **`readonly` 字段** → 字段 load 提升 / CSE：**同模块已实现**（pass 2f `Opt.ReadonlyLoad`）；**跨 zpkg 导入字段**仍 Deferred（需 zbc/zpkg 格式 bump 把 readonly 位写进
-> `IrFieldDesc`）；② **`in`/`readonly` 参数** → **跨包内联**：callee body 不可见时由**签名**携带「不写」保证（展望）；
+> ① **`readonly` 字段** → 字段 load 提升 / CSE：**同模块与跨 zpkg 导入字段均已实现**（pass 2f `Opt.ReadonlyLoad`，经 TYPE `$Readonly` 字段标记传递）；② **`in`/`readonly` 参数** → **跨包内联**：callee body 不可见时由**签名**携带「不写」保证（展望）；
 > ③ **不可变局部（`let`/`val`）** → 更强 copy/const 传播 + 无别名推理（展望）。②③ 属 lang 变更、phase-gated，届时独立 spec。
 
 **正确性边界**：只碰单赋值 temp（命名局部重赋值需 def-use，留后）；单趟不级联（保守）。一个寄存器值 escape

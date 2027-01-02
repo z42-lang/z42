@@ -13,7 +13,7 @@ int _buildCompiler() {
     int rc = _buildRuntime(); if (rc != 0) { return rc; }   // cargo release z42vm 跑种子 driver
     string vm = _builtVm(root, "release");
     string stdlibFlat = _libsFlatDist(root, profile);
-    if (!File.Exists(Path.Join(stdlibFlat, "z42.core.zpkg"))) {
+    if (!File.Exists(Path.Join(stdlibFlat, "z42.core.zbin"))) {
         int sc = _buildStdlib(); if (sc != 0) { return sc; }
     }
     string[] members = _compilerMembers(root);
@@ -44,9 +44,9 @@ void _ensureDriverSelfContained(string root, string profile, string[] members) {
     _copyZpkgPair(flat, driverDist, "z42c.syntax");
 }
 
-// <name>.zpkg + 同名 .zsym 从 srcDir 拷到 dstDir（各自存在才拷；先删后拷，断开可能的硬链）。
+// <name>.zbin + 同名 .zsym 从 srcDir 拷到 dstDir（各自存在才拷；先删后拷，断开可能的硬链）。
 void _copyZpkgPair(string srcDir, string dstDir, string name) {
-    _copyIfNewer(Path.Join(srcDir, name + ".zpkg"), Path.Join(dstDir, name + ".zpkg"));
+    _copyIfNewer(Path.Join(srcDir, name + ".zbin"), Path.Join(dstDir, name + ".zbin"));
     _copyIfNewer(Path.Join(srcDir, name + ".zsym"), Path.Join(dstDir, name + ".zsym"));
 }
 
@@ -69,16 +69,16 @@ string _selfBuildDriver(string root, string profile) {
 string _stageCompilerSeed(string source, string target) {
     _resetDir(target);
     foreach (var name in Directory.Enumerate(source)) {
-        if (name.EndsWith(".zpkg") || name.EndsWith(".zsym")) {
+        if (name.EndsWith(".zbin") || name.EndsWith(".zsym")) {
             File.Copy(Path.Join(source, name), Path.Join(target, name));
         }
     }
-    string driver = Path.Join(target, "z42c.driver.zpkg");
-    if (!File.Exists(driver)) { throw new Exception("missing z42c.driver.zpkg in " + source); }
+    string driver = Path.Join(target, "z42c.driver.zbin");
+    if (!File.Exists(driver)) { throw new Exception("missing z42c.driver.zbin in " + source); }
     return driver;
 }
 
-// z42c self-build：用现有 z42c.driver.zpkg 作种子编译器，一句 `build --workspace` 按拓扑序重建全部编译器成员到
+// z42c self-build：用现有 z42c.driver.zbin 作种子编译器，一句 `build --workspace` 按拓扑序重建全部编译器成员到
 // 各自 dist。driver 先自包含化再取快照。 `stdlibFlat` 作 Z42_LIBS（编译期依赖面），种子 driver 运行期的 Std.*
 // 走 seed run-libs（见下）。
 int _buildCompilerViaZ42c(string root, string profile, string[] members, string vm, string stdlibFlat) {
@@ -98,7 +98,7 @@ int _buildCompilerViaZ42c(string root, string profile, string[] members, string 
     } else {
         _seedRunLibsFallbackFlat(root, profile, seedRun, stdlibFlat);
     }
-    // 冷启动破 z42c⇄z42.package 环（须在 workspace build 前）。失败即判红，见 `_prebuildOne`。
+    // 冷启动破 z42c⇄z42.binary 环（须在 workspace build 前）。失败即判红，见 `_prebuildOne`。
     if (_ensureBootstrapSelfDepLibs(root, vm, driver, stdlibFlat, seedRun) != 0) { return 1; }
     // 预建刚把当前源的库写进 flat ⇒ 此刻把成员 + **fresh** 前端补回 driver bundle
     // （与 flat 同代 ⇒ 不遮蔽；外部包已搬进 run-libs，不再回到成员 dist）。
@@ -133,7 +133,7 @@ void _purgeBootstrapPrebuildsFromFlat(string root, string stdlibFlat) {
     if (libs.Length == 0) { return; }   // 读不到成员清单就不动：宁可留脏，不可误删 stdlib
     int purged = 0;
     foreach (var f in Path.Glob(stdlibFlat, "*")) {
-        if (!(f.EndsWith(".zpkg") || f.EndsWith(".zsym"))) { continue; }
+        if (!(f.EndsWith(".zbin") || f.EndsWith(".zsym"))) { continue; }
         if (_strIn(libs, Path.GetFileNameWithoutExtension(f))) { continue; }
         try { File.Delete(f); purged = purged + 1; } catch (Exception e) { /* best-effort，同 _cleanGlob */ }
     }
@@ -144,14 +144,14 @@ void _purgeBootstrapPrebuildsFromFlat(string root, string stdlibFlat) {
 // 成员 = z42c 自依赖链上须先于 workspace 自建 fresh 进 flat 的当前源库：
 //   z42.core      一切的地基（隐式 prelude）；z42c 的消费面含其新增门面（如 Std.BitConverter）
 //   z42.project   轴②：driver 编译期消费 ProjectManifest 的 [plugins] 段字段
-//   z42.package   轴④主环：z42c **运行期**依赖（IR 模型 + zbc/zpkg 后端，ZpkgBuilder）
+//   z42.binary   轴④主环：z42c **运行期**依赖（IR 模型 + zbc/zpkg 后端，ZpkgBuilder）
 //   z42c.core     可移植前端，semantics/pipeline/driver 的共享库依赖
 //   z42c.syntax   同上（依赖 z42c.core，排其后）
 // 轴② / 轴④ 与「不 warm-skip」的理由见 self-hosting.md「轴 ④ 的破环预建」。
 // z42c.syntax 依赖 z42c.core；编译契约随 pipeline 构建，build 框架在 pipeline 之后。
 // 各包真实 import 关系见 src/compiler/z42.workspace.toml 头注。
 string[] _bootstrapPrebuilds() {
-    return new string[]{ "z42.core", "z42.threading", "z42.project", "z42.package", "z42c.core", "z42c.syntax" };
+    return new string[]{ "z42.core", "z42.threading", "z42.project", "z42.binary", "z42c.core", "z42c.syntax" };
 }
 
 // 破环预建成员的 toml，按目录约定探测：stdlib 域在 src/libraries/，编译器域在 src/compiler/
@@ -162,7 +162,7 @@ string _bootstrapToml(string root, string name) {
     return Path.Join(root, "src/compiler/" + name + "/" + name + ".z42.toml");
 }
 
-// 冷启动破环（self-hosting.md「轴 ④ 的破环预建」）：z42c 运行期依赖 z42.package 等自依赖库，而它们由 z42c 构建。
+// 冷启动破环（self-hosting.md「轴 ④ 的破环预建」）：z42c 运行期依赖 z42.binary 等自依赖库，而它们由 z42c 构建。
 // workspace 自建前先用当前 driver（冷启动 = 上一 nightly 种子）把**当前源**的这些库按 `_bootstrapPrebuilds` 序编进
 // flat，fresh z42c 才对着真库编译 + 运行（否则 z42c 消费新 API 时编译期 `unknown type`；emit 的调用钉在种子自带的
 // 旧库上时运行期 `undefined function`）。
@@ -177,7 +177,7 @@ int _ensureBootstrapSelfDepLibs(string root, string vm, string driver, string st
     // 穿透到规范 dist，随后 `build stdlib` 增量命中就把这份对着种子 run-libs 编的预建版当规范产物留下（DEPS 成环、
     // 字节逐代翻转）。断链 = 内容复制成独立 inode（预建失败时 flat 照旧可用）。
     foreach (var p in prebuilt) {
-        _breakHardLink(Path.Join(stdlibFlat, p + ".zpkg"));
+        _breakHardLink(Path.Join(stdlibFlat, p + ".zbin"));
         _breakHardLink(Path.Join(stdlibFlat, p + ".zsym"));
     }
     // 逐个按清单序预建（每项进 flat 的理由与序约束见 `_bootstrapPrebuilds` 头注）。
@@ -201,22 +201,22 @@ int _prebuildOne(string vm, string driver, string toml, string name, string runL
         compileLibs = Path.Join(tmp, "empty-libs");
         Directory.Create(compileLibs);
     } else if (name == "z42.threading") {
-        // z42.threading depends only on freshly prebuilt z42.core; isolate from stale seed z42.threading.zpkg.
+        // z42.threading depends only on freshly prebuilt z42.core; isolate from stale seed z42.threading.zbin.
         compileLibs = Path.Join(tmp, "core-only-libs");
         Directory.Create(compileLibs);
-        File.Copy(Path.Join(stdlibFlat, "z42.core.zpkg"), Path.Join(compileLibs, "z42.core.zpkg"));
+        File.Copy(Path.Join(stdlibFlat, "z42.core.zbin"), Path.Join(compileLibs, "z42.core.zbin"));
     }
     string input = _bootstrapInputManifest(toml, tmp, compileLibs);
     int rc = _z42cBuildPackage(vm, driver, input, compileLibs, tmp, runLibs);
-    string built = Path.Join(tmp, name + ".zpkg");
+    string built = Path.Join(tmp, name + ".zbin");
     if (!File.Exists(built)) {
-        ConsoleError.WriteLine("  ✗ bootstrap: build " + name + " failed (" + rc.ToString() + ") — no " + name + ".zpkg produced");
+        ConsoleError.WriteLine("  ✗ bootstrap: build " + name + " failed (" + rc.ToString() + ") — no " + name + ".zbin produced");
         return 1;
     }
     if (rc != 0) {
-        ConsoleError.WriteLine("  ⚠ bootstrap: build " + name + " exited " + rc.ToString() + " but wrote " + name + ".zpkg (tolerated: seed crashed after writing)");
+        ConsoleError.WriteLine("  ⚠ bootstrap: build " + name + " exited " + rc.ToString() + " but wrote " + name + ".zbin (tolerated: seed crashed after writing)");
     }
-    File.Copy(built, Path.Join(stdlibFlat, name + ".zpkg"));
+    File.Copy(built, Path.Join(stdlibFlat, name + ".zbin"));
     string sym = Path.Join(tmp, name + ".zsym");
     if (File.Exists(sym)) { File.Copy(sym, Path.Join(stdlibFlat, name + ".zsym")); }
     Directory.Delete(tmp, true);

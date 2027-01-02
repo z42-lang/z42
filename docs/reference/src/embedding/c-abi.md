@@ -8,7 +8,7 @@
 每个导出函数的签名、参数语义、返回码、生命周期与线程约束、以及**当前明确不支持什么**。
 VM 内部怎么实现这套 ABI 不在本页。
 
-直接运行一个 packed 应用时，初始化宿主后调用 `z42_host_run_app`，再关闭会话。需要复用已加载模块或自行解析函数时，使用 `load_bytes` → `resolve_entry` → `invoke`。从终端运行应用可以用 `z42vm <app.zpkg>`。
+直接运行一个 packed 应用时，初始化宿主后调用 `z42_host_run_app`，再关闭会话。需要复用已加载模块或自行解析函数时，使用 `load_bytes` → `resolve_entry` → `invoke`。从终端运行应用可以用 `z42vm <app.zbin>`。
 
 ```c
 #include <z42.h>
@@ -25,7 +25,7 @@ VM 内部怎么实现这套 ABI 不在本页。
 
 ```c
 typedef struct Z42Host*   Z42HostRef;     /* VM 实例 */
-typedef struct Z42Module* Z42ModuleRef;   /* 已加载的 .zbc / .zpkg */
+typedef struct Z42Module* Z42ModuleRef;   /* 已加载的 .zbc / .zbin */
 typedef struct Z42Entry*  Z42EntryRef;    /* 解析后的入口 */
 ```
 
@@ -105,7 +105,7 @@ typedef enum Z42HostStatus {
 | `ERR_NOT_INIT` (2) | 未初始化（或已 shutdown）时调用任何需要 VM 的 API，含拿失效句柄调用 |
 | `ERR_BAD_CONFIG` (3) | `cfg == NULL`、`out_host == NULL`、`abi_version` 不匹配、`struct_size` 过小、`exec_mode` 越界；另外 `resolve_entry` 的 `fqn == NULL` 或非 UTF-8、`shutdown` 的 `host == NULL`也归这一档 |
 | `ERR_FEATURE_OFF` (4) | 请求 `JIT` 或 `AOT`，但当前构建未开启对应 feature 或目标平台不支持 |
-| `ERR_BAD_ZBC` (10) | 字节不是可解析的 `.zbc` / `.zpkg`；`bytes == NULL` 而 `length != 0`；依赖 zpkg 解析失败；程序准备所需组件缺失或不兼容；`AOT` 模式下发现的 AOT 镜像魔数/版本/BLAKE3 内容哈希不匹配；**IR 约束校验失败也走这一档** |
+| `ERR_BAD_ZBC` (10) | 字节不是可解析的 `.zbc` / `.zbin`；`bytes == NULL` 而 `length != 0`；依赖包解析失败；程序准备所需组件缺失或不兼容；`AOT` 模式下发现的 AOT 镜像魔数/版本/BLAKE3 内容哈希不匹配；**IR 约束校验失败也走这一档** |
 | `ERR_ENTRY_NOT_FOUND` (20) | FQN 不在模块的函数表里；`module` 句柄为 NULL；`invoke` 的 `entry` 句柄为 NULL |
 | `ERR_ARG_MISMATCH` (21) | 实参个数与入口签名不符；`args == NULL` 而 `n != 0`；实参或返回值的 `Z42Value` tag 不受支持 |
 | `ERR_VM_EXCEPTION` (30) | z42 侧 `throw` 跨出入口顶层；静态初始化抛异常；调用到未解析的符号（stdlib 没找到时的典型表现） |
@@ -154,7 +154,7 @@ Z42HostStatus z42_host_load_bytes(Z42HostRef host, const char* file_name,
                                   Z42ModuleRef* out_module);
 ```
 
-`bytes` 可传裸 `.zbc` 或包含模块内容的 `.zpkg`，缓冲只需在调用期间有效。
+`bytes` 可传裸 `.zbc` 或包含模块内容的 `.zbin`，缓冲只需在调用期间有效。
 传入逻辑文件名后，Runtime 会通过文件 resolver 查询对应的运行配置。匿名加载传 NULL。
 `out_module` 可以为 NULL。
 
@@ -263,7 +263,7 @@ Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host, Z42WriteSinkFn sink, voi
 
 | 请求类型 | 示例 |
 |---|---|
-| `Z42_FILE_KIND_ZPKG` | `z42.core.zpkg`、包依赖清单指定的 `.zpkg` |
+| `Z42_FILE_KIND_ZPKG` | `z42.core.zbin`、包依赖清单指定的 `.zbin` |
 | `Z42_FILE_KIND_ZBC` | 依赖清单指定的 `.zbc` |
 | `Z42_FILE_KIND_RUNTIME_CONFIG` | `app.runtimeconfig.toml` |
 
@@ -273,7 +273,7 @@ Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host, Z42WriteSinkFn sink, voi
 
 每次按名称加载程序都会在装配前读取对应的应用侧车。侧车的 `[runtime]` 和 `[properties]` 属于这次创建的 VM，并由它的 worker 共享。
 环境变量和用户配置保持优先级。应由宿主决定的执行模式、原生加载策略与启动来源由宿主设置。
-应用以 packed `.zpkg` 部署。Runtime 按包内 `DEPS` 指定的精确文件名请求依赖。
+应用以 packed `.zbin` 部署。Runtime 按包内 `DEPS` 指定的精确文件名请求依赖。
 应用运行期间显式加载 packed 包时，该包声明的依赖也由同一文件回调提供。
 缺失的可选依赖仍可按原有延迟加载行为诊断。
 
@@ -286,7 +286,7 @@ Z42HostStatus z42_host_run_app(Z42HostRef host, const char* name,
                               const char* entry, size_t argc, const char* const* argv);
 ```
 
-初始化时注册 `file_resolver`，再以逻辑文件名启动 packed 应用，例如 `app.zpkg`。同一回调会收到应用包、可选的 `app.runtimeconfig.toml` 与包内 `DEPS` 的请求。应用入口由包指定，也可通过 `entry` 覆盖。参数经 `GetCommandLineArgs()` 交付给应用。
+初始化时注册 `file_resolver`，再以逻辑文件名启动 packed 应用，例如 `app.zbin`。同一回调会收到应用包、可选的 `app.runtimeconfig.toml` 与包内 `DEPS` 的请求。应用入口由包指定，也可通过 `entry` 覆盖。参数经 `GetCommandLineArgs()` 交付给应用。
 
 运行使用当前会话的执行模式和输出回调。原生 VM 在该应用的 `thread-stack-bytes` 指定的线程栈上同步执行。Wasm 在调用线程上执行。返回 `Z42HostStatus`，失败详情通过 `z42_host_last_error` 获取。每次启动创建一个程序，返回时释放该程序。应用可再次使用该会话，最后调用 `z42_host_shutdown`。
 
@@ -319,7 +319,7 @@ static int32_t resolve_file(const Z42FileRequest* request,
 }
 ```
 
-将 `resolve_file` 设为配置的 `file_resolver`，并用 `file_resolver_user_data` 传入文件表。用 `z42_host_load_bytes` 加载应用包时传入逻辑文件名，例如 `hello.zpkg`，Runtime 据此请求应用的运行配置。下载、读取和缓存依赖由宿主负责。见[可执行的桌面 C 测试](https://github.com/z42-lang/z42/blob/main/src/toolchain/workload/desktop/tests/r1_r7.c)。
+将 `resolve_file` 设为配置的 `file_resolver`，并用 `file_resolver_user_data` 传入文件表。用 `z42_host_load_bytes` 加载应用包时传入逻辑文件名，例如 `hello.zbin`，Runtime 据此请求应用的运行配置。下载、读取和缓存依赖由宿主负责。见[可执行的桌面 C 测试](https://github.com/z42-lang/z42/blob/main/src/toolchain/workload/desktop/tests/r1_r7.c)。
 
 ---
 

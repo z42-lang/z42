@@ -1,0 +1,196 @@
+namespace Z42Launcher;
+
+using Std.Cli;
+using Std.IO;
+using Z42.Package;
+using Z42.Project;
+
+sealed class PackageCommand : Command {
+    public PackageCommand() : base("package", "manage distribution archives") {
+        this.AddCommand(new ArchiveCommand("pack", "pack a directory or library manifest into a distribution archive"));
+        this.AddCommand(new ArchiveCommand("inspect", "validate <archive.zpkg> and print its identity"));
+        this.AddCommand(new ArchiveCommand("unpack", "extract an archive to a new directory"));
+        this.AddCommand(new PackageAddCommand());
+        this.AddCommand(new PackageListCommand());
+        this.AddCommand(new PackageRestoreCommand());
+        this.AddCommand(new CachedCommand("extract", "extract a cached archive to a new directory"));
+        this.AddCommand(new PackageSourceCommand());
+        this.AddCommand(new CachedCommand("verify", "verify a cached package and its managed dependencies offline"));
+        this.AddCommand(new CachedCommand("remove", "remove a cached archive and unchanged restored libraries"));
+        this.AddCommand(new PackagePruneCommand());
+    }
+}
+
+sealed class ArchiveCommand : Command {
+    [Argument(name: "input", required: true, description: "package directory, library manifest or archive")]
+    public string Input = "";
+
+    CliOption<string> _output;
+    CliOption<bool> _replace;
+    CliOption<bool> _verbose;
+    CliOption<string> _role;
+
+    public ArchiveCommand(string name, string description) : base(name, description) {
+        if (name == "inspect") {
+            this._verbose = this.AddOption<bool>("verbose", false, "show archive size and the full package manifest");
+            return;
+        }
+        this._output = this.AddOption<string>("output", "", name == "pack" ? "output archive" : "new directory",
+            shortName: "o", required: true);
+        if (name == "pack") {
+            this._replace = this.AddOption<bool>("replace", false, "atomically replace an existing output archive");
+        } else {
+            this._role = this.AddOption<string>("role", "", "check component role and extract its installation layout");
+        }
+    }
+
+    public override int Run() {
+        string action = this.CommandName();
+        try {
+            if (action == "pack") {
+                string output = this._output.Value;
+                if ((!this._replace.Value && File.Exists(output)) || Directory.Exists(output)) {
+                    throw new Exception("destination already exists: " + output);
+                }
+                if (File.Exists(this.Input) && File.Exists(output)) {
+                    // Protect the release library when replacing an existing archive.
+                    PackageArchive.Decode(File.ReadAllBytes(output));
+                }
+                var package = PackageArchive.Collect(this.Input);
+                File.WriteAllBytesAtomic(output, package.Encode());
+            } else {
+                var archive = PackageArchive.Decode(File.ReadAllBytes(this.Input));
+                if (action == "inspect") {
+                    var m = archive.Manifest;
+                    Console.WriteLine(m.Role + " " + m.Name + " " + m.Version);
+                    if (this._verbose.Value) {
+                        Console.WriteLine(File.GetSize(this.Input).ToString() + " bytes");
+                        Console.WriteLine(archive.ManifestText);
+                    }
+                } else if (this._role.Value != "") { archive.ExtractComponent(this._output.Value, this._role.Value); }
+                else { archive.Extract(this._output.Value); }
+            }
+            return 0;
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42 package " + action + ": " + error.Message);
+            return 1;
+        }
+    }
+}
+
+sealed class PackageAddCommand : Command {
+    [Argument(name: "input", required: true, description: "library archive or HTTP(S) URL")]
+    public string Input = "";
+    [Option(description: "expected SHA-256 (required for downloads)")]
+    public string Sha256 = "";
+
+    public PackageAddCommand() : base("add", "cache a verified library archive") {}
+
+    public override int Run() {
+        try {
+            Console.WriteLine(PackageCache.Add(this.Input, this.Sha256));
+            return 0;
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42 package add: " + error.Message);
+            return 1;
+        }
+    }
+}
+
+sealed class PackageListCommand : Command {
+    public PackageListCommand() : base("list", "list cached libraries and their SHA-256 digests") {}
+
+    public override int Run() {
+        int status = 0;
+        try {
+            foreach (var id in PackageCache.Ids()) {
+                try {
+                    var m = PackageCache.Open(id).Manifest;
+                    Console.WriteLine(m.Name + " " + m.Version + " " + id);
+                } catch (Exception e) {
+                    ConsoleError.WriteLine(id + ": " + e.Message);
+                    status = 1;
+                }
+            }
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42 package list: " + error.Message);
+            return 1;
+        }
+        return status;
+    }
+}
+
+sealed class CachedCommand : Command {
+    [Argument(name: "sha256", required: true, description: "cached package digest")]
+    public string Id = "";
+    CliOption<string> _output;
+
+    public CachedCommand(string name, string description) : base(name, description) {
+        if (name == "extract") {
+            this._output = this.AddOption<string>("output", "", "new directory", shortName: "o", required: true);
+        }
+    }
+
+    public override int Run() {
+        string action = this.CommandName();
+        try {
+            if (action == "remove") {
+                PackageCache.Remove(this.Id);
+                _cleanRestoredLibraries(this.Id);
+            } else if (action == "verify") { _verifyPackage(this.Id); }
+            else { PackageCache.Open(this.Id).Extract(this._output.Value); }
+            return 0;
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42 package " + action + ": " + error.Message);
+            return 1;
+        }
+    }
+}
+
+sealed class PackagePruneCommand : Command {
+    public PackagePruneCommand() : base("prune", "clean restored libraries whose cached archives are gone") {}
+
+    public override int Run() {
+        try {
+            foreach (var id in PackageCache.Orphans()) { _cleanRestoredLibraries(id); }
+            return 0;
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42 package prune: " + error.Message);
+            return 1;
+        }
+    }
+}
+
+sealed class PackageSourceCommand : Command {
+    [Argument(name: "input", required: true, description: "cached package digest or HTTP(S) source URL")]
+    public string Input = "";
+    [Option(shortName: "o", required: true, description: "new source directory")]
+    public string Output = "";
+    [Option(description: "expected SHA-256 of the source ZIP or tar.gz")]
+    public string Sha256 = "";
+    [Option(description: "full Git commit ID for a repository URL")]
+    public string Rev = "";
+
+    public PackageSourceCommand() : base("source", "retrieve source from a cached declaration or pinned URL") {}
+
+    public override int Run() {
+        bool remote = this.Input.StartsWith("https://") || this.Input.StartsWith("http://");
+        bool archive = this.Sha256 != "";
+        bool git = this.Rev != "";
+        if ((remote && archive == git) || (!remote && (archive || git))) {
+            ConsoleError.WriteLine("z42 package source: supply exactly one of --sha256 or --rev for a URL, neither for a cache digest");
+            return 2;
+        }
+        try {
+            var source = new DistributionManifest();
+            if (git) { source.SourceGit = this.Input; source.SourceRevision = this.Rev; }
+            else if (archive) { source.SourceUrl = this.Input; source.SourceSha256 = this.Sha256; }
+            else { source = PackageCache.Open(this.Input).Manifest; }
+            PackageSource.Extract(source, this.Output);
+            return 0;
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42 package source: " + error.Message);
+            return 1;
+        }
+    }
+}

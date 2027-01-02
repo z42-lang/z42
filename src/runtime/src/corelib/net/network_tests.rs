@@ -283,7 +283,7 @@ fn loopback_round_trip_and_read_timeout() {
 fn a_collection_completes_while_a_thread_is_blocked_in_accept_and_closing_wakes_it() {
     let ctx = ctx();
     let (l, _port) = listen(&ctx);
-    let core = Arc::clone(&ctx.core);
+    let core = ctx.core_arc();
     let t = std::thread::spawn(move || {
         let w = VmContext::new_with_core(core);
         call(&w, "__tcp_accept", &[Value::I64(l)]).err().map(|e| detailed(&e).0)
@@ -298,7 +298,7 @@ fn a_collection_completes_while_a_thread_is_blocked_in_accept_and_closing_wakes_
 fn a_collection_completes_while_a_thread_is_blocked_in_read_and_closing_wakes_it() {
     let ctx = ctx();
     let (_l, c, a) = pair(&ctx);
-    let core = Arc::clone(&ctx.core);
+    let core = ctx.core_arc();
     let t = std::thread::spawn(move || {
         let w = VmContext::new_with_core(core);
         // In real code the buffer is in the caller's registers (a root); here, pin it.
@@ -342,7 +342,7 @@ fn a_collection_completes_while_a_thread_is_blocked_in_connect() {
     let ctx = ctx();
     let (listener, port) = listen(&ctx);
     let (resume, gate) = std::sync::mpsc::channel();
-    let core = Arc::clone(&ctx.core);
+    let core = ctx.core_arc();
     let worker = std::thread::spawn(move || {
         let w = VmContext::new_with_core(core);
         CONNECT_GATE.set(Some(gate));
@@ -382,7 +382,7 @@ fn udp_round_trip_timeout_and_a_collection_while_blocked_in_receive() {
     assert_eq!(detailed(&e), ("Std.Net.Sockets.SocketException", Some(code::TIMED_OUT)), "{e}");
     call(&ctx, "__udp_set_read_timeout", &[Value::I64(rx), Value::I64(0)]).unwrap();
 
-    let core = Arc::clone(&ctx.core);
+    let core = ctx.core_arc();
     let t = std::thread::spawn(move || {
         let w = VmContext::new_with_core(core);
         let buf = w.heap().alloc_bytes(vec![0u8; 2]);

@@ -115,6 +115,7 @@ int _cargo(bool rel, string verb, string manifest, string target, string pkg) {
 // manifest — those have distinct shapes and stay inline.
 string _workloadPkgHeader(string name, string version, string rid, string profile, string buildHost) {
     string m = "[package]\n"
+        + "role = \"workload\"\n"
         + "name        = \"" + name + "\"\n"
         + "kind        = \"workload-tooling\"\n"
         + "version     = \"" + version + "\"\n"
@@ -161,13 +162,13 @@ int _pkgCopyLibsOf(string root, string libsDir, string pkgDir) {
         return 1;
     }
     foreach (var m in members) {
-        string zp = Path.Join(libsDir, m + ".zpkg");
+        string zp = Path.Join(libsDir, m + ".zbin");
         if (!File.Exists(zp)) {
             ConsoleError.WriteLine("error: stdlib 成员 " + m + " 的 zpkg 不在 " + libsDir
                 + " —— flat 未装配完整（先跑 build stdlib）");
             return 1;
         }
-        File.Copy(zp, Path.Join(pkgDir, "libs/" + m + ".zpkg"));
+        File.Copy(zp, Path.Join(pkgDir, "libs/" + m + ".zbin"));
         string zs = Path.Join(libsDir, m + ".zsym");
         if (File.Exists(zs)) { File.Copy(zs, Path.Join(pkgDir, "libs/" + m + ".zsym")); }
     }

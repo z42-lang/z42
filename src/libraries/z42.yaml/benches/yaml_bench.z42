@@ -1,6 +1,6 @@
 // Micro-benchmark for z42.yaml hot path — document parse (mappings / sequences /
 // scalars; pure-string entry, no z42.io). Baseline data for the 0.4.x perf stream.
-// Run via `z42 xtask.zpkg bench stdlib z42.yaml`.
+// Run via `z42 xtask.zbin bench stdlib z42.yaml`.
 
 namespace Z42YamlBench;
 

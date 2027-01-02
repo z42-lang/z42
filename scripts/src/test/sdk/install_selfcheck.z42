@@ -171,7 +171,7 @@ int _testPackagesInstall() {
     // stdlib: reuses the repo's real built dist — at least one zpkg lands at the declared libs/ dest.
     bool anyZpkg = false;
     foreach (var f in Directory.Enumerate(Path.Join(pkgDir, "libs"))) {
-        if (f.EndsWith(".zpkg")) { anyZpkg = true; }
+        if (f.EndsWith(".zbin")) { anyZpkg = true; }
     }
     _gateAssert(anyZpkg, "stdlib libs/ has zpkg");
 
@@ -186,17 +186,17 @@ int _testPackagesInstall() {
     string fakeLibs = _xtaskWork(root, "install-test-fake-libs");
     _resetDir(fakeLibs);
     foreach (var m in _stdlibList(root)) {
-        string src = Path.Join(_libsDir(root), m + ".zpkg");
-        if (File.Exists(src)) { File.Copy(src, Path.Join(fakeLibs, m + ".zpkg")); }
+        string src = Path.Join(_libsDir(root), m + ".zbin");
+        if (File.Exists(src)) { File.Copy(src, Path.Join(fakeLibs, m + ".zbin")); }
     }
-    File.WriteAllText(Path.Join(fakeLibs, "z42c.core.zpkg"), "INTRUDER");          // 编译器域
-    File.WriteAllText(Path.Join(fakeLibs, "z42.workload.ios.zpkg"), "INTRUDER");   // workload
-    File.WriteAllText(Path.Join(fakeLibs, "totally.random.zpkg"), "INTRUDER");     // 随便什么
+    File.WriteAllText(Path.Join(fakeLibs, "z42c.core.zbin"), "INTRUDER");          // 编译器域
+    File.WriteAllText(Path.Join(fakeLibs, "z42.workload.ios.zbin"), "INTRUDER");   // workload
+    File.WriteAllText(Path.Join(fakeLibs, "totally.random.zbin"), "INTRUDER");     // 随便什么
     string hermetic = _xtaskWork(root, "install-test-hermetic");
     _resetDir(hermetic);
     _gateAssert(_pkgCopyLibsOf(root, fakeLibs, hermetic) == 0, "污染过的 libs 也能装成功");
     foreach (var f in Directory.Enumerate(Path.Join(hermetic, "libs"))) {
-        _gateAssert(f != "z42c.core.zpkg" && f != "z42.workload.ios.zpkg" && f != "totally.random.zpkg",
+        _gateAssert(f != "z42c.core.zbin" && f != "z42.workload.ios.zbin" && f != "totally.random.zbin",
             "入侵者没被带进 libs/ (" + f + ")");
     }
 
@@ -204,7 +204,7 @@ int _testPackagesInstall() {
     // 清单读 `_compilerMembers`（compiler workspace 的 default_members）：拆出新编译器包时本门自动跟上，
     // 不留「名单在自检里手抄一份」的漂移面。
     foreach (var m in _compilerMembers(root)) {
-        _gateAssert(!File.Exists(Path.Join(pkgDir, Path.Join("libs", m + ".zpkg"))), m + " NOT in shipped libs/");
+        _gateAssert(!File.Exists(Path.Join(pkgDir, Path.Join("libs", m + ".zbin"))), m + " NOT in shipped libs/");
     }
 
     // workload 是 launcher 的私有依赖，不进入 SDK 的公共标准库目录。

@@ -14,7 +14,7 @@
 ```
 ┌──────────────────────────────────────────────────────────┐
 │  脚本层   src/libraries/*.z42                            │
-│  绝大多数 stdlib 逻辑；编译成 .zpkg，与用户代码同等对待   │
+│  绝大多数 stdlib 逻辑；编译成 .zbin，与用户代码同等对待   │
 ├──────────────────────────────────────────────────────────┤
 │  codegen 特化   z42c.emission/{Operator,Expr}Emitter     │
 │  primitive 算子直降 IR 指令，既不过 VM dispatch 也不占    │
@@ -64,9 +64,9 @@ concern：
 **「Rust 内部优化」也不是理由。** `StringBuilder` 用 Rust 可变 `String` 加速属于内部优化，不是
 native 库依赖；它已是纯脚本（`z42.text`，基于 `List<string>` + `String.FromChars`）。
 
-字符串内部为 UTF-8。`String.CopyUtf8To` 复制现有存储字节，`String.FromUtf8` 从独立快照严格构造合法字符串；
-它们属于存储边界，供纯脚本 encoding 组合使用，不暴露可变视图。可变 byte[] 经已有原子分块区间原语读写，
-不能对并发数组直接 memcpy。构造时校验与发布使用同一份快照，避免校验后再次读取可变数组。
+字符串内部为 UTF-8。`String.AsUtf8Bytes` 在不可变字符串存储上构造零拷贝只读 `ReadOnlySpan<byte>` 视图，`String.CopyUtf8To` 复制现有存储字节，`String.FromUtf8` 从独立快照严格构造合法字符串；
+它们属于存储边界，供纯脚本编解码与解析器组合使用，绝不暴露可变字符串字节视图。可变 `byte[]` 经区间原语与 `BinaryPrimitives` / `Vector128` 边界校验加载存储原语读写，
+不能对并发数组直接执行无校验的裸指针别名拷贝。构造时校验与发布使用同一份快照，避免校验后再次读取可变数组。
 
 落点判断的若干实例：
 
@@ -227,7 +227,7 @@ VM 找 stdlib zpkg 的顺序（`src/runtime/src/cli.rs::resolve_libs_dir`）：
 明确配置的路径即使不存在也不切换到另一份 SDK。开发树运行由 xtask 通过 `Z42_LIBS` 注入对应扁平视图；
 main 不探测 cwd 或 artifacts 布局。
 
-每个目录都是**扁平视图**：`<包名>.zpkg`（或 `.zbc`）平铺，无 namespace 索引——VM 与嵌入宿主读每个
+每个目录都是**扁平视图**：`<包名>.zbin`（或 `.zbc`）平铺，无 namespace 索引——VM 与嵌入宿主读每个
 zpkg 的 `NSPC` 段自行建映射。
 
 ## 7. 为什么 native 声明集中不影响裁剪

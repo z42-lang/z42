@@ -186,7 +186,7 @@ void _dtSort(DevTarget[] a, int n) {
 ///   deps   = [dependencies] ∪ [<kind>s.dependencies] ∪ [[target]].dependencies（三层，后者优先）
 ///   build  = 每目标独立的 output_dir / cache_dir（防两个目标的 source.zbc 互相覆盖）
 // parentDep：父包有自己的源（⇒ 会被建出来）时才把它列为目标的第一依赖。纯测试工程（父包无源）不列——
-// 否则按清单解析依赖时会撞「未找到 <父包>.zpkg」（add-build-session 起 z42b 与 z42c 一样核验 [dependencies]）。
+// 否则按清单解析依赖时会撞「未找到 <父包>.zbin」（add-build-session 起 z42b 与 z42c 一样核验 [dependencies]）。
 ProjectManifest _deriveTargetManifest(ProjectManifest m, DevTarget t, string kind, string outRoot, bool parentDep,
                                       string pkgKind = "lib") {
     string derivedName = m.Project.Name + "." + kind + "." + t.Name;
@@ -469,7 +469,7 @@ int _buildOnlyOne(string name, string dist, bool json) {
 }
 
 string _zsymForZpkg(string dist) {
-    if (!dist.EndsWith(".zpkg")) { return ""; }
+    if (!dist.EndsWith(".zbin")) { return ""; }
     string zsym = dist.Substring(0, dist.Length - 5) + ".zsym";
     return File.Exists(zsym) ? zsym : "";
 }
@@ -581,7 +581,7 @@ string _dtUnitName(string path) {
 /// 判据是逐行子串扫，**跳过注释行**（行首去空白后以 `//` / `/*` / `*` 开头）。
 ///
 /// 此前是全文子串扫（注释里写了 `[Test]` 也算），理由是「假阳性只是退回既有行为」。但 bench
-/// 转发后这条假阳性**会判红**：z42.package / z42.project / z42c.syntax 三个库只在注释里提到 `[Test]`，
+/// 转发后这条假阳性**会判红**：z42.binary / z42.project / z42c.syntax 三个库只在注释里提到 `[Test]`，
 /// `z42b bench` 零单元 → 回落编本包 → 跑出零用例 → Runner 零测试判红（fix-bench-stage-zero-unit-kind）。
 /// 全仓 4270 处 `[Test]`、66 处 `[Benchmark]` 实测全部写在行首，跳过注释行不会造成假阴性；
 /// 同行写在代码后面（`class C { [Test] void t() {} }`）照样命中。

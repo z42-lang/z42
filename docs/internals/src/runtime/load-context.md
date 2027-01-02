@@ -80,6 +80,8 @@ new PluginInstance(assembly, className) → 校验程序集和所属 ALC → 激
 上下文身份、关联表与回收适配归 Loader。VM 装配时把 Loader 提供的回收服务交给堆。
 标记完成时，GC 对已进入 Unloading 的上下文取快照。完整清扫或增量 major 的最后一个清扫切片结束时，
 GC 在暂停期间遍历幸存对象，回收快照中没有被保留的上下文。快照及提供方只持有注册表的弱引用。
+GC 与保留路径诊断共享不可变的归属索引。仍有读者时，注册表通过写时复制发布变更，
+因此清扫切片之间新增的程序集和卸载请求不会进入旧快照。确定回收名单后，GC 先释放本轮快照再删除索引项。
 
 ## 对外 API（z42）
 
@@ -154,7 +156,7 @@ var plugin = client.Load(path, api);
 
 1. 先查 `contracts` 的唯一普通绑定。例如 `1.10.0` 满足 `1.9`。已有版本低于下限时直接失败。
 2. 没有绑定时，解析器按登记顺序收到 `AssemblyRequest`。其 `IsByName` 为真，`Name` 为清单名，
-   `MinimumVersion` 为请求下限，`Path` 为包名加 `.zpkg`。首个非空结果必须属于活动上下文且满足名称和版本。
+   `MinimumVersion` 为请求下限，`Path` 为包名加 `.zbin`。首个非空结果必须属于活动上下文且满足名称和版本。
 3. 全部未命中时抛出 `InvalidOperationException`。不会自动搜索当前目录，也不会把外部结果缓存到请求方。
    跨多个可卸载上下文挑选最高兼容版本可用 `SelectSharedDependency`。
 
@@ -166,11 +168,11 @@ var plugin = client.Load(path, api);
 var app = AssemblyLoadContext.CreateCollectible("app");
 var shared = AssemblyLoadContext.CreateCollectible("shared");
 var token = app.SubscribeResolving((requester, request) => {
-    if (request.Path == "contracts.zpkg") { return shared.LoadFromPath(request.Path); }
+    if (request.Path == "contracts.zbin") { return shared.LoadFromPath(request.Path); }
     return null;
 });
 try {
-    var assembly = app.Load("contracts.zpkg");
+    var assembly = app.Load("contracts.zbin");
     Assert.Equal(shared.Id, assembly.LoadContext.Id);
 } finally {
     token.Dispose();
@@ -196,14 +198,14 @@ try {
 ### 选择清单依赖路径
 
 如果只需更换依赖文件，可以给这一次 `Load` 传入同步函数。下面让入口使用另一个目录的
-`demo.privateversion.zpkg`，其他依赖仍在各自的请求包旁查找。
+`demo.privateversion.zbin`，其他依赖仍在各自的请求包旁查找。
 
 ```z42
 var group = AssemblyLoadContext.CreateCollectible("workers");
 try {
-    var assembly = group.Load("v1/demo.isolated.zpkg", (requester, file) => {
-        if (file == "demo.privateversion.zpkg") {
-            return "v2/demo.privateversion.zpkg";
+    var assembly = group.Load("v1/demo.isolated.zbin", (requester, file) => {
+        if (file == "demo.privateversion.zbin") {
+            return "v2/demo.privateversion.zbin";
         }
         return null;
     });
@@ -215,16 +217,16 @@ try {
 ```
 
 1. 先执行 `SubscribeResolving` 登记的入口解析器。若已返回程序集，就不再读取入口或调用依赖回调。
-2. 否则要求当前 ALC 可卸载。加载器解码入口，递归处理清单中的简单 `.zpkg` 文件名。
+2. 否则要求当前 ALC 可卸载。加载器解码入口，递归处理清单中的简单 `.zbin` 文件名。
    `requester` 是直接引用该依赖的包的实际路径，`file` 是清单文件名。
    回调在注册表锁外执行，可以查询已加载程序集。本次加载结束后加载器不保存委托。
 3. 返回非空路径时，加载器通过 VFS 读取指定文件。文件不存在时加载失败。返回 `null` 时，
    加载器在 `requester` 所在目录查找。若该目录没有文件，其他请求包仍可为同名依赖触发回调并查找自己的目录。
    若所有请求方都没找到文件，执行需要该符号的代码时仍可能失败。
 4. 无论路径来自回调还是同目录查找，文件都必须是有效的 zpkg，包内声明的名称必须等于清单文件名去掉
-   `.zpkg` 后的名称，否则加载失败。入口改名后仍按包内名称识别自身。
+   `.zbin` 后的名称，否则加载失败。入口改名后仍按包内名称识别自身。
 5. 同一次链接中，同一请求包对同名依赖只查询一次。首次成功绑定后，后续请求方直接复用该绑定。
-   例如入口和子包都依赖 `common.zpkg`，入口目录没有该文件时，重定向到其他目录的子包仍能提供它。
+   例如入口和子包都依赖 `common.zbin`，入口目录没有该文件时，重定向到其他目录的子包仍能提供它。
    链接完成后只登记一个程序集。回调抛出的异常原样传播，卸载中或链接失败时不会登记本次入口。
    回调自己发起的其他加载有独立的生命周期。
 
@@ -245,9 +247,9 @@ var common = AssemblyLoadContext.CreateCollectible("counter");
 var a = AssemblyLoadContext.CreateCollectible("a");
 var b = AssemblyLoadContext.CreateCollectible("b");
 try {
-    var counter = common.LoadFromPath("shared/demo.privateversion.zpkg");
-    var first = a.Load("a/demo.isolated.zpkg", counter);
-    var second = b.Load("b/demo.isolated.zpkg", counter);
+    var counter = common.LoadFromPath("shared/demo.privateversion.zbin");
+    var first = a.Load("a/demo.isolated.zbin", counter);
+    var second = b.Load("b/demo.isolated.zbin", counter);
     var left = new PluginInstance(first, "Isolated.Entry");
     var right = new PluginInstance(second, "Isolated.Entry");
     left.Invoke("a");
@@ -269,7 +271,7 @@ try {
   加载时不协商版本。首次执行前检查可达的直接调用。虚方法在取得实例后检查目标声明和方法体。
   静态构造器、静态字段和解释器计划都归目标程序集所有。支持通过下述方式构造共享实例，暂不支持跨程序集直接读写静态字段。
 - 目标调用 `Unload()` 后拒绝新绑定，已有调用方仍可使用它。共享堆的 GC 追踪请求方到程序集句柄的引用，
-  `GetUnloadPath(id)` 可显示 `dependency demo.privateversion.zpkg`。清理缓存不会撤销有效绑定。
+  `GetUnloadPath(id)` 可显示 `dependency demo.privateversion.zbin`。清理缓存不会撤销有效绑定。
   请求方卸载并失去最后一个外部引用后，这条边不再阻止目标回收。显式管理的目标也必须显式请求卸载。
 
 ### 按版本选择共享依赖
@@ -280,8 +282,8 @@ try {
 
 ```z42
 var choices = new Std.Reflection.Assembly[] { older, newer };
-var plugin = client.LoadWithSharedDependencies("plugin.zpkg",
-    (parent, file) => file == "demo.counter.zpkg"
+var plugin = client.LoadWithSharedDependencies("plugin.zbin",
+    (parent, file) => file == "demo.counter.zbin"
         ? AssemblyLoadContext.SelectSharedDependency(file, new Version(1, 9), choices)
         : null);
 ```
@@ -293,7 +295,7 @@ var plugin = client.LoadWithSharedDependencies("plugin.zpkg",
 
 ### 在插件中构造共享程序集的实例
 
-当 `LoadWithSharedDependencies` 的回调为 `demo.counter.zpkg` 返回一个程序集后，
+当 `LoadWithSharedDependencies` 的回调为 `demo.counter.zbin` 返回一个程序集后，
 插件可以在自己的方法中直接构造该依赖声明的公开类。例如，下面的工厂属于插件，计数器属于共享依赖。
 
 ```z42
@@ -363,7 +365,11 @@ int result = (int)advance.Invoke(caller, new object[] { counter, 2 });
 `MethodInfo.Invoke` 和属性访问器按程序集定位函数。宿主可以直接传入对象，插件保存并返回的仍是原引用。
 同名程序集的实例不能互换。调用期间固定反射句柄或实例，保证 GC 能看见活动调用的保留边。
 
-私有代码使用按程序集分开的解释器执行计划，同一个宿主可使用 JIT。回收程序集时先释放执行计划，
+私有代码使用按程序集分开的解释器执行计划，同一个宿主可使用 JIT。
+首次调用在计划表中登记条目，释放表锁后创建解释器。同一条目上的并发调用共享创建结果，
+不同程序集可以并行创建。创建失败后，后续调用可重试。若清理期间已有调用在创建解释器，
+该调用仍可使用原条目，完成时不会把它写回表中，也不会删除后来登记的新条目。
+回收程序集时先释放执行计划，
 再释放其借用的模块。静态字段按模块存储，未注册到宿主静态表。私有代码当前支持普通非泛型类、
 同步控制流、标量运算、字符串、实例字段、数组访问、包内静态调用和同一私有模块内的实例方法调用。
 入口执行前检查其可达的直接调用。实例调用在拿到接收对象后，先比对类型描述符身份，再按虚表槽或
@@ -406,6 +412,7 @@ if (formatter != null) {
 通过 `MethodInfo.Invoke` 调用的私有方法可以使用 `Std.Threading.Task.Yield()`，也可调用会主动让出执行的共享方法。
 每个挂起帧记录自己的程序集，恢复时使用该程序集的解释器计划。挂起的静态方法即使没有活跃对象参数，
 也能阻止已请求卸载的上下文被提前回收。诊断中的 `Continuation` 表示这种引用。
+若挂起期间清除了执行计划，恢复时按程序集编号找到仍存活的原模块，用它重建解释器计划。
 构造器、初始化器、解析回调和 `PluginInstance.Invoke` 保持同步。尚未开放任意任务等待、异步 I/O 或创建任务。
 
 
@@ -461,10 +468,10 @@ if (formatter != null) {
 可用反射传递对象引用。直接调用由调用者同步。
 
 ```z42
-var plugin = new PluginInstance("v1/plugin.zpkg", "Demo.Entry");
+var plugin = new PluginInstance("v1/plugin.zbin", "Demo.Entry");
 try {
     string result = plugin.Invoke("hello");
-    plugin = plugin.Reload("v2/plugin.zpkg", "Demo.Entry");
+    plugin = plugin.Reload("v2/plugin.zbin", "Demo.Entry");
     string updated = plugin.Invoke("hello");
 } finally {
     plugin.Unload();
@@ -485,8 +492,8 @@ try {
 ```z42
 var group = AssemblyLoadContext.CreateCollectible("workers");
 try {
-    var first = group.Load("v1/plugin.zpkg", true);
-    var second = group.Load("v2/plugin.zpkg", true);
+    var first = group.Load("v1/plugin.zbin", true);
+    var second = group.Load("v2/plugin.zbin", true);
     var a = new PluginInstance(first, "Demo.Entry");
     var b = new PluginInstance(second, "Demo.Entry");
     string one = a.Invoke("hello");
@@ -595,7 +602,7 @@ foreach (var path in report.Paths) {
 表示 `client-b` 加载的 `demo.isolated` 仍然绑定着 `shared` 中的契约。
 
 ```text
-dependency demo.privateversion.zpkg from [context=4, assembly=8] name="client-b" package="demo.isolated" version="0.1.0" to [context=5, assembly=6] name="shared" package="demo.privateversion" version="1.10.0" -> Std.Reflection.Assembly -> Assembly
+dependency demo.privateversion.zbin from [context=4, assembly=8] name="client-b" package="demo.isolated" version="0.1.0" to [context=5, assembly=6] name="shared" package="demo.privateversion" version="1.10.0" -> Std.Reflection.Assembly -> Assembly
 ```
 
 - `dependency` 表示已发布的共享依赖绑定。`from` 指向请求方，`to` 指向契约提供方。两个客户端
@@ -618,6 +625,13 @@ plugin.Unload();
 一个回调抛出异常会记入错误日志，后续回调继续执行。请避免在回调中捕获无关对象。
 
 `context.ClearCaches()` 清理私有执行计划和直接调用记录的接收者类型编号，保留包名绑定。
+加载器在同一次加锁期间取得上下文的程序集编号和 GC 跟踪的模块列表（含静态引用或私有导入）。
+清理期间若有新模块加入该列表，加载器会复制列表。接收者在注册表锁外清理。
+随后发布的程序集由下次清理处理。
+同一模块内的同步嵌套调用沿用当前执行上下文持有的计划。即使另一线程清理了缓存并为同一程序集
+建立新计划，嵌套调用也不会切换到新计划。进入宿主或其他程序集后，返回或抛出异常时恢复外层计划。
+清理缓存与 GC 卸载都在执行计划表锁内移除对应条目，释放锁后再释放计划引用。
+大型稀疏计划表按卸载索引的规则收缩。
 此方法还会执行已登记的清理动作，返回尝试执行的数量。清理动作需要重新登记。
 `Unload()` 先禁止新加载及新登记，再执行清理。两种路径都会移除该上下文可重建的解释器计划。
 活动调用持有自己的计划，静态状态和存活的反射句柄保持有效。清理操作不会代替 GC，
@@ -659,7 +673,7 @@ Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Rec
 ### 机制（GC 驱动，major STW）
 
 1. **待卸载索引**。首次进入 `Unloading` 时，程序集成员已固定。注册表将上下文编号、程序集编号及
-   已解析的 `TypeId` 和类型描述符的 `Arc::as_ptr` 写入 `ContextRegistry.pending`。GC 复制这份索引，无需遍历活动插件
+   已解析的 `TypeId` 和类型描述符的 `Arc::as_ptr` 写入 `ContextRegistry.pending`。GC 共享这份索引的只读快照，无需遍历活动插件
    或历史上下文。索引不持有模块或描述符的强引用。没有程序集的上下文也能被上下文句柄保留。
 2. **保留边扫描**。仅当有待卸载上下文时，`Heap::reclaim_contexts` 在清扫结束后遍历幸存的
    `ScriptObject`，包括增量清扫切片之间分配的对象。
@@ -667,14 +681,18 @@ Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Rec
      嵌套泛型和数组元素的上下文，即使实例没有字段或容器为空。
    - 反射句柄和成员投影保留其声明与依赖的上下文。
    - 对待卸载程序集的描述符，堆只移除已无幸存对象借用的强引用。模块及其他元数据使用者仍各自持有
-     自己的 `Arc`，后续分配会重新登记借用。
-3. **reclaim**（sweep 后，STW 内）：从标记完成时的 `Unloading` 快照中回收不在 `live_contexts` 的 context，
+     自己的 `Arc`，后续分配会重新登记借用。连续使用同一描述符的对象只需查询一次候选集合。
+     候选集合清空后仍逐个检查对象的保留边。
+3. **reclaim**（sweep 后，STW 内）：遍历标记完成时的快照，直接查询本轮保留边计数表。
+   命中的上下文更新诊断计数，其余上下文仅在没有新增程序集时回收。
    清扫切片之间进入 `Unloading` 的 context 由下轮 major 判定。回收时移除待卸载索引项，
    删除上下文和程序集条目并释放 `AssemblyEntry.module` 的强引用。仍持有模块的反射查询结束后，
    最后一份强引用才会释放。待卸载集合清空时释放索引容量，历史编号只保留状态语义。
 4. **回收峰值容量**。部分上下文仍被保留时，待卸载集合、程序集和描述符反向索引按各自的负载收缩。
    反射类型弱缓存、成员键和句柄索引清除失效投影后也沿用这一规则。容量至少为 1024 且占用不足
-   四分之一时，按现有条目数的两倍请求收缩。重排发生在回收阶段，不重置句柄计数器，也不淘汰有效身份。
+   四分之一时，按现有条目数的两倍请求收缩。成员槽表按存活数计算占用，压紧时保留
+   [原始句柄编号](reflection-type-identity.md)，避免插件再次装入时重新分配历史空槽。
+   重排发生在回收阶段，不重置句柄计数器，也不淘汰有效身份。
 
 GC 经 `ContextReclaim` 驱动。Loader 在适配器和快照中保存对注册表的弱引用，将注册表锁留在 Loader 内。
 回收只在 major collect 的完整根集合上运行。

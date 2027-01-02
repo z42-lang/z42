@@ -1,7 +1,7 @@
 namespace Z42.Workload;
 
 using Z42.Build;
-using Z42.Package;
+using Z42.Binary;
 
 /// Android 平台 workload —— 接管 `configure → package` 尾相位。host 任意（跨平台）；
 /// runtime pack：android-arm64 / android-x64（per-ABI libz42_*.so）。
@@ -28,7 +28,7 @@ public class AndroidWorkload : WorkloadBase {
     public override void GenerateProject(IPipelineContext ctx) {
         // 1. 渲染 gradle 工程（settings.gradle.kts / app/build.gradle.kts）
         // 2. bed per-ABI .so → jniLibs/<abi>/（abi 由 rid 推导）
-        // 3. app.zpkg + stdlib → assets/
+        // 3. app.zbin + stdlib → assets/
         // 4. 合并 platform-overrides/android/
     }
 

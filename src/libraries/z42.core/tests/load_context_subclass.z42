@@ -52,9 +52,9 @@ public static void test_subclass_alc_load_override_intercepts_requests() {
 
     var ctx = new CustomPluginContext("redirect-ctx", shared);
     try {
-        var resolved = ctx.Load("virtual/missing.zpkg");
+        var resolved = ctx.Load("virtual/missing.zbin");
         Assert.Equal(1, ctx.LoadCalls);
-        Assert.Equal("virtual/missing.zpkg", ctx.LastRequestedPath);
+        Assert.Equal("virtual/missing.zbin", ctx.LastRequestedPath);
         Assert.False(ctx.LastIsByName);
         Assert.True(Object.ReferenceEquals(shared, resolved));
     } finally {

@@ -445,7 +445,7 @@ fn load_invoke_hello_world() {
     reset_host();
 
     // Skip cleanly if `dotnet build` hasn't produced the corelib zpkg.
-    let libs_dir = project_root().join("artifacts/intermediate/libraries/flat/release/z42.core.zpkg");
+    let libs_dir = project_root().join("artifacts/intermediate/libraries/flat/release/z42.core.zbin");
     if !libs_dir.is_file() {
         eprintln!(
             "skipping load_invoke_hello_world: {} not found (run `xtask build stdlib`)",
@@ -621,7 +621,7 @@ unsafe extern "C" fn host_simple_capture_sink(
 fn resolve_entry_unknown_fqn_returns_entry_not_found() {
     let _g = test_lock();
     reset_host();
-    if !project_root().join("artifacts/intermediate/libraries/flat/release/z42.core.zpkg").is_file() {
+    if !project_root().join("artifacts/intermediate/libraries/flat/release/z42.core.zbin").is_file() {
         eprintln!("skipping: corelib zpkg not available");
         return;
     }
@@ -648,7 +648,7 @@ fn resolve_entry_unknown_fqn_returns_entry_not_found() {
 fn invoke_arg_count_mismatch_returns_arg_mismatch() {
     let _g = test_lock();
     reset_host();
-    if !project_root().join("artifacts/intermediate/libraries/flat/release/z42.core.zpkg").is_file() {
+    if !project_root().join("artifacts/intermediate/libraries/flat/release/z42.core.zbin").is_file() {
         eprintln!("skipping: corelib zpkg not available");
         return;
     }
@@ -689,7 +689,7 @@ fn invoke_arg_count_mismatch_returns_arg_mismatch() {
 fn z42_throw_escapes_as_vm_exception_with_message() {
     let _g = test_lock();
     reset_host();
-    if !project_root().join("artifacts/intermediate/libraries/flat/release/z42.core.zpkg").is_file() {
+    if !project_root().join("artifacts/intermediate/libraries/flat/release/z42.core.zbin").is_file() {
         eprintln!("skipping: corelib zpkg not available");
         return;
     }
@@ -732,8 +732,8 @@ fn named_startup_misses_do_not_read_application_vfs() {
     reset_host();
 
     let files = Arc::new(super::rust::MapResolver::new());
-    files.insert("z42.core.zpkg", std::fs::read(
-        std::path::Path::new(env!("Z42_EMBEDDING_TEST_LIBS")).join("z42.core.zpkg")
+    files.insert("z42.core.zbin", std::fs::read(
+        std::path::Path::new(env!("Z42_EMBEDDING_TEST_LIBS")).join("z42.core.zbin")
     ).unwrap());
 
     let fs = Arc::new(crate::pal::fs::MemoryFs::new());
@@ -871,7 +871,7 @@ fn invoke_hello_fn(host: *mut Z42Host, module: *mut Z42Module, name: &str) -> z4
 fn invoke_sees_initialized_static_fields() {
     let _g = test_lock();
     reset_host();
-    if !project_root().join("artifacts/intermediate/libraries/flat/release/z42.core.zpkg").is_file() {
+    if !project_root().join("artifacts/intermediate/libraries/flat/release/z42.core.zbin").is_file() {
         eprintln!("skipping: corelib zpkg not available");
         return;
     }
@@ -1132,9 +1132,9 @@ fn managed_package_load_resolves_new_dependencies_through_the_host() {
             assert_eq!(kind, super::FileKind::Zpkg);
             self.0.lock().unwrap().push(name.into());
             let bytes = match name {
-                "z42.core.zpkg" => packed_zpkg("z42.core", &[]),
-                "late.zpkg" => packed_zpkg("late", &["shared.zpkg"]),
-                "shared.zpkg" => packed_zpkg("shared", &[]),
+                "z42.core.zbin" => packed_zpkg("z42.core", &[]),
+                "late.zbin" => packed_zpkg("late", &["shared.zbin"]),
+                "shared.zbin" => packed_zpkg("shared", &[]),
                 _ => return Ok(None),
             };
             Ok(Some(bytes))
@@ -1143,8 +1143,8 @@ fn managed_package_load_resolves_new_dependencies_through_the_host() {
 
     let files = Arc::new(Files::default());
     let fs = Arc::new(crate::pal::fs::MemoryFs::new());
-    fs.mount("/tests/plugin.zpkg", packed_zpkg("plugin", &["late.zpkg"]));
-    fs.mount("/tests/absent.zpkg", b"must not read from the VFS".to_vec());
+    fs.mount("/tests/plugin.zbin", packed_zpkg("plugin", &["late.zbin"]));
+    fs.mount("/tests/absent.zbin", b"must not read from the VFS".to_vec());
     let program = super::LoadedProgram::load_bytes(
         &packed_zpkg("app", &[]),
         super::LoadOptions {
@@ -1156,13 +1156,13 @@ fn managed_package_load_resolves_new_dependencies_through_the_host() {
     ).unwrap();
     let loader = program.context().loader();
 
-    loader.load_module_into_vm("/tests/plugin.zpkg").unwrap();
-    loader.load_module_bytes_into_vm(&packed_zpkg("another", &["late.zpkg", "absent.zpkg"])).unwrap();
+    loader.load_module_into_vm("/tests/plugin.zbin").unwrap();
+    loader.load_module_bytes_into_vm(&packed_zpkg("another", &["late.zbin", "absent.zbin"])).unwrap();
 
     assert!(loader.search_dirs_snapshot().is_empty());
     assert_eq!(
         files.0.lock().unwrap().as_slice(),
-        ["z42.core.zpkg", "late.zpkg", "shared.zpkg", "absent.zpkg"],
+        ["z42.core.zbin", "late.zbin", "shared.zbin", "absent.zbin"],
     );
 }
 
@@ -1179,10 +1179,10 @@ fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
         calls.push((name.to_owned(), request.kind));
         let mut bytes = match name {
             "entry.runtimeconfig.toml" => b"[properties]".to_vec(),
-            "z42.core.zpkg" => packed_zpkg("z42.core", &[]),
-            "a.zpkg" => packed_zpkg("a", &["extra.zpkg"]),
-            "b.zpkg" => packed_zpkg("b", &["extra.zpkg"]),
-            "extra.zpkg" => packed_zpkg("extra", &[]),
+            "z42.core.zbin" => packed_zpkg("z42.core", &[]),
+            "a.zbin" => packed_zpkg("a", &["extra.zbin"]),
+            "b.zbin" => packed_zpkg("b", &["extra.zbin"]),
+            "extra.zbin" => packed_zpkg("extra", &[]),
             "bad.runtimeconfig.toml" => vec![0xff],
             _ => return 0,
         };
@@ -1206,9 +1206,9 @@ fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
     let mut host = ptr::null_mut();
     assert_eq!(unsafe { z42_host_initialize(&config, &mut host) }, Z42HostStatus::Ok);
     let mut module = ptr::null_mut();
-    let entry = packed_zpkg("entry", &["a.zpkg", "b.zpkg"]);
+    let entry = packed_zpkg("entry", &["a.zbin", "b.zbin"]);
     let status = unsafe {
-        z42_host_load_bytes(host, c"entry.zpkg".as_ptr(), entry.as_ptr(), entry.len(), &mut module)
+        z42_host_load_bytes(host, c"entry.zbin".as_ptr(), entry.as_ptr(), entry.len(), &mut module)
     };
     let error = unsafe { z42_host_last_error(host) };
     assert_eq!(status, Z42HostStatus::Ok, "{}", if error.message.is_null() {
@@ -1218,15 +1218,15 @@ fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
     });
     let expected = [
         ("entry.runtimeconfig.toml", FileKind::RuntimeConfig),
-        ("z42.core.zpkg", FileKind::Zpkg),
-        ("a.zpkg", FileKind::Zpkg),
-        ("b.zpkg", FileKind::Zpkg),
-        ("extra.zpkg", FileKind::Zpkg),
+        ("z42.core.zbin", FileKind::Zpkg),
+        ("a.zbin", FileKind::Zpkg),
+        ("b.zbin", FileKind::Zpkg),
+        ("extra.zbin", FileKind::Zpkg),
     ];
     assert_eq!(calls, expected.map(|(name, kind)| (name.to_owned(), kind as u32)));
 
     let status = unsafe {
-        z42_host_load_bytes(host, c"bad.zpkg".as_ptr(), entry.as_ptr(), entry.len(), &mut module)
+        z42_host_load_bytes(host, c"bad.zbin".as_ptr(), entry.as_ptr(), entry.len(), &mut module)
     };
     assert_eq!(status, Z42HostStatus::BadZbc);
     assert!(module.is_null());
@@ -1246,10 +1246,10 @@ fn resolver_sidecars_belong_to_each_vm() {
         let request = unsafe { &*request };
         let name = unsafe { CStr::from_ptr(request.file_name) }.to_str().unwrap();
         let data: &[u8] = match (name, request.kind) {
-            ("first.zpkg" | "second.zpkg" | "default.zpkg" | "invalid.zpkg", kind)
+            ("first.zbin" | "second.zbin" | "default.zbin" | "invalid.zbin", kind)
                 if kind == FileKind::Zpkg as u32 =>
             {
-                include_bytes!("../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg")
+                include_bytes!("../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zbin")
             }
             ("first.runtimeconfig.toml", kind) if kind == FileKind::RuntimeConfig as u32 => {
                 b"[runtime]\nthread-stack-bytes = 12582912\ngc-mode = \"stw\"\nno-fusion = true\n[properties]\nlabel = \"first\"\n"
@@ -1277,11 +1277,11 @@ fn resolver_sidecars_belong_to_each_vm() {
         let load = |name| {
             LoadedProgram::load_resolved_app(name, validated.load_options(), &cache, &sinks)
         };
-        let first = load("first.zpkg").unwrap();
-        let error = load("invalid.zpkg").err().expect("invalid sidecar must fail loading");
+        let first = load("first.zbin").unwrap();
+        let error = load("invalid.zbin").err().expect("invalid sidecar must fail loading");
         assert!(format!("{error:#}").contains("invalid.runtimeconfig.toml"));
-        let second = load("second.zpkg").unwrap();
-        let default = load("default.zpkg").unwrap();
+        let second = load("second.zbin").unwrap();
+        let default = load("default.zbin").unwrap();
         let check = |program: &LoadedProgram, label: &str, mode, size, no_fusion| {
             let ctx = program.context();
             assert_eq!(appprops::app_prop(ctx, "label").as_deref(), Some(label));
@@ -1311,7 +1311,7 @@ fn resolver_sidecars_belong_to_each_vm() {
         assert_eq!(unsafe { super::z42_host_initialize(&config, &mut host) }, Z42HostStatus::Ok);
         let status = unsafe {
             super::z42_host_run_app(
-                host, c"second.zpkg".as_ptr(), c"Missing.Main".as_ptr(), 0, ptr::null(),
+                host, c"second.zbin".as_ptr(), c"Missing.Main".as_ptr(), 0, ptr::null(),
             )
         };
         assert_eq!(status, Z42HostStatus::EntryNotFound);

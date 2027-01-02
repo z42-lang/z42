@@ -66,13 +66,13 @@ fn module(name: &str, functions: Vec<Function>, types: Vec<Arc<TypeDesc>>) -> Mo
 
 fn register_lazy_fn(ctx: &VmContext, f: Function) -> Arc<Function> {
     let f = Arc::new(f);
-    let mut state = ctx.core.loader.lazy_loader.write();
+    let mut state = ctx.core().loader().lazy_loader.write();
     assert!(state.as_mut().unwrap().insert_function(f.name.clone(), Arc::clone(&f)));
     f
 }
 
 fn register_lazy_type(ctx: &VmContext, td: &Arc<TypeDesc>) {
-    let mut state = ctx.core.loader.lazy_loader.write();
+    let mut state = ctx.core().loader().lazy_loader.write();
     state.as_mut().unwrap().insert_type(td.name.clone(), Arc::clone(td));
 }
 
@@ -115,7 +115,7 @@ fn lazy_class_and_ctor_are_cached_by_identity() {
 
     // Fresh loader name space, seen from a context without a per-ctx lookup cache.
     ctx.loader().install_lazy_loader(None, 0);
-    let ctx2 = VmContext::new_with_core(Arc::clone(&ctx.core));
+    let ctx2 = VmContext::new_with_core(ctx.core_arc());
     assert!(ctx2.loader().try_lookup_function("Pkg.Foo..ctor$0").is_none());
     assert!(ctx2.loader().try_lookup_type("Pkg.Foo").is_none());
     let s = site_for((&ctx2).funcs(), &entry, Some(&site));
@@ -174,7 +174,7 @@ fn interp_obj_new_hits_the_site_cache() {
     };
     run(&ctx);
     ctx.loader().install_lazy_loader(None, 0);
-    let ctx2 = VmContext::new_with_core(Arc::clone(&ctx.core));
+    let ctx2 = VmContext::new_with_core(ctx.core_arc());
     run(&ctx2);
 }
 
@@ -498,8 +498,8 @@ fn shared_new_never_uses_a_host_constructor_or_silently_drops_a_known_one() {
     caller.prepare_private_statics(AssemblyId(23));
     assert!(shared_constructor(&caller, name, ctor_name, 0, false).is_err());
     let imports = &mut caller.private.as_mut().unwrap().imports;
-    imports.bind("lib.zpkg".into(), target, Value::Null);
-    imports.fixture_symbol("lib.zpkg", name);
+    imports.bind("lib.zbin".into(), target, Value::Null);
+    imports.fixture_symbol("lib.zbin", name);
     let bound = shared_constructor(&caller, name, ctor_name, 0, false).unwrap();
     assert!(Arc::ptr_eq(bound.class, &td));
     assert!(bound.row.is_none());

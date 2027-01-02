@@ -302,7 +302,8 @@ fn is_allowed_native_mem_builtin(name: &str, argc: usize) -> bool {
         | "__native_write_i32" | "__native_write_u32" | "__native_write_i64" | "__native_write_u64"
         | "__native_write_f32" | "__native_write_f64" | "__native_write_bool" | "__native_write_char"
         | "__native_read_struct_into" | "__native_write_struct" => argc == 3,
-        "__native_marshal_get_handle" | "__native_marshal_has_handle" => argc == 1,
+        "__native_marshal_get_handle" | "__native_marshal_has_handle"
+        | "__pin_root" | "__pin_addr" | "__pin_release" => argc == 1,
         "__native_marshal_set_handle" => argc == 2,
         _ => false,
     }

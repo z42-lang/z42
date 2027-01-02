@@ -23,6 +23,11 @@ public sealed partial class ExprTyper {
 
     // 同上，连**归属接口**一起给（fix-interface-overload-dispatch：调用点按它发接口槽键）。
     internal IfaceMethodHit _constraintIfaceHit(TypeEnv env, string paramName, string opMethod) {
+        return this._constraintIfaceHitDepth(env, paramName, opMethod, 0);
+    }
+
+    private IfaceMethodHit _constraintIfaceHitDepth(TypeEnv env, string paramName, string opMethod, int depth) {
+        if (depth > 8) { return null; }
         MethodDecl md = this._tc._curMethodDecl;
         if (md != null) {
             int w = 0;
@@ -32,9 +37,13 @@ public sealed partial class ExprTyper {
                     int k = 0;
                     while (k < wc.Count) {
                         WhereConstraint con = wc.Constraints[k];
-                        if (con.IsType && (con.Type is NamedType)) {
-                            IfaceMethodHit hit = this._ifaceMethodClosure(env, (con.Type as NamedType).Name, opMethod);
+                        if (con.IsType && (con.Type is NamedType nt)) {
+                            IfaceMethodHit hit = this._ifaceMethodClosure(env, nt.Name, opMethod);
                             if (hit != null) { return hit; }
+                            if (nt.Name != paramName && ExprTyper._isTypeParam(env, nt.Name)) {
+                                hit = this._constraintIfaceHitDepth(env, nt.Name, opMethod, depth + 1);
+                                if (hit != null) { return hit; }
+                            }
                         }
                         k = k + 1;
                     }
@@ -44,18 +53,24 @@ public sealed partial class ExprTyper {
         }
         string cls = env.CurrentClass();
         if (cls != "") {
-            // 当前类声明在本 CU 的 ns（`ScopeNs`）。arity 必须是**类级**型参数（TypeParamCount 是类级+方法级合并后的扁平数）。
             string ckey = env.Symbols.ClassConstraintKey(env.Symbols.ScopeNs, cls, env.ClassTypeParamCount);
             if (env.Symbols.HasConstraints(ckey)) {
                 ConstraintSet cs = env.Symbols.GetConstraints(ckey);
                 int pi = cs.IndexOf(paramName);
                 if (pi >= 0) {
                     ConstraintBundle b = cs.Bundles[pi];
-                    int i = 0;
-                    while (i < b.InterfaceCount) {
+                    for (int i = 0; i < b.InterfaceCount; i = i + 1) {
                         IfaceMethodHit hit = this._ifaceMethodClosure(env, b.InterfaceNames[i], opMethod);
                         if (hit != null) { return hit; }
-                        i = i + 1;
+                    }
+                    if (b.TypeParamRefs != null) {
+                        for (int r = 0; r < b.TypeParamRefs.Length; r = r + 1) {
+                            string nextTp = b.TypeParamRefs[r];
+                            if (nextTp != null && nextTp != "" && nextTp != paramName) {
+                                IfaceMethodHit hit = this._constraintIfaceHitDepth(env, nextTp, opMethod, depth + 1);
+                                if (hit != null) { return hit; }
+                            }
+                        }
                     }
                 }
             }
@@ -63,11 +78,13 @@ public sealed partial class ExprTyper {
         return null;
     }
 
-    // feat/delegate-constraint-members：型参的**基类约束**解析（`where TD : SomeClass` /
-    // `where TD : Delegate`）。两个来源与 `_constraintIfaceHit` 同构：方法级 WhereClause 现读
-    //（只认可解析为**类**的 NamedType——接口走 `_constraintIfaceHit`、函数类型约束解析不成类）
-    // + 类级 ConstraintSet 的 HasBaseClass。无基类约束返回 null。
+    // feat/delegate-constraint-members：型参的**基类约束**解析（含多跳 `where U : T, T : Base`）。
     internal Z42ClassType _constraintBaseClass(TypeEnv env, string paramName) {
+        return this._constraintBaseClassDepth(env, paramName, 0);
+    }
+
+    private Z42ClassType _constraintBaseClassDepth(TypeEnv env, string paramName, int depth) {
+        if (depth > 8) { return null; }
         MethodDecl md = this._tc._curMethodDecl;
         if (md != null) {
             int w = 0;
@@ -77,9 +94,13 @@ public sealed partial class ExprTyper {
                     int k = 0;
                     while (k < wc.Count) {
                         WhereConstraint con = wc.Constraints[k];
-                        if (con.IsType && (con.Type is NamedType)) {
-                            Z42ClassType ct = env.Symbols.GetClass((con.Type as NamedType).Name);
+                        if (con.IsType && (con.Type is NamedType nt)) {
+                            Z42ClassType ct = env.Symbols.GetClass(nt.Name);
                             if (ct != null) { return ct; }
+                            if (nt.Name != paramName && ExprTyper._isTypeParam(env, nt.Name)) {
+                                ct = this._constraintBaseClassDepth(env, nt.Name, depth + 1);
+                                if (ct != null) { return ct; }
+                            }
                         }
                         k = k + 1;
                     }
@@ -93,10 +114,22 @@ public sealed partial class ExprTyper {
             if (env.Symbols.HasConstraints(ckey)) {
                 ConstraintSet cs = env.Symbols.GetConstraints(ckey);
                 int pi = cs.IndexOf(paramName);
-                if (pi >= 0 && cs.Bundles[pi].HasBaseClass) {
-                    var bound = cs.Bundles[pi].BaseClassType;
-                    var instance = bound as Z42InstantiatedType;
-                    return instance == null ? bound as Z42ClassType : instance.Def;
+                if (pi >= 0) {
+                    ConstraintBundle b = cs.Bundles[pi];
+                    if (b.HasBaseClass) {
+                        var bound = b.BaseClassType;
+                        var instance = bound as Z42InstantiatedType;
+                        return instance == null ? bound as Z42ClassType : instance.Def;
+                    }
+                    if (b.TypeParamRefs != null) {
+                        for (int r = 0; r < b.TypeParamRefs.Length; r = r + 1) {
+                            string nextTp = b.TypeParamRefs[r];
+                            if (nextTp != null && nextTp != "" && nextTp != paramName) {
+                                Z42ClassType ct = this._constraintBaseClassDepth(env, nextTp, depth + 1);
+                                if (ct != null) { return ct; }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -108,5 +141,13 @@ public sealed partial class ExprTyper {
     private IfaceMethodHit _ifaceMethodClosure(TypeEnv env, string ifaceName, string opMethod) {
         if (env.Symbols == null || !env.Symbols.HasInterface(ifaceName)) { return null; }
         return InterfaceClosure.Find(env.Symbols, env.Symbols.GetInterface(ifaceName), opMethod);
+    }
+
+    private static bool _isTypeParam(TypeEnv env, string name) {
+        if (env == null || env.TypeParamNames == null) { return false; }
+        for (int i = 0; i < env.TypeParamCount; i = i + 1) {
+            if (env.TypeParamNames[i] == name) { return true; }
+        }
+        return false;
     }
 }

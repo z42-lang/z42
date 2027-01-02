@@ -7,7 +7,7 @@ description: >
   Fallback when the nightly is unusable: the newest successful main CI run's `release-host-<rid>` archive
   (candidates come from the artifact list, not the filtered run list — see the fallback block).
   Writes `.z42/seed-id.txt`: the identity of this seed (nightly → the commit it was built from; fallback →
-  that run's head sha). Jobs that reuse an xtask.zpkg built elsewhere compare it to decide whether to rebuild.
+  that run's head sha). Jobs that reuse an xtask.zbin built elsewhere compare it to decide whether to rebuild.
 inputs:
   rid:
     description: "runtime ID (macos-arm64 / linux-x64 / linux-arm64 / windows-x64); empty = auto-detect host"
@@ -48,7 +48,7 @@ runs:
         case "$RID" in windows-*) VM_BIN="$DEST/bin/z42vm.exe" ;; esac
         seed_src="nightly"
         seed_id=""
-        if [ -s "$DEST/seed-id.txt" ] && [ -f "$DEST/programs/z42c/z42c.driver.zpkg" ] && [ -f "$DEST/libs/z42.core.zpkg" ] && [ -f "$VM_BIN" ]; then
+        if [ -s "$DEST/seed-id.txt" ] && [ -f "$DEST/programs/z42c/z42c.driver.zbin" ] && [ -f "$DEST/libs/z42.core.zbin" ] && [ -f "$VM_BIN" ]; then
           case "$RID" in windows-*) ;; *) chmod +x "$DEST/z42" "$DEST"/bin/* 2>/dev/null || true ;; esac
           if [ -s "$DEST/seed-src.txt" ]; then seed_src="$(cat "$DEST/seed-src.txt")"; else seed_src="cached"; fi
           seed_id="$(cat "$DEST/seed-id.txt")"
@@ -70,7 +70,7 @@ runs:
           else
             sh "$PWD/scripts/install-z42.sh" --version nightly --dest "$DEST" --no-modify-path --archive "$1" || return
           fi
-          ls "$DEST/programs/z42c/"*.zpkg >/dev/null 2>&1
+          [ -f "$DEST/programs/z42c/z42c.driver.zbin" ]
         }
 
         # Retry the download: publish-nightly updates the `nightly` release in place

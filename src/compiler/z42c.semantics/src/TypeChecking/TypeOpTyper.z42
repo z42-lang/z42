@@ -71,6 +71,10 @@ public sealed class TypeOpTyper {
             if (TypeFacts.CanBoxToValueBase(operand.Type(), target)) {
                 return new BoundConvert(this._tc.BoxIfNeeded(operand, target), target, cx.Span);
             }
+            if (env != null && env.InCheckedContext) {
+                BoundExpr checkedCast = CheckedMathLower.TryCast(operand, target, env, cx.Span);
+                if (checkedCast != null) { return checkedCast; }
+            }
             BoundConvert bc = new BoundConvert(operand, target, cx.Span);
             // make-ref-hard-cast-checked：引用**下**转（基→派生）此前在发射层**一条指令都不发**
             // ⇒ `(B)o`（o 其实是 A）不抛、返回非 null，错类型的对象原样流下去，到很远的地方才崩。
@@ -107,6 +111,7 @@ public sealed class TypeOpTyper {
     }
 
     internal BoundExpr _bindTypeofExpr(TypeofExpr tox, TypeEnv env) {
+            if (tox.IsSizeof) { return this._bindSizeofExpr(tox, env); }
             Z42Type toTarget = env.ResolveType(tox.Type);
             this._tc._chkTypeRef(toTarget, env, tox.Type.Span);   // enforce-class-access：typeof 目标类型引用
             this._tc.ChkAmbiguousBareNameT(env.Symbols, tox.Type, tox.Type.Span);   // add-bare-name-ambiguity-diagnostic：E0456
@@ -637,5 +642,43 @@ public sealed class TypeOpTyper {
             }
             BoundPattern pat = this._tc._pattern.Bind(ix.Pat, operand.Type(), env);
             return new BoundIsPatternExpr(operand, pat, ix.Span);
+    }
+
+    private BoundExpr _bindSizeofExpr(TypeofExpr tox, TypeEnv env) {
+        Z42Type target = env.ResolveType(tox.Type);
+        this._tc._chkTypeRef(target, env, tox.Type.Span);
+        this._tc.ChkAmbiguousBareNameT(env.Symbols, tox.Type, tox.Type.Span);
+        Z42Type intType = env.ResolveType(NamedType.Synth("int", new TypeExpr[0], 0, tox.Span));
+        if (StructLayout.IsPtrType(target)) {
+            return new BoundLitInt("8", intType, tox.Span);
+        }
+        if (target is Z42ClassType ct) {
+            if (ct.IsEnum) { return new BoundLitInt("8", intType, tox.Span); }
+            if (PrimitiveTypes.IsScalarCode(ct.PrimCode())) {
+                int sz = TypeOpTyper._primSize(ct.CanonName());
+                return new BoundLitInt(sz.ToString(), intType, tox.Span);
+            }
+            if (ct.IsStruct) {
+                BoundTypeof bto = new BoundTypeof(target, "", intType, tox.Span);
+                bto.IsSizeof = true;
+                return bto;
+            }
+        }
+        if (target is Z42InstantiatedType inst && inst.Def != null && inst.Def.IsStruct) {
+            BoundTypeof bto = new BoundTypeof(target, "", intType, tox.Span);
+            bto.IsSizeof = true;
+            return bto;
+        }
+        this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
+            "`sizeof` requires a primitive, enum, pointer, or unmanaged struct type, got `" + Z42Type.DiagName(target) + "`",
+            tox.Span);
+        return new BoundLitInt("0", intType, tox.Span);
+    }
+
+    private static int _primSize(string c) {
+        if (c == "bool" || c == "byte" || c == "sbyte") { return 1; }
+        if (c == "short" || c == "ushort") { return 2; }
+        if (c == "int" || c == "uint" || c == "float" || c == "char") { return 4; }
+        return 8;
     }
 }

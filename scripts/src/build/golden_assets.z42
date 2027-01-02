@@ -135,12 +135,12 @@ _GoldenCase[] _collectGoldenCasesF(string root, string dirFilter, string fileFil
     return cases.ToArray();
 }
 
-// The checked-in `.zbc` wire-format byte baselines (z42.package owns the writer):
+// The checked-in `.zbc` wire-format byte baselines (z42.binary owns the writer):
 // every `<fixtures>/zbc-format/<name>/` with a `source.z42`. Regen compiles each
 // back onto its own committed `source.zbc` — that is what makes CI's
 // "regen produced no diff" check mean "the committed bytes are current".
 string _formatZbcFixtureDir(string root) {
-    return Path.Join(root, "src/compiler/z42.package/tests/fixtures/zbc-format");
+    return Path.Join(root, "src/compiler/z42.binary/tests/fixtures/zbc-format");
 }
 
 string[] _formatZbcFixtureCases(string root) {
@@ -171,7 +171,7 @@ int _regenGoldenF(string dirFilter, string fileFilter) {
         ConsoleError.WriteLine("       Build it via stdlib/compiler build first.");
         return 1;
     }
-    string driverZpkg = Path.Join(driverHome, "z42c.driver.zpkg");
+    string driverZpkg = Path.Join(driverHome, "z42c.driver.zbin");
     string stdlibDist = (tc.Length > 0) ? _toolchainLibs(tc) : _libsDir(root);
     // Golden regen z42c-compiles EVERY case — prefer the RELEASE z42vm (z42c runs many× faster than on the
     // debug vm); fall back to the debug vm only if release is absent. Regen only COMPILES the .zbc

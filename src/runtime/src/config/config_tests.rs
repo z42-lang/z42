@@ -1404,7 +1404,7 @@ fn unset_config_vars_mean_no_file_layer() {
 
 /// 造一个「app 文件 + 它旁边的侧车」。app 文件本身不必存在 —— `sidecar_for` 只看侧车。
 fn write_app_with_sidecar(name: &str, body: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-    let app = std::env::temp_dir().join(format!("z42-app-{name}-{}.zpkg", std::process::id()));
+    let app = std::env::temp_dir().join(format!("z42-app-{name}-{}.zbin", std::process::id()));
     let side = app.with_extension("runtimeconfig.toml");
     std::fs::write(&side, body).unwrap();
     (app, side)
@@ -1452,7 +1452,7 @@ fn an_unset_app_config_uses_the_apps_own_sidecar() {
 
 #[test]
 fn no_var_and_no_sidecar_means_no_app_layer() {
-    let app = std::env::temp_dir().join("z42-app-absent.zpkg");
+    let app = std::env::temp_dir().join("z42-app-absent.zbin");
     assert_eq!(load_app_config_tables(&fake_env(&[]), Some(app.as_path())), Ok((None, None)));
     assert_eq!(load_app_config_tables(&fake_env(&[]), None), Ok((None, None)));
 }
@@ -1805,7 +1805,7 @@ fn from_getter_still_has_no_file_layer() {
 fn sidecar_is_derived_by_replacing_the_apps_extension() {
     let d = std::env::temp_dir().join(format!("z42-sidecar-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&d);
-    let app = d.join("app.zpkg");
+    let app = d.join("app.zbin");
     std::fs::write(&app, b"zpkg").unwrap();
 
     assert_eq!(sidecar_for(&app), None, "no sidecar is the normal case, not an error");
@@ -1813,7 +1813,7 @@ fn sidecar_is_derived_by_replacing_the_apps_extension() {
     let side = d.join("app.runtimeconfig.toml");
     std::fs::write(&side, b"[runtime]\n").unwrap();
     assert_eq!(sidecar_for(&app), Some(side.clone()),
-        "app.zpkg -> app.runtimeconfig.toml (replace, not append)");
+        "app.zbin -> app.runtimeconfig.toml (replace, not append)");
 
     // A bare .zbc app works the same way.
     let zbc = d.join("app.zbc");
@@ -1821,7 +1821,7 @@ fn sidecar_is_derived_by_replacing_the_apps_extension() {
     assert_eq!(sidecar_for(&zbc), Some(side.clone()), "stem-derived, extension-agnostic");
 
     // A directory of that name is not a config file.
-    let dird = d.join("dir.zpkg");
+    let dird = d.join("dir.zbin");
     std::fs::write(&dird, b"zpkg").unwrap();
     std::fs::create_dir_all(d.join("dir.runtimeconfig.toml")).unwrap();
     assert_eq!(sidecar_for(&dird), None);
@@ -1833,7 +1833,7 @@ fn sidecar_is_derived_by_replacing_the_apps_extension() {
 fn a_derived_sidecar_lands_in_the_app_config_layer_and_loses_to_the_user() {
     let d = std::env::temp_dir().join(format!("z42-sidecar-layer-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&d);
-    let app = d.join("demo.zpkg");
+    let app = d.join("demo.zbin");
     std::fs::write(&app, b"zpkg").unwrap();
     std::fs::write(d.join("demo.runtimeconfig.toml"),
                    b"[runtime]\ngc-mode = \"stw\"\nsafepoint-throttle = 64\n").unwrap();

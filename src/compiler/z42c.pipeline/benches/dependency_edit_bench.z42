@@ -30,10 +30,10 @@ public sealed class DependencyEditFixture {
                 + " { public int Read() { return Value.Read(); } }\n");
             i = i + 1;
         }
-        string output = Path.Join(dep, "out/bench.dep.provider.zpkg");
+        string output = Path.Join(dep, "out/bench.dep.provider.zbin");
         this._provider = new CompileRequest(dep, output, new string[0], "debug", false, false, "lib", new string[0], 0);
         this._provider.Manifest = ManifestLoader.Load(Path.Join(dep, "z42.toml"));
-        this._consumer = new CompileRequest(use, Path.Join(use, "out/consumer.zpkg"),
+        this._consumer = new CompileRequest(use, Path.Join(use, "out/consumer.zbin"),
             new string[] { output }, "debug", false, true, "lib", new string[0], 0);
         this._consumer.Manifest = ManifestLoader.Load(Path.Join(use, "z42.toml"));
         this._compiler = new Z42cCompiler(); this._generation = 0;

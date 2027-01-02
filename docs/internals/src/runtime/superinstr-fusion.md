@@ -8,7 +8,7 @@
 16 字节 `AbiValue` 填充写回、死布尔条件寄存器往返以及每次回边的原子安全点读写。
 
 硬约束：
-- 预解码仅在 `z42-interp` 进程内生成，不改变 `.zbc` / `.zpkg` 线格式，也不改变异常行号、除零、溢出、类型错误、OSR 与异步挂起/恢复语义。
+- 预解码仅在 `z42-interp` 进程内生成，不改变 `.zbc` / `.zbin` 线格式，也不改变异常行号、除零、溢出、类型错误、OSR 与异步挂起/恢复语义。
 - 优化规则只依赖单条或相邻指令语义与静态 `IrType`，不绑定特定函数名或完整循环模板，对直线代码、分支和任意循环一致生效。
 - 调试器激活、从块中途异步恢复、计划已回收或超大规模函数（寄存器数或块数超出 `u16` 编码范围）时无缝走 `execute_blocks` 冷回退路径。
 
@@ -68,20 +68,21 @@ Function::reg_file_len()  ← 权威计数（纯函数，不读 self.max_reg）
 - `build_block_indices` 计算 `func.max_reg = func.reg_file_len()`，所有构建配置（含无 `jit` 特性的目标）共用 `z42-zpkg/src/ir/function.rs` 与 `Instruction::written_reg`。
 - 预分配后，读取范围内未写入寄存器在解释器与 JIT 中一致返回 `Null`（合法字节码由编译器保证先定义后使用）。`reg_file_len` 的三个折叠维度由 `metadata/bytecode_tests.rs` 单元测试覆盖。
 
-## 共享数组追加与索引读取快路径（`GuardedAppend` / `GuardedIndexGet`）
+## 共享容器追加、索引读取与开放寻址哈希探测快路径（`GuardedAppend` / `GuardedIndexGet` / `GuardedHashLookup`）
 
-- **`z42_abi::append::GuardedAppend`**：在共享 `no_std` 层按 IR 数据流识别两参数追加方法：入口读取同一对象的计数和容量并比较相等后分支，仅融合不相等时的完整返回块（读取数组、按原计数写入参数、将原计数加一写回、返回 void）。64 位宿主内置单字原子单态缓存 `fast_mono`，首次经四处 `FieldIc` 校验通过后将 `(tid, count_off, limit_off, arr_off)` 打包缓存。
-- **`z42_abi::index_get::GuardedIndexGet`**：在共享 `no_std` 层按 IR 数据流识别两参数边界检查索引读取方法（支持短路 `||` 合并块与双分支两种形如 `if (index < 0 || index >= this.count) throw ...; return this.items[index];` 的形态，要求索引参数为有符号整型）：首次经两处 `FieldIc` 校验通过后将 `(tid, count_off, arr_off)` 打包缓存至单字原子 `fast_mono`，稳态直接校验 `0 <= index < count` 与数组句柄代次后读取 `i32`/`i64`/`f64`/`char`/引用元素；负索引、越界、负计数、`Struct` 模式数组或多态接收者均无副作用回退到原调用体。
+- **`z42_rs::engine::append::GuardedAppend`**：在共享 `no_std` 层按 IR 数据流识别两参数追加方法：入口读取同一对象的计数和容量并比较相等后分支，仅融合不相等时的完整返回块（读取数组、按原计数写入参数、将原计数加一写回、返回 void）。64 位或 32 位小端宿主内置单字原子单态缓存 `fast_mono`，首次经四处 `FieldIc` 校验通过后将 `(tid, count_off, limit_off, arr_off)` 打包缓存。
+- **`z42_rs::engine::index_get::GuardedIndexGet`**：在共享 `no_std` 层按 IR 数据流识别两参数边界检查索引读取方法（支持短路 `||` 合并块与双分支两种形如 `if (index < 0 || index >= this.count) throw ...; return this.items[index];` 的形态，要求索引参数为有符号整型）：首次经两处 `FieldIc` 校验通过后将 `(tid, count_off, arr_off)` 打包缓存至单字原子 `fast_mono`，稳态直接校验 `0 <= index < count` 与数组句柄代次后读取 `i32`/`i64`/`f64`/`char`/引用元素；负索引、越界、负计数、`Struct` 模式数组或多态接收者均无副作用回退到原调用体。
+- **`z42_rs::engine::guarded_hash::GuardedHashLookup`**：在共享 `no_std` 层按 IR 数据流识别紧凑开放寻址哈希表查询方法（覆盖 `HashSet<T>.Contains`、`Dictionary<K, V>.ContainsKey` 与 `Dictionary<K, V>.get_Item` 的 31 位非负扰动探测循环）：首次经 `_index`、`_hashes`、`_keys`（及可选 `_values`，布尔查询记为 `0xFF`）字段 IC 校验后，将 `(tid, index_off, hashes_off, keys_off, values_off)` 打包至单个 64 位 `fast_mono` 字；稳态直接在 `VmLayout` 上完成 `i32` / `i64` / `char` / `byte` / `string`（在 `GcBlockHeader` 缓存 31 位 FNV-1a 哈希）键探测与值读取，任何容量非 2 次幂、非原生键类型、值类型 `default(V)` 未命中或多态接收者均无副作用回退到原调用体。
 
-两者匹配均只看 IR 数据流与寄存器类型，不依赖类名或字段名：
+三者匹配均只看 IR 数据流与寄存器类型，不依赖类名或字段名：
 
-- **解释器侧**：`z42-interp` 在准备函数时复用 `GuardedAppend::from_ir` 与 `GuardedIndexGet::from_ir`，并在扁平 `Program` 上维护与调用点平行的单缓存行 `CallFastSlot` 旁表（记录 `kind`、预校验 2 参 `(recv, arg1)` 寄存器号及可选融合转换元数据 `(convert_to_tag, convert_dst)`，不新增 `BcOp` 变体以保持主循环紧凑）。纯解释模式首次命中并确认非空调用屏障后，按 `Release` 语义将打包后的 64 位单态 `mono` 字与三处屏障指针（`ready_ptr`/`epoch_ptr`/`amb_ptr`）发布到 `CallFastSlot`；后续 `BcOp::Call` 在主循环内仅作一次 `mono != MONO_EMPTY` 原子检查，命中时调用紧凑的 `#[inline(never)] try_call_fast` 内联校验屏障并执行 `try_append_mono` / `try_get_mono`，原地写回并维持本地批量安全点计数；若 2 参直接调用的 `Unknown` 单定义单使用结果紧接基础数值/字符 `Convert`（典型如泛型 `List<T>.get_Item` 读取），预解码将该转换折叠进同一 `CallFastSlot` 并跳过次条 `ConvertPrim`，稳态在 `try_call_fast` 内一步完成读取、转换并直写最终目标寄存器，消除中间 `ConvertPrim` 分发与临时寄存器往返；混合模式（存在优化引擎）与未命中时回落 `exec_call_bc` 并在正常返回后补齐转换。
+- **解释器侧**：`z42-interp` 在准备函数时复用 `GuardedAppend::from_ir`、`GuardedIndexGet::from_ir` 与 `GuardedHashLookup::from_ir`，并在扁平 `Program` 上维护与调用点平行的单缓存行 40B `CallFastSlot` 旁表（记录 `kind`（`CALL_FAST_APPEND` / `CALL_FAST_INDEX_GET` / `CALL_FAST_HASH`）、预校验 2 参 `(recv, arg1)` 寄存器号及可选融合 `ArrayGet` 前缀或 `Convert`/`Add` 尾部元数据，不新增 `BcOp` 变体以保持主循环紧凑）。纯解释模式首次命中并确认非空调用屏障后，按 `Release` 语义将打包后的 64 位单态 `mono` 字与三处屏障指针（`ready_ptr`/`epoch_ptr`/`amb_ptr`）发布到 `CallFastSlot`；后续 `BcOp::Call` 在主循环内仅作一次 `mono != MONO_EMPTY` 原子检查，命中时调用紧凑的 `#[inline(never)] try_call_fast` 内联校验屏障并执行 `try_append_mono` / `try_get_mono` / `try_lookup_mono`，原地写回并维持本地批量安全点计数；若 2 参直接调用的 `Unknown` 单定义单使用结果紧接基础数值/字符 `Convert`（典型如泛型 `List<T>.get_Item` 或 `Dictionary<K, V>.get_Item` 读取），预解码将该转换折叠进同一 `CallFastSlot` 并跳过次条 `ConvertPrim`，稳态在 `try_call_fast` 内一步完成读取、转换并直写最终目标寄存器，消除中间 `ConvertPrim` 分发与临时寄存器往返；混合模式（存在优化引擎）与未命中时回落 `exec_call_bc` 并在正常返回后补齐转换。
   `block_tail` 在发射块主体前确定需要预留的尾部长度。普通块不预留指令，算术回边或单独比较预留一条，比较前的原地步进或数组读取满足融合条件时预留两条。步长必须等常量传播后再检查，若无法编码为有符号 16 位立即数，按原位置分别发射步进与比较。
   `call_tail` 在当前块的可融合范围内匹配 `Call + Add`、`Call + Convert` 和 `Call + Convert + Add`，匹配完成后才由准备阶段更新常量记录并发射指令。直接加法允许调用结果的静态类型为 `Unknown`，经过转换的加法要求两个操作数都是整数，两条路径都排除无符号 64 位操作数。若只有末尾加法不符合条件，仍保留已匹配的转换，让加法单独执行。
   对于 `ArrayGet + Call`，只有未擦除、未固定且单定义单使用的元素临时寄存器作为第二实参时，才可用数组和索引替换它。若紧随的转换或加法读取调用结果，则保留数组读取，优先尝试调用尾部融合。
 - **JIT 侧**：`z42-jit` 在编译入口函数时于 `FnEntry` 记录 `guarded_append` 与 `guarded_index_get`，同时为符合条件的两参数无方法类型实参直接调用点按目标寄存器读写特征分别分配带不可变 `kind` 标记的常驻 `JitAppendIc`（记录 `mono`、`ready_ptr`、`epoch_ptr`、`kind`），并生成内联 Cranelift IR（`emit_guarded_append_ic` / `emit_guarded_index_get_ic`）；当两参直接调用的 `Unknown` 单定义单使用结果紧接目标为 `I32`/`I64`/`F32`/`F64`/`Char` 的 `Convert` 时，`translate_function` 直接将两者融合进 `emit_guarded_index_get_ic`，按 `to_tag` 一步分派对应紧凑数组模式并直接写入最终目标寄存器（含已提升的 Cranelift SSA `Variable`），免去中间 `frame.regs` 存回、`TAG_I64`/`TAG_F64` 标签复查与冗余窄化；未融合的 `Convert` 仍由 `tr_convert` 内联守卫。首次稳态命中经冷路径 `jit_call_append` 完成调用屏障后按 `Release` 语义发布 `JitAppendIc`；后续同态调用完全省去 `jit_call` 跨边界调用与 `JitFrame` 建帧，越界/扩容/模式失配/多态接收者均回落冷路径。
 
-调试、方法类型实参、引用参数、异常表、方法标志、关闭融合或关闭类型融合都会禁用上述路径。计数与边界、字段 IC 与数组模式检查全部在首次写入前完成；任一检查失败均从入口执行原 IR 或原编译体。回归用例见 `src/tests/basic/guarded_append.z42` 与 `src/runtime/src/exec/engine_parity_tests/guarded_index_get_tests.rs`，基准场景见 `src/benches/scenarios/40_guarded_append.z42` 与 `src/benches/scenarios/52_guarded_list_index.z42`。
+调试、方法类型实参、引用参数、异常表、方法标志、关闭融合或关闭类型融合都会禁用上述路径。计数与边界、字段 IC 与数组模式检查全部在首次写入前完成；任一检查失败均从入口执行原 IR 或原编译体。回归用例见 `src/tests/basic/guarded_append.z42`、`src/runtime/src/exec/engine_parity_tests/guarded_index_get_tests.rs` 与 `src/runtime/crates/z42-rs/src/engine/guarded_hash_tests.rs`，基准场景见 `src/benches/scenarios/40_guarded_append.z42` 与 `src/benches/scenarios/52_guarded_list_index.z42`。
 
 ### JIT 字符串键查找（`GuardedKeyGet`）
 

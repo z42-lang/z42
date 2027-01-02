@@ -9,7 +9,7 @@ namespace Z42cPipelineReplWorldTests;
 
 using Std.IO;
 using Z42.Pipeline;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Emission;   // IrDump（ParseAll）
 using Std.Harness;
 
@@ -35,7 +35,7 @@ string _writeSharedPkg(string dir, string name, string typeName) {
     CompileArtifacts art = PackageCompile.Compile(_pkgInputs(name,
         "namespace Shared.Ns;\npublic class " + typeName + " { public int V() { return 1; } }\n"));
     Assert.Equal(0, art.ErrorCount);
-    string p = Path.Join(dir, name + ".zpkg");
+    string p = Path.Join(dir, name + ".zbin");
     File.WriteAllBytes(p, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     return p;
 }

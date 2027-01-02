@@ -75,18 +75,18 @@ impl<'a> Initialization<'a> {
 impl Initialization<'_> {
     /// 在首次使用前登记类型的静态构造器，不执行用户代码。
     pub fn register_cctor_of(&self, td: &crate::object::TypeDesc) {
-        self.ctx.core.runtime.cctors.register_type(td);
+        self.ctx.core().runtime().cctors.register_type(td);
     }
 
     /// 全程序是否还有未初始化的静态构造器。**热路径的门**：`false` ⇒ 屏障可直接跳过。
     #[inline(always)]
-    pub fn any_cctor_pending(&self) -> bool { self.ctx.core.runtime.cctors.any_pending() }
+    pub fn any_cctor_pending(&self) -> bool { self.ctx.core().runtime().cctors.any_pending() }
 
     /// 包级初始化屏障的门：`false` ⇒ 没有待跑的包初始化器、也没有失败终态的包，
     /// [`Self::ensure_module_inits`] 必然 `Ok`，调用方可整个跳过（JIT `jit_call` 的热路径）。
     #[inline(always)]
     pub fn module_init_gate_open(&self) -> bool {
-        let cc = &self.ctx.core.runtime.cctors;
+        let cc = &self.ctx.core().runtime().cctors;
         cc.any_module_init_pending() || cc.any_module_init_failed()
     }
 
@@ -117,8 +117,8 @@ impl Initialization<'_> {
     pub(crate) fn ensure_static_owner_init(&self, field: &str, field_id: Option<u32>) -> Result<(), String> {
         use crate::metadata::statics::StaticOwner;
         use crate::object::tokens::StaticFieldId;
-        if !self.ctx.core.runtime.cctors.any_pending() { return Ok(()); }
-        if let Some(cell) = field_id.and_then(|id| self.ctx.core.runtime.statics.cell(StaticFieldId(id))) {
+        if !self.ctx.core().runtime().cctors.any_pending() { return Ok(()); }
+        if let Some(cell) = field_id.and_then(|id| self.ctx.core().runtime().statics.cell(StaticFieldId(id))) {
             match cell.owner() {
                 StaticOwner::Exempt => return Ok(()),
                 StaticOwner::Check(td) => return self.ensure_type_init(td),
@@ -136,7 +136,7 @@ impl Initialization<'_> {
         if let Some(id) = field_id {
             // 基类链未合并的类型不缓存（加载器要 `Arc::get_mut` 原地补布局）。
             if !owner.as_ref().is_some_and(|td| td.base_unmerged()) {
-                self.ctx.core.runtime.statics.set_owner(StaticFieldId(id), owner.clone());
+                self.ctx.core().runtime().statics.set_owner(StaticFieldId(id), owner.clone());
             }
         }
         match owner {
@@ -184,7 +184,7 @@ impl Initialization<'_> {
     /// 「之后每一次**触达**都会再抛一次」——本实现现在才与之相符。
     #[inline(always)]
     pub fn ensure_module_inits(&self, sym_fq: Option<&str>) -> Result<(), String> {
-        let cc = &self.ctx.core.runtime.cctors;
+        let cc = &self.ctx.core().runtime().cctors;
         // 稳态：两次 relaxed load 就返回，不进下面那个大函数（它的帧建立比这两次 load 贵）。
         if !cc.any_module_init_pending() && !cc.any_module_init_failed() {
             return Ok(());
@@ -194,7 +194,7 @@ impl Initialization<'_> {
 
     #[inline(never)]
     fn ensure_module_inits_slow(&self, sym_fq: Option<&str>) -> Result<(), String> {
-        let cc = &self.ctx.core.runtime.cctors;
+        let cc = &self.ctx.core().runtime().cctors;
         if cc.any_module_init_pending() {
             let list = cc.module_init_snapshot();
             let mut first_err: Option<String> = None;
@@ -236,7 +236,7 @@ impl Initialization<'_> {
     pub fn callee_barrier_settled(
         &self, owner: &crate::metadata::OwnerInitCell,
     ) -> bool {
-        let cc = &self.ctx.core.runtime.cctors;
+        let cc = &self.ctx.core().runtime().cctors;
         if cc.any_module_init_pending() { return false; }
         if !cc.any_pending() { return true; }
         match owner.get() {
@@ -252,7 +252,7 @@ impl Initialization<'_> {
     /// advances, allowing `ObjNewSite::init_ready` to skip `ensure_module_inits`/`ensure_type_init`.
     #[inline]
     pub fn type_barrier_settled(&self, td: &crate::object::TypeDesc) -> bool {
-        let cc = &self.ctx.core.runtime.cctors;
+        let cc = &self.ctx.core().runtime().cctors;
         if cc.any_module_init_pending() {
             return false;
         }
@@ -269,7 +269,7 @@ impl Initialization<'_> {
     pub fn ensure_callee_owner_init(
         &self, func_fq: &str, owner: &crate::metadata::OwnerInitCell,
     ) -> Result<(), String> {
-        if !self.ctx.core.runtime.cctors.any_pending() { return Ok(()); }
+        if !self.ctx.core().runtime().cctors.any_pending() { return Ok(()); }
         // Owner resolved and without a static constructor — almost every call.
         if let Some(None) = owner.get() { return Ok(()); }
         self.ensure_callee_owner_init_slow(func_fq, owner)
@@ -315,13 +315,13 @@ impl Initialization<'_> {
         // 快路只信 `true`（已确知跑完）方向，`false` 一律走慢路复核 —— 与 `pending`
         // 门「只信 == 0 方向」是同一套手法，但**粒度是类型而非全程序**，因此不受
         // 「有类型从未被使用 ⇒ 全局门永远开着」的拖累。
-        let gen = self.ctx.core.runtime.cctors.generation();
+        let gen = self.ctx.core().runtime().cctors.generation();
         if td.init_done_in(gen) { return Ok(()); }
         crate::exec::stack_guard::ensure_running(self.ctx)?;
         let class_fq = td.name.clone();
-        self.ctx.core.runtime.cctors.register(&class_fq, func);
+        self.ctx.core().runtime().cctors.register(&class_fq, func);
 
-        let claimed = match claim_with(&self.ctx.core.runtime.cctors, &class_fq, || NativeParkGuard::enter(self.ctx))
+        let claimed = match claim_with(&self.ctx.core().runtime().cctors, &class_fq, || NativeParkGuard::enter(self.ctx))
         {
             Ok(None) => return Ok(()),           // 已完成 / 本线程重入 / 他线程在跑
             Ok(Some(f)) => f,
@@ -360,7 +360,7 @@ impl Initialization<'_> {
             },
         };
 
-        self.ctx.core.runtime.cctors.finish(&class_fq, err.clone());
+        self.ctx.core().runtime().cctors.finish(&class_fq, err.clone());
         // unify-static-init-into-cctor（7.3）：**只有成功才打快路标记**。失败的类型
         // 必须每次都回到慢路，才能命中 `claim` 的 `Failed` 分支重新抛出（C# 语义：
         // 失败是终态、后续每次访问都抛、永不重试）。置位了就再也抛不出来了。
@@ -410,9 +410,9 @@ impl Initialization<'_> {
     /// (re)load) moves the epoch on, and the next access re-runs the full barrier.
     #[inline]
     pub fn ensure_static_field_init(&self, field: &str, field_id: Option<u32>) -> Result<(), String> {
-        let cell = field_id.and_then(|id| self.ctx.core.runtime.statics.cell(crate::object::tokens::StaticFieldId(id)));
+        let cell = field_id.and_then(|id| self.ctx.core().runtime().statics.cell(crate::object::tokens::StaticFieldId(id)));
         if let Some(c) = cell {
-            if c.barrier_ready(self.ctx.core.runtime.cctors.barrier_epoch()) {
+            if c.barrier_ready(self.ctx.core().runtime().cctors.barrier_epoch()) {
                 return Ok(());
             }
         }
@@ -425,7 +425,7 @@ impl Initialization<'_> {
     ) -> Result<(), String> {
         // Read before the barrier runs (acquire: an invalidating event published before this epoch
         // is visible below), so an event while it runs leaves the record stale instead of wrong.
-        let epoch = self.ctx.core.runtime.cctors.barrier_epoch_acquire();
+        let epoch = self.ctx.core().runtime().cctors.barrier_epoch_acquire();
         // Reading / writing a cross-package static may have just loaded that package: package
         // initializers run before the type initializer.
         self.ensure_module_inits(Some(field))?;
@@ -444,7 +444,7 @@ impl Initialization<'_> {
     /// initializer is done in the current generation (a re-entrant one passes but is not done).
     fn static_barrier_settled(&self, cell: &crate::metadata::statics::StaticCell) -> bool {
         use crate::metadata::statics::StaticOwner;
-        let cc = &self.ctx.core.runtime.cctors;
+        let cc = &self.ctx.core().runtime().cctors;
         if cc.any_module_init_pending() {
             return false;
         }

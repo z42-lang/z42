@@ -2,7 +2,7 @@ namespace Z42Builder;
 
 using Std.Collections;
 using Z42.Project;
-using Z42.Package;
+using Z42.Binary;
 
 // Compilation needs every source member. Deployment starts at the executable
 // and follows private edges only; a shared ancestor does not seed its children.
@@ -18,14 +18,14 @@ bool[] _builderRuntimeSourceMask(ProjectManifest root, string rootDist, ClosureP
         List<string> names = new List<string>();
         int d = 0;
         while (d < manifest.DepCount) { names.Add(manifest.Deps[d].Name); d = d + 1; }
-        string path = Path.Join(dist, manifest.Project.Name + ".zpkg");
+        string path = Path.Join(dist, manifest.Project.Name + ".zbin");
         ZpkgInfo info = ZpkgReader.Open(File.ReadAllBytes(path), path);
         if (info == null) { throw new Exception("cannot read runtime source package: " + path); }
         foreach (var file in ZpkgReader.ReadDependencies(info)) {
-            if (file.EndsWith(".zpkg")) { names.Add(Path.GetFileNameWithoutExtension(file)); }
+            if (_builderBinary(file)) { names.Add(Path.GetFileNameWithoutExtension(file)); }
         }
         foreach (var name in names) {
-            string policy = _builderPrebuiltDeploy(manifest, name + ".zpkg");
+            string policy = _builderPrebuiltDeploy(manifest, name + ".zbin");
             if (policy == "shared" || _builderIsFileReference(manifest, name)) { continue; }
             int i = 0;
             while (i < closure.Count) {

@@ -1,6 +1,6 @@
 //! Zero-copy, 8-byte-aligned `PROT_READ` `mmap` reflection metadata tables (`RMET`).
 //!
-//! Layout matches `src/compiler/z42.package/src/Zpkg/Writing/ZpkgMetaWriter.z42`:
+//! Layout matches `src/compiler/z42.binary/src/Zpkg/Writing/ZpkgMetaWriter.z42`:
 //!   Header (48B) + TDEF (40B × N) + FDEF (32B × M) + MDEF (32B × K) + MSTR (UTF-8 blob).
 
 use std::sync::Arc;
@@ -118,8 +118,8 @@ impl MetaBacking {
     }
 }
 
-/// Pinned, read-only reflection metadata table view backed by OS `mmap` (for file-based `.zpkg`)
-/// or an 8-byte-aligned owned buffer (for in-memory `.zpkg` bytes / WASM).
+/// Pinned, read-only reflection metadata table view backed by OS `mmap` (for file-based `.zbin`)
+/// or an 8-byte-aligned owned buffer (for in-memory `.zbin` bytes / WASM).
 ///
 /// Dropping `Arc<MmapZpkgMeta>` (e.g. on Collectible ALC unload) automatically `munmap`s the file.
 pub struct MmapZpkgMeta {
@@ -141,12 +141,12 @@ impl std::fmt::Debug for MmapZpkgMeta {
 }
 
 impl MmapZpkgMeta {
-    /// Zero-copy `PROT_READ` mmap of the `RMET` section from a `.zpkg` file on disk.
-    /// Returns `Ok(None)` if the `.zpkg` does not carry an `RMET` section.
+    /// Zero-copy `PROT_READ` mmap of the `RMET` section from a `.zbin` file on disk.
+    /// Returns `Ok(None)` if the `.zbin` does not carry an `RMET` section.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_path(path: &std::path::Path) -> Result<Option<Arc<Self>>> {
         let file = std::fs::File::open(path)?;
-        // SAFETY: `.zpkg` packages are immutable build artifacts once written; we only read
+        // SAFETY: `.zbin` packages are immutable build artifacts once written; we only read
         // validated `RMET` bounds and never mutate the mapping.
         let mmap = unsafe { memmap2::Mmap::map(&file)? };
         let Some((off, size)) = find_rmet_span(&mmap)? else {
@@ -161,8 +161,8 @@ impl MmapZpkgMeta {
         Self::from_backing(backing).map(Some)
     }
 
-    /// Parse the `RMET` section from an in-memory `.zpkg` buffer.
-    /// Returns `Ok(None)` if the `.zpkg` does not carry an `RMET` section.
+    /// Parse the `RMET` section from an in-memory `.zbin` buffer.
+    /// Returns `Ok(None)` if the `.zbin` does not carry an `RMET` section.
     pub fn from_zpkg_bytes(data: &[u8]) -> Result<Option<Arc<Self>>> {
         let Some((off, size)) = find_rmet_span(data)? else {
             return Ok(None);

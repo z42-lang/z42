@@ -11,7 +11,7 @@ string _record(string dir) {
 }
 
 bool _rejects(string dir) {
-    try { RuntimeDeployment.Read(dir, "app.zpkg"); }
+    try { RuntimeDeployment.Read(dir, "app.zbin"); }
     catch (Exception ex) { return true; }
     return false;
 }
@@ -20,18 +20,18 @@ bool _rejects(string dir) {
 void test_selection_distinguishes_absent_empty_and_in_place_unowned_packages() {
     string dir = File.CreateTempDir("runtime-selection");
     try {
-        File.WriteAllText(Path.Join(dir, "app.zpkg"), "app");
-        Assert.True(RuntimeDeployment.Read(dir, "app.zpkg") == null);
-        RuntimeDeployment.Write(dir, "app.zpkg", new string[0]);
-        Assert.Equal(0, RuntimeDeployment.Read(dir, "app.zpkg").Length);
-        File.WriteAllText(Path.Join(dir, "dep.zpkg"), "dep");
-        RuntimeDeployment.Write(dir, "app.zpkg", ["dep.zpkg", "dep.zpkg"]);
-        string[] names = RuntimeDeployment.Read(dir, "app.zpkg");
+        File.WriteAllText(Path.Join(dir, "app.zbin"), "app");
+        Assert.True(RuntimeDeployment.Read(dir, "app.zbin") == null);
+        RuntimeDeployment.Write(dir, "app.zbin", new string[0]);
+        Assert.Equal(0, RuntimeDeployment.Read(dir, "app.zbin").Length);
+        File.WriteAllText(Path.Join(dir, "dep.zbin"), "dep");
+        RuntimeDeployment.Write(dir, "app.zbin", ["dep.zbin", "dep.zbin"]);
+        string[] names = RuntimeDeployment.Read(dir, "app.zbin");
         Assert.Equal(1, names.Length);
-        Assert.Equal("dep.zpkg", names[0]);
-        RuntimeDeployment.Write(dir, "app.zpkg", new string[0]);
-        Assert.Equal(0, RuntimeDeployment.Read(dir, "app.zpkg").Length);
-        Assert.True(File.Exists(Path.Join(dir, "dep.zpkg")));
+        Assert.Equal("dep.zbin", names[0]);
+        RuntimeDeployment.Write(dir, "app.zbin", new string[0]);
+        Assert.Equal(0, RuntimeDeployment.Read(dir, "app.zbin").Length);
+        Assert.True(File.Exists(Path.Join(dir, "dep.zbin")));
     } finally { Directory.Delete(dir, true); }
 }
 
@@ -39,17 +39,17 @@ void test_selection_distinguishes_absent_empty_and_in_place_unowned_packages() {
 void test_selection_rejects_changed_app_dependency_and_corrupt_record() {
     string dir = File.CreateTempDir("runtime-selection-stale");
     try {
-        File.WriteAllText(Path.Join(dir, "app.zpkg"), "app");
-        File.WriteAllText(Path.Join(dir, "dep.zpkg"), "dep");
-        RuntimeDeployment.Write(dir, "app.zpkg", ["dep.zpkg"]);
+        File.WriteAllText(Path.Join(dir, "app.zbin"), "app");
+        File.WriteAllText(Path.Join(dir, "dep.zbin"), "dep");
+        RuntimeDeployment.Write(dir, "app.zbin", ["dep.zbin"]);
         string record = _record(dir);
         string valid = File.ReadAllText(record);
-        File.WriteAllText(Path.Join(dir, "app.zpkg"), "changed");
+        File.WriteAllText(Path.Join(dir, "app.zbin"), "changed");
         Assert.True(_rejects(dir));
-        File.WriteAllText(Path.Join(dir, "app.zpkg"), "app");
-        File.WriteAllText(Path.Join(dir, "dep.zpkg"), "changed");
+        File.WriteAllText(Path.Join(dir, "app.zbin"), "app");
+        File.WriteAllText(Path.Join(dir, "dep.zbin"), "changed");
         Assert.True(_rejects(dir));
-        File.WriteAllText(Path.Join(dir, "dep.zpkg"), "dep");
+        File.WriteAllText(Path.Join(dir, "dep.zbin"), "dep");
         File.WriteAllText(record, "Z42-RUNTIME99\n");
         Assert.True(_rejects(dir));
         File.WriteAllText(record, valid + "\n");
@@ -57,10 +57,10 @@ void test_selection_rejects_changed_app_dependency_and_corrupt_record() {
         string[] rows = valid.Split("\n");
         File.WriteAllText(record, valid + rows[2] + "\n");
         Assert.True(_rejects(dir));
-        File.WriteAllText(record, valid.Replace("dep.zpkg", "../dep.zpkg"));
+        File.WriteAllText(record, valid.Replace("dep.zbin", "../dep.zbin"));
         Assert.True(_rejects(dir));
         File.WriteAllText(record, valid);
-        Assert.Equal(1, RuntimeDeployment.Read(dir, "app.zpkg").Length);
+        Assert.Equal(1, RuntimeDeployment.Read(dir, "app.zbin").Length);
     } finally { Directory.Delete(dir, true); }
 }
 
@@ -68,12 +68,12 @@ void test_selection_rejects_changed_app_dependency_and_corrupt_record() {
 void test_selection_record_is_identical_with_memoized_digests() {
     string dir = File.CreateTempDir("runtime-selection-memo");
     try {
-        File.WriteAllText(Path.Join(dir, "app.zpkg"), "app");
-        File.WriteAllText(Path.Join(dir, "dep.zpkg"), "dep");
-        RuntimeDeployment.Write(dir, "app.zpkg", ["dep.zpkg"]);
+        File.WriteAllText(Path.Join(dir, "app.zbin"), "app");
+        File.WriteAllText(Path.Join(dir, "dep.zbin"), "dep");
+        RuntimeDeployment.Write(dir, "app.zbin", ["dep.zbin"]);
         string plain = File.ReadAllText(_record(dir));
-        RuntimeDeployment.Write(dir, "app.zpkg", ["dep.zpkg"], Blake3Memo.Ephemeral());
+        RuntimeDeployment.Write(dir, "app.zbin", ["dep.zbin"], Blake3Memo.Ephemeral());
         Assert.Equal(plain, File.ReadAllText(_record(dir)));
-        Assert.Equal(1, RuntimeDeployment.Read(dir, "app.zpkg").Length);
+        Assert.Equal(1, RuntimeDeployment.Read(dir, "app.zbin").Length);
     } finally { Directory.Delete(dir, true); }
 }

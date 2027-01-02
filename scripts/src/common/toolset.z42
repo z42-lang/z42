@@ -12,7 +12,7 @@ namespace Z42Xtask;
 
 // 解析结果。Ok=false 时 _resolveToolset 已经打印过具体原因，调用方直接 return 1 即可。
 class ToolsetZ {
-    public string DriverZpkg { get; set; }   // z42c.driver.zpkg（全部编译器成员包 colocated 在同目录）
+    public string DriverZpkg { get; set; }   // z42c.driver.zbin（全部编译器成员包 colocated 在同目录）
     public string StdlibDist { get; set; }   // Z42_LIBS
     public string CompileVm  { get; set; }   // 编 fixture 用：优先 release（比 debug 快一个量级）
     public string RunVm      { get; set; }   // 跑 fixture 用：build-tree 下取 debug，保住断言覆盖
@@ -51,7 +51,7 @@ ToolsetZ _resolveToolset(string root) {
         ConsoleError.WriteLine("       Build it via: ./xtask test compiler  (or build stdlib)");
         return t;
     }
-    t.DriverZpkg = Path.Join(driverHome, "z42c.driver.zpkg");
+    t.DriverZpkg = Path.Join(driverHome, "z42c.driver.zbin");
     if (!File.Exists(t.CompileVm) || !File.Exists(t.RunVm)) {
         ConsoleError.WriteLine("error: z42vm not found (compile=" + t.CompileVm + " run=" + t.RunVm + ")");
         ConsoleError.WriteLine("       Build it via: (cd src/runtime && cargo build)");

@@ -15,9 +15,9 @@ bootstrap 约束定了分界线：没有 VM 就跑不了 z42 代码，所以「�
 
 ```
 z42（apphost，Rust）
-  │  探测 z42vm，payload 指向 programs/launcher/launcher.zpkg
+  │  探测 z42vm，payload 指向 programs/launcher/launcher.zbin
   ▼
-z42vm programs/launcher/launcher.zpkg -- <用户 argv 原样>
+z42vm programs/launcher/launcher.zbin -- <用户 argv 原样>
   │  解析动词 / 读 SDK 布局
   ▼
 转发给 bin/z42c · programs/z42b · programs/z42i，或 spawn z42vm 跑用户 app
@@ -32,15 +32,15 @@ patch 机制与 macOS 重签名见[部署模型](deployment-model.md)。
 
 ```
 <SDK 根>/
-├── z42                     # apphost；payload → programs/launcher/launcher.zpkg
+├── z42                     # apphost；payload → programs/launcher/launcher.zbin
 ├── bin/
 │   ├── z42vm               # VM 主进程
-│   ├── z42c                # apphost → programs/z42c/z42c.driver.zpkg
-│   ├── z42b                # apphost → programs/z42b/z42.builder.zpkg
-│   ├── z42d                # apphost → programs/z42d/z42.devtools.zpkg
-│   └── z42i                # apphost → programs/z42i/z42.interactive.zpkg
+│   ├── z42c                # apphost → programs/z42c/z42c.driver.zbin
+│   ├── z42b                # apphost → programs/z42b/z42.builder.zbin
+│   ├── z42d                # apphost → programs/z42d/z42.devtools.zbin
+│   └── z42i                # apphost → programs/z42i/z42.interactive.zbin
 ├── libs/                   # stdlib
-├── programs/distribution/ # launcher 与 z42d 共用的发行资产客户端
+├── programs/package/ # launcher 与 z42d 共用的发行资产客户端
 ├── programs/<tool>/        # 各工具的 zpkg 与其同址兄弟包
 ├── native/                 # stdlib native 扩展动态库（libz42_compression.*，z42vm 启动时 dlopen）；嵌入件在 runtime 包
 ├── manifest.toml           # [package] version / rid / build-date + [contents] 清单
@@ -66,7 +66,7 @@ apphost 启动做两步。
 如 `z42`）—— 就把 `$Z42_PORTABLE_VM` 设成它。
 
 为什么经环境变量而不是单开一档探测：① SDK 包里的工具必须用**自己那个包**的 vm，payload 与同包
-`bin/z42vm` 的 zbc 版本必须配；② 环境变量会自动传给它 spawn 的子进程，于是 `z42` → launcher.zpkg
+`bin/z42vm` 的 zbc 版本必须配；② 环境变量会自动传给它 spawn 的子进程，于是 `z42` → launcher.zbin
 → z42c/z42b 全链共用同一个 vm。exe 同址查找**只此一处**，范围收窄在 SDK 内部的程序上。
 
 **第二步 `resolve_app_runtime`，most-local-wins：**
@@ -83,7 +83,7 @@ apphost 启动做两步。
 
 角色分流全靠第一步有没有填上 ①：
 
-- **`z42`**（包根，子 `bin/z42vm`）→ 命中 → 跑 `programs/launcher/launcher.zpkg`。
+- **`z42`**（包根，子 `bin/z42vm`）→ 命中 → 跑 `programs/launcher/launcher.zbin`。
 - **`bin/` 内的工具 apphost**（与 z42vm 同级）→ 命中 → 直接 `exec z42vm <自身 payload>`，
   **不经 launcher**；其包依赖经同址依赖搜索从 `programs/<tool>/` 解析、stdlib 从 `libs/`。
 - **per-app apphost**（exe 近邻没有 vm）→ 不触发 → 落到 ② 的工程 `.z42`，venv 语义。
@@ -95,12 +95,16 @@ apphost 启动做两步。
 | 命令 | 谁实现 | 怎么到 |
 |---|---|---|
 | `version` / `help` / `<file>` 简写 | launcher 自己 | 路由前快捷处理（`help <cmd>` 改写为 `<cmd> --help`） |
+| `package` | launcher 和 `Z42.Package` | `PackageCommand` 处理参数，分发库负责归档、源码下载、缓存与依赖解析，launcher 按目标布局部署 |
 | `run` / `publish` / `export` / `workload` / `toolchain` | launcher 自己 | `LauncherCommand.Invoke` 绑定执行（`run` 与 `export` 的编译步骤、桌面端 `publish` 的 apphost 生成委派给 z42b） |
-| `new` / `build` / `test` / `bench` / `clean` | **z42b** | `ForwardZ42bCommand`（透传参数）→ `_forwardZ42b`：`z42vm programs/z42b/z42.builder.zpkg -- <argv>`；launcher 不直连 `z42c` |
-| `doc` | **z42d** | `ForwardZ42dCommand` → `_forwardZ42d`：`z42vm programs/z42d/z42.devtools.zpkg -- doc ...` |
+| `new` / `build` / `test` / `bench` / `clean` | **z42b** | `ForwardZ42bCommand`（透传参数）→ `_forwardZ42b`：`z42vm programs/z42b/z42.builder.zbin -- <argv>`；launcher 不直连 `z42c` |
+| `doc` | **z42d** | `ForwardZ42dCommand` → `_forwardZ42d`：`z42vm programs/z42d/z42.devtools.zbin -- doc ...` |
 | `repl` | **z42i** | `ReplCommand` → `_forwardRepl`：剥离 VM 级旗标后启动 `z42i`，另设 `ShareProcessGroup` |
 
-还有一条简写：`z42 <app.zpkg|.zbc|.z42> [-- args]` 等价于 `z42 run <app>`。
+简写 `z42 <app.zbin|app.zbc|file.z42> [-- args]` 等价于 `z42 run <目标>`。
+
+桌面端发布单个类库时，`_publishLibrary` 复用 `PackageArchive.Library` 收集主库、匹配的符号和 Indexed 成员。
+它写出可直接引用的 `.zbin`，无需 apphost。工程模式的 `package pack` 将同一组文件和根清单编码成分发归档。
 
 三点机制细节：
 
@@ -116,7 +120,7 @@ apphost 启动做两步。
 ⚠️ **转发桌面端 publish 的 argv 是按已校验字段重建的**（`_publishForwardArgv`）：新增桌面端 publish 旗标须同步在 `PublishCommand`（launcher 与 z42b 两处）及 `_publishForwardArgv` 登记。
 
 `export` 经 `ManifestLoader.Load` 解析与审计清单（校验 `UnknownKeys` 并从 `ProjectManifest.Platform` 读平台字段），
-缺省先调 `z42b build --rid <rid> --packed --quiet`（带 `--mode export` 供 `BuildHooks` 感知）保证导出的 `.zpkg` 与源码同步，`--no-build` 跳过构建直接复用已有产物。
+缺省先调 `z42b build --rid <rid> --packed --quiet`（带 `--mode export` 供 `BuildHooks` 感知）保证导出的 `.zbin` 与源码同步，`--no-build` 跳过构建直接复用已有产物。
 
 ## `z42 run`：目标构建与单遍解析
 
@@ -128,7 +132,7 @@ apphost 启动做两步。
 
 | 目标 | 做什么 |
 |---|---|
-| `<app.zpkg>` / `<app.zbc>` | 直接跑（拒绝 `--bin` / `--example` / `--package` / `--release`） |
+| `<app.zbin>` / `<app.zbc>` | 交给 VM 执行，需有入口（拒绝 `--bin` / `--example` / `--package` / `--release`） |
 | 目录 / `z42.toml` / 不给目标（可选 `-p <member>`） | 定位清单 → 若带 `--example <name>`，经 `z42b test <manifest> --examples --name <name> --build-only --format json [--release]` 复用示例发现、父包构建与依赖同置，解析返回 JSON 里的 zpkg；否则先校验 `--bin` 再委派 `z42b build <manifest> --quiet [--release]`，按 `BuildLayout` 定位 dist → 跑产物 |
 | `<file>.z42` | 合成清单 → 走上面同一条工程路径（支持 `--release`，拒绝 `--bin` / `--example` / `--package`） |
 
@@ -192,7 +196,7 @@ launcher 自己不解析旋钮，只负责把两个文件路径交给 z42vm，�
 | 命令树、dispatch、三个转发函数 | `src/toolchain/launcher/src/launcher_cli.z42` |
 | `export` 入口、`publish` 转发、apphost stub 解析、清单/产物定位 | `src/toolchain/launcher/src/launcher_export.z42` |
 | `workload install/list/uninstall` | `src/toolchain/launcher/src/launcher_workload.z42` |
-| `release-index.json` 读取、下载校验、解包 | `src/toolchain/distribution/` |
+| `release-index.json` 读取、下载校验、解包 | `src/toolchain/package/` |
 | apphost stub（MAGIC 占位区、运行时探测、exec） | `src/toolchain/workload/desktop/platform/apphost/src/{main.rs,hostrun.rs}` |
 
 ## 边界与限制

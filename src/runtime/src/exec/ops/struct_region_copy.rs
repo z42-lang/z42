@@ -39,7 +39,7 @@ pub(crate) fn copy_struct_region(
     write_region(ctx, dst_base, dst_off as usize, &layout, &bytes, &refs)
 }
 
-fn resolve_opt_path(
+pub(super) fn resolve_opt_path(
     ctx: &VmContext,
     root: &str,
     path_str: &str,
@@ -56,7 +56,7 @@ fn resolve_opt_path(
     super::resolve_for_access(ctx, root, &indices, base_val, who)
 }
 
-fn read_region(
+pub(crate) fn read_region(
     ctx: &VmContext,
     base_val: &Value,
     off: usize,
@@ -67,6 +67,26 @@ fn read_region(
         Value::StackObject { idx, frame_id } => {
             ctx.exec()
                 .with_stack_object(*idx, *frame_id, |obj| obj.read_struct_blob(off, layout))
+        }
+        Value::Array(arr_ref) => {
+            let arr = arr_ref.borrow();
+            let elem_layout = arr
+                .struct_layout_ref()
+                .filter(|l| l.size > 0)
+                .ok_or_else(|| anyhow!("__struct_copy_region: expected non-empty struct array"))?;
+            let i = off / elem_layout.size;
+            let sub_off = off % elem_layout.size;
+            ensure!(i < arr.len(), "struct array index out of range");
+            ensure!(
+                sub_off
+                    .checked_add(layout.size)
+                    .is_some_and(|end| end <= elem_layout.size),
+                "__struct_copy_region: source region exceeds struct array element"
+            );
+            let (cells, _) = arr
+                .struct_cells()
+                .ok_or_else(|| anyhow!("__struct_copy_region: missing struct array cells"))?;
+            Ok(struct_blob::read_layout(&cells, off, layout))
         }
         Value::StructRefHeap { idx, frame_id } => match ctx.exec().struct_view(*idx, *frame_id)? {
             StructView::Element(elem) => {
@@ -112,7 +132,7 @@ fn read_region(
     }
 }
 
-fn write_region(
+pub(crate) fn write_region(
     ctx: &VmContext,
     base_val: &Value,
     off: usize,
@@ -138,6 +158,39 @@ fn write_region(
         Value::StackObject { idx, frame_id } => ctx.exec().with_stack_object(*idx, *frame_id, |obj| {
             obj.write_struct_blob(off, layout, bytes, refs, &mut |_| {})
         })?,
+        Value::Array(arr_ref) => {
+            let mut stored_refs = SmallVec::<[Value; 4]>::new();
+            let i = {
+                let arr = arr_ref.borrow();
+                let elem_layout = arr
+                    .struct_layout_ref()
+                    .filter(|l| l.size > 0)
+                    .ok_or_else(|| anyhow!("__struct_copy_region: expected non-empty struct array"))?;
+                let i = off / elem_layout.size;
+                let sub_off = off % elem_layout.size;
+                ensure!(i < arr.len(), "struct array index out of range");
+                ensure!(
+                    sub_off
+                        .checked_add(layout.size)
+                        .is_some_and(|end| end <= elem_layout.size),
+                    "__struct_copy_region: destination region exceeds struct array element"
+                );
+                let (cells, _) = arr
+                    .struct_cells()
+                    .ok_or_else(|| anyhow!("__struct_copy_region: missing struct array cells"))?;
+                struct_blob::write_layout(&cells, off, layout, bytes, refs, &mut |v| {
+                    if v.is_heap_ref() {
+                        stored_refs.push(*v);
+                    }
+                })?;
+                i
+            };
+            let owner = Value::Array(*arr_ref);
+            for v in &stored_refs {
+                ctx.heap().write_barrier_array_elem(&owner, i, v);
+            }
+            Ok(())
+        }
         Value::StructRefHeap { idx, frame_id } => match ctx.exec().struct_view(*idx, *frame_id)? {
             StructView::Element(elem) => {
                 let i = elem.index as usize;

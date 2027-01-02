@@ -84,6 +84,9 @@ public sealed partial class StubCollector {
                 if (Mod.Has(ed.ModFlags, Mod.Async)) {
                     this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "enum `" + ed.Name + "` cannot be declared `async`", ed.Span);
                 }
+                if (Mod.Has(ed.ModFlags, Mod.Readonly)) {
+                    this._sc.Diags.Error(DiagnosticCodes.InvalidModifier, "enum `" + ed.Name + "` cannot be declared `readonly`", ed.Span);
+                }
                 string ekey = SymbolTable.DeclKey(cu.HasNamespace ? cu.Namespace : "", ed.Name);   // 表键 = FQN（同名不同 ns 各一份）
                 table.EnumTypes.Put(ekey, "enum");
                 table.NoteEnumKey(ekey);
@@ -135,6 +138,9 @@ public sealed partial class StubCollector {
                 if (c.Kind == "interface") {
                     if (Mod.Has(c.ModFlags, Mod.Async)) {
                         this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "interface `" + c.Name + "` cannot be declared `async`", c.Span);
+                    }
+                    if (Mod.Has(c.ModFlags, Mod.Readonly)) {
+                        this._sc.Diags.Error(DiagnosticCodes.InvalidModifier, "interface `" + c.Name + "` cannot be declared `readonly`", c.Span);
                     }
                     // add-partial-types：同名接口碎片合并（方法经 _fillInterface 并入首碎片；主碎片=首=min-path）。
                     // 碰撞只看**本命名空间**的同名接口（FQN 视图）：短名表里别的 ns 的同名接口不是本接口的碎片。
@@ -501,6 +507,14 @@ public sealed partial class StubCollector {
         }
         if (HandlerRegistry.HasRecord(rawDecl)) { ct.IsRecord = true; }
         if (HandlerRegistry.HasMustDispose(rawDecl)) { ct.IsMustDispose = true; }
+        if (Mod.Has(c.ModFlags, Mod.Readonly)) {
+            if (ct.IsStruct) {
+                ct.IsReadonlyStruct = true;
+            } else {
+                this._sc.Diags.Error(DiagnosticCodes.InvalidModifier,
+                    "`readonly` modifier on a type declaration is only valid on `struct`", c.Span);
+            }
+        }
         if (Mod.Has(c.ModFlags, Mod.Static)) { return; }
         int kind = 0; int pack = 0; int align = 0; int size = 0; Span sp = null;
         if (HandlerRegistry.TryReadStructLayout(rawDecl, ref kind, ref pack, ref align, ref size, ref sp)) {
@@ -513,6 +527,26 @@ public sealed partial class StubCollector {
                 ct.LayoutSpan = sp;
             }
         }
+        int iaLen = 0; Span iaSp = null;
+        if (ct.IsStruct && HandlerRegistry.TryReadInlineArray(rawDecl, ref iaLen, ref iaSp)) {
+            if (ct.InlineArrayLength > 0) {
+                this._sc.Diags.Error(DiagnosticCodes.StructLayoutMalformed,
+                    "duplicate `[InlineArray]` on partial struct `" + c.Name + "`", iaSp);
+            } else {
+                ct.InlineArrayLength = iaLen;
+                if (ct.LayoutSpan == null) { ct.LayoutSpan = iaSp; }
+            }
+        }
+        if (!ct.IsStruct && StubCollector._hasClosedAttr(rawDecl)) { ct.IsClosedHierarchy = true; }
+    }
+
+    private static bool _hasClosedAttr(Decl rawDecl) {
+        if (!(rawDecl is AttributedDecl ad)) { return false; }
+        for (int i = 0; i < ad.AttrCount; i = i + 1) {
+            string n = ad.Attrs[i].Name;
+            if (n == "Closed" || n == "ClosedAttribute" || n == "Std.Closed" || n == "Std.ClosedAttribute") { return true; }
+        }
+        return false;
     }
 
     // ct 的接口集是否已含 name（碎片接口并集 dedup 用）。

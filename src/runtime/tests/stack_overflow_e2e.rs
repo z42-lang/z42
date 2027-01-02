@@ -10,7 +10,7 @@ use std::process::Command;
 
 fn assert_fatal(mode: &str) {
     let libs = Path::new(env!("Z42_EMBEDDING_TEST_LIBS"));
-    let corelib = libs.join("z42.core.zpkg");
+    let corelib = libs.join("z42.core.zbin");
     assert!(
         corelib.is_file(),
         "embedding fixture needs {}; run `xtask build stdlib`",

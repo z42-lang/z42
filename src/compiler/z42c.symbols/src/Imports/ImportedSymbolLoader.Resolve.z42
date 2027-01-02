@@ -146,7 +146,12 @@ public static partial class ImportedSymbolLoader {
     private static Z42Type _resolveConstructed(ImportedSymbols r, string name, int ltIdx,
                                                string[] typeParams, int tpCount) {
         string baseName = name.Substring(0, ltIdx);
+        string[] spellings = ImportedSymbolLoader._splitTypeArgs(name.Substring(ltIdx + 1, name.Length - ltIdx - 2));
         var cls = r.ClassesByFqn.Get(baseName) as Z42ClassType;
+        if (cls == null || cls.GenericParamCount != spellings.Length) {
+            var mcls = r.ClassesByFqn.Get(baseName + "$" + spellings.Length.ToString()) as Z42ClassType;
+            if (mcls != null) { cls = mcls; }
+        }
         var iface = cls == null ? r.InterfacesByFqn.Get(baseName) as Z42InterfaceType : null;
         var del = (cls == null && iface == null) ? r.DelegatesByFqn.Get(baseName) as Z42FuncType : null;
         if (cls == null && iface == null && del == null) {
@@ -155,7 +160,6 @@ public static partial class ImportedSymbolLoader {
         }
         // A synthetic layout can share this name. Keep the definition and
         // arguments for substitution and generic base projection.
-        string[] spellings = ImportedSymbolLoader._splitTypeArgs(name.Substring(ltIdx + 1, name.Length - ltIdx - 2));
         Z42Type[] args = new Z42Type[spellings.Length];
         for (int i = 0; i < spellings.Length; i = i + 1) {
             args[i] = ImportedSymbolLoader._resolve(r, spellings[i], typeParams, tpCount);

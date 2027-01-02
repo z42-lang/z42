@@ -43,10 +43,10 @@ fn path_list_sep_splits_path() {
 
 #[test]
 fn glob_match_star_and_question() {
-    assert!(glob_match("*.zpkg", "z42.core.zpkg"));
+    assert!(glob_match("*.zbin", "z42.core.zbin"));
     assert!(glob_match("a?c", "abc"));
     assert!(glob_match("*", ""));
-    assert!(!glob_match("*.zpkg", "z42.core.zbc"));
+    assert!(!glob_match("*.zbin", "z42.core.zbc"));
     assert!(!glob_match("a?c", "ac"));
     assert!(glob_match("a*b*c", "axxbyyc"));
 }

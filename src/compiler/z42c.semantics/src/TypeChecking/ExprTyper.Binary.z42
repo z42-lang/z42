@@ -76,6 +76,10 @@ public sealed partial class ExprTyper {
             if (!leftOk || !rightOk) { result = new Z42ErrorType(); }
             else if (this._keepsIntegerTarget(op, lt, right, result, env)) { result = lt; }
         }
+        if (leftOk && rightOk && env != null && env.InCheckedContext) {
+            BoundExpr checkedBin = CheckedMathLower.TryBinary(op, left, right, result, env, sp);
+            if (checkedBin != null) { return checkedBin; }
+        }
         return new BoundBinary(op, left, right, result, sp);
     }
 

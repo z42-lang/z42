@@ -89,6 +89,19 @@ public sealed class AttributedDecl : Decl {
     public Decl   Inner;
     public AttributedDecl(Attr[] attrs, int attrCount, Decl inner, Span span) { this.Span = span;
         this.Attrs = attrs; this.AttrCount = attrCount; this.Inner = inner;
+        if (inner is MethodDecl md && attrs != null) {
+            for (int i = 0; i < attrCount; i++) {
+                Attr a = attrs[i];
+                if (a == null) { continue; }
+                string n = a.Name;
+                if ((n == "ExecMode" || n == "ExecModeAttribute"
+                    || n == "Std.ExecMode" || n == "Std.ExecModeAttribute")
+                    && a.ArgCount > 0 && a.Args[0] is StringLitExpr) {
+                    string mode = Lexer.DecodeString((a.Args[0] as StringLitExpr).Raw);
+                    if (mode == "Jit" || mode == "Interp") { md.ExecMode = mode; }
+                }
+            }
+        }
     }
     public override string Dump() {
         string s = "(attr";
@@ -209,6 +222,8 @@ public sealed class MethodDecl : Decl {
     public bool IsPassthroughAsync;
     public bool MaySuspend;
     public bool IsNoSuspend;
+    public bool IsRefReturn;
+    public string ExecMode;
     public MethodDecl(string mods, bool isFree, bool isCtor, TypeExpr retType, string name,
                       TypeParamList typeParams, WhereClause[] wheres, int whereCount,
                       Param[] ps, int pc, bool hasBody, Stmt body, Expr[] baseArgs, int baseArgCount,
@@ -224,6 +239,8 @@ public sealed class MethodDecl : Decl {
         this.IsPassthroughAsync = false;
         this.MaySuspend = false;
         this.IsNoSuspend = false;
+        this.IsRefReturn = false;
+        this.ExecMode = "";
     }
     public override string Dump() {
         string head = this.IsCtor ? "ctor" : (this.IsFree ? "func" : "method");
@@ -266,6 +283,7 @@ public sealed class PropertyDecl : Decl {
     public bool     IsNoSuspend;
     public bool     GetMaySuspend;
     public bool     SetMaySuspend;
+    public bool     IsInitOnly;
     public PropertyDecl(string mods, TypeExpr type, string name,
                         bool hasGet, string getMods, bool hasSet, string setMods,
                         bool hasInit, Expr init,
@@ -276,14 +294,16 @@ public sealed class PropertyDecl : Decl {
         this.HasGetBody = false; this.GetBody = null;   // post-construction 由 parser 置（镜像 ClassDecl.IsPartial）
         this.HasSetBody = false; this.SetBody = null;
         this.IsNoSuspend = false; this.GetMaySuspend = false; this.SetMaySuspend = false;
+        this.IsInitOnly = false;
     }
     public override string Dump() {
         string m = (this.Mods == "") ? "" : (this.Mods + " ");
         string s = "(prop " + m + this.Type.Dump() + " " + this.Name;
         if (this.HasGetBody) { s = s + " get " + this.GetBody.Dump(); }   // add-property-getter：计算 getter 显示块体
         else if (this.HasGet) { s = s + " " + this._acc(this.GetMods, "get"); }
-        if (this.HasSetBody) { s = s + " set " + this.SetBody.Dump(); }   // add-property-custom-setter：自定义 setter 显示块体
-        else if (this.HasSet) { s = s + " " + this._acc(this.SetMods, "set"); }
+        string setKw = this.IsInitOnly ? "init" : "set";
+        if (this.HasSetBody) { s = s + " " + setKw + " " + this.SetBody.Dump(); }   // add-property-custom-setter：自定义 setter 显示块体
+        else if (this.HasSet) { s = s + " " + this._acc(this.SetMods, setKw); }
         if (this.HasInit) { s = s + " " + this.Init.Dump(); }
         return s + ")";
     }
@@ -369,11 +389,14 @@ public sealed class IndexerDecl : Decl {
     public bool    IsNoSuspend;
     public bool    GetMaySuspend;
     public bool    SetMaySuspend;
+    public bool    IsRefReturn;
+    public bool    GetIsReadonly;
     public IndexerDecl(string mods, TypeExpr retType, Param[] params_, int paramCount,
                        bool hasGet, Stmt getBody, bool hasSet, Stmt setBody, Span span) { this.Span = span;
         this.Mods = mods; this.ModFlags = Mod.Parse(mods); this.RetType = retType; this.Params = params_; this.ParamCount = paramCount;
         this.HasGet = hasGet; this.GetBody = getBody; this.HasSet = hasSet; this.SetBody = setBody;
         this.IsNoSuspend = false; this.GetMaySuspend = false; this.SetMaySuspend = false;
+        this.IsRefReturn = false; this.GetIsReadonly = false;
     }
     public override string Dump() { return "(indexer " + this.RetType.Dump() + ")"; }
 }

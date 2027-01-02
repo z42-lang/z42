@@ -23,9 +23,9 @@ string _compilerProbingPaths(string root) {
         string dir = _compilerMemberDist(root, m, "release");
         if (!Directory.Exists(dir)) { continue; }
         foreach (var lib in libs) {
-            if (File.Exists(Path.Join(dir, lib + ".zpkg"))) {
+            if (File.Exists(Path.Join(dir, lib + ".zbin"))) {
                 throw new Exception("compiler probing: " + dir + " 里有 stdlib 包 " + lib
-                    + ".zpkg —— probing 排在 Z42_LIBS 之前，它会遮蔽 stdlib flat 里的新版本（#955）。"
+                    + ".zbin —— probing 排在 Z42_LIBS 之前，它会遮蔽 stdlib flat 里的新版本（#955）。"
                     + "编译器成员（driver 以外）的 dist 只应有它自己。");
             }
         }

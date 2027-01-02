@@ -1,4 +1,4 @@
-// 无染色异步跨包 `.zpkg` attr-ref 哨兵往返、消费方 `[NoSuspend]` 契约强制与 `$StaticNoSuspend` 跨包逃逸优化单测：
+// 无染色异步跨包 `.zbin` attr-ref 哨兵往返、消费方 `[NoSuspend]` 契约强制与 `$StaticNoSuspend` 跨包逃逸优化单测：
 // 验证 `$InferredAsync`、`$NoSuspend`、`$IfaceNoSuspend`、`$NoSuspendDelegate`、`$IfaceNoSuspendDelegate`、
 // `$StaticNoSuspend` 零格式-bump 持久化闭环。
 namespace Z42cPipelinePkgCompileTests;
@@ -7,7 +7,7 @@ using Std.Harness;
 using Std.IO;
 using Z42.IR;
 using Z42.Optimization;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Pipeline;
 using Z42.Symbols;
 
@@ -131,7 +131,7 @@ void test_cross_package_nosuspend_contract_enforcement_and_static_nosuspend_stac
 
     string tmpDir = Path.Join(_tmpRoot(), "async-meta-crosspkg-v2");
     Directory.Create(tmpDir);
-    string zpkgPath = Path.Join(tmpDir, "demo.asyncpkg.zpkg");
+    string zpkgPath = Path.Join(tmpDir, "demo.asyncpkg.zbin");
     try {
         File.WriteAllBytes(zpkgPath, ZpkgWriter.WritePacked(prodArt.Z, true).ToBytes());
         string[] allDirs = new string[baseDirs.Length + 1];

@@ -1,4 +1,4 @@
-# z42d — developer toolchain (muxer apphost). Compiled to z42.devtools.zpkg
+# z42d — developer toolchain (muxer apphost). Compiled to z42.devtools.zbin
 # (Exe-mode). Single Std.Cli nested router fronting the source-/dev-facing tools
 # `fmt` / `doc` / `dbg` / `prof` / `lint`. Mirrors z42b (builder): one exe, one
 # router, launcher forwards `z42 fmt` → `z42d fmt`.
@@ -21,12 +21,12 @@ pack    = true
 include = ["src/**/*.z42"]
 
 [dependencies]
-"z42.distribution" = { path = "../distribution", deploy = "shared" }
+"z42.package" = { path = "../package", deploy = "shared" }
 "z42c.semantics" = { version = "0.1.0", deploy = "shared" }
 "z42c.symbols"   = { version = "0.1.0", deploy = "shared" }
 "z42c.core"     = { version = "0.1.0", deploy = "shared" }
 "z42c.syntax"   = { version = "0.1.0", deploy = "shared" }
-"z42.package"   = { version = "0.1.0", deploy = "shared" }   # ZsymReader (.zsym) + IrLineEntry (add-offline-symbolication)（SDK 库：不复制）
+"z42.binary"   = { version = "0.1.0", deploy = "shared" }   # ZsymReader (.zsym) + IrLineEntry (add-offline-symbolication)（SDK 库：不复制）
 "z42.doc"       = { path = "../../compiler/z42.doc" }   # `z42d doc` 的索引与查询引擎。编译器 driver 不依赖它（SDK 的 programs/z42c 里没有、driver dist 里也解析不到）⇒ path 依赖由 z42c 代建，并复制进本程序
 "z42.project"   = { version = "0.1.0", deploy = "shared" }   # UserCache：文档索引的缓存位置（SDK 库：不复制）
 
@@ -36,10 +36,10 @@ include = ["src/**/*.z42"]
 output_dir = "../../../artifacts/build/toolchain/devtools"
 
 [profile.release.runtime]
-# 🔴 relocate-compiler-domain-libs（2026-09-27）：`Z42.Project` / `Z42.Package` / `Z42.Build` 等
+# 🔴 relocate-compiler-domain-libs（2026-09-27）：`Z42.Project` / `Z42.Binary` / `Z42.Build` 等
 # 编译器域包已不在 shipped `libs/`，改住 `<sdk>/programs/z42c/`。本程序运行期靠这条搜索路径找它们
-# SDK 共享的发行资产客户端位于 programs/distribution/。
-probing-paths = ["../z42c", "../distribution"]
+# SDK 共享的发行资产客户端位于 programs/package/。
+probing-paths = ["../z42c", "../package"]
 
 # apphost-as-config: publishes the z42d desktop apphost to the default
 # ${output_dir}/publish (unified toolchain/<comp>/publish layout).
@@ -48,4 +48,4 @@ probing-paths = ["../z42c", "../distribution"]
 [platform.desktop]
 apphost     = true
 bin         = "bin/z42d"
-payload     = "programs/z42d/z42.devtools.zpkg"
+payload     = "programs/z42d/z42.devtools.zbin"

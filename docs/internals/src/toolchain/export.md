@@ -25,7 +25,7 @@
 按 RID 类别调对应的 `Generate`。
 
 ⚠️ **这三个包是 launcher 的编译期依赖**（`z42.toml` 的 `[dependencies]`），
-随 SDK 一起分发（`programs/launcher/z42.workload.*.zpkg`），**不是** `z42 workload install` 之后才被发现的。
+随 SDK 一起分发（`programs/launcher/z42.workload.*.zbin`），**不是** `z42 workload install` 之后才被发现的。
 `workload install` 装的是**平台 SDK 载荷**（xcframework / `.so` / wasm 包），不是生成器代码。
 工程骨架可以提前准备，例如填写 UI 或配置签名。iOS 和 Android 生成器使用已安装的组件。
 浏览器默认走完整导出路径，`--no-install` 保留离线生成骨架的用法。
@@ -56,19 +56,19 @@
 <output>/
   <Name>.xcodeproj/project.pbxproj     ← 完整 Xcode 工程（固定确定性对象 ID）
   <Name>/
-    AppDelegate.swift                         ← AppDelegate，进程内起 VM 跑 app.zpkg
+    AppDelegate.swift                         ← AppDelegate，进程内起 VM 跑 app.zbin
     Info.plist                         ← bundle id / display name / 最低版本
     Assets.xcassets/Contents.json
-    app.zpkg                           ← 从 dist 拷（已构建时）
+    app.zbin                           ← 从 dist 拷（已构建时）
   z42.framework/                      ← 从对应 RID 的 runtime pack 自动复制
   z42_*.framework/                    ← interp/JIT、profiler、compression、共享 std
 ```
 
 `project.pbxproj` 用**固定的 24 字符十六进制对象 ID**（按对象语义写死，不随机），
 于是重复生成字节相同、可 diff、也不需要实现 RNG。Xcode 只要求 ID 在同一工程内唯一。
-单 target，引用 `AppDelegate.swift`（Sources）与 `app.zpkg`、`libs/`（Resources）。应用只链接 `z42.framework`；组件与共享 std 通过 Embed Frameworks 复制和签名，profiler 不进入应用的启动链接依赖。
+单 target，引用 `AppDelegate.swift`（Sources）与 `app.zbin`、`libs/`（Resources）。应用只链接 `z42.framework`；组件与共享 std 通过 Embed Frameworks 复制和签名，profiler 不进入应用的启动链接依赖。
 
-`AppDelegate.swift` 生成的是可运行的 AppDelegate：在后台队列上注册组件，再从 Bundle 的文件回调启动逻辑名为 `app.zpkg` 的应用。回调按名读取应用与 `libs/`，stdout 进设备 console。
+`AppDelegate.swift` 生成的是可运行的 AppDelegate：在后台队列上注册组件，再从 Bundle 的文件回调启动逻辑名为 `app.zbin` 的应用。回调按名读取应用与 `libs/`，stdout 进设备 console。
 
 ### Android
 
@@ -82,14 +82,14 @@
     src/main/
       AndroidManifest.xml
       kotlin/<pkg>/MainActivity.kt     ← 从 AssetManager 直接读取启动包与依赖
-      assets/app.zpkg
+      assets/app.zbin
       res/{layout/activity_main.xml,values/strings.xml}
 ```
 
 根脚本不声明 `kotlin-android` 插件——AGP 9 自带 Kotlin 编译；buildscript classpath 里的 KGP 条目
 只是把 Kotlin 版本抬过 AGP 内置下限。
 
-`MainActivity.kt` 在后台调用 `Z42VM.runApp("app.zpkg")`，由 `AssetManager` 回调直接读取 APK 中的文件。应用可以给回调配置私有可写目录，文件缺失时再读 APK。stdout 进 logcat。
+`MainActivity.kt` 在后台调用 `Z42VM.runApp("app.zbin")`，由 `AssetManager` 回调直接读取 APK 中的文件。应用可以给回调配置私有可写目录，文件缺失时再读 APK。stdout 进 logcat。
 
 完整导出包含 Android workload 的 `z42vm` Gradle 模块和 wrapper，并按 RID 选择 ABI。应用的 assets 提供入口与私有依赖。只需要编辑工程结构时可以使用 `--skeleton`。见[分发](workload-distribution.md)。
 
@@ -98,13 +98,13 @@
 ```
 <output>/
   index.html                           ← 页面（输出区 + 模块脚本）
-  index.js                             ← 预取包和配置 → 建 VM → 加载 app.zpkg → 跑入口
-  app.zpkg                             ← 已构建的 packed 应用包
+  index.js                             ← 预取包和配置 → 建 VM → 加载 app.zbin → 跑入口
+  app.zbin                             ← 已构建的 packed 应用包
   app.runtimeconfig.toml              ← 应用的运行配置（如有）
   link/link.mjs + link/components.rs     ← 本地重链接，发布时省略
   z42.js / z42.wasm                    ← 从平台 SDK 拷（若已装）
   stdlib-resolver.js                  ← 从 wasm workload 拷（若已装）
-  libs/*.zpkg + libs/files.json        ← 应用依赖，供浏览器端 resolver 按名解析
+  libs/*.zbin + libs/files.json        ← 应用依赖，供浏览器端 resolver 按名解析
 ```
 
 Launcher 检查浏览器运行时、核心库与 workload 的 resolver。缺件时复用 workload 的发行索引下载和归档校验，再检查安装结果。

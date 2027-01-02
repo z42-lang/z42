@@ -224,9 +224,9 @@ fn direct_reader_warms_before_getter_compilation_and_rechecks_its_guards() {
 
     let vfs = Arc::new(MemoryFs::new());
     let package = include_bytes!(
-        "../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg"
+        "../../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zbin"
     );
-    let names = ["first.zpkg", "second.zpkg"];
+    let names = ["first.zbin", "second.zbin"];
     for name in names {
         vfs.mount(name, package.to_vec());
     }

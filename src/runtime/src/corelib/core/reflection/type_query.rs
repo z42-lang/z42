@@ -329,6 +329,11 @@ pub(crate) fn type_is_delegate(ty: &Value) -> bool {
     class_flag_set(ty, crate::zpkg::ir::CLASS_FLAG_DELEGATE)
 }
 
+/// `__type_is_union(typeObj) -> bool` — true if the reflected type is a `union`.
+pub(crate) fn type_is_union(ty: &Value) -> bool {
+    type_handle_of(ty).is_some_and(|td| td.is_union())
+}
+
 /// `__type_is_assignable_from(this, c) -> bool` — true if an instance of `c`
 /// can be assigned to a variable of `this` type (mirrors C#
 /// `Type.IsAssignableFrom`): `c` is `this`, derives from `this`, or implements
@@ -548,6 +553,9 @@ pub(crate) mod typed {
 
     #[builtin(name = "__type_is_delegate")]
     pub(crate) fn is_delegate(ty: &Value) -> bool { type_is_delegate(ty) }
+
+    #[builtin(name = "__type_is_union")]
+    pub(crate) fn is_union(ty: &Value) -> bool { type_is_union(ty) }
 
     #[builtin(name = "__type_is_assignable_from")]
     pub(crate) fn is_assignable_from(ctx: &VmContext, this: &Value, c: &Value) -> bool {

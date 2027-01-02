@@ -146,13 +146,7 @@ pub fn resolve_frame_vcall<'a>(
                 }
             }
         }
-        let key = if crate::zpkg::index::type_param_markers::has_markers(&bound) {
-            format!("{interface}#{member}")
-        } else {
-            let mut owner = crate::zpkg::index::type_names::canonical_arg(&format!("{interface}<{bound}>"));
-            owner.insert(interface.len() + 1, '@');
-            format!("{owner}#{member}")
-        };
+        let key = template_slot_key(interface, &bound, member);
         let resolved = resolve_vcall(ctx, module, obj_val, &key, arity, None)?;
         // Only a function that takes the resolved-against value itself is remembered: a throw,
         // a value computed here, or a scalar split out of a box is answered per call, as before.
@@ -213,11 +207,44 @@ pub fn resolve_vcall<'a>(
     let method: &str = match iface_slot_method(method) {
         None => method,
         Some(bare) => {
-            slot_impl = resolve_iface_slot(ctx, module, obj_val, method, true);
+            slot_impl = resolve_iface_slot::<true>(ctx, module, obj_val, method);
             slot_impl.as_deref().unwrap_or(bare)
         }
     };
     resolve_checked_vcall(ctx, module, obj_val, method, arity, ic)
+}
+
+// Keep key construction out of the cached dispatch path.
+#[inline(never)]
+fn template_slot_key(interface: &str, bound: &str, member: &str) -> String {
+    let closed = !crate::zpkg::index::type_param_markers::has_markers(bound);
+    let extra = if closed { bound.len() + 3 } else { 0 };
+    let mut key = String::with_capacity(interface.len() + extra + 1 + member.len());
+    key.push_str(interface);
+    if closed {
+        key.push_str("<@");
+        crate::zpkg::index::type_names::append_canonical_args(bound, &mut key);
+        key.push('>');
+    }
+    key.push('#');
+    key.push_str(member);
+    key
+}
+
+/// Keep the member suffix (including '#') verbatim. A legacy retry can
+/// reuse the buffer from a failed exact probe.
+fn projected_slot_key<'a>(
+    method: &'a str, interface: &str, source: &str, scratch: &'a mut String,
+) -> &'a str {
+    if source == interface {
+        return method;
+    }
+    let suffix = &method[interface.len()..];
+    scratch.clear();
+    scratch.reserve(source.len() + suffix.len());
+    scratch.push_str(source);
+    scratch.push_str(suffix);
+    scratch
 }
 
 #[cold]
@@ -229,17 +256,19 @@ fn resolve_interface_ref_vcall<'a>(
     arity: usize,
 ) -> Result<ResolvedVCall<'a>> {
     let receiver = view.receiver();
-    if let Some((interface, member)) = method.rsplit_once('#') {
+    if let Some((interface, _)) = method.rsplit_once('#') {
         let source = view.source();
         if same_interface(source.as_str(), interface) {
-            let key = format!("{source}#{member}");
-            if let Some(implementation) = resolve_iface_slot(ctx, module, &receiver, &key, false) {
+            let mut scratch = String::new();
+            let key = projected_slot_key(method, interface, source.as_str(), &mut scratch);
+            if let Some(implementation) = resolve_iface_slot::<false>(ctx, module, &receiver, key) {
                 return resolve_checked_vcall(ctx, module, &receiver, &implementation, arity, None);
             }
             // Older and open generic implementers can have only the ordinary
             // source slot. Reuse its dispatch rules, keeping the target out of lookup.
             if let Value::Str(legacy) = view.legacy() {
-                return resolve_vcall(ctx, module, &receiver, &format!("{legacy}#{member}"), arity, None);
+                let legacy_key = projected_slot_key(method, interface, legacy.as_str(), &mut scratch);
+                return resolve_vcall(ctx, module, &receiver, legacy_key, arity, None);
             }
             bail!("VCall: missing source interface slot `{key}`");
         }
@@ -271,19 +300,21 @@ fn resolve_checked_vcall<'a>(
 /// key, then its erased form, on the receiver's type and then on its erased generic
 /// definition (instantiations whose descriptor carries no table of its own). `None` when the
 /// type has no matching slot.
-fn resolve_iface_slot(
-    ctx: &VmContext, module: &Module, obj_val: &Value, key: &str, allow_erased: bool,
+fn resolve_iface_slot<const ALLOW_ERASED: bool>(
+    ctx: &VmContext, module: &Module, obj_val: &Value, key: &str,
 ) -> Option<String> {
-    let erased = if allow_erased { erased_iface_slot_key(key) } else { None };
+    use crate::metadata::dispatch::iface_slot_implementation;
     let lookup = |name: &str| ctx.loader().resolve_module_type(module, name);
-    let probe = |td: &crate::object::TypeDesc| -> Option<String> {
-        crate::metadata::dispatch::iface_slot_implementation(td, key, erased.as_deref())
-    };
     let probe_with_def = |td: &crate::object::TypeDesc| -> Option<String> {
-        probe(td).or_else(|| {
-            let def = crate::object::TypeDesc::erased_definition_name(&td.name)?;
-            probe(&*lookup(def)?)
-        })
+        if let Some(hit) = iface_slot_implementation(td, key) {
+            return Some(hit.to_owned());
+        }
+        // Build the erased spelling once on a miss and reuse it for the definition.
+        let erased = if ALLOW_ERASED { erased_iface_slot_key(key) } else { None };
+        let fallback = |ty| erased.as_deref().and_then(|k| iface_slot_implementation(ty, k));
+        if let Some(hit) = fallback(td) { return Some(hit.to_owned()); }
+        let def = lookup(crate::object::TypeDesc::erased_definition_name(&td.name)?)?;
+        iface_slot_implementation(&def, key).or_else(|| fallback(&def)).map(str::to_owned)
     };
     match obj_val {
         Value::Object(rc) => probe_with_def(rc.type_desc()),
@@ -339,9 +370,15 @@ fn resolve_vcall_unchecked<'a>(
             // (`z42.core/src/Type.z42`), and `Std.Int64.Equals(long)` is exactly the
             // value comparison wanted, the same method a boxed `long` would reach.
             // (`ToString` never gets here: the enum arm above returns the member name.)
-            let mut class_name = gc.type_desc().name.clone();
+            let class_name = gc.type_desc().name.clone();
             if gc.type_desc().class_flags & crate::zpkg::ir::CLASS_FLAG_ENUM != 0 {
-                class_name = "Std.Int64".to_string();
+                if let Some(target) = resolve_own_slot(ctx, module, &class_name, method, arity) {
+                    return Ok(ResolvedVCall { target, this: scalar });
+                }
+                match resolve_by_candidates(ctx, module, "Std.Int64", method, arity, true, None, ic) {
+                    Some(target) => return Ok(ResolvedVCall { target, this: scalar }),
+                    None => bail!("VCall on boxed `{}`: method `{}` (arity {}) not found", class_name, method, arity),
+                }
             }
             match resolve_by_candidates(ctx, module, &class_name, method, arity, true, None, ic) {
                 Some(target) => return Ok(ResolvedVCall { target, this: scalar }),

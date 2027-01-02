@@ -19,6 +19,7 @@ use z42_abi::types::{
     type_tag, value_tag, AbiExecOutcome, AbiOutcomeKind, AbiValue, ModuleHandle, ThreadHandle,
 };
 use z42_rs::engine::append::{GuardedAppend, MONO_EMPTY};
+use z42_rs::engine::guarded_hash::GuardedHashLookup;
 use z42_rs::engine::index_get::GuardedIndexGet;
 use z42_rs::engine::ir::{
     IrAuxSite, IrBlock, IrFunction, IrInsn, IrStrIntrinsic, IrTerm, IrType, IR_METHOD_FLAG_SRET,
@@ -63,8 +64,10 @@ mod counted_loop_ext;
 mod counted_loop_wave3;
 mod dispatch;
 mod dispatch_helpers;
+mod obj_new_ic;
 mod op;
 mod self_rec;
+mod self_rec_meta;
 #[cfg(feature = "opcode-profile")]
 mod profile;
 mod prepare;

@@ -16,7 +16,7 @@ include = ["src/*.z42"]
 [dependencies]
 "z42.scripting" = { version = "0.1.0", deploy = "shared" }   # Script.Eval / Completeness / Completer（REPL eval-core）
 "z42.repl" = { path = "repl" }   # 私有终端行编辑器，随 z42i 部署
-"z42.package" = { version = "0.1.0", deploy = "shared" }   # `.version` 使用的格式版本常量
+"z42.binary" = { version = "0.1.0", deploy = "shared" }   # `.version` 使用的格式版本常量
 
 [build]
 # 产物落共享 artifacts 树：artifacts/build/toolchain/interactive/{dist,.cache,publish}
@@ -35,4 +35,4 @@ probing-paths = "../z42c"
 [platform.desktop]
 apphost     = true
 bin         = "bin/z42i"
-payload     = "programs/z42i/z42.interactive.zpkg"
+payload     = "programs/z42i/z42.interactive.zbin"

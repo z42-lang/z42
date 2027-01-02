@@ -4,7 +4,7 @@
 namespace Z42.Pipeline;
 
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;   // UserCache
 
 internal static class NsIndexCache {
@@ -103,7 +103,7 @@ internal static class NsIndexCache {
         return entries;
     }
 
-    // 写索引（NSIDX1 + 指纹 + 每 *.zpkg 一行 `basename\tisExe\tns...`）。只读 libs 写失败 → 静默。
+    // 写索引（NSIDX1 + 指纹 + 每 *.zbin 一行 `basename\tisExe\tns...`）。只读 libs 写失败 → 静默。
     // repl-type-nsindex：NSIDX2——每 ns 字段由 `ns` 升级为 `ns=T1,T2`（T = 该 ns 声明的类型短名）。
     // completer 据此 shortname→ns 直达。header bump NSIDX1→NSIDX2 让旧缓存自动失效重建。
     internal static void _writeNsIndex(string path, string fingerprint, NsIndexEntry[] entries, int count) {

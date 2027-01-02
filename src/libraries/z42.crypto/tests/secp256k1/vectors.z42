@@ -4,7 +4,7 @@
 // out so source.z42 can stay focused on [Test] methods and adding new
 // reference vectors (from SEC2 / Bitcoin / Ethereum specs) doesn't
 // noise up the test logic file. Both files compile into the same
-// synthetic `<lib>.test.secp256k1.zpkg` package — the dir-mode
+// synthetic `<lib>.test.secp256k1.zbin` package — the dir-mode
 // xtask path globs `tests/secp256k1/**/*.z42` into a single project.
 namespace Z42CryptoEcdsaSecp256k1VectorsTests;
 

@@ -1,1 +1,1 @@
-demo.citarget.zpkg
+demo.citarget.zbin

@@ -1,10 +1,10 @@
-desc = "按名 / 产物引用的传递闭包：app 只引用 vendor/ncmid.zpkg，mid 按名依赖的 leaf 也必须随产物进 dist，且产物只能从 dist 解析到 leaf 时照样能跑（见 README）"
+desc = "按名 / 产物引用的传递闭包：app 只引用 vendor/ncmid.zbin，mid 按名依赖的 leaf 也必须随产物进 dist，且产物只能从 dist 解析到 leaf 时照样能跑（见 README）"
 outside_repo = true
 
 # leaf 建好后临时放进 libs/（mid 编译期按名解析它）
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "libs/"
 
 [[step]]
@@ -14,7 +14,7 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "leafsrc/artifacts/release/dist/ncleaf.zpkg"
+from = "leafsrc/artifacts/release/dist/ncleaf.zbin"
 to = "libs/"
 
 [[step]]
@@ -25,17 +25,17 @@ exit = 0
 # 两个都挪进 vendor/（离开 libs/）⇒ 它们是非框架依赖，该随产物走
 [[step]]
 tool = "copy"
-from = "midsrc/artifacts/release/dist/ncmid.zpkg"
+from = "midsrc/artifacts/release/dist/ncmid.zbin"
 to = "vendor/"
 
 [[step]]
 tool = "copy"
-from = "libs/ncleaf.zpkg"
+from = "libs/ncleaf.zbin"
 to = "vendor/"
 
 [[step]]
 tool = "remove"
-paths = ["libs/ncleaf.zpkg"]
+paths = ["libs/ncleaf.zbin"]
 
 [[step]]
 tool = "copy"
@@ -52,12 +52,12 @@ to = "vendor/"
 args = ["build", "app/ncapp.z42.toml", "--release"]
 libs = "libs"
 exit = 0
-exists = ["app/artifacts/release/dist/ncmid.zpkg", "app/artifacts/release/dist/ncleaf.zpkg"]
+exists = ["app/artifacts/release/dist/ncmid.zbin", "app/artifacts/release/dist/ncleaf.zbin"]
 
 # 对照：产物真能跑（leaf 已不在 libs/，只能从 dist 解析到）
 [[step]]
 tool = "run"
-target = "app/artifacts/release/dist/ncapp.zpkg"
+target = "app/artifacts/release/dist/ncapp.zbin"
 libs = "libs"
 exit = 0
 stdout_equals = "leaf"
@@ -67,18 +67,18 @@ stdout_equals = "leaf"
 args = ["build", "source-app/z42.toml", "--release"]
 libs = "libs"
 exit = 0
-exists = ["source-app/artifacts/release/dist/nested-vendor.mid.zpkg", "source-app/artifacts/release/dist/ncmid.zpkg", "source-app/artifacts/release/dist/ncleaf.zpkg", "source-app/artifacts/release/dist/ncmid.zsym", "source-app/artifacts/release/dist/ncleaf.zsym"]
+exists = ["source-app/artifacts/release/dist/nested-vendor.mid.zbin", "source-app/artifacts/release/dist/ncmid.zbin", "source-app/artifacts/release/dist/ncleaf.zbin", "source-app/artifacts/release/dist/ncmid.zsym", "source-app/artifacts/release/dist/ncleaf.zsym"]
 
 [[step]]
 tool = "run"
-target = "source-app/artifacts/release/dist/nested-vendor.app.zpkg"
+target = "source-app/artifacts/release/dist/nested-vendor.app.zbin"
 libs = "libs"
 exit = 0
 stdout_equals = "leaf"
 
 [[step]]
 tool = "remove"
-paths = ["source-app/artifacts/release/dist/ncmid.zpkg", "source-app/artifacts/release/dist/ncleaf.zpkg"]
+paths = ["source-app/artifacts/release/dist/ncmid.zbin", "source-app/artifacts/release/dist/ncleaf.zbin"]
 
 [[step]]
 args = ["build", "source-app/z42.toml", "--release"]
@@ -86,7 +86,7 @@ libs = "libs"
 exit = 0
 stdout_contains = ["no changes; preserved"]
 stdout_not_contains = ["wrote ->"]
-exists = ["source-app/artifacts/release/dist/ncmid.zpkg", "source-app/artifacts/release/dist/ncleaf.zpkg"]
+exists = ["source-app/artifacts/release/dist/ncmid.zbin", "source-app/artifacts/release/dist/ncleaf.zbin"]
 
 # Two source domains cannot put different origins for one name in the same dist.
 [[step]]
@@ -98,7 +98,7 @@ to = "source-app/z42.toml"
 args = ["build", "source-app/z42.toml", "--release"]
 libs = "libs"
 exit = 1
-stderr_contains = ["conflicting runtime sources for ncleaf.zpkg"]
+stderr_contains = ["conflicting runtime sources for ncleaf.zbin"]
 
 [[step]]
 tool = "copy"
@@ -118,7 +118,7 @@ exit = 0
 # Use a separate check step: the z42c fixture tool pre-clears its own absent paths.
 [[step]]
 tool = "check"
-absent = ["source-app/artifacts/release/dist/ncmid.zpkg", "source-app/artifacts/release/dist/ncleaf.zpkg", "source-app/artifacts/release/dist/ncmid.zsym", "source-app/artifacts/release/dist/ncleaf.zsym"]
+absent = ["source-app/artifacts/release/dist/ncmid.zbin", "source-app/artifacts/release/dist/ncleaf.zbin", "source-app/artifacts/release/dist/ncmid.zsym", "source-app/artifacts/release/dist/ncleaf.zsym"]
 
 # Restore copy policy, then replace one of its outputs with unrelated bytes.
 [[step]]
@@ -149,5 +149,54 @@ exit = 0
 
 [[step]]
 tool = "check"
-absent = ["source-app/artifacts/release/dist/ncmid.zpkg", "source-app/artifacts/release/dist/ncleaf.zpkg", "source-app/artifacts/release/dist/ncleaf.zsym"]
+absent = ["source-app/artifacts/release/dist/ncmid.zbin", "source-app/artifacts/release/dist/ncleaf.zbin", "source-app/artifacts/release/dist/ncleaf.zsym"]
 exists = ["source-app/artifacts/release/dist/ncmid.zsym"]
+
+# 同一工程切到显式 source → zbin，检查二进制依赖及其传递依赖。
+[[step]]
+tool = "copy"
+from = "variants/source.toml"
+to = "source-app/z42.toml"
+
+[[step]]
+tool = "copy"
+from = "variants/direct.toml"
+to = "source-mid/z42.toml"
+
+[[step]]
+tool = "remove"
+paths = ["source-app/artifacts/release/dist/ncmid.zsym"]
+
+[[step]]
+args = ["build", "source-app/z42.toml", "--release"]
+libs = "libs"
+exit = 0
+exists = ["source-app/artifacts/release/dist/ncmid.zbin", "source-app/artifacts/release/dist/ncleaf.zbin", "source-app/artifacts/release/dist/ncmid.zsym"]
+
+[[step]]
+tool = "remove"
+paths = ["source-app/artifacts/release/dist/ncmid.zbin"]
+
+[[step]]
+args = ["build", "source-app/z42.toml", "--release"]
+libs = "libs"
+exit = 0
+stdout_contains = ["no changes; preserved"]
+exists = ["source-app/artifacts/release/dist/ncmid.zbin"]
+
+[[step]]
+tool = "run"
+target = "source-app/artifacts/release/dist/nested-vendor.app.zbin"
+libs = "libs"
+exit = 0
+stdout_equals = "leaf"
+
+[[step]]
+tool = "copy"
+from = "vendor/ncmid.zbin"
+to = "vendor/ncmid.zpkg"
+
+[[step]]
+args = ["build", "source-mid/z42.toml", "--release"]
+libs = "libs"
+exit = 0

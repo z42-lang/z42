@@ -23,7 +23,8 @@ public sealed partial class AccessEmitter {
                 this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax,
                     "static union members need a concrete generic owner", st.Span);
             }
-            return this._ctx.QualifyType(st.OwnerCt, st.ClassName) + "." + member;
+            string ownerKey = st.OwnerCt.HasArityMangle ? st.OwnerCt.IrName() : st.ClassName;
+            return this._ctx.QualifyType(st.OwnerCt, ownerKey) + "." + member;
         }
         return this._ctx.QualifyClass(st.ClassName) + "." + member;
     }

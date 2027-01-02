@@ -99,7 +99,7 @@ class LibUnitsCommand : Command {
     public string Mode = "";
     [Option("k/n: run shard k of n libs (balanced; for parallel CI)")] public string Shard = "";
     [Option("override: prebuilt z42vm (with --driver/--libs → skip in-tree build)")] public string Vm = "";
-    [Option("override: prebuilt z42c.driver.zpkg")] public string Driver = "";
+    [Option("override: prebuilt z42c.driver.zbin")] public string Driver = "";
     [Option("override: prebuilt flat libs dir (stdlib + z42c siblings)")] public string Libs = "";
     [Option("bench: capture aggregated bench_stats to a schema-v1 baseline file")] public string Json = "";
     [Argument("single lib (default: all)")] public string Lib = "";

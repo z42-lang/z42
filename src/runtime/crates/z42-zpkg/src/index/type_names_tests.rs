@@ -98,3 +98,11 @@ fn constructed_and_substitute_produce_canonical_names() {
     assert_eq!(substitute("Demo.TArray", &params, &args), "Demo.TArray");
     assert_eq!(erased("Demo.Box<int>"), "Demo.Box");
 }
+
+#[test]
+fn canonical_argument_list_appends_without_splitting_nested_commas() {
+    let mut out = String::from("prefix:");
+    append_canonical_args(" Pair<Std.Int32, str[]>, Matrix[A, B], i64? ", &mut out);
+    assert_eq!(out, "prefix:Pair<int,string[]>,Matrix[A, B],long?");
+    assert_eq!(split_top_commas("A<B,C>,D[,],,").collect::<Vec<_>>(), ["A<B,C>", "D[,]", "", ""]);
+}

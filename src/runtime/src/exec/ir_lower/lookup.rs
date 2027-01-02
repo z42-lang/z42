@@ -89,6 +89,10 @@ pub(crate) trait ForwardLookup {
 
     fn forward_of_id(&self, id: u32) -> Option<u32>;
     fn forward_of_name(&self, name: &str) -> Option<u32>;
+
+    fn guarded_exclude(&self, _id: u32, _name: &str) -> u8 {
+        0
+    }
 }
 
 /// Lock-free lookup of a `Function` by `FnId` relative to `module`.
@@ -167,6 +171,16 @@ impl ForwardLookup for CompileLookup<'_> {
 
     fn forward_of_name(&self, name: &str) -> Option<u32> {
         self.probe_fn(name, |f| self.barrier_free_forward(f))
+    }
+
+    fn guarded_exclude(&self, id: u32, name: &str) -> u8 {
+        if id != crate::object::tokens::UNRESOLVED {
+            if let Some(f) = fn_of(self.vm, self.module, id as usize) {
+                return super::guarded_filter::callee_guarded_exclude(f);
+            }
+        }
+        self.probe_fn(name, |f| Some(super::guarded_filter::callee_guarded_exclude(f)))
+            .unwrap_or(0)
     }
 
     fn barrier_bytes(

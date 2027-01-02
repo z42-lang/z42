@@ -255,7 +255,12 @@ pub(super) unsafe extern "C" fn notify_compiled(thread: ThreadHandle, func: Func
     if func.has_async_suspend() {
         return;
     }
-    ctx.core().exec().enqueue_plan_reclaim(func_addr, ir_id);
+    let exec = ctx.core().exec();
+    if let Some(plans) = ctx.exec().active_private_plans().filter(|p| p.owns_function(func)) {
+        exec.enqueue_private_reclaim(&plans, func_addr, ir_id);
+    } else {
+        exec.enqueue_plan_reclaim(func_addr, ir_id);
+    }
 }
 
 pub(super) unsafe extern "C" fn prepare_function(

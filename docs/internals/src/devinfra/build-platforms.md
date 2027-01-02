@@ -29,8 +29,8 @@ Rust crate 仍从源码位置编，产物输出到副本（见[产物布局 §3]
 ./xtask build runtime
 ```
 
-产出 `artifacts/build/compiler/z42c.driver/release/dist/z42c.driver.zpkg` +
-`artifacts/intermediate/libraries/flat/release/*.zpkg`。报 `error: z42c not built` 就是这一步没做。
+产出 `artifacts/build/compiler/z42c.driver/release/dist/z42c.driver.zbin` +
+`artifacts/intermediate/libraries/flat/release/*.zbin`。报 `error: z42c not built` 就是这一步没做。
 
 统一入口是三段式的：
 
@@ -42,7 +42,7 @@ Rust crate 仍从源码位置编，产物输出到副本（见[产物布局 §3]
 |---|---|
 | `stage` | 只同步宿主工程副本（其余 step 开头也会做；CI 预装 node 依赖前单独调） |
 | `build` | 构建平台原生工程（apphost / rust-lld / xcframework / AAR） |
-| `assets` | 编 R1–R7 fixture → `.zpkg`，收 stdlib zpkg 进平台 bundle（wasm 还写 `files.json`） |
+| `assets` | 编 R1–R7 fixture → `.zbin`，收 stdlib zpkg 进平台 bundle（wasm 还写 `files.json`） |
 | `run` | 跑测试（C ABI harness / Playwright / `xcodebuild test` / emulator） |
 
 省略 step = `build → assets → run` 全跑。`test app all` 按 desktop → wasm → ios → android
@@ -78,14 +78,14 @@ Rust crate 仍从源码位置编，产物输出到副本（见[产物布局 §3]
 JUnit 落 `artifacts/reports/tests/wasm/junit.xml`。
 
 `pkg-web/`（浏览器）与 `pkg-nodejs/`（Node）是共享 C ABI 的 ES 模块，宿主 `import` 后加载
-`.zpkg` + `js/stdlib/`。JS / TS API 与错误码见 `src/toolchain/workload/wasm/README.md`。
+`.zbin` + `js/stdlib/`。JS / TS API 与错误码见 `src/toolchain/workload/wasm/README.md`。
 可跑的最小示例见[在浏览器中运行 z42](https://z42-lang.github.io/z42/learn/platforms/wasm.html)。
 导出后用 `z42d serve` 本地预览。工具链的浏览器验证由 `xtask test app wasm run` 运行。
 
 | 症状 | 原因 |
 |---|---|
 | `node: command not found` | 前置没装 |
-| `fixture missing: hello.zpkg` / `stdlib libs dir not found` | `assets` 段没跑，或 §0 没做 |
+| `fixture missing: hello.zbin` / `stdlib libs dir not found` | `assets` 段没跑，或 §0 没做 |
 | `Z42VMError: undefined function ...` | `js/stdlib/` 是空的，重跑 `build` + `assets` |
 | DevTools 报 `Failed to load module` / MIME 错 | 服务器没给 `.wasm` 送 `application/wasm` |
 
@@ -104,7 +104,7 @@ xcode-select -p                    # 应输出 .../Xcode.app/Contents/Developer
 再 `xcodebuild -create-xcframework`，落 `intermediate/toolchain/workload/ios/runtime/native/`），
 由 z42b 铺进宿主工程的 `Z42VM.xcframework/`。测试跑在模拟器上，切片只有 `ios-arm64-simulator/`
 与 macOS host 的 `macos-arm64/`（`swift test` 用），真机切片不编。接着 `assets` 段放 R1–R7 夹具与
-`Resources/stdlib/*.zpkg`，`run` 段用 `xcodebuild test` 在**真 iOS Simulator** 上一次跑完 R1–R7 与
+`Resources/stdlib/*.zbin`，`run` 段用 `xcodebuild test` 在**真 iOS Simulator** 上一次跑完 R1–R7 与
 嵌入语料，默认取 `simctl` 的第一个可用 iPhone；`Z42_IOS_DEST='id=<udid>'`（或
 `platform=iOS Simulator,name=...`）覆盖。JUnit 从 `xcodebuild` 的 Test Case 行解析，
 落 `artifacts/reports/tests/ios/junit.xml`，不需要 xcbeautify。`test app ios build` 单独跑原生
@@ -172,7 +172,7 @@ Gradle，约 4 GB / 10~15 分钟）没有单独命令，要靠 z42b 启动 AVD�
 
 `build` 段跑 `cargo ndk -t arm64-v8a -t x86_64 build --release` + `./gradlew :z42vm:assembleRelease`，
 产出 `z42vm-release.aar`、`jniLibs/{arm64-v8a,x86_64}/libz42.so` 和
-`assets/stdlib/*.zpkg`。C 依赖（zlib-ng）走 CMake 内建 Android 工具链 + 默认 Unix Makefiles
+`assets/stdlib/*.zbin`。C 依赖（zlib-ng）走 CMake 内建 Android 工具链 + 默认 Unix Makefiles
 生成器，**不需要 Ninja**。
 
 宿主侧：
@@ -184,7 +184,7 @@ dependencies { implementation(files("path/to/z42vm-release.aar")) }
 ```kotlin
 Z42VM(fileResolver = AssetZpkgResolver(assets)).use { vm ->
     vm.stdoutHandler = { bytes -> textView.append(String(bytes)) }
-    val m = vm.loadBytes(assets.open("hello.zpkg").readBytes(), "hello.zpkg")
+    val m = vm.loadBytes(assets.open("hello.zbin").readBytes(), "hello.zbin")
     vm.invoke(vm.resolveEntry(m, "App.Main"))
 }
 ```

@@ -18,6 +18,7 @@ schema 以 [z42-toml.md](../../../docs/reference/src/toolchain/z42-toml.md) 为�
 |------|------|
 | 加载单项目清单 | `ManifestLoader.Load(path)` / `ParseText(text)`（fs-free，REPL / playground 可复用）|
 | 加载 workspace 清单 | `ManifestLoader.LoadWorkspace(path)` / `ParseWorkspaceText(text)` |
+| 解析分发包内的清单文本 | [DistributionManifest.ParseText](src/Manifest/DistributionManifest.z42) 独立读取 `[package]`、产物、资源、原生文件和依赖，不参与工程定位 |
 | 清单键审计 | `ManifestKeys.AuditProject(root)` / `AuditWorkspace(root)` → `KeyAudit`（`Unknown()` / `Deprecated()`）|
 | 源文件 glob 发现 | `SourceDiscovery.Discover(projectDir, includes, count)` |
 | 路径模板展开 | `PathTemplate.Expand(template, ctx)` |

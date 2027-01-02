@@ -34,7 +34,7 @@ impl RuntimeLoader<'_> {
         if !self.context_active(context) {
             return Err(ContextLoadError::Inactive);
         }
-        if context == ContextId::ROOT && path.ends_with(".zpkg") {
+        if context == ContextId::ROOT && crate::loader::compiled_stem(path).is_some() {
             let module = crate::loader::package::decode::Registration::from_file(self.state.vfs.as_ref(), path);
             let name = self.reload_module("Default.Load", Some(path), module)
                 .map_err(|e| ContextLoadError::Conflict(format!("{path}: {e:#}")))?
@@ -84,7 +84,7 @@ impl RuntimeLoader<'_> {
         });
     }
 
-    pub(crate) fn retention_snapshot(&self, unloading: Option<ContextId>) -> Option<ContextLiveness> {
+    pub(crate) fn retention_snapshot(&self, unloading: Option<ContextId>) -> Option<Arc<ContextLiveness>> {
         let registry = self.state.context_registry.lock();
         if unloading.is_some_and(|id| registry.context_state(id) != Some(ContextState::Unloading)) {
             return None;
@@ -104,6 +104,24 @@ impl RuntimeLoader<'_> {
         self.state.context_registry.lock().context_is_collectible(context)
     }
 
+    /// Return every plan owner, including modules with no imported calls.
+    pub(crate) fn clear_context_receivers(&self, context: ContextId) -> Option<Vec<AssemblyId>> {
+        let (assemblies, receivers) = self.state.context_registry.lock().cache_cleanup(context)?;
+        if let Some(modules) = receivers {
+            for (_, module) in modules.iter() {
+                module.private.as_ref().unwrap().imports.clear_receivers();
+            }
+        }
+        Some(assemblies)
+    }
+
+    pub(crate) fn assembly_projections(
+        &self, context: ContextId,
+    ) -> Option<crate::loader::contexts::AssemblyProjections> {
+        self.state.context_registry.lock().assembly_projections(context)
+    }
+
+    #[cfg(test)]
     pub(crate) fn context_assemblies(&self, context: ContextId) -> Vec<AssemblyId> {
         self.state.context_registry.lock().context_assemblies(context)
     }

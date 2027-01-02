@@ -1,6 +1,7 @@
 namespace Z42.Project;
 
 using Std.Toml;
+using Std.IO;
 
 public static partial class ManifestLoader {
     // ── [dependencies] / [workspace.dependencies] ────────────────────────────
@@ -14,9 +15,67 @@ public static partial class ManifestLoader {
         string[] keys = table.Keys();
         DepEntry[] deps = new DepEntry[keys.Length];
         for (int i = 0; i < keys.Length; i++) {
-            deps[i] = ManifestLoader._dependency(keys[i], table.Get(keys[i]), exported);
+            var value = table.Get(keys[i]);
+            var entry = ManifestLoader._dependency(keys[i], value, exported);
+            if (!exported && value.IsTable()) { ManifestLoader._localReference(entry, value); }
+            deps[i] = entry;
         }
         return deps;
+    }
+
+    private static void _localReference(DepEntry entry, TomlValue value) {
+        TomlValue src = null;
+        TomlValue bin = null;
+        TomlValue old = null;
+        bool source = value.TryGet("source", ref src);
+        bool binary = value.TryGet("zbin", ref bin);
+        TomlValue pkg = null;
+        bool archive = value.TryGet("zpkg", ref pkg);
+        if (!source && !binary && !archive) {
+            if (entry.Path.ToLower().EndsWith(".zpkg")) { throw new TomlException("use zpkg with a SHA-256 digest for distribution archives"); }
+            return;
+        }
+        string label = "[dependencies." + entry.Name + "] ";
+        if ((source && binary) || (archive && (source || binary)) || value.TryGet("path", ref old)) {
+            throw new TomlException(label + "choose only one of path, zpkg, source or zbin");
+        }
+        if (archive) {
+            if (!pkg.IsString()) { throw new TomlException(label + "expected a SHA-256 package digest"); }
+            entry.Path = ManifestLoader._restoredLibrary(entry.Name, pkg.AsString());
+            return;
+        }
+        var item = source ? src : bin;
+        if (!item.IsString() || item.AsString().Trim() == "") {
+            throw new TomlException(label + "expected a non-empty local path");
+        }
+        string path = item.AsString();
+        if (path.Contains("://") || path.StartsWith("github:") || path.StartsWith("git@")) {
+            throw new TomlException(label + "expected a local path");
+        }
+        if (binary && !path.EndsWith(".zbin")) { throw new TomlException(label + "expected a .zbin file"); }
+        if (source && (path.ToLower().EndsWith(".zbin") || path.ToLower().EndsWith(".zpkg"))) {
+            throw new TomlException(label + "source requires a project directory or manifest");
+        }
+        entry.Path = path;
+    }
+
+    // Explicit restore prepares this directory. Loading a project never fetches or builds a package.
+    private static string _restoredLibrary(string name, string digest) {
+        if (digest.StartsWith("sha256:")) { digest = digest.Substring(7); }
+        if (digest.Length != 64) { throw new TomlException("zpkg requires a SHA-256 digest"); }
+        digest = digest.ToLower();
+        for (int i = 0; i < digest.Length; i++) {
+            char c = digest.CharAt(i);
+            if ((c < '0' || c > '9') && (c < 'a' || c > 'f')) { throw new TomlException("invalid zpkg digest"); }
+        }
+        if (name == "" || name.Contains("/") || name.Contains("\\") || name.Contains(":")) {
+            throw new TomlException("invalid zpkg dependency name");
+        }
+        string cache = UserCache.Root();
+        if (cache == "") { throw new TomlException("zpkg requires a user cache or Z42_CACHE_DIR"); }
+        string dir = Path.Join(Path.Join(BuildLayout.Absolute(cache), "packages/restored"), digest);
+        string stem = Path.Join(dir, name);
+        return stem + ".zbin";
     }
 
     // 普通依赖和显式插件读取 deploy。导出插件只额外读取 internal。

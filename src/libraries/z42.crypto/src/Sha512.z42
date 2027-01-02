@@ -1,6 +1,8 @@
 namespace Std.Crypto;
 
+using Std.Buffers;
 using Std.Encoding;
+using Std.Numerics;
 
 /// SHA-512 哈希（FIPS 180-4），纯脚本实现；块 128 字节、输出 64 字节、80 轮。
 ///
@@ -133,7 +135,7 @@ public static class Sha512 {
         Sha512._compress(h, block, offset, new long[80]);
     }
 
-    static long[] _K = Sha512._roundConstants();
+    private static readonly long[] _K = Sha512._roundConstants();
 
     static void _compress(long[] h, byte[] block, int offset, long[] w) {
         long[] k = Sha512._K;
@@ -198,46 +200,29 @@ public static class Sha512 {
     // Compression uses fixed counts in 1..63. The public helpers retain their
     // existing behavior for arbitrary counts.
     static long _rotateRight(long x, int n) {
-        return (x >>> n) | (x << (64 - n));
+        return (long)BitOperations.RotateRight((ulong)x, n);
     }
 
     /// i64 逻辑右移 `n` 位；负数时用掩码 XOR 掉算术 `>>` 引入的符号扩展位。
     public static long _lshr64(long x, int n) {
         if (n == 0) return x;
-        if (x >= 0L) return x >> n;
-        return (x >> n) ^ ((-1L) << (64 - n));
+        return x >>> n;
     }
 
     /// i64 循环右移 `n` 位（n ∈ [1, 63]）。
     public static long _rotr64(long x, int n) {
-        return Sha512._lshr64(x, n) | (x << (64 - n));
+        return (long)BitOperations.RotateRight((ulong)x, n);
     }
 
     // ── Byte-order helpers ───────────────────────────────────────────────────
 
     /// 按大端读 `data[offset..offset+7]` 的 8 字节组成 i64。
     public static long _readBE64(byte[] data, int offset) {
-        long b0 = (long)((int)data[offset]     & 0xFF);
-        long b1 = (long)((int)data[offset + 1] & 0xFF);
-        long b2 = (long)((int)data[offset + 2] & 0xFF);
-        long b3 = (long)((int)data[offset + 3] & 0xFF);
-        long b4 = (long)((int)data[offset + 4] & 0xFF);
-        long b5 = (long)((int)data[offset + 5] & 0xFF);
-        long b6 = (long)((int)data[offset + 6] & 0xFF);
-        long b7 = (long)((int)data[offset + 7] & 0xFF);
-        return (b0 << 56) | (b1 << 48) | (b2 << 40) | (b3 << 32)
-             | (b4 << 24) | (b5 << 16) | (b6 << 8)  | b7;
+        return BinaryPrimitives.ReadInt64BigEndian(data, offset);
     }
 
     /// 把 `v` 按大端写进 `data[offset..offset+7]` 的 8 字节。
     public static void _writeBE64(byte[] data, int offset, long v) {
-        data[offset]     = (byte)((v >>> 56) & 0xFFL);
-        data[offset + 1] = (byte)((v >>> 48) & 0xFFL);
-        data[offset + 2] = (byte)((v >>> 40) & 0xFFL);
-        data[offset + 3] = (byte)((v >>> 32) & 0xFFL);
-        data[offset + 4] = (byte)((v >>> 24) & 0xFFL);
-        data[offset + 5] = (byte)((v >>> 16) & 0xFFL);
-        data[offset + 6] = (byte)((v >>>  8) & 0xFFL);
-        data[offset + 7] = (byte)(v & 0xFFL);
+        BinaryPrimitives.WriteInt64BigEndian(data, offset, v);
     }
 }

@@ -42,5 +42,5 @@ int _componentWasmVerify(string root, string pkg, string zbc, string work) {
     rc = _componentDebugProbe(root, debug); if (rc != 0) { return rc; }
     return _exec(new Process("node").Arg(Path.Join(fixtures, "wasm_debug.mjs"))
         .Arg(pkg).Arg(Path.Join(platform, "link/link.mjs"))
-        .Arg(Path.Join(debug, "engine.zpkg")).Arg(work));
+        .Arg(Path.Join(debug, "engine.zbin")).Arg(work));
 }

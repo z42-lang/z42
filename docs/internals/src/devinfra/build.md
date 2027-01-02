@@ -20,7 +20,7 @@
 |---|---|---|
 | stdlib 由谁编 | 自建的 z42c，drop-in 替换种子产物 | 每次构建都是一轮自举验证；产物永远出自当前源码的编译器 |
 | 扁平视图 | hard-link 汇聚到单目录，**无 namespace index** | VM 与嵌入宿主都直读 zpkg 的 `NSPC` section，索引是冗余状态 |
-| golden 输出 | 重定向到 `artifacts/` 镜像；另把 z42.package 的 zbc 字节基线原地覆盖 | 仓库不积构建产物；字节基线是签入的，`git diff` 即格式漂移探针 |
+| golden 输出 | 重定向到 `artifacts/` 镜像；另把 z42.binary 的 zbc 字节基线原地覆盖 | 仓库不积构建产物；字节基线是签入的，`git diff` 即格式漂移探针 |
 | golden 编译并发 | 按 worker 分片调 `z42c emit-zbc-batch`，`max(8, CpuCount())` 路 | 单 worker 复用一次 driver 启动与 stdlib 加载，批量编译分片内全部 case，大幅摊薄进程启动开销 |
 
 ## 2. 成员清单没有第二份副本
@@ -30,7 +30,7 @@
 
 | workspace | 成员 |
 |---|---|
-| `src/compiler/` | 整个编译器域：后端五包 `z42c.optimization` / `z42c.semantics` / `z42c.emission` / `z42c.pipeline` / `z42c.driver`（exe），可移植前端 `z42c.core` / `z42c.syntax`，`z42.package` / `z42.project` / `z42.build`，`z42.scripting` |
+| `src/compiler/` | 整个编译器域：后端五包 `z42c.optimization` / `z42c.semantics` / `z42c.emission` / `z42c.pipeline` / `z42c.driver`（exe），可移植前端 `z42c.core` / `z42c.syntax`，`z42.binary` / `z42.project` / `z42.build`，`z42.scripting` |
 | `src/libraries/` | 只放用户 stdlib（`Std.*`）全部成员 |
 
 编译器域各包之间经同 workspace 拓扑序 + 兄弟 dist 发现解析。「编译器有几个包」这个数是算出来的，
@@ -47,7 +47,7 @@
 
 ```mermaid
 graph TD
-    S{warm 种子存在?<br/>z42c.driver.zpkg + stdlib dist} -->|否| C0[_ensureSeed：<br/>从 SDK-toolchain 布局<br/>暂存种子进 in-tree]
+    S{warm 种子存在?<br/>z42c.driver.zbin + stdlib dist} -->|否| C0[_ensureSeed：<br/>从 SDK-toolchain 布局<br/>暂存种子进 in-tree]
     S -->|是| G{代际相符?<br/>产物 zpkg minor<br/>== 本树写端 minor}
     G -->|否| D0[丢弃整代产物<br/>artifacts/build/compiler + libraries]
     D0 --> C0
@@ -64,14 +64,14 @@ graph TD
 阶段三用 hard-link（零拷贝）把各成员 dist 汇聚成单目录。
 
 收尾是 **release guard**（`_releaseGuard`）：各库的 `<lib>/<profile>/dist/` 与扁平视图里不得出现测试 / 基准的
-合成包（`<lib>.test.<unit>.zpkg` / `<lib>.bench.<unit>.zpkg`）——它们只该在 `<lib>/<profile>/{tests,benches}/…`
+合成包（`<lib>.test.<unit>.zbin` / `<lib>.bench.<unit>.zbin`）——它们只该在 `<lib>/<profile>/{tests,benches}/…`
 下，生产目录里的东西会随 SDK 发给用户。某处 output_dir 漏改时这是唯一会响的地方，所以每次 `build stdlib` 都扫。
 
 ### warm 判据带代际校验（「在不在」不等于「能用」）
 
 `_ensureSeed` 判断 in-tree 产物能不能当种子，**不能只看文件在不在**——还要看它是哪一代：
-读 `z42c.driver.zpkg` 与 `z42.core.zpkg` 头里的 zpkg **格式 minor**（`'Z''P''K'0 | major:u16le
-| minor:u16le`，见 `z42.package` 的 `ZpkgSections.Assemble`），与**本源码树写端**的
+读 `z42c.driver.zbin` 与 `z42.core.zbin` 头里的 zpkg **格式 minor**（`'Z''P''K'0 | major:u16le
+| minor:u16le`，见 `z42.binary` 的 `ZpkgSections.Assemble`），与**本源码树写端**的
 `ZpkgWriter.Minor` 比对；不等就丢弃 `artifacts/build/{compiler,libraries}` 整代产物、
 退回冷启动重新供种，并打印一行说明。
 
@@ -114,7 +114,7 @@ public 的成员报 E0404），自举不动点 gen1≠gen2，加载时满屏 `bu
 
 | 环 | 现象 | 破法 |
 |---|---|---|
-| z42c ⇄ `z42.package` | z42c 运行期依赖 stdlib 库 `z42.package`，而 `z42.package` 由 z42c 构建；冷树上 fresh z42c 只能拿种子自带的旧 IR 包解析 `Z42.Package.*`，运行期加载真 `z42.package` 时符号解析不到 | `_ensureBootstrapSelfDepLibs` 在 workspace build 之前先用种子 driver 把当前源的 `z42.package` 编进 build-libs（flat）；自建完成后 `_purgeBootstrapPrebuildsFromFlat` 把非 stdlib 的预建包清走，flat 回到「只有 stdlib」 |
+| z42c ⇄ `z42.binary` | z42c 运行期依赖 stdlib 库 `z42.binary`，而 `z42.binary` 由 z42c 构建；冷树上 fresh z42c 只能拿种子自带的旧 IR 包解析 `Z42.Binary.*`，运行期加载真 `z42.binary` 时符号解析不到 | `_ensureBootstrapSelfDepLibs` 在 workspace build 之前先用种子 driver 把当前源的 `z42.binary` 编进 build-libs（flat）；自建完成后 `_purgeBootstrapPrebuildsFromFlat` 把非 stdlib 的预建包清走，flat 回到「只有 stdlib」 |
 | z42c ⇄ z42c（跨成员符号新增）| driver 打包的是**当时** dist 里的旧兄弟包，它遮蔽 fresh dist ⇒ 消费方成员首遍报 `no field` / `undefined type` | 首遍已按拓扑序把被依赖成员建 fresh ⇒ 用 fresh 兄弟重新自包含 driver 再跑一遍即收敛；真编译错重试照样失败 |
 
 ## 4. 不动点验证（`test compiler` 的核心）
@@ -126,7 +126,7 @@ gen2 = **用 gen1 的 driver 再跑一遍同样的 `--workspace`**；**gen1 与 
 实现在 `_testSelfHostByteIdentical`（`scripts/src/test/compiler/selfhost.z42`）：
 
 ```
-snapshot gen1: 拷 canonical dist 的每个 <member>.zpkg → artifacts/intermediate/compiler/selfhost-gen1
+snapshot gen1: 拷 canonical dist 的每个 <member>.zbin → artifacts/intermediate/compiler/selfhost-gen1
 rebuild gen2:  gen1 的自包含 driver 跑 build --workspace（Z42_LIBS = stdlib 扁平视图）→ 覆盖 canonical dist
 compare:       逐成员 _sectionsEqualIgnoreBlid(gen1, gen2)
 ```
@@ -245,13 +245,13 @@ Cargo 通过 `z42-test-fixtures` 启用相关用例，`Z42_TEST_FIXTURE_DIR` 和
 
 ## 7. strict-pin：改格式必须同 commit bump 且重生基线
 
-z42c（writer）在每个 `.zbc` / `.zpkg` 头写版本常量；z42vm（reader，
+z42c（writer）在每个 `.zbc` / `.zbin` 头写版本常量；z42vm（reader，
 `src/runtime/crates/z42-zpkg/src/reader/`）加载时**精确匹配 major + minor**，不匹配直接拒
 （`zpkg minor 22 not supported (writer 0.23)`），**没有兼容回退**。推论三条：
 
 - 改 wire 格式（新 opcode / section / 字段语义）→ **writer 与 reader 的版本常量必须同一 commit 一起
   bump**，否则 strict-pin 校验失败。完整同步清单见[格式 bump 清单](format-bump.md)。
-- strict-pin 让所有旧 `.zbc` / `.zpkg` 立即失效——所以 bump 后必须 `xtask build test` 重生 golden
+- strict-pin 让所有旧 `.zbc` / `.zbin` 立即失效——所以 bump 后必须 `xtask build test` 重生 golden
   基线，并重截 z42c 的 golden hex 单测（header 的 minor 字段会变）。
 - `reader/reader_tests.rs::zpkg_version_constants_pinned` 钉住 reader 常量的当前值，防止 writer/reader
   单边漂移悄悄溜过（曾漏改一侧 → fresh 构建炸、cache 命中蒙混）。
@@ -294,7 +294,7 @@ golden 语料被 4 条命令消费。遍历只有一次——`_walkGoldenCorpus(
 拿上面的清单按 worker 分片（并发度 `max(8, CpuCount())`，`Z42_REGEN_JOBS` 可覆盖；
 对少核机器——GitHub 标准 runner 4 核——保持 8，不冒进），每个 worker 调用一次 `z42c emit-zbc-batch`
 批量编译分片内全部 case（单次加载 driver 与 stdlib），输出一律写 artifacts 镜像。
-全量 regen（不带 `--dir` / `--file`）另外把 `src/compiler/z42.package/tests/fixtures/zbc-format/*/source.zbc`
+全量 regen（不带 `--dir` / `--file`）另外把 `src/compiler/z42.binary/tests/fixtures/zbc-format/*/source.zbc`
 这组签入的字节基线**原地覆盖**（`_formatZbcFixtureCases`），好让 `git diff` 直接暴露格式漂移。工具链选择尊重 `Z42_HOME`，未设或布局不符时用 build-tree 的 z42c + stdlib + z42vm。
 
 ## 9. `test compiler bootstrap`：跨版本自举边界检查
@@ -317,7 +317,7 @@ graph TD
 
 每轨由两段隔离编译组成，对应 `ci-bootstrap` 的真实顺序：
 
-1. **`_bcRunXtask`（对齐 `ci-bootstrap` `[2/5]`）**：直接对着该轨 SDK 的 `libs/` 与 `programs/z42c/`（**不经过**当前源码的 `_ensureBootstrapSelfDepLibs` 预建）隔离编译 `z42.doc` 与 `scripts/xtask.z42.toml`（含合成插件 `xtask.hooks`）。因此 `scripts/` 提前使用尚未进入 nightly 的新语法，或提前调用当前分支刚加进 `Z42.Project` / `Z42.Build` / `Z42.Package` / `Z42.Syntax` 的新 API，都会在此直接报红。
+1. **`_bcRunXtask`（对齐 `ci-bootstrap` `[2/5]`）**：直接对着该轨 SDK 的 `libs/` 与 `programs/z42c/`（**不经过**当前源码的 `_ensureBootstrapSelfDepLibs` 预建）隔离编译 `z42.doc` 与 `scripts/xtask.z42.toml`（含合成插件 `xtask.hooks`）。因此 `scripts/` 提前使用尚未进入 nightly 的新语法，或提前调用当前分支刚加进 `Z42.Project` / `Z42.Build` / `Z42.Binary` / `Z42.Syntax` 的新 API，都会在此直接报红。
 2. **`_bcRunWorkspace`（对齐 `build compiler`）**：先执行 `_ensureBootstrapSelfDepLibs` 预建自依赖库，再走**拓扑序 + runlibs 累积**循环编译全部编译器成员（单包 `build <toml>` 只从 `Z42_LIBS` 解析依赖，后面的成员要能看到前面刚建的）：
 
 ```
@@ -325,7 +325,7 @@ runlibs = 拷(该轨 stdlib) → _ensureBootstrapSelfDepLibs 预建自依赖库
 for m in members(拓扑序):
     <该轨 z42vm> <该轨 driver> --mode interp -- build <隔离清单(m)> \
         --release --no-incremental --output-dir <out/m>   Z42_LIBS=runlibs
-    产物存在且非空 → 拷 <m>.zpkg 进 runlibs                # 累积：供后续成员解析
+    产物存在且非空 → 拷 <m>.zbin 进 runlibs                # 累积：供后续成员解析
     否则 → 该轨 fail
 ```
 

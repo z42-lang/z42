@@ -3,7 +3,7 @@ using Std.Harness;
 using Std.IO;
 using Std.Reflection;
 using Z42.Pipeline;
-using Z42.Package;
+using Z42.Binary;
 
 public class HostMessage {
     public int Number;
@@ -43,7 +43,7 @@ string _privatePackage(string dir, string version, string source) {
     inputs.LibsDirsN = inputs.LibsDirs.Length;
     CompileArtifacts art = PackageCompile.Compile(inputs);
     Assert.Equal(0, art.ErrorCount);
-    string path = Path.Join(dir, version + ".zpkg");
+    string path = Path.Join(dir, version + ".zbin");
     File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     return path;
 }

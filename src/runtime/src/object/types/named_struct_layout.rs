@@ -16,7 +16,7 @@
 //! Mirror sources (single source of truth stays in the compiler; keep in sync):
 //! - `canon`         ← `PrimModel.Canon`    (`PrimModel.z42`; keyword 拼写即 canonical)
 //! - `size_of`/`align_of`/`leaf_kind` ← `StructLayout._sizeOf/_alignOf/_kindOf` (`StructLayout.z42:332/343/322`)
-//! - `tag_from_name` ← `Tag.FromName`       (`z42.package/.../ZbcFormat.z42:75`)
+//! - `tag_from_name` ← `Tag.FromName`       (`z42.binary/.../ZbcFormat.z42:75`)
 
 use crate::object::{self as ty, StructTypeLayout, TypeDesc};
 use anyhow::{bail, Result};
@@ -90,6 +90,29 @@ impl ComputedLayout {
                 self.size, delivered.size
             );
         }
+        if self.ref_offsets.is_sorted() && delivered.ref_offsets.is_sorted() {
+            if self.ref_offsets.as_slice() != &*delivered.ref_offsets {
+                bail!(
+                    "struct field reflection: computed reference-leaf offsets {:?} != delivered {:?} \
+                     for `{type_name}` (layout replication drift)",
+                    self.ref_offsets, delivered.ref_offsets
+                );
+            }
+            for l in &self.leaves {
+                if l.is_struct { continue; }
+                let in_bitmap = delivered.ref_offsets.binary_search(&l.byte_off).is_ok();
+                if l.is_ref != in_bitmap {
+                    bail!(
+                        "struct field reflection: field `{}` of `{type_name}` classified {} but delivered bitmap says {} \
+                         (layout replication drift)",
+                        l.name,
+                        if l.is_ref { "reference" } else { "primitive" },
+                        if in_bitmap { "reference" } else { "primitive" }
+                    );
+                }
+            }
+            return Ok(());
+        }
         let mut mine: Vec<u32> = self.ref_offsets.clone();
         mine.sort_unstable();
         let mut theirs: Vec<u32> = delivered.ref_offsets.to_vec();
@@ -117,6 +140,39 @@ impl ComputedLayout {
         }
         Ok(())
     }
+}
+
+/// Borrow the validated [`ComputedLayout`] cached on `td`, computing and three-layer-validating
+/// it against `td.struct_layout_ref()` at most once. Transient resolution or validation errors are
+/// never cached.
+#[inline]
+pub(crate) fn validated<'a>(
+    td: &'a TypeDesc,
+    resolve: &TypeResolver<'_>,
+) -> Result<Option<&'a ComputedLayout>> {
+    let Some(cold) = td.cold.as_ref() else {
+        return Ok(None);
+    };
+    let Some(sl) = cold.struct_layout.as_deref() else {
+        return Ok(None);
+    };
+    if let Some(cached) = cold.named_struct_layout.get() {
+        return Ok(Some(cached));
+    }
+    Ok(Some(validated_slow(&cold.named_struct_layout, sl, resolve, &td.name)?))
+}
+
+#[cold]
+#[inline(never)]
+fn validated_slow<'a>(
+    slot: &'a std::sync::OnceLock<ComputedLayout>,
+    delivered: &StructTypeLayout,
+    resolve: &TypeResolver<'_>,
+    type_name: &str,
+) -> Result<&'a ComputedLayout> {
+    let comp = compute(resolve, type_name)?;
+    comp.validate_against(delivered, type_name)?;
+    Ok(slot.get_or_init(|| comp))
 }
 
 /// Replicate the compiler's `StructLayout._compute` for `type_name`, returning its
@@ -225,11 +281,9 @@ fn compute_inner(resolve: &TypeResolver, type_name: &str, depth: u32) -> Result<
         // `Demo.Point`); resolve it relative to the declaring type's namespace so the
         // recursion + nested boxing use the fully-qualified name.
         let resolved = resolve_named(resolve, type_name, ftype);
-        let is_struct = resolved.as_ref().map(|(t, _)| t.is_struct()).unwrap_or(false);
         let size: u32;
         let align: u32;
-        if is_struct {
-            let fq = resolved.unwrap().1;
+        if let Some((_, fq)) = resolved.filter(|(t, _)| t.is_struct()) {
             let nested = compute_inner(resolve, &fq, depth + 1)?;
             let a = if nested.align == 0 { 1 } else { nested.align };
             offset = align_up(offset, a);
@@ -421,17 +475,29 @@ fn add_float_field(
     Ok(())
 }
 
+/// If `field_name` on `owner_td` is a value-struct field, return its resolved `(TypeDesc, fq_name)`;
+/// otherwise `None` (primitive / reference field → ordinary slot). Avoids re-resolving `owner_td`
+/// by name and uses `field_index` instead of scanning `fields`.
+pub(crate) fn struct_field_target(
+    resolve: &TypeResolver, owner_td: &TypeDesc, field_name: &str,
+) -> Option<(Arc<TypeDesc>, String)> {
+    let f = match owner_td.field_index.get(field_name) {
+        Some(&slot) => owner_td.fields.get(slot)?,
+        None => owner_td.fields.iter().find(|f| &*f.name == field_name)?,
+    };
+    resolve_named(resolve, &owner_td.name, &f.type_tag)
+        .filter(|(t, _)| t.is_struct())
+}
+
 /// If `field_name` on class `owner_fq` is a value-struct field, return its fully-qualified
 /// struct type name; otherwise `None` (primitive / reference field → ordinary slot). Used by
-/// reflection to decide between the object-inline byte path and the plain-slot path.
+/// reflection tests to decide between the object-inline byte path and the plain-slot path.
+#[cfg(test)]
 pub(crate) fn struct_field_fq(
     resolve: &TypeResolver, owner_fq: &str, field_name: &str,
 ) -> Option<String> {
     let td = resolve(owner_fq)?;
-    let f = td.fields.iter().find(|f| &*f.name == field_name)?;
-    resolve_named(resolve, owner_fq, &f.type_tag)
-        .filter(|(t, _)| t.is_struct())
-        .map(|(_, fq)| fq)
+    struct_field_target(resolve, &td, field_name).map(|(_, fq)| fq)
 }
 
 /// Resolve a field's declared type name to `(TypeDesc, fully-qualified name)`. Tries the
@@ -441,6 +507,10 @@ pub(crate) fn struct_field_fq(
 fn resolve_named(
     resolve: &TypeResolver, current_type_fq: &str, name: &str,
 ) -> Option<(Arc<TypeDesc>, String)> {
+    let c = canon(name);
+    if is_prim(c) || matches!(c, "str" | "string" | "object") {
+        return None;
+    }
     if let Some(td) = resolve(name) {
         return Some((td, name.to_string()));
     }

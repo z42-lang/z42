@@ -320,7 +320,7 @@ JsonValue _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) 
                 int idx = idxs[li];
                 _CorpusCase c = sel[idx];
                 if (ok[li]) {
-                    entries[idx] = _bundleCaseJson(c.name, _bundleSafeName(c.name) + ".zpkg", null, null, _caseRequires(c));
+                    entries[idx] = _bundleCaseJson(c.name, _bundleSafeName(c.name) + ".zbin", null, null, _caseRequires(c));
                 } else {
                     failed = true;
                     anyLibFail = true;

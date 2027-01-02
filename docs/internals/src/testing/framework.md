@@ -81,7 +81,7 @@ flowchart LR
 
 | 能力 | API | 作用 |
 |---|---|---|
-| 并入 | `Std.Runtime.ModuleLoader.Load(path)`（`__load_module`） | 把 `.zbc` / `.zpkg` 并入活 VM，函数与类型可反射、可调用。按模块名幂等 |
+| 并入 | `Std.Runtime.ModuleLoader.Load(path)`（`__load_module`） | 把 `.zbc` / `.zbin` 并入活 VM，函数与类型可反射、可调用。按模块名幂等 |
 | 枚举 | `AssemblyLoadContext.Default().Load(path)` → `GetFunctions()` / `GetTypes()` | 包的反射视图 |
 | 调用 | `MethodInfo.Invoke(null, args)` | 无接收者调用；`args` 为空，或 `[Benchmark] f(Bencher b)` 时是 runner 建好的 `Bencher`（§3.2）。被调函数内抛出的异常按原类型透传 |
 | 隔离运行 | `Std.Runtime.ModuleLoader.RunIsolated(paths, entries, libsDir, jobs)`（`__run_goldens_isolated`） | 每个 golden 程序在**全新隔离 VM**（各自 VmContext：堆 + 静态字段 + 函数表）里跑，返回各自捕获的 stdout。`jobs<=0` = 按核数并行 |
@@ -236,7 +236,7 @@ stdout，再由 `BenchStats.parse` 解回结构。**改了 `printSummary` 的输
 
 runner 是库，**谁来驱动它**分两层：
 
-| | z42b（`z42.builder.zpkg`） | xtask |
+| | z42b（`z42.builder.zbin`） | xtask |
 |---|---|---|
 | 眼界 | **一个**目标（一个已编译产物、一个工程 `z42.toml`、或一份 bundle manifest） | 整个仓库的语料结构 |
 | 职责 | 编译 → 部署 → 运行这一份 | 发现 `src/tests/**` + `src/libraries/<lib>/tests/**`、编全量、分片、聚合、门禁 |

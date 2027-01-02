@@ -1,0 +1,315 @@
+namespace Z42.Package;
+
+using Std.Archive;
+using Std.Collections;
+using Std.Compression;
+using Std.Encoding;
+using Std.IO;
+using Std.Toml;
+using Z42.Project;
+using Z42.Binary;
+using Z42.Zbc;
+
+/// 本地分发包。只读清单列出的内容，不触发依赖下载或构建。
+public sealed class PackageArchive {
+    public DistributionManifest Manifest;
+    public string ManifestText;
+    internal List<string> Libraries = new List<string>();
+    private TarEntry[] _entries;
+
+    private PackageArchive(TarEntry[] entries) {
+        this._entries = entries;
+        var files = new Dictionary<string, TarEntry>();
+        var seen = new Dictionary<string, bool>();
+        foreach (var item in entries) {
+            CheckPath(item.Name);
+            string key = item.Name.ToLower();
+            if (seen.ContainsKey(key)) { throw new Exception("duplicate package file: " + item.Name); }
+            seen[key] = true;
+            files[item.Name] = item;
+        }
+        if (!files.ContainsKey("z42.toml")) { throw new Exception("missing root z42.toml"); }
+        this.ManifestText = Utf8.GetString(files["z42.toml"].Content);
+        this.Manifest = DistributionManifest.ParseText(this.ManifestText);
+        if (this.Manifest.Role != "library" && (entries.Length < 2 || seen.ContainsKey("manifest.toml"))) {
+            throw new Exception("expected system payload and one root z42.toml");
+        }
+        var wanted = _paths(this.Manifest);
+        var included = new Dictionary<string, bool>();
+        included["z42.toml"] = true;
+        foreach (string path in wanted) {
+            if (path.EndsWith("/")) {
+                bool found = false;
+                foreach (var item in entries) {
+                    if (item.Name.StartsWith(path)) { included[item.Name] = true; found = true; }
+                }
+                if (!found) { throw new Exception("empty resource directory: " + path); }
+            } else {
+                if (!files.ContainsKey(path)) { throw new Exception("missing package file: " + path); }
+                included[path] = true;
+            }
+        }
+        foreach (var item in entries) {
+            if (this.Manifest.Role == "library" && (!included.ContainsKey(item.Name) || item.Name.ToLower().EndsWith(".z42"))) {
+                throw new Exception("unsupported or undeclared package file: " + item.Name);
+            }
+            string parent = Path.GetDirectoryName(item.Name);
+            while (parent != "" && parent != ".") {
+                if (seen.ContainsKey(parent.ToLower())) { throw new Exception("file used as directory: " + parent); }
+                parent = Path.GetDirectoryName(parent);
+            }
+        }
+        this._validateManaged(this.Manifest, files);
+    }
+
+    internal static void CheckPath(string name) {
+        if (name == "" || name.StartsWith("/") || name.EndsWith("/") || name.Contains("//") || name.Contains("\\") || name.Contains(":")) {
+            throw new Exception("invalid package file: " + name);
+        }
+        foreach (string part in name.Split("/")) {
+            if (part.Trim() == "" || part.EndsWith(".") || part.EndsWith(" ")) {
+                throw new Exception("invalid package path: " + name);
+            }
+        }
+        for (int i = 0; i < name.Length; i++) {
+            if (name.CharAt(i) < ' ') { throw new Exception("control character in package path"); }
+        }
+    }
+
+    private static List<string> _paths(DistributionManifest m) {
+        var paths = new List<string>();
+        foreach (string p in m.Managed) { paths.Add(p); }
+        foreach (var group in m.Resources) { foreach (string p in group.Paths) { paths.Add(p); } }
+        foreach (var target in m.Native) { foreach (string p in target.Files) { paths.Add(p); } }
+        return paths;
+    }
+
+    private void _validateManaged(DistributionManifest m, Dictionary<string, TarEntry> files) {
+        var binaries = new List<string>();
+        foreach (string p in m.Managed) {
+            if (p.EndsWith(".zbc")) {
+                if (ZbcReader.Read(files[p].Content) == null) { throw new Exception("invalid bytecode: " + p); }
+            } else if (p.EndsWith(".zsym")) {
+                if (ZsymReader.Read(files[p].Content) == null) { throw new Exception("invalid symbols: " + p); }
+            } else { binaries.Add(p); }
+        }
+        foreach (string p in binaries) {
+            var info = ZpkgReader.Open(files[p].Content, p);
+            if (info == null || info.Name == "") { throw new Exception("invalid compiled package: " + p); }
+            if (!info.IsExe) { this.Libraries.Add(info.Name + ".zbin"); }
+            if (info.Packed) { continue; }
+            foreach (string rel in ZpkgReader.ReadIndexedZbcRels(info)) {
+                CheckPath(rel);
+                string member = Path.Join(Path.GetDirectoryName(p), rel);
+                if (!files.ContainsKey(member)) { throw new Exception("missing indexed member: " + member); }
+            }
+        }
+    }
+
+    internal static bool SymbolsMatch(ZpkgInfo info, byte[] data) {
+        var id = info.Section("BLID");
+        if (id == null || id.Size != 16 || id.Offset < 0 || id.Offset > info.Data.Length - 16) { return false; }
+        var debug = ZsymReader.Read(data);
+        if (debug == null || debug.BuildId.Length != 16) { return false; }
+        for (int i = 0; i < 16; i++) {
+            if (debug.BuildId[i] != info.Data[id.Offset + i]) { return false; }
+        }
+        return true;
+    }
+
+    // Pack only the selected release output. A workspace dist may contain unrelated projects.
+    private static PackageArchive _project(string path) {
+        var pm = ManifestLoader.Load(path);
+        if (pm.UnknownKeys.Length > 0) { throw new Exception(pm.UnknownKeys[0]); }
+        if (pm.Project.Kind != "lib" || pm.ExeCount != 0) { throw new Exception("expected a library project"); }
+        var project = TomlValue.Parse(File.ReadAllText(path));
+        TomlValue pkg = null;
+        if (!project.TryGet("package", ref pkg)) { pkg = TomlValue.OfTable(); }
+        if (pm.NativeCount != 0 && !pkg.ContainsKey("native")) {
+            throw new Exception("declare native distribution files in [package.native.<os-arch>]");
+        }
+        PackageArchive primary = null;
+        TomlValue managed = null;
+        if (!pkg.TryGet("managed", ref managed) || !managed.ContainsKey("files")) {
+            string prefix = "";
+            if (managed != null) {
+                if (managed.Count() != 1 || !managed.ContainsKey("to")) { throw new Exception("expected package.managed.to or files"); }
+                prefix = managed.Get("to").AsString();
+                if (!prefix.EndsWith("/")) { throw new Exception("package.managed.to requires a directory ending in /"); }
+                CheckPath(prefix.Substring(0, prefix.Length - 1));
+            }
+            primary = PackageArchive.Library(path, pm, prefix);
+            if (pkg.Count() == 0) { return primary; }
+            var defaults = TomlValue.Parse(primary.ManifestText).Get("package");
+            pkg.Set("managed", defaults.Get("managed"));
+        }
+        pkg.Set("name", TomlValue.OfString(pm.Project.Name));
+        pkg.Set("version", TomlValue.OfString(pm.Project.Version));
+        var root = TomlValue.OfTable();
+        root.Set("package", pkg);
+        return _collect(Path.GetDirectoryName(BuildLayout.Absolute(path)), "z42.toml", TomlValue.Stringify(root), true, primary);
+    }
+
+    /// Select the primary managed library only. Its dependencies are deployed separately.
+    public static PackageArchive Library(string path, ProjectManifest pm, string prefix = "") {
+        if (pm.Project.Kind != "lib" || pm.ExeCount != 0) { throw new Exception("expected a library project"); }
+        string name = pm.Project.Name;
+        CheckPath(name);
+        if (Path.GetFileName(name) != name) { throw new Exception("invalid project name"); }
+        string dir = Path.GetDirectoryName(BuildLayout.Absolute(path));
+        string dist = BuildLayout.Resolve(pm, dir, true).DistDir;
+        string binary = Path.Join(dist, name + ".zbin");
+        if (!File.Exists(binary)) { throw new Exception("missing release library, run z42 build --release first"); }
+        var entries = new List<TarEntry>();
+        var files = TomlValue.OfArray();
+        int total = 0;
+        byte[] bytes = _member(binary, prefix + name + ".zbin", entries, files, ref total);
+        var info = ZpkgReader.Open(bytes, binary);
+        if (info == null || info.IsExe || PkgKind.IsPluginPkg(info.PkgKind, info.PluginCaps)
+            || info.Name != name || info.Version != pm.Project.Version) {
+            throw new Exception("release library does not match project: " + binary);
+        }
+        if (!info.Packed) {
+            foreach (string rel in ZpkgReader.ReadIndexedZbcRels(info)) {
+                CheckPath(rel);
+                _member(Path.Join(dist, rel), prefix + rel, entries, files, ref total);
+            }
+        }
+        string symbols = Path.Join(dist, name + ".zsym");
+        if (File.Exists(symbols) && !SymbolsMatch(info, _member(symbols, prefix + name + ".zsym", entries, files, ref total))) {
+            throw new Exception("debug symbols do not match release library: " + symbols);
+        }
+        var root = TomlValue.OfTable();
+        var pkg = TomlValue.OfTable();
+        pkg.Set("name", TomlValue.OfString(name));
+        pkg.Set("version", TomlValue.OfString(pm.Project.Version));
+        root.Set("package", pkg);
+        var managed = TomlValue.OfTable();
+        managed.Set("files", files);
+        pkg.Set("managed", managed);
+        entries.Add(new TarEntry("z42.toml", Utf8.GetBytes(TomlValue.Stringify(root)), 420));
+        return new PackageArchive(entries.ToArray());
+    }
+
+    private static byte[] _member(string path, string name, List<TarEntry> entries, TomlValue files, ref int total) {
+        if (File.GetSize(path) > 268435456 - total) { throw new Exception("package exceeds 256 MiB"); }
+        byte[] data = File.ReadAllBytes(path);
+        total += data.Length;
+        entries.Add(new TarEntry(name, data, 420));
+        files.Add(TomlValue.OfString(name));
+        return data;
+    }
+
+    /// 从根目录收集显式声明的文件。排序和固定权限使同一输入的归档稳定。
+    public static PackageArchive Collect(string root) {
+        if (File.Exists(root) && root.EndsWith(".toml")) { return _project(root); }
+        string input = File.Exists(Path.Join(root, "z42.toml")) ? "z42.toml" : "manifest.toml";
+        string text = File.ReadAllText(Path.Join(root, input));
+        if (input == "z42.toml" && TomlValue.Parse(text).ContainsKey("project")) { return _project(Path.Join(root, input)); }
+        return _collect(root, input, text, false, null);
+    }
+
+    private static PackageArchive _collect(string root, string input, string text, bool project, PackageArchive primary) {
+        var layout = new PackageLayout();
+        string normalized = layout.Normalize(text, project ? "" : root);
+        var m = DistributionManifest.ParseText(normalized);
+        byte[] manifest = Utf8.GetBytes(normalized);
+        var sources = new Dictionary<string, string>();
+        if (input != "z42.toml" && m.Role == "library") { throw new Exception("library requires z42.toml"); }
+        var names = new List<string>();
+        if (m.Role != "library") {
+            foreach (string sub in Directory.EnumerateRecursive(root)) {
+                if (sub != input && !Directory.Exists(Path.Join(root, sub))) { names.Add(sub.Replace("\\", "/")); }
+            }
+        }
+        var included = new HashSet<string>();
+        var entries = new List<TarEntry>();
+        entries.Add(new TarEntry("z42.toml", manifest, 420));
+        int total = manifest.Length;
+        if (primary != null) {
+            foreach (var entry in primary._entries) {
+                if (entry.Name == "z42.toml") { continue; }
+                included.Add(entry.Name);
+                entries.Add(entry);
+                total += entry.Content.Length;
+            }
+        }
+        foreach (string p in _paths(m)) {
+            if (included.Contains(p)) { continue; }
+            string source = layout.Source(p);
+            if (!p.EndsWith("/")) {
+                PackageLayout.Record(sources, p, source);
+                names.Add(p);
+                continue;
+            }
+            string dir = Path.Join(root, source);
+            foreach (string sub in Directory.EnumerateRecursive(dir)) {
+                if (Directory.Exists(Path.Join(dir, sub))) { continue; }
+                string suffix = sub.Replace("\\", "/");
+                PackageLayout.Record(sources, p + suffix, source + suffix);
+                names.Add(p + suffix);
+            }
+        }
+        names.Sort();
+        string last = "";
+        foreach (string name in names) {
+            if (name == last) { continue; }
+            CheckPath(name);
+            string path = Path.Join(root, m.Role == "library" ? sources[name] : name);
+            if (!File.Exists(path)) { throw new Exception("missing package file: " + name); }
+            if (File.GetSize(path) > 268435456 - total) { throw new Exception("package exceeds 256 MiB"); }
+            byte[] data = File.ReadAllBytes(path);
+            entries.Add(new TarEntry(name, data, 420));
+            total = total + data.Length;
+            last = name;
+        }
+        return new PackageArchive(entries.ToArray());
+    }
+
+    public byte[] Encode() {
+        byte[] tar = Tar.Write(this._entries);
+        if (tar.Length > 268435456) { throw new Exception("package exceeds 256 MiB"); }
+        return Zstd.Compress(tar);
+    }
+
+    public static PackageArchive Decode(byte[] data) {
+        if (data.Length < 4 || data[0] != 40 || data[1] != 181 || data[2] != 47 || data[3] != 253) {
+            throw new Exception("expected a Zstandard distribution archive");
+        }
+        using (Stream stream = Zstd.WrapRead(new MemoryStream(data))) {
+            return new PackageArchive(Tar.Read(stream.ReadAllBytes(268435456)));
+        }
+    }
+
+    public void ExtractComponent(string destination, string role) {
+        if (role == "library" || this.Manifest.Role != role) { throw new Exception("expected component role " + role); }
+        this._extract(destination, role);
+    }
+
+    /// 只发布到新目录。失败时保留调用前已有的数据。
+    public void Extract(string destination) { this._extract(destination, ""); }
+
+    private void _extract(string destination, string role) {
+        if (Directory.Exists(destination) || File.Exists(destination)) {
+            throw new Exception("destination already exists: " + destination);
+        }
+        string stage = destination + ".stage-" + Guid.NewGuid().ToString();
+        Directory.Create(stage);
+        try {
+            foreach (var item in this._entries) {
+                string name = item.Name;
+                if (role != "" && name == "z42.toml") {
+                    if (role == "editor") { continue; }
+                    name = "manifest.toml";
+                }
+                string path = Path.Join(stage, name);
+                Directory.Create(Path.GetDirectoryName(path));
+                File.WriteAllBytes(path, item.Content);
+                if ((item.Mode & 73) != 0) { File.MakeExecutable(path); }
+            }
+            File.Move(stage, destination);
+        } finally {
+            if (Directory.Exists(stage)) { Directory.Delete(stage, true); }
+        }
+    }
+}

@@ -4,7 +4,7 @@ using Z42.Build;
 public class Hook : BuildHooks {
     public override void BeforeCompile(IPipelineContext ctx) {
         foreach (string dependency in ctx.Inputs.Deps) {
-            if (Path.GetFileName(dependency) == "probe.other.zpkg") {
+            if (Path.GetFileName(dependency) == "probe.other.zbin") {
                 throw new Exception("unrelated member leaked into hook inputs");
             }
         }

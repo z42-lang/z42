@@ -13,7 +13,7 @@
 
 use crate::zpkg::index::type_param_markers::{self, Marker};
 use crate::exec::ops::object::static_defaults::zero_value_for_type;
-use crate::object::{ReflectedTypeKey, TypeArgs, TypeDesc};
+use crate::object::{MtaForwardShape, MtaForwardStep, ReflectedTypeKey, TypeArgs, TypeDesc};
 use crate::object::Value;
 use crate::vm::VmContext;
 use std::borrow::Cow;
@@ -42,11 +42,10 @@ pub fn class_default_value(ctx: &VmContext, recv: &Value, index: usize, owner: O
 #[inline]
 fn eval_forward_step<'a>(
     ctx: &VmContext,
-    step: &'static crate::object::MtaForwardStep,
+    step: &'static MtaForwardStep,
     caller_mta: &'a [Arc<str>],
     recv0: Option<&Value>,
 ) -> Cow<'a, str> {
-    use crate::object::MtaForwardStep;
     match step {
         MtaForwardStep::Literal(arc) => Cow::Borrowed(arc.as_ref()),
         MtaForwardStep::Method { index, raw } => caller_mta
@@ -59,29 +58,30 @@ fn eval_forward_step<'a>(
     }
 }
 
-fn eval_forward_plan(
-    ctx: &VmContext,
-    steps: &'static [crate::object::MtaForwardStep],
-    caller_mta: &[Arc<str>],
-    recv0: Option<&Value>,
-) -> &'static [Arc<str>] {
-    if steps.len() <= 4 {
-        let mut buf: [Cow<'_, str>; 4] = [
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-        ];
-        for (slot, step) in buf.iter_mut().zip(steps.iter()) {
-            *slot = eval_forward_step(ctx, step, caller_mta, recv0);
+#[inline]
+fn resolve_plan(
+    ctx: &VmContext, plan: &'static [MtaForwardStep], caller_mta: &[Arc<str>], recv0: Option<&Value>,
+) -> TypeArgs {
+    intern_resolved(plan, |step| eval_forward_step(ctx, step, caller_mta, recv0))
+}
+
+/// Resolve call or object arguments in order, borrowing unchanged names until interning.
+#[inline]
+fn intern_resolved<'s, 'a, T>(
+    items: &'s [T], resolve: impl Fn(&'s T) -> Cow<'a, str>,
+) -> TypeArgs {
+    if let [item] = items {
+        return TypeArgs::intern_strs(&[resolve(item)]);
+    }
+    if items.len() <= 4 {
+        let mut buf = [const { Cow::Borrowed("") }; 4];
+        for (slot, item) in buf.iter_mut().zip(items) {
+            *slot = resolve(item);
         }
-        TypeArgs::intern_strs(&buf[..steps.len()]).as_arc_slice()
+        TypeArgs::intern_strs(&buf[..items.len()])
     } else {
-        let resolved: Vec<Cow<'_, str>> = steps
-            .iter()
-            .map(|step| eval_forward_step(ctx, step, caller_mta, recv0))
-            .collect();
-        TypeArgs::intern_strs(&resolved).as_arc_slice()
+        let resolved: Vec<_> = items.iter().map(resolve).collect();
+        TypeArgs::intern_strs(&resolved)
     }
 }
 
@@ -94,17 +94,14 @@ pub(crate) fn bind_forwarded_mta_slice<'a>(
     caller_mta: &'a [Arc<str>],
     recv0: Option<&Value>,
 ) -> &'a [Arc<str>] {
-    use crate::object::{MtaForwardShape, MtaForwardStep};
     if site_mta.is_empty() {
         return &[];
     }
-    let open_ta = TypeArgs::lookup_open_tls(site_mta.as_ptr(), site_mta.len()).or_else(|| {
-        if !site_mta.iter().any(|s| type_param_markers::has_markers(s)) {
-            None
-        } else {
-            TypeArgs::lookup_open_slow(site_mta.as_ptr(), site_mta.len())
-        }
-    });
+    let open_ta = match TypeArgs::lookup_open_tls(site_mta.as_ptr(), site_mta.len()) {
+        Some(ta) => Some(ta),
+        None if !site_mta.iter().any(|s| type_param_markers::has_markers(s)) => return site_mta,
+        None => TypeArgs::lookup_open_slow(site_mta.as_ptr(), site_mta.len()),
+    };
     if let Some(ta) = open_ta {
         match ta.forward_shape() {
             MtaForwardShape::Closed => return ta.as_arc_slice(),
@@ -132,28 +129,11 @@ pub(crate) fn bind_forwarded_mta_slice<'a>(
             _ => {}
         }
         if let Some(plan) = ta.forward_plan() {
-            return eval_forward_plan(ctx, plan, caller_mta, recv0);
+            return resolve_plan(ctx, plan, caller_mta, recv0).as_arc_slice();
         }
-    }
-    if !site_mta.iter().any(|s| type_param_markers::has_markers(s)) {
-        return site_mta;
     }
     let env = TypeParamEnv::new(caller_mta, recv0);
-    if site_mta.len() <= 4 {
-        let mut buf: [Cow<'_, str>; 4] = [
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
-        ];
-        for (slot, s) in buf.iter_mut().zip(site_mta.iter()) {
-            *slot = env.substituted(ctx, s);
-        }
-        TypeArgs::intern_strs(&buf[..site_mta.len()]).as_arc_slice()
-    } else {
-        let resolved: Vec<Cow<'_, str>> = site_mta.iter().map(|s| env.substituted(ctx, s)).collect();
-        TypeArgs::intern_strs(&resolved).as_arc_slice()
-    }
+    intern_resolved(site_mta, |s| env.substituted(ctx, s)).as_arc_slice()
 }
 
 #[derive(Clone, Copy)]
@@ -181,15 +161,7 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
         }
     }
 
-    /// `name` with every bound marker replaced by its argument — the spelling `ObjNew` records
-    /// for an instantiation written with concrete arguments.
-    pub fn substitute(&self, ctx: &VmContext, name: &str) -> String {
-        self.substituted(ctx, name).into_owned()
-    }
-
-    /// [`Self::substitute`] keeping what it can: nothing is copied that the activation already
-    /// spells out. A name no marker changes is borrowed, and a name that is one whole marker
-    /// (`o is T`) is the argument itself.
+    /// Replace bound markers while borrowing unchanged names and whole method arguments.
     pub(crate) fn substituted<'s>(&self, ctx: &VmContext, name: &'s str) -> Cow<'s, str>
     where
         'm: 's,
@@ -200,12 +172,7 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
     /// Materialize a type with any activation-local markers in its name resolved.
     pub fn reflect_type(&self, ctx: &VmContext, name: &str, args: &[Arc<str>]) -> Value {
         let name = self.substituted(ctx, name);
-        if args.is_empty() {
-            (ctx.core().object_protocol().make_constructed_type)(ctx, &name, &[])
-        } else {
-            let owned: Vec<String> = args.iter().map(|s| s.as_ref().to_owned()).collect();
-            (ctx.core().object_protocol().make_constructed_type)(ctx, &name, &owned)
-        }
+        (ctx.core().object_protocol().make_constructed_type)(ctx, &name, args)
     }
 
     /// A type-test target (`is` / `as` / cast / `catch`) with its markers substituted. A target
@@ -311,41 +278,34 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
     /// markers (`new List<T>()` in a shared body), else substituted and interned.
     #[inline]
     pub fn instantiate(&self, ctx: &VmContext, site: TypeArgs) -> TypeArgs {
-        if !site.has_markers() {
+        let Some(plan) = site.forward_plan() else {
             return site;
-        }
-        self.instantiate_slow(ctx, site)
+        };
+        self.instantiate_slow(ctx, site, plan)
     }
 
     #[inline(never)]
-    fn instantiate_slow(&self, ctx: &VmContext, site: TypeArgs) -> TypeArgs {
-        if let Some(own) = self.receivers_own_args(site) {
+    fn instantiate_slow(&self, ctx: &VmContext, site: TypeArgs, plan: &'static [MtaForwardStep]) -> TypeArgs {
+        if let Some(own) = self.receivers_own_args(site, plan) {
             return own;
         }
-        let args: Vec<String> = site.iter().map(|a| self.substitute(ctx, a)).collect();
-        TypeArgs::intern(&args)
+        resolve_plan(ctx, plan, self.method_args, self.this)
     }
 
     /// The common shape — `new Node<T>()` / `new ListEnumerator<T>(this)` inside `Owner<T>`'s
     /// own body: the site's arguments are exactly the receiver's class parameters in order, and
     /// the receiver is an `Owner` itself (not a subclass, whose parameters are its own). Then
     /// the receiver's interned arguments *are* the answer — no walk, no formatting, no lookup.
-    fn receivers_own_args(&self, site: TypeArgs) -> Option<TypeArgs> {
+    fn receivers_own_args(&self, site: TypeArgs, plan: &[MtaForwardStep]) -> Option<TypeArgs> {
+        if !matches!(site.forward_shape(), MtaForwardShape::DirectClass { start: 0, .. }) {
+            return None;
+        }
+        let MtaForwardStep::Class { owner, .. } = plan.first()? else { return None };
         let Some(Value::Object(rc)) = self.this else { return None };
         let obj = rc.borrow();
         let own = obj.type_args_handle();
-        if own.len() != site.len() {
-            return None;
-        }
-        let name: &str = &obj.type_desc.name;
-        let erased = name.split('<').next().unwrap_or(name);
-        for (i, a) in site.iter().enumerate() {
-            match type_param_markers::parse_marker(a) {
-                Some((Marker::Class { index, owner }, len)) if len == a.len() && index == i && owner == erased => {}
-                _ => return None,
-            }
-        }
-        Some(own)
+        let erased = crate::zpkg::index::type_names::erased(&obj.type_desc.name);
+        (own.len() == plan.len() && erased == &**owner).then_some(own)
     }
 }
 

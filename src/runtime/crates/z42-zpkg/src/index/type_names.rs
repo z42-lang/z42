@@ -72,29 +72,23 @@ fn strip(full: &str, drop_outer: bool) -> String {
     match args {
         None => b.to_string(),
         Some(a) => {
-            let parts: Vec<String> = split_top_commas(a).iter().map(|x| strip(x.trim(), drop_outer)).collect();
+            let parts: Vec<String> = split_top_commas(a).map(|x| strip(x.trim(), drop_outer)).collect();
             format!("{}<{}>", b, parts.join(","))
         }
     }
 }
 
-fn split_top_commas(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
+fn split_top_commas(s: &str) -> impl Iterator<Item = &str> {
     let mut depth: i32 = 0;
-    let mut start = 0usize;
-    for (i, c) in s.char_indices() {
+    s.split(move |c| {
         match c {
             '<' | '[' => depth += 1,
             '>' | ']' => depth -= 1,
-            ',' if depth == 0 => {
-                out.push(&s[start..i]);
-                start = i + 1;
-            }
+            ',' if depth == 0 => return true,
             _ => {}
         }
-    }
-    out.push(&s[start..]);
-    out
+        false
+    })
 }
 
 // ── 构造类型的规范拼写 ─────────────────────────────────────────────────────────
@@ -228,6 +222,20 @@ enum Spelling {
     Display,
 }
 
+/// 将不含外层尖括号的类型实参列表按身份名规则追加到已有缓冲区。
+pub fn append_canonical_args(args: &str, out: &mut String) {
+    write_args(args, Spelling::Arg, out);
+}
+
+fn write_args(args: &str, sp: Spelling, out: &mut String) {
+    for (i, arg) in split_top_commas(args).enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_name(arg, sp, out);
+    }
+}
+
 fn write_name(name: &str, sp: Spelling, out: &mut String) {
     let name = name.trim();
     let inner_sp = if sp == Spelling::Display { Spelling::Display } else { Spelling::Arg };
@@ -245,12 +253,7 @@ fn write_name(name: &str, sp: Spelling, out: &mut String) {
         if lt > 0 && name.ends_with('>') {
             out.push_str(name[..lt].trim());
             out.push('<');
-            for (i, a) in split_top_commas(&name[lt + 1..name.len() - 1]).iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_name(a, inner_sp, out);
-            }
+            write_args(&name[lt + 1..name.len() - 1], inner_sp, out);
             out.push('>');
             return;
         }

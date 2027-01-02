@@ -80,7 +80,7 @@ demo.lint/
 |---|---|---|
 | 何时加载 | 编译目标代码时解析符号（插件包读头分流进工具链） | **加载进工具链、构建期执行** |
 | 进不进产物 | 进（插件包例外：分流后不链入） | **不进** |
-| `path = "..."` | 支持，z42c 代为构建整个闭包；`.zpkg` 文件 = 现成产物直连（读头分流） | 只支持指工程目录（代建**那一个工程**） |
+| `path = "..."` | 支持，z42c 代为构建整个闭包；`.zbin` 文件 = 现成产物直连（读头分流） | 只支持指工程目录（代建**那一个工程**） |
 
 **一个段覆盖三类**：z42c 从 `[plugins]` 列出的每个 zpkg 里同时寻找 `: Analyzer`、
 `: Generator`、`: ModuleGenerator` 的类型；z42b 反射出全部继承 `: BuildHooks` 的具体类。条目里
@@ -92,12 +92,12 @@ demo.lint/
 [plugins]
 "demo.hook"         = { include = ["hooks/**/*.z42"], exclude = ["hooks/skip/**"] }   # 源集（推荐，对齐 [tests]）
 "demo.gen"          = { path = "../gen" }     # 按工程路径：代建该工程，取其 dist
-# 已删除（写了按清单错误报）：按名 "x" = "0.1.0" / .zpkg 路径 { path = "../x.zpkg" } → 改写 [dependencies]
+# 已删除（写了按清单错误报）：按名 "x" = "0.1.0" / .zbin 路径 { path = "../x.zbin" } → 改写 [dependencies]
 # 已删除：{ path = "hooks/hook.z42" }（单文件）/ { path = "hooks/" }（无清单目录）→ 改写源集条目
 ```
 
 **引用现成产物 → `[dependencies]`**：独立分发的插件 zpkg（CI 产物、发布件）在 `[dependencies]`
-里按名或 `.zpkg` path 声明——工具链读 zpkg 头自述的包类型自动分流：插件包加载进工具链进程、
+里按名或 `.zbin` path 声明——工具链读 zpkg 头自述的包类型自动分流：插件包加载进工具链进程、
 不链入产物；按名解析走**插件目录**（`Z42_PLUGINS` / SDK 的 `<sdk>/plugins`，与依赖目录刻意分开：
 那里是运行期解析域，插件混进去会污染它）。产物字节变了消费方照样重编（指纹含该 zpkg 内容）。
 
@@ -371,8 +371,8 @@ kind    = "plugin"
 
 ```toml
 [dependencies]
-"z42.cli.help" = { path = "tooling/z42.cli.help.zpkg" }
-"demo.tools" = { path = "tooling/demo.tools.zpkg" }
+"z42.cli.help" = { path = "tooling/z42.cli.help.zbin" }
+"demo.tools" = { path = "tooling/demo.tools.zbin" }
 ```
 
 `z42.cli.help` 可读取目标 `z42.cli.help` 的组。若 `demo.tools` 有多个生成器，各自以插件约定的 ID 读取，

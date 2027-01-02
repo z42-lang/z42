@@ -1,0 +1,6 @@
+[package]
+name = "bad"
+version = "1.0.0"
+
+[package.managed]
+files = ["../graphics.zbin"]

@@ -96,9 +96,9 @@ version = "0.1.0"
 
 | kind | 产物（相对 `output_dir`，使用默认 `dist_dir`） | 说明 |
 |------|------|------|
-| `exe` | `dist/<name>.zpkg`（带入口） | 可执行程序；用到的依赖随产物部署 |
-| `lib` | `dist/<name>.zpkg` | 类库，由最终 exe 决定怎么部署 |
-| `plugin` | `dist/<name>.zpkg` | 插件（analyzer / generator / hook）：只加载进工具链进程（z42c / z42b）运行，永不链入运行期产物；被其它工程通过 [`[plugins]`](project-extensions.md#plugins--加载进工具链进程运行不链入产物) 引用，见 [compile-time-extensions.md](compile-time-extensions.md) |
+| `exe` | `dist/<name>.zbin`（带入口） | 可执行程序；用到的依赖随产物部署 |
+| `lib` | `dist/<name>.zbin` | 类库。桌面端 [`z42 publish`](cli-z42.md#z42-publish-options-manifest) 将主库发布为 `<name>.zbin`，供其他工程直接引用 |
+| `plugin` | `dist/<name>.zbin` | 插件（analyzer / generator / hook）：只加载进工具链进程（z42c / z42b）运行，永不链入运行期产物；被其它工程通过 [`[plugins]`](project-extensions.md#plugins--加载进工具链进程运行不链入产物) 引用，见 [compile-time-extensions.md](compile-time-extensions.md) |
 
 packed / indexed 两种布局由 `pack` 决定，见 [L3 — 构建产物配置](#l3--构建产物配置)。
 
@@ -123,6 +123,14 @@ include = ["src/farewell.z42"]
 `z42 build` 构建所有目标，`z42 run --bin greet` 选择要执行的目标。运行单个源文件可用 `z42 run hello.z42`。 [运行命令](cli-z42.md)
 
 ---
+
+### 库分发配置
+
+`z42 package pack` 使用工程的名称与版本。默认选择本库的 Release 文件，可用
+`[package.managed]` 的 `to = "lib/"` 设置整组文件的包内目录，或用 `files` 替换默认文件列表。分发时另选的原生文件写在
+`[package.native.<os-arch>]`，资源组写在 `[package.resources]`，源码地址写在 `[package.source]`。
+工程的 `[dependencies]` 和构建用的 `[native.<名称>]` 留在工程中。
+路径配置参见[打包与解包](cli-z42.md#z42-package-packinspectunpack)。
 
 ## L2 — 源文件配置
 
@@ -230,22 +238,22 @@ incremental = true     # 启用增量编译，默认 true
 **`pack`（packed / indexed 布局）**：`[project].pack` 显式值优先；未写时按 profile 取默认——
 `debug` → `false`（indexed），`release` → `true`（packed）。`pack` 只能写在 `[project]`。
 
-**strip（剥离调试信息）**：没有独立的键或 CLI flag，**strip ≡ `--release`**。strip 时主 `<name>.zpkg` 不含 DBUG body，配套产出 `<name>.zsym` sidecar（zpkg 0.4 `SymOnly` flag，含 MDBG + BLID）。runtime 加载主 zpkg 后自动探测同目录 sidecar 并按 build_id 配对合并，缺失或不匹配时静默退化（trace 维持函数名 + 签名）。
+**strip（剥离调试信息）**：没有独立的键或 CLI flag，**strip ≡ `--release`**。strip 时主 `<name>.zbin` 不含 DBUG body，配套产出 `<name>.zsym` sidecar（zpkg 0.4 `SymOnly` flag，含 MDBG + BLID）。runtime 加载主 zpkg 后自动探测同目录 sidecar 并按 build_id 配对合并，缺失或不匹配时静默退化（trace 维持函数名 + 签名）。
 
 **产物输出**
 
 下表中的路径相对 `output_dir`，假设未单独配置 `dist_dir` 和 `cache_dir`。
 独立工程默认使用工程根目录下的 `artifacts/<profile>/`。例如，`z42 build` 将包写到
-`artifacts/debug/dist/<name>.zpkg`，缓存写到 `artifacts/debug/.cache/`。
+`artifacts/debug/dist/<name>.zbin`，缓存写到 `artifacts/debug/.cache/`。
 `z42 build --release` 将包和调试符号写到 `artifacts/release/dist/`。
 工作区成员默认使用工作区根目录下的[集中产物目录](workspace-manifest.md#l65-workspacebuild-集中产物)。
 
 | pack 值 | strip（`--release`） | 产物 | 说明 |
 |---------|---------|------|------|
-| `false` | `false` | `dist/<name>.zpkg`（indexed 主文件）+ `dist/<rel>.zbc` 散装 + `.cache/` | 开发态（debug 默认），DBUG 内嵌散装 zbc；未变文件 zbc 字节稳定 → 最小 patch |
+| `false` | `false` | `dist/<name>.zbin`（indexed 主文件）+ `dist/<rel>.zbc` 散装 + `.cache/` | 开发态（debug 默认），DBUG 内嵌散装 zbc；未变文件 zbc 字节稳定 → 最小 patch |
 | `false` | `true`  | ——（构建报错）| indexed 为开发态，与 `--release` strip 不兼容 |
-| `true`  | `false` | `dist/<name>.zpkg` (packed)                  | 发布态，DBUG 内嵌（便于现场 debug）|
-| `true`  | `true`  | `dist/<name>.zpkg` + `dist/<name>.zsym`      | 发布态，最小体积，离线可符号化 |
+| `true`  | `false` | `dist/<name>.zbin` (packed)                  | 发布态，DBUG 内嵌（便于现场 debug）|
+| `true`  | `true`  | `dist/<name>.zbin` + `dist/<name>.zsym`      | 发布态，最小体积，离线可符号化 |
 
 > **flat workspace 一律 packed**：`z42c build --workspace --output-dir <dir>` 让全部成员共用一个 dist，
 > indexed 的散装 `<rel>.zbc` 会在成员之间按同名相对路径互相覆盖。所以这种构建下成员**总是** packed

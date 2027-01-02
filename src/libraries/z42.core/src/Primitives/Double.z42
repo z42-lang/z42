@@ -1,8 +1,8 @@
 namespace Std;
 using Std.Buffers;
 
-/// 内置 `double` 类型（64 位 IEEE-754 浮点）的包装结构体，实现 IComparable / IEquatable / INumber。
-public struct Double : IComparable, IEquatable, INumber {
+/// 内置 `double`（64 位 IEEE-754 浮点）包装结构体，实现 IFloatingPoint。
+public struct Double : IComparable, IEquatable, IFloatingPoint {
     /// 最大有限值。
     public static double MaxValue = 1.7976931348623157E+308;
     /// 最小有限值。
@@ -76,6 +76,10 @@ public struct Double : IComparable, IEquatable, INumber {
     public static double op_Divide(double a, double b)   { return a / b; }
     /// 取模。
     public static double op_Modulo(double a, double b)   { return a % b; }
+    /// 加法单位元（0.0）。
+    public static double Zero()                          { return 0.0; }
+    /// 乘法单位元（1.0）。
+    public static double One()                           { return 1.0; }
 
     /// 将只读字符视图解析为 Double，解析失败时抛出异常。
     public static double ParseSpan(ReadOnlySpan<char> s) {

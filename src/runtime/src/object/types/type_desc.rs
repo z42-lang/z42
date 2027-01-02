@@ -172,6 +172,10 @@ pub struct TypeDescCold {
     /// hand it to every blob it allocates without recomputing. `None` for
     /// non-struct types and structs whose module predates the block.
     pub struct_layout: Option<std::sync::Arc<StructTypeLayout>>,
+    /// Lazily-computed and three-layer-validated named field layout for boxed `FieldGet`,
+    /// reflection `FieldInfo.GetValue`/`SetValue`, and `ValueType.Equals`.
+    pub(crate) named_struct_layout:
+        std::sync::OnceLock<crate::object::named_struct_layout::ComputedLayout>,
     /// Context-free top-level float byte ranges for `Value::BoxedStruct` equality when
     /// `StructTypeLayout::float_field_ranges` (recursive, loader-populated) is still cold.
     pub top_float_field_ranges: std::sync::OnceLock<Box<[std::ops::Range<usize>]>>,
@@ -455,8 +459,14 @@ impl TypeDesc {
                 && layout.fields.iter().all(|field| field.kind == 3 && field.size == 0)
                 // Public union declarations carry cases, not instance fields. Their
                 // storage belongs to a separate descriptor, never a zero-width slot.
-                && !self.custom_attributes().iter().any(|attr| attr.type_name == "$UnionCases")
+                && !self.is_union()
         })
+    }
+
+    /// Whether this type was declared as a `union` (`Type.IsUnion`).
+    #[inline]
+    pub(crate) fn is_union(&self) -> bool {
+        self.custom_attributes().iter().any(|attr| attr.type_name == "$UnionCases")
     }
 
     /// add-enum-type-metadata: whether this type is an enum (Type.IsEnum).

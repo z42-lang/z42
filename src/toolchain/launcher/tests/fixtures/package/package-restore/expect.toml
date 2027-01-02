@@ -1,0 +1,110 @@
+desc = "按 zbin 依赖恢复传递资源并规范打包路径，选择完整的目标 Native 文件组并保护用户修改"
+tags = ["launcher"]
+
+[[step]]
+args = ["package", "pack", "leafsrc/z42.toml", "-o", "missing.zpkg"]
+exit = 1
+stderr_contains = ["missing release library"]
+absent = ["missing.zpkg"]
+
+[[step]]
+args = ["publish", "leafsrc/z42.toml", "--no-build", "-o", "vendor"]
+exit = 1
+stderr_contains = ["missing release library"]
+absent = ["vendor"]
+
+[[step]]
+args = ["publish", "leafsrc/z42.toml", "--self-contained", "-o", "vendor"]
+exit = 2
+stderr_contains = ["require an executable"]
+absent = ["vendor"]
+
+[[step]]
+args = ["publish", "leafsrc/z42.toml", "-o", "vendor"]
+exit = 0
+exists = ["vendor/ncleaf.zbin", "vendor/ncleaf.zsym"]
+absent = ["vendor/ncleaf.zpkg", "vendor/z42.toml", "vendor/lib.z42"]
+same_bytes = [["vendor/ncleaf.zbin", "leafsrc/artifacts/release/dist/ncleaf.zbin"]]
+
+[[step]]
+args = ["publish", "leafsrc/z42.toml", "--no-build", "-o", "vendor"]
+exit = 0
+
+[[step]]
+args = ["run", "direct/z42.toml"]
+exit = 0
+stdout_equals = "leaf"
+
+[[step]]
+args = ["package", "pack", "leafsrc/z42.toml", "-o", "leafsrc/artifacts/release/dist/ncleaf.zbin", "--replace"]
+exit = 1
+stderr_contains = ["expected a Zstandard distribution archive"]
+
+[[step]]
+args = ["package", "pack", "leafsrc/z42.toml", "-o", "library.zpkg"]
+exit = 0
+
+[[step]]
+args = ["package", "inspect", "library.zpkg"]
+exit = 0
+stdout_equals = "library ncleaf 0.1.0"
+
+[[step]]
+args = ["package", "unpack", "library.zpkg", "-o", "unpacked"]
+exit = 0
+exists = ["unpacked/z42.toml", "unpacked/ncleaf.zsym"]
+absent = ["unpacked/lib.z42", "unpacked/ncleaf.zpkg"]
+same_bytes = [["unpacked/ncleaf.zbin", "leafsrc/artifacts/release/dist/ncleaf.zbin"]]
+
+[[step]]
+args = ["package", "inspect", "library.zpkg", "--verbose"]
+exit = 0
+stdout_contains = ["library ncleaf 0.1.0", " bytes", "ncleaf.zbin", "ncleaf.zsym"]
+
+[[step]]
+args = ["publish", "middle/z42.toml", "-o", "middle-out"]
+exit = 0
+exists = ["middle-out/ncmid.zbin"]
+
+[[step]]
+args = ["package", "pack", "middle/z42.toml", "-o", "bridge.zpkg"]
+exit = 0
+
+[[step]]
+args = ["package", "inspect", "bridge.zpkg", "--verbose"]
+exit = 0
+stdout_contains = ["lib/ncmid.zbin", "lib/ncmid.zsym", "package.managed", "package.resources", "meta/readme.txt"]
+
+[[step]]
+args = ["run", "restore.z42", "--", "{sdk}/z42{exe}"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+stdout_contains = ["package restore passed"]
+
+[[step]]
+args = ["run", "app/z42.toml"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+stdout_equals = "leaf"
+
+[[step]]
+tool = "copy"
+from = "leafsrc/lib.z42"
+to = "vendor/ncleaf.zbin"
+
+[[step]]
+args = ["publish", "leafsrc/z42.toml", "--no-build", "-o", "vendor"]
+exit = 1
+stderr_contains = ["preserved conflicting file"]
+same_bytes = [["leafsrc/lib.z42", "vendor/ncleaf.zbin"]]
+
+[[step]]
+tool = "copy"
+from = "{sdk}/libs/z42.core.zsym"
+to = "leafsrc/artifacts/release/dist/ncleaf.zsym"
+
+[[step]]
+args = ["package", "pack", "leafsrc/z42.toml", "-o", "wrong.zpkg"]
+exit = 1
+stderr_contains = ["debug symbols do not match release library"]
+absent = ["wrong.zpkg"]

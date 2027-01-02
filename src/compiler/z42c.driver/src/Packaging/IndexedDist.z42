@@ -3,7 +3,7 @@
 namespace Z42.Driver;
 
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Build;
 using Z42.IR;
 using Z42.Zbc;
@@ -58,11 +58,11 @@ byte[] _writeIndexedDist(string distDir, string cacheDir, string projectDir, str
     }
     hashes.Save();
     byte[] main = ZpkgIndexedWriter.WriteIndexedMain(z, zbcHashes, rels).ToBytes();
-    string output = Path.Join(distDir, z.Name + ".zpkg");
+    string output = Path.Join(distDir, z.Name + ".zbin");
     _cleanOrphanZbc(output, distDir, rels);
     DepScanCache.InvalidateOutput(output);
     File.WriteAllBytes(output, main);
-    BuildLog.Progress("wrote -> " + BuildLayout.Display(Path.Join(distDir, z.Name + ".zpkg")) + " (indexed, " + n.ToString() + " zbc)");
+    BuildLog.Progress("wrote -> " + BuildLayout.Display(Path.Join(distDir, z.Name + ".zbin")) + " (indexed, " + n.ToString() + " zbc)");
     return main;
 }
 

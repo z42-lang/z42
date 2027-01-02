@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # CI 专用 xtask 入口：`xtask <cmd> [args]` ≡ 本地 `./xtask`（apphost）的行为 —— 用仓库根 `.z42/` 这份 SDK 的
-# z42vm + libs 跑 artifacts/xtask/xtask.zpkg。由 ci-bootstrap / xtask-bootstrap-artifact 两个 action 在末尾加进
+# z42vm + libs 跑 artifacts/xtask/xtask.zbin。由 ci-bootstrap / xtask-bootstrap-artifact 两个 action 在末尾加进
 # $GITHUB_PATH，此后 workflow 的步骤里直接写 `xtask test ...`。
 #
-# `.z42/` 由 setup-z42-sdk 装（上一版 nightly，与本地 `scripts/install-z42.sh` 同位置同形态），xtask.zpkg 也是用
+# `.z42/` 由 setup-z42-sdk 装（上一版 nightly，与本地 `scripts/install-z42.sh` 同位置同形态），xtask.zbin 也是用
 # 这份 SDK 的 z42c 编的 ⇒ **编 xtask 与跑 xtask 是同一个工具链**，与本地一致。
 #
 # 与本地 apphost 逐项对齐：
@@ -17,26 +17,26 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 sdk="$root/.z42"
 vm="$sdk/bin/z42vm"
 [ -f "$vm.exe" ] && vm="$vm.exe"
-zpkg="$root/artifacts/xtask/xtask.zpkg"
+binary="$root/artifacts/xtask/xtask.zbin"
 
 [ -f "$vm" ] || { echo "::error::xtask shim: SDK not installed ($vm) — run the setup-z42-sdk / ci-bootstrap action first" >&2; exit 2; }
 case "$vm" in *.exe) ;; *) [ -x "$vm" ] || chmod +x "$vm" 2>/dev/null || true ;; esac
 
-if [ ! -f "$zpkg" ]; then
+if [ ! -f "$binary" ]; then
   z42c="$sdk/bin/z42c"
   [ -f "$z42c.exe" ] && z42c="$z42c.exe"
-  driver="$sdk/programs/z42c/z42c.driver.zpkg"
+  driver="$sdk/programs/z42c/z42c.driver.zbin"
   if [ -f "$z42c" ]; then
     case "$z42c" in *.exe) ;; *) [ -x "$z42c" ] || chmod +x "$z42c" 2>/dev/null || true ;; esac
     ( cd "$root" && env -u Z42_LIBS -u Z42_HOME -u Z42_PORTABLE_VM "$z42c" build scripts/xtask.z42.toml --release --no-incremental )
   elif [ -f "$driver" ]; then
     ( cd "$root" && Z42_HOME="$sdk" Z42_LIBS="$sdk/libs" "$vm" "$driver" --mode interp -- build scripts/xtask.z42.toml --release --no-incremental )
   else
-    echo "::error::xtask shim: xtask.zpkg missing ($zpkg) and no z42c compiler in $sdk" >&2
+    echo "::error::xtask shim: xtask.zbin missing ($binary) and no z42c compiler in $sdk" >&2
     exit 2
   fi
-  [ -f "$zpkg" ] || { echo "::error::xtask shim: failed to compile $zpkg" >&2; exit 2; }
+  [ -f "$binary" ] || { echo "::error::xtask shim: failed to compile $binary" >&2; exit 2; }
 fi
 
 export Z42_LIBS="${Z42_LIBS:-$sdk/libs}"
-exec "$vm" "$zpkg" -- "$@"
+exec "$vm" "$binary" -- "$@"

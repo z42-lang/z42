@@ -1,6 +1,6 @@
 # 跨包符号导入
 
-> 代码：`src/compiler/z42c.pipeline/src/Dependency/DepScan.z42`、`src/compiler/z42.package/src/Reconciliation/TsigReconcile.z42`、`src/compiler/z42c.symbols/src/Imports/ImportedSymbolLoader.z42`
+> 代码：`src/compiler/z42c.pipeline/src/Dependency/DepScan.z42`、`src/compiler/z42.binary/src/Reconciliation/TsigReconcile.z42`、`src/compiler/z42c.symbols/src/Imports/ImportedSymbolLoader.z42`
 
 ## 依赖扫描和元数据重建
 
@@ -37,6 +37,8 @@ packed 主包的 `TYPE` 在 `MODS` 内，indexed 主包的 `TYPE` 来自 `FILE` 
 公开或受保护的类字段从 TYPE 的联合存储名恢复声明类型，保留原存储名供布局使用。限定访问和派生类中的裸名访问都在绑定字段时确认定义方的布局并登记依赖。缺少该布局时报 `E0511`，宿主对象的其他成员仍可绑定。
 
 类属性的读取和赋值分别从 getter 与 setter 恢复签名依赖。接口属性沿用声明接口的访问器槽，包含从父接口继承的槽。宽联合 getter 使用调用方预留的返回槽，自动属性后备字段沿用内联布局。
+
+实例与静态 `readonly` 字段在 TYPE 的字段类型后缀中携带 `$Readonly` 标记；`TsigReconcile` 与 `ImportedSymbolLoader` 据此恢复 `FieldSymbol.IsReadonly`，使跨包写入触发 `E0415` 并允许下游 IR 优化将跨包 `field_get` 标为只读。无运行期槽位的类级非私有 `const` 字段通过类级 `$Const` 属性引用携带可见性、名字、声明类型与 `ConstBlob` 标量编码，导入时还原为 `IsConst` 与 `ConstVal`，直接参与消费包的常量求值、模式匹配与字面量内联。开启 `PureCall` 的包构建还对非虚具体函数按模块不动点在 SIGS 的属性列表中打上 `$PureIr` 与 `$SpeculatableIr` 摘要，导入后注入 `ImportedStaticPure` 与 `ImportedStaticSpeculatable` 供跨包纯调用消重和循环外提消费。
 
 ## 写出依赖声明
 

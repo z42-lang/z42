@@ -4,6 +4,6 @@ args = ["build", "--workspace"]
 exit = 0
 
 [run]
-target = "ws/artifacts/pdapp/debug/dist/pdapp.zpkg"
+target = "ws/artifacts/pdapp/debug/dist/pdapp.zbin"
 exit = 0
 stdout_equals = "7"

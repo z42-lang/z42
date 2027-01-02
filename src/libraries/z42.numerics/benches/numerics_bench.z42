@@ -1,6 +1,6 @@
 // Micro-benchmarks for z42.numerics hot paths — BigInt parse / multiply / modpow
 // (the RSA-adjacent kernel). Baseline data for the 0.4.x perf stream.
-// Run via `z42 xtask.zpkg bench stdlib z42.numerics`.
+// Run via `z42 xtask.zbin bench stdlib z42.numerics`.
 
 namespace Z42NumericsBench;
 

@@ -42,39 +42,41 @@ fn snapshot_struct_leaf(
     leaf: &named_struct_layout::FieldLeaf,
 ) -> Result<Value> {
     let resolve = |n: &str| ctx.loader().resolve_type(n);
-    let nested = named_struct_layout::compute(&resolve, &leaf.type_name)?;
+    let nested_td = resolve(&leaf.type_name)
+        .ok_or_else(|| anyhow::anyhow!("struct field reflection: unknown type `{}`", leaf.type_name))?;
+    let Some(nested) = named_struct_layout::validated(&nested_td, &resolve)? else {
+        bail!("missing nested layout for `{}`", leaf.type_name);
+    };
     if nested.ref_offsets.iter().any(|&nro| parent.ref_index(leaf.byte_off + nro).is_none()) {
         bail!("struct field reflection: nested ref leaf offset not in parent bitmap");
     }
-    let layout = resolve(&leaf.type_name).and_then(|td| td.struct_layout())
-        .ok_or_else(|| anyhow::anyhow!("missing nested layout for `{}`", leaf.type_name))?;
-    let (bytes, refs) = o.read_struct_blob(leaf.byte_off as usize, &layout);
-    box_struct_blob(ctx, &leaf.type_name, &bytes, &refs)
+    let Some(layout) = nested_td.struct_layout_ref() else {
+        bail!("missing nested layout for `{}`", leaf.type_name);
+    };
+    let (bytes, refs) = o.read_struct_blob(leaf.byte_off as usize, layout);
+    crate::object::box_struct(ctx.heap(), nested_td, &bytes, &refs)
 }
 
 /// Read a named field from an erased struct box. Reflection and FieldGet share
-/// layout validation and copy nested struct values into a fresh box.
+/// cached layout validation and copy nested struct values into a fresh box.
 pub(crate) fn boxed_struct_field_get(
     ctx: &VmContext, gc: &crate::object::ObjRef, name: &str,
 ) -> Result<Value> {
     use crate::object::prim_width;
-    let type_name = gc.type_desc().name.to_string();
+    let td = gc.type_desc();
     let resolve = |n: &str| ctx.loader().resolve_type(n);
-    let comp = named_struct_layout::compute(&resolve, &type_name)?;
-    if let Some(sl) = gc.type_desc().struct_layout() {
-        comp.validate_against(&sl, &type_name)?;
-    } else {
-        bail!("FieldInfo.GetValue: type `{type_name}` has no delivered struct layout");
-    }
+    let Some(comp) = named_struct_layout::validated(td, &resolve)? else {
+        bail!("FieldInfo.GetValue: type `{}` has no delivered struct layout", td.name);
+    };
     let leaf = comp.field(name).ok_or_else(|| {
-        anyhow::anyhow!("FieldInfo.GetValue: field `{name}` not present on `{type_name}`")
+        anyhow::anyhow!("FieldInfo.GetValue: field `{name}` not present on `{}`", td.name)
     })?;
     if crate::object::value::is_storage_name(&leaf.type_name) {
         bail!("FieldInfo.GetValue: union field reflection requires runtime type metadata");
     }
     if leaf.is_struct {
         let o = gc.borrow();
-        snapshot_struct_leaf(ctx, &o, &comp, leaf)
+        snapshot_struct_leaf(ctx, &o, comp, leaf)
     } else if leaf.is_ref {
         gc.borrow().struct_ref_leaf(leaf.byte_off)
     } else {
@@ -110,8 +112,25 @@ pub fn struct_field_get_val(
                     arr.struct_elem_prim(i, byte_off, prim_width(kind)?, kind)
                 }
             }
-            StructView::Inline { owner, offset, descriptor } =>
-                struct_field_get_val(ctx, &owner, inline_leaf_offset(offset, byte_off, kind, &descriptor)?, kind),
+            StructView::Inline { owner, offset, descriptor } => {
+                let eff = inline_leaf_offset(offset, byte_off, kind, &descriptor)?;
+                if let Value::Array(arr) = owner {
+                    let a = arr.borrow();
+                    let esz = a
+                        .struct_layout_ref()
+                        .map(|l| l.size)
+                        .filter(|&s| s > 0)
+                        .ok_or_else(|| anyhow::anyhow!("inline struct view array has no struct layout"))?;
+                    let i = eff as usize / esz;
+                    let sub_off = (eff as usize % esz) as u32;
+                    return if is_ref_tag(kind) {
+                        a.struct_elem_ref(i, sub_off)
+                    } else {
+                        a.struct_elem_prim(i, sub_off, prim_width(kind)?, kind)
+                    };
+                }
+                struct_field_get_val(ctx, &owner, eff, kind)
+            }
         },
         _ => {
             let (idx, fid) = as_struct_ref(base_val, "StructFieldGetPrim base")?;
@@ -145,8 +164,29 @@ pub fn struct_field_set_val(
         }
         Value::StructRefHeap { idx, frame_id } => match ctx.exec().struct_view(*idx, *frame_id)? {
             StructView::Element(e) => crate::object::store_struct_element_leaf(ctx.heap(), &e, byte_off, kind, v),
-            StructView::Inline { owner, offset, descriptor } =>
-                struct_field_set_val(ctx, &owner, inline_leaf_offset(offset, byte_off, kind, &descriptor)?, kind, v),
+            StructView::Inline { owner, offset, descriptor } => {
+                let eff = inline_leaf_offset(offset, byte_off, kind, &descriptor)?;
+                if let Value::Array(arr) = owner {
+                    let esz = arr
+                        .borrow()
+                        .struct_layout_ref()
+                        .map(|l| l.size)
+                        .filter(|&s| s > 0)
+                        .ok_or_else(|| anyhow::anyhow!("inline struct view array has no struct layout"))?;
+                    let elem = crate::object::StructArrayElem {
+                        arr,
+                        index: (eff as usize / esz) as u32,
+                    };
+                    return crate::object::store_struct_element_leaf(
+                        ctx.heap(),
+                        &elem,
+                        (eff as usize % esz) as u32,
+                        kind,
+                        v,
+                    );
+                }
+                struct_field_set_val(ctx, &owner, eff, kind, v)
+            }
         },
         _ => {
             let (idx, fid) = as_struct_ref(base_val, "StructFieldSetPrim base")?;
@@ -453,7 +493,21 @@ fn equal_scalar_fields(
     if crate::object::value::is_storage_name(name) {
         return Ok(lhs == rhs);
     }
-    for field in &named_struct_layout::compute(resolve, name)?.leaves {
+    let resolved_td = resolve(name);
+    let owned_comp;
+    let leaves = if let Some(td) = resolved_td.as_deref() {
+        match named_struct_layout::validated(td, resolve)? {
+            Some(comp) => &comp.leaves,
+            None => {
+                owned_comp = named_struct_layout::compute(resolve, name)?;
+                &owned_comp.leaves
+            }
+        }
+    } else {
+        owned_comp = named_struct_layout::compute(resolve, name)?;
+        &owned_comp.leaves
+    };
+    for field in leaves {
         if field.is_ref { continue; }
         let start = field.byte_off as usize;
         let end = start + field.size as usize;

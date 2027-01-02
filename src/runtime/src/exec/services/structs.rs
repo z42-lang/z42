@@ -112,6 +112,20 @@ unsafe extern "C" fn struct_copy_dynamic(
     }
 }
 
+#[inline(always)]
+fn try_cached_field_offset(
+    cache: Option<&std::sync::atomic::AtomicU64>,
+    base_v: &crate::object::Value,
+) -> Option<u32> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let word = cache?.load(Relaxed);
+    if (word & structs::STRUCT_FIELD_CACHE_VALID) == 0 {
+        return None;
+    }
+    let root_is_struct = (word & structs::STRUCT_FIELD_CACHE_IS_STRUCT) != 0;
+    structs::base_space_matches(root_is_struct, base_v).then_some(word as u32)
+}
+
 unsafe extern "C" fn struct_field_get_prim(
     thread: ThreadHandle,
     base: AbiValue,
@@ -127,22 +141,26 @@ unsafe extern "C" fn struct_field_get_prim(
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(root) = (unsafe { abi_str(root_type) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
-    let path_slice = unsafe { path.as_slice() };
     let base_v = abi_to_val(base);
     let cache = unsafe { super::aot_sites::resolve_struct_field_ic(ctx, None, cache_ptr) };
-    let offset = match structs::resolve_for_access_cached(
-        ctx,
-        root,
-        path_slice,
-        &base_v,
-        cache,
-        "StructFieldGetPrim",
-    ) {
-        Ok(off) => off,
-        Err(err) => return raise_op_error(ctx, ctx.module().map(|m| &**m), err.into()),
+    let offset = if let Some(off) = try_cached_field_offset(cache, &base_v) {
+        off
+    } else {
+        let Some(root) = (unsafe { abi_str(root_type) }) else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        let path_slice = unsafe { path.as_slice() };
+        match structs::resolve_for_access_cached(
+            ctx,
+            root,
+            path_slice,
+            &base_v,
+            cache,
+            "StructFieldGetPrim",
+        ) {
+            Ok(off) => off,
+            Err(err) => return raise_op_error(ctx, ctx.module().map(|m| &**m), err.into()),
+        }
     };
     match objops::struct_field_get_val(ctx, &base_v, offset, kind) {
         Ok(v) => {
@@ -165,23 +183,27 @@ unsafe extern "C" fn struct_field_set_prim(
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(root) = (unsafe { abi_str(root_type) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
-    let path_slice = unsafe { path.as_slice() };
     let base_v = abi_to_val(base);
     let val_v = abi_to_val(val);
     let cache = unsafe { super::aot_sites::resolve_struct_field_ic(ctx, None, cache_ptr) };
-    let offset = match structs::resolve_for_access_cached(
-        ctx,
-        root,
-        path_slice,
-        &base_v,
-        cache,
-        "StructFieldSetPrim",
-    ) {
-        Ok(off) => off,
-        Err(err) => return raise_op_error(ctx, ctx.module().map(|m| &**m), err.into()),
+    let offset = if let Some(off) = try_cached_field_offset(cache, &base_v) {
+        off
+    } else {
+        let Some(root) = (unsafe { abi_str(root_type) }) else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        let path_slice = unsafe { path.as_slice() };
+        match structs::resolve_for_access_cached(
+            ctx,
+            root,
+            path_slice,
+            &base_v,
+            cache,
+            "StructFieldSetPrim",
+        ) {
+            Ok(off) => off,
+            Err(err) => return raise_op_error(ctx, ctx.module().map(|m| &**m), err.into()),
+        }
     };
     match objops::struct_field_set_val(ctx, &base_v, offset, kind, &val_v) {
         Ok(()) => ComponentStatus::OK,
@@ -210,6 +232,162 @@ unsafe extern "C" fn struct_alloc_frame(
         structs::struct_alloc_at(ctx, fid, name, size, &cell)
     };
     unsafe { native_regs_mut(frame)[dst as usize] = val };
+}
+
+unsafe extern "C" fn struct_alloc_cached_frame(
+    frame: *mut NativeFrame,
+    thread: ThreadHandle,
+    dst: u32,
+    site_ptr: *const c_void,
+) -> u8 {
+    let (Some(ctx), false) = (unsafe { vm_ref(thread) }, frame.is_null()) else {
+        return 1;
+    };
+    if (dst as usize) >= unsafe { (*frame).regs.len } {
+        return 1;
+    }
+    let Some(site) = (unsafe { site_ptr.cast::<StructTypeCell>().as_ref() }) else {
+        return 1;
+    };
+    let Some(td) = site.get() else {
+        return 1;
+    };
+    let fid = unsafe { lazy_frame_id(ctx, &mut (*frame).frame_id) };
+    let Some(val) = ctx.exec().alloc_struct_descriptor(fid, td, |_, _| {}) else {
+        return 1;
+    };
+    unsafe { native_regs_mut(frame)[dst as usize] = val };
+    0
+}
+
+unsafe extern "C" fn struct_field_get_cached_frame(
+    frame: *mut NativeFrame,
+    thread: ThreadHandle,
+    dst: u32,
+    base: u32,
+    kind: u8,
+    cache_ptr: *const c_void,
+) -> u8 {
+    let (Some(ctx), false) = (unsafe { vm_ref(thread) }, frame.is_null()) else {
+        return 1;
+    };
+    let regs = unsafe { native_regs(frame) };
+    let (Some(&base_v), true) = (regs.get(base as usize), (dst as usize) < regs.len()) else {
+        return 1;
+    };
+    let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
+    let Some(offset) = try_cached_field_offset(cache, &base_v) else {
+        return 1;
+    };
+    let Ok(val) = objops::struct_field_get_val(ctx, &base_v, offset, kind) else {
+        return 1;
+    };
+    unsafe { native_regs_mut(frame)[dst as usize] = val };
+    0
+}
+
+unsafe extern "C" fn struct_field_get_scalar_frame(
+    frame: *mut NativeFrame,
+    thread: ThreadHandle,
+    base: u32,
+    kind: u8,
+    cache_ptr: *const c_void,
+    out_bits: *mut u64,
+) -> u8 {
+    let (Some(ctx), false, Some(out_bits)) = (
+        unsafe { vm_ref(thread) },
+        frame.is_null(),
+        unsafe { out_bits.as_mut() },
+    ) else {
+        return 1;
+    };
+    let regs = unsafe { native_regs(frame) };
+    let Some(&base_v) = regs.get(base as usize) else {
+        return 1;
+    };
+    let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
+    let Some(offset) = try_cached_field_offset(cache, &base_v) else {
+        return 1;
+    };
+    let Ok(val) = objops::struct_field_get_val(ctx, &base_v, offset, kind) else {
+        return 1;
+    };
+    *out_bits = match val {
+        crate::object::Value::I64(n) => n as u64,
+        crate::object::Value::F64(f) => f.to_bits(),
+        crate::object::Value::Bool(b) => u64::from(b),
+        crate::object::Value::Char(c) => u64::from(c as u32),
+        _ => return 1,
+    };
+    0
+}
+
+unsafe extern "C" fn struct_field_set_cached_frame(
+    frame: *mut NativeFrame,
+    thread: ThreadHandle,
+    base: u32,
+    val: u32,
+    kind: u8,
+    cache_ptr: *const c_void,
+) -> u8 {
+    let (Some(ctx), false) = (unsafe { vm_ref(thread) }, frame.is_null()) else {
+        return 1;
+    };
+    let regs = unsafe { native_regs(frame) };
+    let (Some(&base_v), Some(&val_v)) = (regs.get(base as usize), regs.get(val as usize)) else {
+        return 1;
+    };
+    let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
+    let Some(offset) = try_cached_field_offset(cache, &base_v) else {
+        return 1;
+    };
+    let Ok(()) = objops::struct_field_set_val(ctx, &base_v, offset, kind, &val_v) else {
+        return 1;
+    };
+    0
+}
+
+unsafe extern "C" fn struct_field_set_scalar_frame(
+    frame: *mut NativeFrame,
+    thread: ThreadHandle,
+    base: u32,
+    raw_bits: u64,
+    kind: u8,
+    cache_ptr: *const c_void,
+) -> u8 {
+    let (Some(ctx), false) = (unsafe { vm_ref(thread) }, frame.is_null()) else {
+        return 1;
+    };
+    let regs = unsafe { native_regs(frame) };
+    let Some(&base_v) = regs.get(base as usize) else {
+        return 1;
+    };
+    let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
+    let Some(offset) = try_cached_field_offset(cache, &base_v) else {
+        return 1;
+    };
+    let val_v = match kind {
+        crate::object::TAG_F32 | crate::object::TAG_F64 => {
+            crate::object::Value::F64(f64::from_bits(raw_bits))
+        }
+        crate::object::TAG_BOOL => crate::object::Value::Bool(raw_bits != 0),
+        crate::object::TAG_CHAR => {
+            crate::object::Value::Char(char::from_u32(raw_bits as u32).unwrap_or('\0'))
+        }
+        crate::object::TAG_I8
+        | crate::object::TAG_I16
+        | crate::object::TAG_I32
+        | crate::object::TAG_I64
+        | crate::object::TAG_U8
+        | crate::object::TAG_U16
+        | crate::object::TAG_U32
+        | crate::object::TAG_U64 => crate::object::Value::I64(raw_bits as i64),
+        _ => return 1,
+    };
+    let Ok(()) = objops::struct_field_set_val(ctx, &base_v, offset, kind, &val_v) else {
+        return 1;
+    };
+    0
 }
 
 unsafe extern "C" fn struct_copy_frame(
@@ -255,21 +433,27 @@ unsafe extern "C" fn box_struct_slot(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn ref_op(
     thread: ThreadHandle,
     module: ModuleHandle,
-    op: RefOpKind,
-    frame_id_ptr: *mut u32,
-    a: AbiValue,
-    b: AbiValue,
-    slot_or_idx: u32,
-    name: AbiStr,
+    req: *const z42_rs::engine::services::AbiRefOpReq,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let Some(req) = (unsafe { req.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let z42_rs::engine::services::AbiRefOpReq {
+        op,
+        _pad: _,
+        slot_or_idx,
+        frame_id_ptr,
+        a,
+        b,
+        name,
+    } = *req;
     let module_opt = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
     match op {
         RefOpKind::LoadLocalAddr => {
@@ -354,6 +538,37 @@ unsafe extern "C" fn ref_op(
                 Err(err) => super::record_internal_error(ctx, err),
             }
         }
+        RefOpKind::StageReturn => {
+            let ref_frame_id = unsafe { frame_id_ptr.as_ref().copied().unwrap_or(0) };
+            let wbs: &[z42_abi::types::AbiRefWriteback] =
+                if name.ptr.is_null() || name.len == 0 {
+                    &[]
+                } else {
+                    // SAFETY: caller passes a valid `AbiRefWriteback` slice via `name.{ptr,len}`.
+                    unsafe {
+                        core::slice::from_raw_parts(
+                            name.ptr.cast::<z42_abi::types::AbiRefWriteback>(),
+                            name.len,
+                        )
+                    }
+                };
+            match crate::exec::ops::references::stage_return_ref(ctx, slot_or_idx, ref_frame_id, wbs) {
+                Ok(()) => ComponentStatus::OK,
+                Err(err) => super::record_internal_error(ctx, err),
+            }
+        }
+        RefOpKind::FinishReturn => {
+            let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+                return ComponentStatus::INVALID_ARGUMENT;
+            };
+            match crate::exec::ops::references::finish_return_ref(ctx) {
+                Ok(v) => {
+                    *out_val = val_to_abi(v);
+                    ComponentStatus::OK
+                }
+                Err(err) => super::record_internal_error(ctx, err),
+            }
+        }
     }
 }
 
@@ -361,12 +576,17 @@ pub(super) static SERVICE: StructService = StructService {
     header: ApiHeader::of::<StructService>(StructService::VERSION),
     struct_alloc,
     struct_alloc_frame,
+    struct_alloc_cached_frame,
     method_struct_alloc,
     struct_copy,
     struct_copy_frame,
     struct_copy_dynamic,
     struct_field_get_prim,
+    struct_field_get_cached_frame,
+    struct_field_get_scalar_frame,
     struct_field_set_prim,
+    struct_field_set_cached_frame,
+    struct_field_set_scalar_frame,
     box_struct_slot,
     ref_op,
 };

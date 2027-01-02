@@ -257,19 +257,7 @@ public static class TypeArgInference {
     private static bool _unify(SymbolTable symbols, Z42Type p, Z42Type a, string[] names, int nameCount, Z42Type[] bound) {
         if (p == null || a == null) { return true; }
         if (p is Z42GenericParamType) {
-            int idx = TypeArgInference._nameIndex(names, nameCount, p.Name());
-            if (idx < 0) { return true; }          // 类级型参 / `Self` —— 不归本推断管
-            if (bound[idx] == null) { bound[idx] = a; return true; }
-            if (bound[idx].CanonName() == a.CanonName()) { return true; }
-            // generic-inference-best-common-type：同一型参绑到两个**数值**类型 → 取算术拓宽公共类型
-            // （double>float>long>int，复用二元 `int+long` 同一张 `ArithmeticResult` 表）写回后继续，
-            // 而非整体失败。3+ 参折叠与顺序无关（数值拓宽是格上的 max）。出口 `_resolvedForm` 会把
-            // 结果 `Builtin("long")` 归一成 `Std.Int64`，与显式 `<long>` 同形。
-            if (TypeFacts.IsNumeric(bound[idx]) && TypeFacts.IsNumeric(a)) {
-                bound[idx] = TypeFacts.ArithmeticResult(bound[idx], a);
-                return true;
-            }
-            return false;   // 边界 ②：无数值公共类型（string/object/用户类型等冲突）→ 整体失败（静默）
+            return TypeArgInference._unifyParam(symbols, p.Name(), a, names, nameCount, bound);
         }
         // 形参是泛型接口实例（`INodeVisitor<R>`）：实参是同一接口的实例 ⇒ 逐个实参 unify；实参是实现了它的
         // 类 ⇒ 取该类实现子句里的那份实例（`class Eval : INodeVisitor<int>` ⇒ R := int）。找不到 ⇒ 无信息。
@@ -419,5 +407,39 @@ public static class TypeArgInference {
         int i = 0;
         while (i < nameCount) { if (names[i] == n) { return i; } i = i + 1; }
         return 0 - 1;
+    }
+
+    private static bool _unifyParam(SymbolTable symbols, string pname, Z42Type a, string[] names, int nameCount, Z42Type[] bound) {
+        int idx = TypeArgInference._nameIndex(names, nameCount, pname);
+        if (idx < 0) { return true; }
+        if (a.CanonName() == "null") { return true; }
+        if (bound[idx] == null) { bound[idx] = a; return true; }
+        if (bound[idx].CanonName() == a.CanonName()) { return true; }
+        if (TypeFacts.IsNumeric(bound[idx]) && TypeFacts.IsNumeric(a)) {
+            bound[idx] = TypeFacts.ArithmeticResult(bound[idx], a);
+            return true;
+        }
+        Z42Type common = TypeArgInference._commonBaseClass(symbols, bound[idx], a);
+        if (common != null) {
+            bound[idx] = common;
+            return true;
+        }
+        return false;
+    }
+
+    private static Z42Type _commonBaseClass(SymbolTable symbols, Z42Type a, Z42Type b) {
+        if (symbols == null || a == null || b == null) { return null; }
+        if (a is Z42ClassType ca && b is Z42ClassType cb && !ca.IsStruct && !cb.IsStruct) {
+            if (symbols.IsSubclassOfType(cb, ca)) { return ca; }
+            if (symbols.IsSubclassOfType(ca, cb)) { return cb; }
+            Z42ClassType cur = symbols.BaseOf(ca);
+            int hops = 0;
+            while (cur != null && cur.Fqn() != "Std.Object") {
+                if (symbols.IsSubclassOfType(cb, cur)) { return cur; }
+                cur = symbols.BaseOf(cur);
+                hops = SymbolTable.NextBaseHop(hops);
+            }
+        }
+        return null;
     }
 }

@@ -39,7 +39,7 @@ int _exportIde(DeploymentRequest r) {
         string output = r.Output;
         if (output.Length == 0) { output = Path.Join(BuildLayout.Resolve(pm, src, false).OutputDir, "ide/" + rid); }
         string file = "z42.code-workspace";
-        string debug = Path.Join(BuildLayout.Resolve(pm, src, false).DistDir, target + ".zpkg");
+        string debug = Path.Join(BuildLayout.Resolve(pm, src, false).DistDir, target + ".zbin");
         string program = rid == _hostRid() && executable ? _ideRelative(src, debug) : "";
         var opt = new RunOptions();
         opt.Rid = rid;

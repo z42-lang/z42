@@ -114,7 +114,7 @@ graph LR
 
 | 包 | include | 用途 |
 |---|---|---|
-| `sdk` | `z42vm`、`stdlib`、`z42c`、`launcher`、`z42b`、`z42d`、`z42i`、`desktop-debugger`、`docs`、`distribution` | 完整开发包 |
+| `sdk` | `z42vm`、`stdlib`、`z42c`、`launcher`、`z42b`、`z42d`、`z42i`、`desktop-debugger`、`docs`、`package` | 完整开发包 |
 | `runtime` | `native`、`stdlib` | 嵌入场景（唯一带 libz42 + C 头的桌面包）；跨 host 安装 |
 | `workload-desktop` | `apphost-stub` | 仅 apphost stub，per-RID 产出，`package release` 合并四 RID |
 
@@ -133,8 +133,8 @@ graph LR
   多文件但来源单一：同一个 cargo 工作区一次 build 产出）；`native-ext` 是 `cargo-native-ext`（只有 stdlib
   扩展动态库 `libz42_compression.*`）；两者都按**精确文件名白名单**从共享 cargoOut 拷（`_isEmbedLib` /
   `_isNativeExtLib`），残留的移动 facade、repl cdylib、compression 静态库因此进不来；`stdlib` 是
-  `stdlib-glob`（加库会变，需要显式声明落点）。`distribution` 是 `zpkg`，SDK 只在
-  `programs/distribution/` 放一份，launcher 和 `z42d` 经各自的运行时配置加载。
+  `stdlib-glob`（加库会变，需要显式声明落点）。`package` 是 `zpkg`，SDK 只在
+  `programs/package/` 放一份，launcher 和 `z42d` 经各自的运行时配置加载。
 
 `dest` 与 `artifact` 一样支持 `{version}` / `{rid}` 展开——`apphost-stub` 需要它（落点按 RID 变化）。
 
@@ -150,7 +150,7 @@ launcher 的三个 workload 和 z42i 的 REPL 由 z42c 解析路径依赖时构�
 ## 4. payload-only workload
 
 除四个 per-RID **平台 tooling** workload（desktop / ios / android / wasm）外，还有**纯 payload** 的
-**能力 workload**——目前是 **dev**（`templates/` 工程模板 + `z42.testagent.zpkg`，见[测试流水线两层模型](test-pipeline.md)）：
+**能力 workload**——目前是 **dev**（`templates/` 工程模板 + `z42.testagent.zbin`，见[测试流水线两层模型](test-pipeline.md)）：
 平台无关、无 per-RID apphost、无 runtime pack。三个特点：
 
 - **不进 `packages.toml`**：由 `scripts/src/package/dev_workload.z42` 的 `_buildDevWorkload`
@@ -174,7 +174,7 @@ launcher 的三个 workload 和 z42i 的 REPL 由 z42c 解析路径依赖时构�
 
 | 规则 | 包内路径 | 仓库源 |
 |---|---|---|
-| stdlib libs | `libs/`（`.zpkg` + `.zsym`）| 扁平 stdlib dist |
+| stdlib libs | `libs/`（`.zbin` + `.zsym`）| 扁平 stdlib dist |
 | C ABI headers | `native/include/*.h` | `src/runtime/include/`；所有者相对 include 展开后的内容 |
 | Runtime Swift module | `native/include/module.modulemap` | `src/toolchain/workload/ios/module.modulemap` |
 | iOS Swift | `Sources/Z42VM/*.swift` | `src/toolchain/workload/ios/platform/Sources/Z42VM/` |
@@ -211,7 +211,7 @@ source-identity 只比「拷进来的东西和源一不一致」，管不到「�
 
 | 包 | 断言 |
 |---|---|
-| 桌面 SDK | `manifest.toml`、`libs/`、`bin/z42c[.exe]`、ext 动态库 `libz42_compression.*` 与 `libs/z42.compression.zpkg` 在；Core、解释器、JIT、采样器与调试器均在 `native/`，行编辑器仅在 `programs/z42i/`。静态归档、导入库、C 头与 apphost **不在**（只随 runtime 包 / 桌面 workload 发）；Linux 上 `bin/z42vm` 的硬 glibc 需求 ≤ `versions.toml` 声明 |
+| 桌面 SDK | `manifest.toml`、`libs/`、`bin/z42c[.exe]`、ext 动态库 `libz42_compression.*` 与 `libs/z42.compression.zbin` 在；Core、解释器、JIT、采样器与调试器均在 `native/`，行编辑器仅在 `programs/z42i/`。静态归档、导入库、C 头与 apphost **不在**（只随 runtime 包 / 桌面 workload 发）；Linux 上 `bin/z42vm` 的硬 glibc 需求 ≤ `versions.toml` 声明 |
 | 桌面 runtime | C 头在；macOS `libz42.a` + 各组件 dylib 的 install name 是 `@rpath/…`（`otool -D`）；Linux `libz42.a` + 各组件 `.so` 的 SONAME 正确（`readelf -d`）且硬 glibc 需求不超声明（`objdump -p`，只看 verneed flag `0x00`，`0x02` 是 Rust std 的弱引用）；Windows `z42.lib` / `z42.dll` / `z42.dll.lib` |
 | 桌面 workload | `manifest.toml` + `apphost-<rid>` |
 | iOS | tooling 提供 Swift 源码与 Package.swift。runtime 提供 libz42.a、z42.framework、`native/include/`（C 头与 `module.modulemap`）和 libs/。检查 Framework 的 arm64 架构、真机/模拟器平台、@rpath 身份与签名。XCFramework 由安装器组装 |

@@ -31,7 +31,7 @@ use crate::frame::{
 use crate::services::ServiceBundle;
 
 /// Total number of runtime helper slots in `HELPER_NAMES` / AOT `__z42_aot_helpers`.
-pub const HELPER_COUNT: usize = 98;
+pub const HELPER_COUNT: usize = 103;
 
 /// Canonical helper symbol names in fixed index order (`0..HELPER_COUNT`).
 /// Both `helper_table` (runtime AOT binding) and `imports::declare_aot_trampolines`
@@ -133,12 +133,17 @@ pub const HELPER_NAMES: [&str; HELPER_COUNT] = [
     "jit_load_fn",
     "jit_mk_clos",
     "jit_call_indirect",
-    // struct & ref/pin (88..98)
+    // struct & ref/pin (88..103)
     "jit_struct_alloc",
+    "jit_struct_alloc_fast",
     "jit_struct_copy",
     "jit_struct_copy_dynamic",
     "jit_struct_field_get_prim",
+    "jit_struct_field_get_fast",
+    "jit_struct_field_get_scalar",
     "jit_struct_field_set_prim",
+    "jit_struct_field_set_fast",
+    "jit_struct_field_set_scalar",
     "jit_load_local_addr",
     "jit_load_elem_addr",
     "jit_load_field_addr",
@@ -297,7 +302,7 @@ pub(crate) unsafe fn scalar_op<R: NativeEngineRuntime>(
     0
 }
 
-/// Build the ordered 98-slot helper function-pointer table for engine runtime `R`.
+/// Build the ordered 103-slot helper function-pointer table for engine runtime `R`.
 pub fn helper_table<R: NativeEngineRuntime>(services: &ServiceBundle) -> [*const c_void; HELPER_COUNT] {
     #[cfg(target_arch = "x86_64")]
     let null_locals_fn: *const c_void = if std::is_x86_feature_detected!("avx2") {
@@ -405,12 +410,17 @@ pub fn helper_table<R: NativeEngineRuntime>(services: &ServiceBundle) -> [*const
         closure::jit_load_fn::<R> as *const c_void,
         closure::jit_mk_clos::<R> as *const c_void,
         closure::jit_call_indirect::<R> as *const c_void,
-        // struct & ref/pin (88..98)
+        // struct & ref/pin (88..103)
         services.structs.struct_alloc_frame as *const c_void,
+        services.structs.struct_alloc_cached_frame as *const c_void,
         services.structs.struct_copy_frame as *const c_void,
         struct_ops::jit_struct_copy_dynamic::<R> as *const c_void,
         struct_ops::jit_struct_field_get_prim::<R> as *const c_void,
+        services.structs.struct_field_get_cached_frame as *const c_void,
+        services.structs.struct_field_get_scalar_frame as *const c_void,
         struct_ops::jit_struct_field_set_prim::<R> as *const c_void,
+        services.structs.struct_field_set_cached_frame as *const c_void,
+        services.structs.struct_field_set_scalar_frame as *const c_void,
         struct_ops::jit_load_local_addr::<R> as *const c_void,
         struct_ops::jit_load_elem_addr::<R> as *const c_void,
         struct_ops::jit_load_field_addr::<R> as *const c_void,

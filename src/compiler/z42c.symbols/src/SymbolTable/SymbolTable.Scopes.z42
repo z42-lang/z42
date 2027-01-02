@@ -92,14 +92,17 @@ public sealed partial class SymbolTable {
     // 按 FQN 的门（E0601 / E0497 / 规则 2 的 `using` 可见性）在这条轴上是瞎的。
     // （导入侧 `ImportedSymbolLoader._resolveTypeName` 读的是 ImportedSymbols 自己的表，另有一份。）
     public Z42ClassType EnumType(string key) {
+        Z42ClassType cached = this.EnumClassTypes.Get(key) as Z42ClassType;
+        if (cached != null) { return cached; }
         int at = this.EnumTypeNs.Find(key);
-        if (at < 0) { return Z42ClassType.Enum(key); }   // make-enum-distinct-type：带 IsEnum 标志
+        if (at < 0) {
+            Z42ClassType plain = Z42ClassType.Enum(key);
+            this.EnumClassTypes.Put(key, plain);
+            return plain;
+        }
         string ns = (this.EnumTypeNs.ValAt(at) as StrBox).Value;
         Z42ClassType ect = Z42ClassType.Enum(ns == "" ? key : key.Substring(ns.Length + 1, key.Length - ns.Length - 1));
         ect.Namespace = ns;
-        // access-top-scope：显式 private/protected 的 enum 回填（合成点唯一 ⇒ 这里是唯一回填位）。
-        // 值带 "imp:" 前缀 = 导入（_mergeImportedEnums）⇒ 置 IsImported：private 文件比对恒不中、
-        // protected 跨包一律拒（同名 ns 也不放行）——与类那半边（IsImported）同一判据。
         int vat = this.EnumTypeVis.Find(key);
         if (vat >= 0) {
             string v = this.EnumTypeVis.ValAt(vat) as string;
@@ -112,6 +115,7 @@ public sealed partial class SymbolTable {
                 if (fat >= 0) { ect.DeclFile = this.EnumTypeFile.ValAt(fat) as string; }
             }
         }
+        this.EnumClassTypes.Put(key, ect);
         return ect;
     }
 

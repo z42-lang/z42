@@ -8,11 +8,148 @@ public sealed partial class StmtBinder {
     // 解构声明（模式匹配 B）：`T(x,y) = init;`。绑进**当前 env**（后续语句可见，同 is 语义，非 PushScope）。
     // 复用模式引擎 Bind（record/arity/字段类型校验 + 绑定注册）；再 CheckIrrefutable 静态保证不可失败。
     private BoundStmt _bindDeconstructDecl(DeconstructDeclStmt d, TypeEnv env) {
-            BoundExpr init = this._tc._expr._bindExpr(d.Init, env);
-            BoundPattern pat = this._tc._pattern.Bind(d.Pat, init.Type(), env);
-            this._tc._pattern.CheckIrrefutable(pat, init.Type(), d.Span);
-            this._warnDeconstructShadowsMember(pat, env, d.Span);   // W0701
-            return new BoundDeconstructDeclStmt(pat, init, d.Span);
+        BoundStmt refAssign = this._tryBindRefReturnCallAssign(d, env);
+        if (refAssign != null) { return refAssign; }
+        BoundStmt deconstAssign = this._tryBindDeconstructAssign(d, env);
+        if (deconstAssign != null) { return deconstAssign; }
+        BoundExpr init = this._tc._expr._bindExpr(d.Init, env);
+        BoundPattern pat = this._tc._pattern.Bind(d.Pat, init.Type(), env);
+        this._tc._pattern.CheckIrrefutable(pat, init.Type(), d.Span);
+        this._warnDeconstructShadowsMember(pat, env, d.Span);   // W0701
+        return new BoundDeconstructDeclStmt(pat, init, d.Span);
+    }
+
+    // 解构赋值：`(a, b) = (b, a);` / `(a, _) = expr;` / `(this.A, this.B) = (a, b);` / `Point(a, b) = p;`。
+    // 当模式中所有非通配叶子均指向已声明变量或显式成员路径时，降级为：
+    //   var $tmp = init; target0 = $tmp.F0; target1 = $tmp.F1; ...
+    // 复用 AssignTyper 校验只读/常量/类型兼容性，并保证 RHS 先完整求值（支持 `(a, b) = (b, a)` 交换）。
+    private BoundStmt _tryBindDeconstructAssign(DeconstructDeclStmt d, TypeEnv env) {
+        int leafCount = 0;
+        if (!StmtBinder._isDeconstructAssignPat(d.Pat, env, ref leafCount) || leafCount == 0) { return null; }
+        Span sp = d.Span;
+        BoundExpr init = this._tc._expr._bindExpr(d.Init, env);
+        string tmp = this._tc._expr._freshColl();
+        Z42Type initType = init.Type();
+        env.Define(tmp, initType);
+        BoundStmt[] stmts = new BoundStmt[leafCount + 1];
+        stmts[0] = new BoundVarDeclStmt(tmp, initType, init, sp);
+        int pos = 1;
+        this._emitDeconstructAssigns(d.Pat, new IdentExpr(tmp, sp), initType, env, stmts, ref pos, sp);
+        return new BoundBlock(stmts, pos, sp);
+    }
+
+    private static bool _isDeconstructAssignPat(Pattern p, TypeEnv env, ref int leafCount) {
+        if (p is WildcardPattern) { return true; }
+        if (p is NamePattern np && np.Bind.Length == 0 && np.Type is NamedType nt && nt.ArgCount == 0) {
+            string name = nt.Name;
+            int dot = name.IndexOf('.');
+            string head = dot >= 0 ? name.Substring(0, dot) : name;
+            if (env.LookupVar(head) == null) { return false; }
+            if (dot < 0 && (env.LookupVarBinding(name) is FieldSymbol)) { return false; }
+            leafCount = leafCount + 1;
+            return true;
+        }
+        if (p is TuplePattern tp) {
+            for (int i = 0; i < tp.Count; i = i + 1) {
+                if (!StmtBinder._isDeconstructAssignPat(tp.Elems[i], env, ref leafCount)) { return false; }
+            }
+            return tp.Count > 0;
+        }
+        if (p is PositionalPattern pp && pp.Labels == null && !pp.HasRest) {
+            for (int i = 0; i < pp.ElemCount; i = i + 1) {
+                if (!StmtBinder._isDeconstructAssignPat(pp.Elems[i], env, ref leafCount)) { return false; }
+            }
+            return pp.ElemCount > 0;
+        }
+        return false;
+    }
+
+    private void _emitDeconstructAssigns(Pattern p, Expr curExpr, Z42Type subjType, TypeEnv env, BoundStmt[] stmts, ref int pos, Span sp) {
+        if (p is WildcardPattern) { return; }
+        if (p is NamePattern np && np.Type is NamedType nt) {
+            Expr lhs = StmtBinder._dottedNameToExpr(nt.Name, np.Span);
+            BoundExpr bound = this._tc._expr._bindExpr(new AssignExpr("=", lhs, curExpr, np.Span), env);
+            stmts[pos] = new BoundExprStmt(bound, np.Span);
+            pos = pos + 1;
+            return;
+        }
+        if (p is TuplePattern tp) {
+            Z42InstantiatedType inst = subjType as Z42InstantiatedType;
+            Z42ClassType ct = inst != null ? inst.Def : subjType as Z42ClassType;
+            if (ct == null || (!TypeFactsTc.IsTupleTypeName(ct.Name()) && ct.Fqn() != "Std.Collections.KeyValuePair")) {
+                this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "tuple destructuring assignment requires a tuple-typed value, got " + subjType.Name(), tp.Span);
+                return;
+            }
+            if (tp.Count != ct.OwnFieldCount) {
+                this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "tuple pattern arity mismatch: subject is a " + ct.OwnFieldCount.ToString() + "-tuple", tp.Span);
+                return;
+            }
+            for (int i = 0; i < tp.Count; i = i + 1) {
+                string fname = ct.OwnFieldNames[i];
+                Z42Type fty = StmtBinder._fieldTypeOf(ct, inst, fname);
+                this._emitDeconstructAssigns(tp.Elems[i], new MemberExpr(curExpr, fname, sp), fty, env, stmts, ref pos, sp);
+            }
+            return;
+        }
+        if (p is PositionalPattern pp) {
+            Z42Type resolved = env.ResolveType(pp.Type);
+            Z42InstantiatedType inst = resolved as Z42InstantiatedType;
+            Z42ClassType ct = inst != null ? inst.Def : resolved as Z42ClassType;
+            if (ct == null || !ct.IsRecord || pp.ElemCount != ct.OwnFieldCount) {
+                this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "positional destructuring assignment requires a matching record type", pp.Span);
+                return;
+            }
+            for (int i = 0; i < pp.ElemCount; i = i + 1) {
+                string fname = ct.OwnFieldNames[i];
+                Z42Type fty = StmtBinder._fieldTypeOf(ct, inst, fname);
+                this._emitDeconstructAssigns(pp.Elems[i], new MemberExpr(curExpr, fname, sp), fty, env, stmts, ref pos, sp);
+            }
+        }
+    }
+
+    private static Z42Type _fieldTypeOf(Z42ClassType ct, Z42InstantiatedType inst, string fname) {
+        FieldSymbol fs = ct.Fields.Get(fname) as FieldSymbol;
+        Z42Type fty = fs != null && fs.FieldType != null ? fs.FieldType : new Z42UnknownType();
+        return inst != null ? MemberResolver._substGeneric(fty, inst) : fty;
+    }
+
+    // 当 `Foo(a, b) = rhs;` 的 `Foo` 在当前作用域不是类型（如函数名或 `obj.Method`）时，
+    // 按 `ref` 返回调用赋值改写为 `AssignExpr("=", CallExpr, rhs)`。
+    private BoundStmt _tryBindRefReturnCallAssign(DeconstructDeclStmt d, TypeEnv env) {
+        if (!(d.Pat is PositionalPattern pp) || !(pp.Type is NamedType nt) || nt.ArgCount != 0) { return null; }
+        Expr callee = StmtBinder._namedTypeToCallee(nt, env);
+        if (callee == null) { return null; }
+        Expr[] args = new Expr[pp.ElemCount];
+        for (int i = 0; i < pp.ElemCount; i = i + 1) {
+            Pattern el = pp.Elems[i];
+            if (el is NamePattern np && np.Bind.Length == 0 && np.Type is NamedType argNt && argNt.ArgCount == 0) {
+                args[i] = StmtBinder._dottedNameToExpr(argNt.Name, np.Span);
+            } else {
+                return null;
+            }
+        }
+        Expr call = new CallExpr(callee, args, pp.ElemCount, pp.Span);
+        BoundExpr bound = this._tc._expr._bindExpr(new AssignExpr("=", call, d.Init, d.Span), env);
+        return new BoundExprStmt(bound, d.Span);
+    }
+
+    private static Expr _namedTypeToCallee(NamedType nt, TypeEnv env) {
+        string name = nt.Name;
+        int dot = name.IndexOf('.');
+        string head = dot >= 0 ? name.Substring(0, dot) : name;
+        if (env.LookupVar(head) == null) {
+            if (env.Symbols.GetClass(name) != null || env.Symbols.GetInterface(name) != null) { return null; }
+        }
+        return StmtBinder._dottedNameToExpr(name, nt.Span);
+    }
+
+    private static Expr _dottedNameToExpr(string dotted, Span sp) {
+        string[] parts = dotted.Split(".");
+        Expr cur = new IdentExpr(parts[0], sp);
+        for (int i = 1; i < parts.Length; i = i + 1) {
+            cur = new MemberExpr(cur, parts[i], sp);
+        }
+        return cur;
     }
 
     // W0701：解构声明的绑定名遮蔽了当前类的字段 / 属性。

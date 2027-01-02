@@ -253,9 +253,6 @@ union 按自身尺寸和对齐内嵌在结构体中，后续字段按自己的�
 > 而**真实编译负载（编一个 30 文件的 stdlib 包）量不出差异**（+0.26%，stdev 1.7%）——
 > 因为 **z42c 自己热路径上几乎不用多字段值 struct**。**别把这条引用成「编译器提速」**：
 > 它提速的是用了值类型的**用户代码**。
->
-> 📜 待办：`new S(...)` 仍是 3 次堆分配 + 1 锁 + 1 RwLock + 1 哈希，
-> 「值 struct 目前比堆对象更贵」这个与值类型存在理由相反的事实尚未消除。
 
 ### GC：arena 是根，无写屏障
 
@@ -831,8 +828,8 @@ false）→ imported struct 会被当引用类型。
 非-struct class 恒 `HasBase=true`、struct 恒 `false`），故 `!cl.HasBase` **精确等价** isStruct（读同一份已
 编码的权威 struct-ness，非启发式）。
 
-**为何不加显式 `IsStruct` 字段**（bootstrap 约束）：`ExportedClass` 在 z42.package（stdlib 库），
-z42c.semantics 依赖它作跨包 API。给它加新 `IsStruct` 字段并在 z42c 源立即用 → 上一 nightly 种子的 z42.package 无
+**为何不加显式 `IsStruct` 字段**（bootstrap 约束）：`ExportedClass` 在 z42.binary（stdlib 库），
+z42c.semantics 依赖它作跨包 API。给它加新 `IsStruct` 字段并在 z42c 源立即用 → 上一 nightly 种子的 z42.binary 无
 此字段 → `xtask test compiler bootstrap` 编当前 z42c 源报 `E0401: no field IsStruct`（stdlib API 面越界）。
 复用既有 `HasBase` 零越界；若未来去 `HasBase` 重载，需两-nightly 迁移到显式 `IsStruct`。
 
@@ -915,11 +912,7 @@ z42c.semantics 依赖它作跨包 API。给它加新 `IsStruct` 字段并在 z42
   措辞红；撤 JIT 臂 → **JIT 措辞红**（证明热循环真的进了 `jit_field_get`，而不是全程解释执行）。
 - ⚠️ 验这类改动必须 `xtask build runtime` **再** `package dev-sdk`：`package dev-sdk` 只装配、**不重编 Rust**，
   只跑后者会拿到上一轮的 `z42vm`，得到一字未变的假阴性。
-- 📉 **已知代价**：`struct_reflect::compute` + `validate_against`
-  **每次访问都重算**（反射那条是冷路径，从来没人给它加缓存）。实测 interp 下 500 万次
-  `id(v).X` = 2.29s，同规模普通对象字段读 = 0.78s ⇒ 每次访问约 300ns 的布局重算。
-  待办：按类型名缓存 `ComputedLayout`（布局按类型不变、缓存天然安全，
-  反射侧同样受益）；缓存要挂在 `VmContext` 或 `TypeDesc` 上，属独立取舍。
+- **布局缓存**：经 `validate_against` 校验通过后的 `ComputedLayout` 缓存在 `TypeDescCold::named_struct_layout`（`OnceLock`，瞬时失败不写入以免污染状态），装箱字段读取、值相等比较与反射读写共用同一份只读布局。
 
 ### 对象内联 struct 字段反射（`class C { Point pt; }`）
 
@@ -1187,16 +1180,16 @@ InstNeedsOwnBody(inst) = Layouts.InstDiffersFromDef(inst)      // ① 布局不�
 精确类型描述符。叶子写入经持有者的存储路径和写屏障，装箱与按值返回复制投影范围。GC 扫描
 视图时标记堆持有者，栈持有者仍由栈 arena 扫描。导入字段的签名缺少 readonly 元数据。本包泛型字段通过实际接收者的闭合描述符定位。依赖包的泛型字段继续使用常规读值。
 
+## 只读 struct 形参自动传别名、`[InlineArray(N)]` 与 JIT 直接标量快路径
+
+- **只读 `struct` 形参自动传别名（`IrStructParamAlias` + `$ReadOnlyParam`）**：`z42c.optimization` 在模块内对所有静态不挂起的具体函数求单调不动点，证明未执行 `StructFieldSetPrim`、`StructCopy` 覆写、`LoadLocalAddr` 取址或传给可变调用位的 `struct` 形参为只读（跨包经 `IrFunction.ParamAttrs` 的 `$ReadOnlyParam` 导出，零格式 bump）。调用点当实参来自同一块内紧邻的 `StructAlloc` + `StructCopy` 单读临时副本且源槽在本次调用中无 `ref` 别名冲突时，直接消除该次 `StructAlloc` + `StructCopy`，将源 `StructRef` 传入被调函数；同步支持 `readonly struct` 与 `struct` 实例成员 `readonly` 修饰符的编译期 `E0415` 校验与非 `readonly` 方法调用防御性复制。
+- **`[InlineArray(N)]` 内联定长布局与打包基元数组栈分配扩容**：标注 `[InlineArray(N)]` 的单实例字段 `struct` 在 `StructLayout` 中按元素步长展开为 `N` 个连续槽位，支持常量与运行期 `int` 下标读写及 `foreach`。逃逸分析标为 `StackAlloc` 的非逃逸打包基元数组（1–8 B/元素）在运行期放宽栈分配上限至 4 KiB 载荷，消除中小型局部缓冲（如 `new byte[256]`、`new int[256]`）的 GC 堆分配。
+- **`ref T` 返回值与 `TransientArena` 跨帧提升**：按引用返回的函数与 `ref T this[...]` 索引器在方法属性携带 `$RefReturn`，编译期禁止返回当前帧局部栈引用（`E0470`）；运行时在 `pop_frame` 截断被调帧 `TransientArena` 前校验返回的 `Value::Ref` 不指向即将弹出的栈帧，并将 `RefKind` 重新登记至调用方帧的 `TransientArena` 区间，保持 `Value: Copy` 与 GC 根扫描不变。
+- **Cranelift JIT `StructFieldGetPrim` / `StructFieldSetPrim` 直接标量快路径与 `Std.Array` 值 `struct[]` 闭合**：JIT 对已提升至 CPU 寄存器的标量字段读写直接经标量帧辅助入口传递原生 `i64`/`f64`，省去 `frame.regs` 溢出与重装；`Std.Array` 的 `Sort`、`Resize`、`FindAll`、`Fill`、`Reverse` 统一基于源数组描述符（`GrowCopy` / `Snapshot` / 原生区间交换与填充）保留值 `struct[]` 内联存储身份。
+
 ## 待办
 
-**`Std.Array` 的泛型算法在 struct[] 上**：`Fill` / `Clear` / `Reverse` / `Resize` / `Sort` / `IndexOf` / `Find` 等是
-z42.core 里的脚本泛型，跨包不特化，擦除体里 `a[i]` 拿到的是 `StructRefHeap` **元素句柄**（别名、帧作用域）而不是值：
-`T t = a[lo]` 之后改 `a[lo]` 会改到 `t`、`return a[i]` 让句柄逃出帧、`a[i].Equals(x)` 对句柄 VCall 失败，
-`a[i] = default(T)` / `a[i] = <StructRef>` 进 STRUCT 数组也没有对应的写入臂；`new T[n]`（方法级型参）仍造擦除的引用数组。
-单补写入臂只会把今天的断言 / 报错换成静默错值（`Reverse` 的交换会复制出重复元素），所以要整体解决：擦除代码读 `T[]`
-元素时取值副本（编译器在擦除读点装箱，或 VM 侧给擦除帧另一种读法），再配写入臂与 struct 型参的 `new T[n]`。
-只读元素的谓词算法（`ForEach` / `Exists` / `TrueForAll` / `FindIndex` / `ConvertAll` 到非 struct）今天可用。
-**单标量叶子 struct 塌缩**（`GCHandle`）、**JIT 原生内联字节访问**（现 helper 桥接=interp 速度）、**反射合成方法可见**、**static struct 字段反射**、**ToString 字段 dump**、**E0438 自引用诊断**（现 `Size==0` 兜底防崩）、**`(P)o` 拆箱失败报错**（对 blob struct 目标发 `AsCast`，类型不符 / `o` 为 null 时得 `Null`，不抛 `InvalidCastException` / `NullReferenceException`；基元拆箱已抛，见 [object-abi](object-abi.md)）尚未实施。
+**单标量叶子 struct 塌缩**（`GCHandle`）、**反射合成方法可见**、**static struct 字段反射**、**ToString 字段 dump**、**E0438 自引用诊断**（现 `Size==0` 兜底防崩）、**`(P)o` 拆箱失败报错**（对 blob struct 目标发 `AsCast`，类型不符 / `o` 为 null 时得 `Null`，不抛 `InvalidCastException` / `NullReferenceException`；基元拆箱已抛，见 [object-abi](object-abi.md)）尚未实施。
 
 
 ## 依赖包泛型 struct 的闭合装箱

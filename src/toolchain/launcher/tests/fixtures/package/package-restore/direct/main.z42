@@ -1,0 +1,4 @@
+using NcLeaf;
+using Std.IO;
+
+void Main() { Console.WriteLine(new Deep().Who()); }

@@ -5,7 +5,7 @@ namespace Std.Encoding;
 /// 字母表 `0123456789ABCDEFGHJKMNPQRSTVWXYZ`（剔除 `I` `L` `O` `U`），与 RFC 4648 §6 非同一张表。
 /// `Encode` 无 padding；`Decode` 大小写不敏感，`I`/`L`→`1`、`O`→`0`，`-` 分隔符丢弃。典型用途：ULID。
 public static class Base32Crockford {
-    private static Base32Codec _codec = new Base32Codec("0123456789ABCDEFGHJKMNPQRSTVWXYZ", "base32-crockford", true);
+    private static readonly Base32Codec _codec = new Base32Codec("0123456789ABCDEFGHJKMNPQRSTVWXYZ", "base32-crockford", true);
 
     /// 返回 byteCount 个字节编码后的 ASCII 字节数，不含填充。
     /// @throws ArgumentOutOfRangeException 输入为负或结果超出 int 范围。

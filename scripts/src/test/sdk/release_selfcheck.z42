@@ -8,7 +8,7 @@
 // 同在一处，同 artifacts/packages/），再在同一个目录上 release。锁住：
 //   · 命名映射（sdk / runtime / desktop workload / 平台 workload 只由主 RID 出 / test workload）；
 //   · 噪声目录（非 release profile）不进归档；
-//   · Windows RID 出 .zip，其余 .tar.gz，且 release-index 用的名字与 `--archive` 出的同源；
+//   · SDK 保留 tar.gz / zip，其余组件出 .zpkg，且 release-index 用的名字与 `--archive` 出的同源；
 //   · release 合并出一份含全部桌面 RID apphost 的桌面 workload、删掉逐 RID 中间件，SHA256SUMS 与 index 齐全；
 //     与包目录同处一个目录不干扰（SHA256SUMS 只收归档文件）。
 // 期望计数全部从 [rid.*] / [workload] 表推出（加 RID 不用改这里）。
@@ -17,7 +17,15 @@ namespace Z42Xtask;
 void _relFakePkg(string from, string name, string file) {
     string d = Path.Join(from, name);
     Directory.Create(d);
-    File.WriteAllText(Path.Join(d, file), name + "\n");
+    string role = name.StartsWith("z42-runtime-") ? "runtime" : "workload";
+    if (name.StartsWith("z42-" + _versionsGet(_root()) + "-") && name.EndsWith("-release")) {
+        foreach (var rid in _vRidsOfCategory(_root(), "desktop")) {
+            if (name.EndsWith("-" + rid + "-release")) { role = "sdk"; }
+        }
+    }
+    File.WriteAllText(Path.Join(d, "manifest.toml"), "[package]\nname=\"" + name
+        + "\"\nrole=\"" + role + "\"\nversion=\"1.0.0\"\n");
+    File.WriteAllText(Path.Join(d, file == "manifest.toml" ? "payload" : file), name + "\n");
 }
 
 int _testPackagesRelease() {
@@ -35,14 +43,12 @@ int _testPackagesRelease() {
         _relZipRoundtrip(work);
         // ── 命名映射（纯函数）──
         _gateAssert(_relArchiveName("z42-" + ver + "-linux-x64-release", ver, label) == "z42-sdk-" + label + "-linux-x64.tar.gz", "sdk");
-        _gateAssert(_relArchiveName("z42-" + ver + "-windows-x64-release", ver, label) == "z42-sdk-" + label + "-windows-x64.zip", "sdk (windows → zip)");
-        _gateAssert(_relArchiveName("z42-" + ver + "-android-arm64-release", ver, label) == "z42-workload-" + label + "-android.tar.gz", "platform tooling (primary)");
+        _gateAssert(_relArchiveName("z42-" + ver + "-windows-x64-release", ver, label) == "z42-sdk-" + label + "-windows-x64.zip", "sdk (windows)");
+        _gateAssert(_relArchiveName("z42-" + ver + "-android-arm64-release", ver, label) == "z42-workload-" + label + "-android.zpkg", "platform tooling (primary)");
         _gateAssert(_relArchiveName("z42-" + ver + "-android-x64-release", ver, label) == "", "platform tooling (non-primary → none)");
         _gateAssert(_relArchiveName("z42-" + ver + "-linux-x64-debug", ver, label) == "", "debug profile → none");
         _gateAssert(_relArchiveName("z42-0.0.1-linux-x64-release", ver, label) == "", "other version → none");
-        _gateAssert(_relArchiveName("z42-workload-" + ver + "-desktop-windows-x64", ver, label) == "z42-workload-" + label + "-desktop-windows-x64.zip", "desktop piece (windows → zip)");
-        _gateAssert(_relArchiveExt("windows-x64") == ".zip", "windows ext");
-        _gateAssert(_relArchiveExt("macos-arm64") == ".tar.gz", "unix ext");
+        _gateAssert(_relArchiveName("z42-workload-" + ver + "-desktop-windows-x64", ver, label) == "z42-workload-" + label + "-desktop-windows-x64.zpkg", "desktop piece (windows)");
         _gateAssert(_sdkName(label, "windows-x64") == _relArchiveName("z42-" + ver + "-windows-x64-release", ver, label), "index sdk name = archive name");
         _gateAssert(_rtName(label, "macos-arm64") == _relArchiveName("z42-runtime-" + ver + "-macos-arm64", ver, label), "index runtime name = archive name");
 
@@ -69,24 +75,34 @@ int _testPackagesRelease() {
         }
         // nD × (sdk + runtime + desktop 零件) + nP 平台 runtime + nW 平台 workload + nC 能力 workload
         int wantArch = nD * 3 + nP + nW + nC;
-        int nArch = Path.Glob(dist, "z42-*.tar.gz").Length + Path.Glob(dist, "z42-*.zip").Length;
+        int nArch = Path.Glob(dist, "z42-*.zpkg").Length;
+        foreach (var pattern in new string[]{ "z42-sdk-*.tar.gz", "z42-sdk-*.zip" }) {
+            foreach (var sdkArchive in Path.Glob(dist, pattern)) {
+                nArch++;
+                _relCanonicalEntries(sdkArchive);
+                string sdkDir = Path.Join(work, "sdk-" + Path.GetFileName(sdkArchive));
+                Directory.Create(sdkDir);
+                _relExtractArchive(sdkArchive, sdkDir).Run().EnsureSuccess();
+                _gateAssert(File.Exists(Path.Join(sdkDir, "manifest.toml"))
+                    && !File.Exists(Path.Join(sdkDir, "z42.toml")), "SDK extracts to installation layout");
+            }
+        }
         _gateAssert(nArch == wantArch, "archive count " + wantArch.ToString() + " (got " + nArch.ToString() + ")");
         _gateAssert(File.Exists(Path.Join(dist, "z42-sdk-" + label + "-windows-x64.zip")), "windows sdk is zip");
-        _gateAssert(!File.Exists(Path.Join(dist, "z42-workload-" + label + "-iossim.tar.gz")), "no non-primary workload");
-        foreach (var archive in Path.Glob(dist, "z42-*.tar.gz")) { _relCanonicalEntries(archive); }
-        foreach (var archive in Path.Glob(dist, "z42-*.zip")) { _relCanonicalEntries(archive); }
+        _gateAssert(!File.Exists(Path.Join(dist, "z42-workload-" + label + "-iossim.zpkg")), "no non-primary workload");
+        foreach (var archive in Path.Glob(dist, "z42-*.zpkg")) { _relCanonicalEntries(archive); }
 
         _gateAssert(_packageRelease(label, dist, "nightly", "nightly", "nightly") == 0, "release rc");
-        string merged = Path.Join(dist, "z42-workload-" + label + "-desktop.tar.gz");
+        string merged = Path.Join(dist, "z42-workload-" + label + "-desktop.zpkg");
         _gateAssert(File.Exists(merged), "merged desktop workload");
         _relCanonicalEntries(merged);
         _gateAssert(Path.Glob(dist, "z42-workload-" + label + "-desktop-*").Length == 0, "per-RID desktop pieces removed");
         string x = Path.Join(work, "x");
-        Directory.Create(x);
-        _gateAssert(_exec(_relExtractArchive(merged, x)) == 0, "extract merged");
+        _gateAssert(_exec(_releasePackageCommand("unpack", merged, x).Arg("--role").Arg("workload")) == 0, "extract merged");
         _gateAssert(Path.Glob(x, "apphost-*").Length == nD, "merged has " + nD.ToString() + " apphosts");
         // 合并后的校验清单还包含单独发布的编辑器归档。
         int wantSums = nD * 2 + nP + nW + 1 + nC + _releasedEditors().Length;
+        _gateAssert(_ciPublishedNames(root).Length == wantSums + 4, "nightly inventory covers every published archive");
         string sums = File.ReadAllText(Path.Join(dist, "SHA256SUMS"));
         int lines = sums.Trim().Split("\n").Length;
         _gateAssert(lines == wantSums, "SHA256SUMS has " + wantSums.ToString() + " lines (got " + lines.ToString() + ")");
@@ -138,8 +154,7 @@ void _relCheckEditorArchive(string root, string dist, string label, string sums,
     _gateAssert(vscode.Get("archive").AsString() == archive, "index includes VS Code extension");
     _gateAssert(vscode.Get("sha256").AsString() == _shaOf(sums, archive), "index has the VS Code archive SHA-256");
     string dest = Path.Join(Path.GetDirectoryName(dist), "extension");
-    Directory.Create(dest);
-    _gateAssert(_exec(_relExtractArchive(path, dest)) == 0, "extract VS Code extension");
+    _gateAssert(_exec(_releasePackageCommand("unpack", path, dest).Arg("--role").Arg("editor")) == 0, "extract VS Code extension");
     _gateAssert(File.ReadAllText(Path.Join(dest, "LICENSE")) == File.ReadAllText(Path.Join(root, "LICENSE")),
         "extension uses the repository license");
     foreach (var file in new string[]{ "package.json", "extension.js", "connection.js",
@@ -151,6 +166,13 @@ void _relCheckEditorArchive(string root, string dist, string label, string sums,
 }
 
 void _relCanonicalEntries(string archive) {
+    if (archive.EndsWith(".zpkg")) {
+        string file = Path.GetFileName(archive);
+        string expected = file.StartsWith("z42-runtime-") ? "runtime" : "workload";
+        var result = _releasePackageCommand("inspect", archive).Run().EnsureSuccess();
+        _gateAssert(result.Stdout.StartsWith(expected + " "), "expected " + expected + " for " + file);
+        return;
+    }
     bool zip = archive.EndsWith(".zip");
     Process list;
     if (!zip) { list = _tarTool().Arg("-tf"); }
@@ -165,7 +187,7 @@ void _relCanonicalEntries(string archive) {
 void _relZipRoundtrip(string work) {
     string source = Path.Join(work, "zip input's files");
     Directory.Create(Path.Join(source, "libs/nested")); Directory.Create(Path.Join(source, "empty"));
-    File.WriteAllText(Path.Join(source, "libs/nested/with spaces.zpkg"), "nested bytes");
+    File.WriteAllText(Path.Join(source, "libs/nested/with spaces.zbin"), "nested bytes");
     File.WriteAllBytes(Path.Join(source, "libs/nested/payload"), _relBinaryPayload());
     File.WriteAllText(Path.Join(source, ".hidden"), "hidden bytes");
     string archive = Path.Join(work, "zip output's archive.zip");
@@ -173,7 +195,7 @@ void _relZipRoundtrip(string work) {
     _relCanonicalEntries(archive);
     string target = Path.Join(work, "zip output"); Directory.Create(target);
     _relExtractArchive(archive, target).Run().EnsureSuccess();
-    _gateAssert(File.ReadAllText(Path.Join(target, "libs/nested/with spaces.zpkg")) == "nested bytes", "zip preserves nested paths");
+    _gateAssert(File.ReadAllText(Path.Join(target, "libs/nested/with spaces.zbin")) == "nested bytes", "zip preserves nested paths");
     _relCheckBinary(Path.Join(target, "libs/nested/payload"));
     _gateAssert(File.ReadAllText(Path.Join(target, ".hidden")) == "hidden bytes", "zip preserves hidden files");
     _gateAssert(Directory.Exists(Path.Join(target, "empty")), "zip preserves empty directories");

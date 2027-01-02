@@ -181,3 +181,61 @@ void test_shaped_object_inline_value_paths_and_edge_cases() {
     try { JsonValue.Parse("[{\"a\":true},{\"a\":truex}]"); } catch (JsonException) { threwTrailingBool = true; }
     Assert.Equal(true, threwTrailingBool);
 }
+
+[Test]
+void test_cross_document_shape_sharing_whitespace_long_keys_and_error_recovery() {
+    string doc1 = "[{\"id\":1,\"active\":true,\"verylongpropertyname_exceeding_sixteen\":\"row\\n0123456789abcdef\\tend\",\"meta\":{\"score\":10}}]";
+    JsonValue a1 = JsonValue.Parse(doc1);
+    Assert.Equal(doc1, JsonValue.Stringify(a1));
+
+    // Second Parse hits static shared shapes on record 0; third exercises whitespace fallback on same shape.
+    string doc2 = "[{\"id\":2,\"active\":false,\"verylongpropertyname_exceeding_sixteen\":\"ok\",\"meta\":{\"score\":20}}]";
+    JsonValue a2 = JsonValue.Parse(doc2);
+    Assert.Equal(20L, a2.At(0).Get("meta").Get("score").AsLong());
+    Assert.Equal(doc2, JsonValue.Stringify(a2));
+
+    string spaced = "[ { \"id\" : 9 , \"active\" : false , \"verylongpropertyname_exceeding_sixteen\" : \"spaced\\nline\" , \"meta\" : { \"score\" : 77 } } ]";
+    JsonValue a3 = JsonValue.Parse(spaced);
+    Assert.Equal(9L, a3.At(0).Get("id").AsLong());
+    Assert.Equal("spaced\nline", a3.At(0).Get("verylongpropertyname_exceeding_sixteen").AsString());
+    Assert.Equal(77L, a3.At(0).Get("meta").Get("score").AsLong());
+
+    // Syntax error or truncated tail mid-parse must throw JsonException and not poison pooled state.
+    bool threw = false;
+    try { JsonValue.Parse("[{\"id\":1,\"active\":oops}]"); } catch (JsonException) { threw = true; }
+    Assert.Equal(true, threw);
+
+    bool threwTruncated = false;
+    try { JsonValue.Parse("[{\"id\":1,\"active\":true},{\"id\":2"); } catch (JsonException) { threwTruncated = true; }
+    Assert.Equal(true, threwTruncated);
+
+    JsonValue recovered = JsonValue.Parse(doc1);
+    Assert.Equal(doc1, JsonValue.Stringify(recovered));
+    Assert.True(JsonValue.StringifyPretty(recovered).Length > doc1.Length);
+}
+
+[Test]
+void test_concurrent_pooled_parse_and_stringify() {
+    Std.Threading.Thread[] threads = new Std.Threading.Thread[4];
+    Std.Threading.AtomicInt failures = new Std.Threading.AtomicInt(0);
+    for (int t = 0; t < 4; t++) {
+        int tid = t;
+        threads[t] = Std.Threading.Thread.Start(() => {
+            string doc = "[{\"id\":" + tid.ToString()
+                + ",\"active\":true,\"meta\":{\"score\":42,\"name\":\"t\\n" + tid.ToString()
+                + "\"},\"tags\":[1,null]}]";
+            for (int i = 0; i < 40; i++) {
+                JsonValue parsed = JsonValue.Parse(doc);
+                string back = JsonValue.Stringify(parsed);
+                if (back != doc) {
+                    failures.Increment();
+                }
+            }
+        });
+    }
+    for (int t = 0; t < 4; t++) {
+        threads[t].Join();
+    }
+    Assert.Equal(0, failures.Load());
+}
+

@@ -150,7 +150,7 @@ flowchart TD
 
 前台首次编译（Tier 1）使用 Cranelift `opt_level = "none"`，保证大工程冷启动与中短生命周期脚本的极低编译延迟。对于持续高频执行的热点函数，`z42-jit` 在引擎内部无锁推进二级后台重编（`crates/z42-jit/src/runtime/tier2.rs`）：
 
-- **零额外机器指令的热度采集**：不向生成码插入调用计数器指令。热度来自两条已有路径：跨边界进入 `call_entry` / `try_invoke_tiered` 时记权重 `1`；机器码序言与循环回边的 `safepoint_skip` 倒计时归零进入 `jit_check_safepoint_slow` 时，直接采样 `AbiFrameStack` 栈顶帧（权重 `16`）与直接调用者帧（权重 `8`）。即便热点完全通过内联 `JitDirectCallIc` 直接 `call_indirect`，也会随序言/回边安全点节流被精确捕获。
-- **有界非阻塞队列与独立编译线程**：当 `JitSlot.tier2_hotness` 达到 `jit_threshold * 32` 时，mutator 通过 CAS 将 `tier2_state` 从 `IDLE` 切为 `QUEUED`，按需惰性拉起每 VM 单线程 `z42-jit-tier2`（线程内独立持有 `opt_level = "speed"` 的 `LazyCompiler` 与 `IcArena`），并在不持任何编译器锁的情况下调用 `DispatchService::lower_for_jit` 投递有界队列（上限 64；队满时立即释放临时 IR 并重置热度，绝不阻塞 mutator）。
+- **零额外机器指令的热度采集**：不向生成码插入调用计数器指令。热度来自两条已有路径：跨边界进入 `call_entry` / `try_invoke_tiered` 时记权重 `1`；机器码序言与循环回边的 `safepoint_skip` 倒计时归零进入 `jit_check_safepoint_slow` 时，直接采样 `AbiFrameStack` 栈顶活跃帧（权重 `8`），不连带记挂起的外层调用帧。即便热点完全通过内联 `JitDirectCallIc` 直接 `call_indirect`，也会随序言/回边安全点节流被精确捕获。
+- **有界非阻塞队列与独立编译线程**：当 `JitSlot.tier2_hotness` 达到 `jit_threshold * 48` 时，mutator 通过 CAS 将 `tier2_state` 从 `IDLE` 切为 `QUEUED`，按需惰性拉起每 VM 单线程 `z42-jit-tier2`（512 KiB 线程栈，线程内独立持有 `opt_level = "speed"` 的 `LazyCompiler` 与 `IcArena`，队列排空休眠前自动释放 Cranelift 峰值暂存缓冲），并在不持任何编译器锁的情况下调用 `DispatchService::lower_for_jit` 投递有界队列（上限 64；队满时立即释放临时 IR 并重置热度，绝不阻塞 mutator）。
 - **原子入口升级与内联 IC 热回填**：`FnEntry` 通过 `Arc<FnCodeSlot>` 间接持有 `AtomicPtr<u8>`。Tier 1 阶段绑定到该函数的所有内联直接调用槽（`JitDirectCallIc`、`JitVCallDirectIc`、`jit_obj_new_direct`）都会登记在 `FnCodeSlot` 中；后台线程完成 `opt_level = "speed"` 代码发射后，原子更新 `FnCodeSlot` 并一次性按 `Release` 语义回填所有已绑定的 IC `code_ptr`。正在栈上执行的旧 Tier-1 机器码帧继续安全运行至返回（两部分 RX 代码页均保留至 `JitRuntime::drop` 先 `join` 后台线程后再统一释放）。
 

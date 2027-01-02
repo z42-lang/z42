@@ -49,6 +49,11 @@ public sealed class TypeEnv {
     // 仅有 ref 局部声明的作用域需要保存别名。节点由语义层持有，符号层不依赖 BoundTree。
     public StrMap      RefLocals;
     public bool        HasRefLocals;
+    public bool        InReadonlyMember;
+    public bool        IsRefReturnContext;
+    public string      ObjInitTarget;
+    public StrMap      ReadOnlyVars;
+    public bool        InCheckedContext;
 
     public TypeEnv(SymbolTable symbols, bool hasParent, TypeEnv parent, bool classFlag, string className,
                    string[] typeParamNames, int typeParamCount, bool inCtorThis) {
@@ -70,6 +75,11 @@ public sealed class TypeEnv {
         this.DeclSpans = new StrMap();
         this.IsFnBoundary = false;
         this.UsingVars = new StrMap();
+        this.InReadonlyMember = false;
+        this.IsRefReturnContext = false;
+        this.ObjInitTarget = "";
+        this.ReadOnlyVars = new StrMap();
+        this.InCheckedContext = false;
     }
 
     public static TypeEnv Root(SymbolTable symbols) {
@@ -84,6 +94,9 @@ public sealed class TypeEnv {
         e.ImplTarget = this.ImplTarget;
         e.InStaticCtor = this.InStaticCtor;                 // 静态 ctor 内的嵌套块仍算静态 ctor 上下文
         e.FnLocals = this.FnLocals;                         // lambda 内的嵌套块仍登记进同一张表
+        e.InReadonlyMember = this.InReadonlyMember;
+        e.IsRefReturnContext = this.IsRefReturnContext;
+        e.InCheckedContext = this.InCheckedContext;
         return e;
     }
 
@@ -122,7 +135,7 @@ public sealed class TypeEnv {
     }
 
     // 把本层标成函数边界（见 IsFnBoundary）。在定义形参之前调用。
-    public void MarkFnBoundary() { this.IsFnBoundary = true; }
+    public void MarkFnBoundary() { this.IsFnBoundary = true; this.IsRefReturnContext = false; }
 
     // 形参：与 Define 相同，另记声明处（供函数体内的局部与它比对重名）。
     public void DefineParam(string name, Z42Type type, Span sp) {
@@ -161,6 +174,21 @@ public sealed class TypeEnv {
         bool more = true;
         while (more) {
             if (e.UsingVars.ContainsKey(name)) { return true; }
+            if (e.IsFnBoundary || !e.HasParent) { more = false; }
+            else { e = e.Parent; }
+        }
+        return false;
+    }
+
+    public void MarkReadOnlyLocal(string name) {
+        if (name != "" && name != "_") { this.ReadOnlyVars.Put(name, "1"); }
+    }
+
+    public bool IsReadOnlyLocal(string name) {
+        TypeEnv e = this;
+        bool more = true;
+        while (more) {
+            if (e.ReadOnlyVars.ContainsKey(name)) { return true; }
             if (e.IsFnBoundary || !e.HasParent) { more = false; }
             else { e = e.Parent; }
         }

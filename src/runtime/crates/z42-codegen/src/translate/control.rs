@@ -17,6 +17,47 @@ pub(super) fn find_handler_entries(exceptions: &[IrException], block_idx: usize)
     out
 }
 
+pub(super) fn is_legacy_suspend_follower(
+    next: Option<&IrInsn>,
+    aux_sites: &[IrAuxSite],
+) -> bool {
+    if let Some(IrInsn::Builtin { site, .. }) = next {
+        if let IrAuxSite::Builtin { name, .. } = aux_sites[*site as usize] {
+            let s = unsafe { name.as_str() };
+            return s == "__async_suspend" || s == "__sync_await";
+        }
+    }
+    false
+}
+
+pub(super) fn is_resume_site(
+    instr: &IrInsn,
+    next: Option<&IrInsn>,
+    aux_sites: &[IrAuxSite],
+) -> bool {
+    match *instr {
+        IrInsn::Builtin { site, .. } => {
+            if let IrAuxSite::Builtin { name, .. } = aux_sites[site as usize] {
+                let s = unsafe { name.as_str() };
+                if s == "__async_suspend" || s == "__await_task" {
+                    return true;
+                }
+                if s == "__sync_await"
+                    || super::native_mem::is_inline_native_mem_builtin(s)
+                    || super::num_intrinsics::is_inline_num_builtin(s)
+                {
+                    return false;
+                }
+            }
+            !is_legacy_suspend_follower(next, aux_sites)
+        }
+        IrInsn::Call { .. } | IrInsn::VCall { .. } | IrInsn::CallIndirect { .. } => {
+            !is_legacy_suspend_follower(next, aux_sites)
+        }
+        _ => false,
+    }
+}
+
 /// Collect ordered `(block, instr)` async resume sites: suspend-site return points first,
 /// followed by unique catch-handler block entries `(catch_block, 0)`. Returns `(sites, suspend_count)`.
 pub(super) fn collect_resume_sites(
@@ -31,7 +72,7 @@ pub(super) fn collect_resume_sites(
         let end = start.saturating_add(block.insns_len as usize).min(insns.len());
         let slice = &insns[start..end];
         for (local_i, instr) in slice.iter().enumerate() {
-            if super::insn_dispatch::is_resume_site(instr, slice.get(local_i + 1), aux_sites) {
+            if is_resume_site(instr, slice.get(local_i + 1), aux_sites) {
                 resume_sites.push((bi as u32, (local_i + 1) as u32));
             }
         }

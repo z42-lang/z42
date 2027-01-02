@@ -54,9 +54,9 @@ void _benchCopyPackages(string source, bool members, string destination, string[
     if (members) {
         foreach (var entry in Directory.Enumerate(source)) {
             string dist = Path.Join(Path.Join(source, entry), "release/dist");
-            if (Directory.Exists(dist)) { found.AddRange(Path.Glob(dist, "*.zpkg")); }
+            if (Directory.Exists(dist)) { found.AddRange(Path.Glob(dist, "*.zbin")); }
         }
-    } else { found.AddRange(Path.Glob(source, "*.zpkg")); }
+    } else { found.AddRange(Path.Glob(source, "*.zbin")); }
     string[] files = found.ToArray(); Array.Sort(files);
     int copied = 0;
     foreach (var file in files) {

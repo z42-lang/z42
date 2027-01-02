@@ -131,7 +131,7 @@ outer.InnerException.Message;      // "cause"
   判据是 `Z42_JIT_PROFILE=1` 里有没有该函数的 `lazy-compile` / `osr-compile`。
 - 帧名带参数类型签名（如 `Greeter.greet(Greeter,str)`），实例方法含隐式 `this`。
 - release 构建（strip）会把行号信息剥离到同目录的 `<name>.zsym` 旁挂文件；
-  **把 `.zsym` 和 `.zpkg` 放在一起，trace 就照常带 `file:line:col`**，否则只剩函数名 + 偏移。
+  **把 `.zsym` 和 `.zbin` 放在一起，trace 就照常带 `file:line:col`**，否则只剩函数名 + 偏移。
   归档了 `.zsym` 的崩溃栈可以事后用 `z42d symbolicate <trace> --syms <file|dir>...` 还原。
 
 ## 标准异常子类

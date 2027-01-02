@@ -217,10 +217,10 @@ impl LoadedProgram {
         let resolver = options.file_resolver.as_deref()
             .ok_or_else(|| anyhow!("application startup requires a file resolver"))?;
         let kind = loader::FileKind::for_dependency(name)?;
-        anyhow::ensure!(kind == loader::FileKind::Zpkg, "expected a .zpkg application name");
+        anyhow::ensure!(kind == loader::FileKind::Zpkg, "expected a .zbin application name");
         let bytes = resolver.resolve(name, kind)?
             .ok_or_else(|| anyhow!("application package `{name}` was not found"))?;
-        anyhow::ensure!(kind.validate_code(&bytes), "expected a .zpkg application at `{name}`");
+        anyhow::ensure!(kind.validate_code(&bytes), "expected a .zbin application at `{name}`");
         Self::load_named_bytes_with_cache(&bytes, Some(name), options, image_cache, host_sinks)
     }
 

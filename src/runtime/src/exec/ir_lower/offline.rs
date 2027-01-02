@@ -240,7 +240,8 @@ fn lower_insn_offline(
                 linear_offset,
                 has_forwarded_mta: has_forwarded_mta_flag(&insn.method_type_args),
                 str_intrinsic: IrStrIntrinsic::None,
-                _pad: [0; 6],
+                guarded_exclude: 0,
+                _pad: [0; 5],
             });
             IrInsn::Call { dst: insn.dst, site }
         }

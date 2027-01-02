@@ -1,0 +1,224 @@
+// 读侧线格式编解码单测。Wire/Sections 由 .zbc、.zbin 和 .zsym 三个读者共享。
+namespace Z42PackageWireTests;
+
+using Z42.Binary;
+using Z42.IR;
+using Z42.Zbc;
+using Std.Harness;
+
+// 手搓一个最小 .zsym：头（ZPK\0 / 版本 / flags=SymOnly / 3 段）+ 目录 + STRS + MDBG(0 模块) + BLID(16B)。
+// segIdx = STRS 里唯一串引用的段索引（段字典只有 1 段 ⇒ 0 合法，其余越界）。
+byte[] _sidecar(int segIdx) {
+    var w = new ByteWriter();
+    w.WriteU8(90); w.WriteU8(80); w.WriteU8(75); w.WriteU8(0);   // "ZPK\0"
+    w.WriteU16(ZpkgWriter.Major); w.WriteU16(ZpkgWriter.Minor);
+    w.WriteU16(4);                                               // flags: SymOnly
+    w.WriteU16(3);                                               // secCount
+    w.WriteU32(0);                                               // 头部填充到 16
+    // 目录从 16 起，3 × 12B ⇒ 段体从 52 起：STRS 12B @52，MDBG 4B @64，BLID 16B @68。
+    w.WriteUtf8Bytes("STRS"); w.WriteU32(52); w.WriteU32(12);
+    w.WriteUtf8Bytes("MDBG"); w.WriteU32(64); w.WriteU32(4);
+    w.WriteUtf8Bytes("BLID"); w.WriteU32(68); w.WriteU32(16);
+    w.WriteU32(1); w.WriteVarint(1); w.WriteUtf8Bytes("a");      // 段字典：["a"]
+    w.WriteU32(1); w.WriteVarint(1); w.WriteVarint(segIdx);      // 1 串 = [segIdx]
+    w.WriteU32(0);                                               // MDBG：0 模块
+    int b = 0; while (b < 16) { w.WriteU8(b); b = b + 1; }       // BLID
+    return w.ToBytes();
+}
+
+[Test]
+void test_sidecar_reads_well_formed_strs() {
+    Assert.True(ZsymReader.Read(_sidecar(0)) != null);
+}
+
+// 此前 ZsymReader 自带的 STRS 解码遇越界返回**空池**继续读 ⇒ 帧名 / 文件名全成 ""，符号化「成功」却对不上。
+// 现与 ZpkgReader / ZbcReader 同口径：整个 sidecar 不可读。
+[Test]
+void test_sidecar_corrupt_strs_rejected() {
+    Assert.True(ZsymReader.Read(_sidecar(5)) == null);
+}
+
+[Test]
+void test_strs_codec_rejects_out_of_range_segment() {
+    var w = new ByteWriter();
+    w.WriteU32(1); w.WriteVarint(1); w.WriteUtf8Bytes("a");
+    w.WriteU32(1); w.WriteVarint(1); w.WriteVarint(1);
+    Assert.True(StrsCodec.Decode(w.ToBytes(), 0) == null);
+}
+
+// 约束包必须按**完整**布局消费：每个可选块（bit2 base / bit3 tpRef / bit6 funcSig / bit7 assoc）都要吃掉，
+// 否则后续字节整段错位。末尾放一个哨兵字节，断言读完后游标正好停在它上面。
+[Test]
+void test_constraint_codec_consumes_full_layout() {
+    string[] pool = new string[] { "I", "B", "T", "U" };
+    var w = new ByteWriter();
+    w.WriteU8(0x01 | 0x04 | 0x08 | 0x10 | 0x40 | 0x80);
+    w.WriteU32(1);                                  // bit2 base = "B"
+    w.WriteU8(2); w.WriteU32(2); w.WriteU32(3);     // bit3 依赖上界 ["T", "U"]
+    w.WriteU8(1); w.WriteU32(0);                    // 接口 ["I"]
+    w.WriteU8(2); w.WriteU32(0); w.WriteU32(1); w.WriteU32(2);   // bit6 funcSig：2 参 + ret（读而不存）
+    w.WriteU8(1); w.WriteU32(0); w.WriteU32(1);     // bit7 assoc：I = B
+    w.WriteU8(0xAB);                                // 哨兵
+    byte[] bytes = w.ToBytes();
+    var c = new ZpkgCursor(bytes, 0);
+    IrConstraintDesc d = ConstraintCodec.Read(c, pool);
+    Assert.Equal(0xAB, c.U8());
+    Assert.True(d.RequiresClass);
+    Assert.True(d.RequiresCtor);
+    Assert.False(d.RequiresStruct);
+    Assert.Equal("B", d.BaseClass);
+    Assert.Equal(2, d.TypeParamRefs.Length);
+    Assert.Equal("T", d.TypeParamRefs[0]);
+    Assert.Equal("U", d.TypeParamRefs[1]);
+    Assert.Equal(1, d.InterfaceCount);
+    Assert.Equal("I", d.Interfaces[0]);
+    Assert.Equal(1, d.AssocBindingCount);
+    Assert.Equal("I", d.AssocBindingNames[0]);
+    Assert.Equal("B", d.AssocBindingTypeNames[0]);
+}
+
+// 池索引越界 = 线格式损坏 ⇒ 抛，不以 "" 继续。
+[Test]
+void test_wire_str_out_of_range_throws() {
+    string[] pool = new string[] { "a" };
+    Assert.Equal("a", WireStr.At(pool, 0));
+    Assert.ThrowsAny(() => { WireStr.At(pool, 3); });
+}
+
+[Test]
+void test_byte_writer_and_cursor_utf8_varint_i64_roundtrip() {
+    var w = new ByteWriter();
+    // Varint: 1-byte boundaries (0, 1, 127) and multi-byte (128, 16383, 16384, 1234567).
+    int[] vs = new int[] { 0, 1, 127, 128, 16383, 16384, 1234567 };
+    int i = 0;
+    while (i < vs.Length) { w.WriteVarint(vs[i]); i = i + 1; }
+    // I64: zero, positive, negative, high-bit boundaries.
+    long[] ls = new long[] { 0L, 1L, -1L, 0x0123456789ABCDEFL, -0x0123456789ABCDEFL };
+    i = 0;
+    while (i < ls.Length) { w.WriteI64(ls[i]); i = i + 1; }
+    // UTF-8 strings: empty, ASCII, 2/3/4-byte scalars, and >64B to exercise buffer growth.
+    string longAscii = "Z42.Compiler.Semantics.VeryLongIdentifierNameThatExceedsInitialSixtyFourByteCapacity";
+    string[] ss = new string[] { "", "ZBC\0", "a—中😀b", longAscii };
+    i = 0;
+    while (i < ss.Length) {
+        w.WriteVarint(ss[i].ByteLength);
+        w.WriteUtf8Bytes(ss[i]);
+        i = i + 1;
+    }
+
+    var c = new ZpkgCursor(w.ToBytes(), 0);
+    i = 0;
+    while (i < vs.Length) { Assert.Equal(vs[i], c.Varint()); i = i + 1; }
+    i = 0;
+    while (i < ls.Length) { Assert.Equal(ls[i], c.I64()); i = i + 1; }
+    i = 0;
+    while (i < ss.Length) {
+        int len = c.Varint();
+        Assert.Equal(ss[i], c.Str(len));
+        i = i + 1;
+    }
+    Assert.Equal(w.Len(), c.Pos);
+}
+
+[Test]
+void test_strs_codec_roundtrip_single_multi_and_deep_segments() {
+    var pool = new ZbcStringPool();
+    pool.Intern("");
+    pool.Intern("int");
+    pool.Intern("System.Object");
+    pool.Intern("Z42.Compiler.Semantics.TypeChecker.CheckExpr");
+    // >16 segments to exercise StrsCodec.Decode reusable parts-buffer growth.
+    string deep = "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q.r.s.t";
+    pool.Intern(deep);
+    pool.Intern("中文.符号.😀");
+
+    byte[] encoded = ZbcWriter.BuildStrs(pool).ToBytes();
+    string[] decoded = StrsCodec.Decode(encoded, 0);
+    Assert.True(decoded != null);
+    Assert.Equal(pool.Count(), decoded.Length);
+    int i = 0;
+    while (i < pool.Count()) {
+        Assert.Equal(pool.At(i), decoded[i]);
+        i = i + 1;
+    }
+
+    // Explicit segN == 0 entry decodes to "".
+    var w0 = new ByteWriter();
+    w0.WriteU32(0);   // segCount = 0
+    w0.WriteU32(1);   // strCount = 1
+    w0.WriteVarint(0); // segN = 0
+    string[] d0 = StrsCodec.Decode(w0.ToBytes(), 0);
+    Assert.True(d0 != null);
+    Assert.Equal(1, d0.Length);
+    Assert.Equal("", d0[0]);
+}
+
+[Test]
+void test_token_allocator_indexed_and_first_wins() {
+    var pool = new ZbcStringPool();
+    int extFnIdx = pool.Intern("Std.IO.WriteLine");
+    int extTyIdx = pool.Intern("Std.String");
+    string[] fns = new string[16];
+    string[] cls = new string[12];
+    int i = 0;
+    while (i < 16) { fns[i] = "Demo.Fn" + i.ToString(); i = i + 1; }
+    fns[12] = "Demo.Fn3";   // duplicate: first-wins must keep index 3
+    i = 0;
+    while (i < 12) { cls[i] = "Demo.Cls" + i.ToString(); i = i + 1; }
+    cls[10] = "Demo.Cls2";  // duplicate: first-wins must keep index 2
+
+    var alloc = new TokenAllocator(fns, 16, cls, 12);
+    Assert.Equal(0, alloc.ResolveMethod("Demo.Fn0", pool));
+    Assert.Equal(3, alloc.ResolveMethod("Demo.Fn3", pool));
+    Assert.Equal(15, alloc.ResolveMethod("Demo.Fn15", pool));
+    Assert.Equal(TokenAllocator.ImportBase() | extFnIdx, alloc.ResolveMethod("Std.IO.WriteLine", pool));
+    Assert.Equal(2, alloc.ResolveType("Demo.Cls2", pool));
+    Assert.Equal(11, alloc.ResolveType("Demo.Cls11", pool));
+    Assert.Equal(TokenAllocator.ImportBase() | extTyIdx, alloc.ResolveType("Std.String", pool));
+}
+
+[Test]
+void test_zigzag_svarint32_svarint64_and_compact_tok_roundtrip() {
+    var w = new ByteWriter();
+    int[] i32s = new int[] { 0, 1, -1, 63, -64, 64, -65, 100000, -100000, 2147483647, -2147483648 };
+    int i = 0;
+    while (i < i32s.Length) { w.WriteSVarint32(i32s[i]); i = i + 1; }
+    long[] i64s = new long[] { 0L, 1L, -1L, 63L, -64L, 64L, -65L, 9223372036854775807L, -9223372036854775807L - 1L };
+    i = 0;
+    while (i < i64s.Length) { w.WriteSVarint64(i64s[i]); i = i + 1; }
+    // Compact tok: local 0 -> 1, local 5 -> 11, import 0 -> 2, import 7 -> 16, unresolved -> 0
+    w.WriteTok(0);
+    w.WriteTok(5);
+    w.WriteTok(TokenAllocator.ImportBase());
+    w.WriteTok(TokenAllocator.ImportBase() | 7);
+    w.WriteTok(-1);
+
+    var c = new ZpkgCursor(w.ToBytes(), 0);
+    i = 0;
+    while (i < i32s.Length) { Assert.Equal(i32s[i], c.SVarint32()); i = i + 1; }
+    i = 0;
+    while (i < i64s.Length) { Assert.Equal(i64s[i], c.SVarint64()); i = i + 1; }
+    Assert.Equal(1, c.Varint());
+    Assert.Equal(11, c.Varint());
+    Assert.Equal(2, c.Varint());
+    Assert.Equal(16, c.Varint());
+    Assert.Equal(0, c.Varint());
+    Assert.Equal(w.Len(), c.Pos);
+}
+
+[Test]
+void test_ir_negative_decimal_constants_preserve_sign() {
+    Assert.Equal(-1L, NumericLiteral.ParseInteger("-1"));
+    Assert.Equal(-1000L, NumericLiteral.ParseInteger("-1_000L"));
+    Assert.Equal(0x8000000000000000L, NumericLiteral.ParseInteger("-9223372036854775808"));
+    Assert.Equal(255L, NumericLiteral.ParseInteger("0xff"));
+}
+
+[Test]
+void test_numeric_literal_normalizes_suffixes_and_separators() {
+    Assert.Equal(10L, NumericLiteral.ParseInteger("0b1_010u"));
+    Assert.Equal(-1000L, NumericLiteral.ParseInteger("-1_000L"));
+    Assert.Equal(32767L, NumericLiteral.ParseInteger("0x7f_FF"));
+    Assert.Equal("12.34", NumericLiteral.NormalizeFloat("1_2.3_4f"));
+    Assert.Equal("2.5e-2", NumericLiteral.NormalizeFloat("2.5e-2D"));
+}

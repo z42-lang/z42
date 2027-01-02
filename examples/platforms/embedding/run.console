@@ -2,5 +2,5 @@ $ z42 run
 Hello from the host!
 $ z42 build --release --quiet
 $ ls artifacts/release/dist
-hello-host.zpkg
+hello-host.zbin
 hello-host.zsym

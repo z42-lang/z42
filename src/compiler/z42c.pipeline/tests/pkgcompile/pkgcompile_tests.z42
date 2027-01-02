@@ -6,7 +6,7 @@ using Std.IO;
 using Std.Reflection;   // Activator（PR4d VM 执行 golden：外部 generator 产物真跑）
 using Z42.Pipeline;
 using Z42.Analyzers;   // LintConfig
-using Z42.Package;
+using Z42.Binary;
 using Z42.IR;
 using Z42.Emission;
 using Std.Harness;
@@ -202,7 +202,7 @@ void test_extend_with_package_adds_namespace() {
     DepScan.ExtendWithPackage(a1.Scan, bytes, "repl_ext");
     // 新包命名空间 ExtNs 并入 → NsCount 增长，且能 FileOf 命中
     Assert.Equal(true, a1.Scan.NsCount > before);
-    Assert.Equal("repl_ext.zpkg", a1.Scan.FileOf("ExtNs"));
+    Assert.Equal("repl_ext.zbin", a1.Scan.FileOf("ExtNs"));
 }
 
 // ── PR3a-load 外部 analyzer 加载端到端 ──────────────────────────────────────────
@@ -276,7 +276,7 @@ void test_external_analyzer_loaded_and_reports() {
     Assert.Equal(0, aArt.ErrorCount);
     string tmp = _tmpRoot();
     Directory.Create(tmp);
-    string azPath = Path.Join(tmp, "demo.analyzerfixture.zpkg");
+    string azPath = Path.Join(tmp, "demo.analyzerfixture.zbin");
     byte[] bytes = ZpkgWriter.WritePacked(aArt.Z, false).ToBytes();
     File.WriteAllBytes(azPath, bytes);
     // 2. 编一个含空 catch 的 consumer，AnalyzerZpkgs 指向 fixture → 走真实 AnalyzerLoader + driver。
@@ -302,7 +302,7 @@ void test_analyzer_zpkg_missing_reports_e0493() {
     if (libs == "") { return; }   // 无 libs 环境（不该发生于 test harness）→ 跳过
     CompileInputs cin = _inputs("namespace Consumer;\nint M() { return 1; }\n", "lib");
     cin.Name = "demo.consumer";
-    string[] az = new string[1]; az[0] = Path.Join(_tmpRoot(), "nope.missing.zpkg");
+    string[] az = new string[1]; az[0] = Path.Join(_tmpRoot(), "nope.missing.zbin");
     cin.AnalyzerZpkgs = az; cin.AnalyzerZpkgCount = 1;
     CompileArtifacts cArt = PackageCompile.Compile(cin);
     Assert.Equal(true, _cmsHasCode(cArt, "E0493"));
@@ -314,7 +314,7 @@ string _writeFixtureZpkg(string[] dirs) {
     Assert.Equal(0, aArt.ErrorCount);
     string tmp = _tmpRoot();
     Directory.Create(tmp);
-    string azPath = Path.Join(tmp, "demo.analyzerfixture.zpkg");
+    string azPath = Path.Join(tmp, "demo.analyzerfixture.zbin");
     File.WriteAllBytes(azPath, ZpkgWriter.WritePacked(aArt.Z, false).ToBytes());
     return azPath;
 }
@@ -473,7 +473,7 @@ string _writeFixtureFixZpkg(string[] dirs) {
     Assert.Equal(0, aArt.ErrorCount);
     string tmp = _tmpRoot();
     Directory.Create(tmp);
-    string azPath = Path.Join(tmp, "demo.fixfixture.zpkg");
+    string azPath = Path.Join(tmp, "demo.fixfixture.zbin");
     File.WriteAllBytes(azPath, ZpkgWriter.WritePacked(aArt.Z, false).ToBytes());
     return azPath;
 }
@@ -610,7 +610,7 @@ string _writeFixtureGeneratorZpkg(string[] dirs) {
     Assert.Equal(0, aArt.ErrorCount);
     string tmp = _tmpRoot();
     Directory.Create(tmp);
-    string gzPath = Path.Join(tmp, "demo.generatorfixture.zpkg");
+    string gzPath = Path.Join(tmp, "demo.generatorfixture.zbin");
     File.WriteAllBytes(gzPath, ZpkgWriter.WritePacked(aArt.Z, false).ToBytes());
     return gzPath;
 }
@@ -651,7 +651,7 @@ void test_handwritten_multimodule_partial_via_load_control() {
     cin.DeclaredDeps = new string[0]; cin.DepCount = 0;
     CompileArtifacts cArt = PackageCompile.Compile(cin);
     Assert.Equal(0, cArt.ErrorCount);
-    string s = _loadAndToString(cArt, "demo.partialctrl.zpkg", "Pc.Pw");
+    string s = _loadAndToString(cArt, "demo.partialctrl.zbin", "Pc.Pw");
     Assert.Equal("42", s);
 }
 
@@ -663,7 +663,7 @@ void test_handwritten_tostring_via_load_control() {
     cin.Name = "demo.ctrl";
     CompileArtifacts cArt = PackageCompile.Compile(cin);
     Assert.Equal(0, cArt.ErrorCount);
-    string s = _loadAndToString(cArt, "demo.ctrl.zpkg", "CtrlNs.Ctrl");
+    string s = _loadAndToString(cArt, "demo.ctrl.zbin", "CtrlNs.Ctrl");
     Assert.Equal("42", s);
 }
 
@@ -683,7 +683,7 @@ void test_external_applied_generator_vm_execution_golden() {
     CompileArtifacts cArt = PackageCompile.Compile(cin);
     Assert.Equal(0, cArt.ErrorCount);
     // VM 执行：生成的 ToString 若真跑 → "42"（若来自 object 默认 ToString 则不是）。证外部 applied 生成体运行。
-    string s = _loadAndToString(cArt, "demo.genconsumer.applied.zpkg", "GenConsumer.Widget");
+    string s = _loadAndToString(cArt, "demo.genconsumer.applied.zbin", "GenConsumer.Widget");
     Assert.Equal("42", s);
 }
 
@@ -712,7 +712,7 @@ void test_external_module_generator_vm_execution_golden() {
     Assert.Equal(cArt.CmCount, cin.Report.UnitCount);
     Assert.Equal(0, cin.Report.ReusedIr);
     // VM 执行：生成的 EntityRegistry.ToString() == count().ToString() == "2"（module 发现了 2 个 [Entity]）。
-    string s = _loadAndToString(cArt, "demo.genconsumer.module.zpkg", "ModConsumer.EntityRegistry");
+    string s = _loadAndToString(cArt, "demo.genconsumer.module.zbin", "ModConsumer.EntityRegistry");
     Assert.Equal("2", s);
 }
 
@@ -903,7 +903,7 @@ string _writePlainZpkg(string[] dirs) {
     Assert.Equal(0, aArt.ErrorCount);
     string tmp = _tmpRoot();
     Directory.Create(tmp);
-    string azPath = Path.Join(tmp, "demo.plainnohandler.zpkg");
+    string azPath = Path.Join(tmp, "demo.plainnohandler.zbin");
     File.WriteAllBytes(azPath, ZpkgWriter.WritePacked(aArt.Z, false).ToBytes());
     return azPath;
 }
@@ -981,7 +981,7 @@ void test_analyzer_sees_generated_code() {
     Assert.Equal(0, fArt.ErrorCount);
     string tmp = _tmpRoot();
     Directory.Create(tmp);
-    string zp = Path.Join(tmp, "demo.genanalyzefixture.zpkg");
+    string zp = Path.Join(tmp, "demo.genanalyzefixture.zbin");
     File.WriteAllBytes(zp, ZpkgWriter.WritePacked(fArt.Z, false).ToBytes());
 
     CompileInputs cin = _inputs("namespace GenAnalyzeConsumer;\nint M() { return 1; }\n", "lib");
@@ -1041,7 +1041,7 @@ void test_assembly_get_functions_reflects_free_functions() {
     Assert.Equal(0, art.ErrorCount);
     string tmp = _tmpRoot();
     Directory.Create(tmp);
-    string zp = Path.Join(tmp, "demo.fnreflect.zpkg");
+    string zp = Path.Join(tmp, "demo.fnreflect.zbin");
     File.WriteAllBytes(zp, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
 
     ModuleLoader.Load(zp);                                        // 并入 live VM（可执行）
@@ -1135,7 +1135,7 @@ void test_get_attribute_matches_legacy_generic_instances() {
 
     string temp = File.CreateTempDir("z42-legacy-attribute");
     try {
-        string path = Path.Join(temp, "demo.legacyattribute.zpkg");
+        string path = Path.Join(temp, "demo.legacyattribute.zbin");
         File.WriteAllBytes(path, ZpkgWriter.WritePacked(artifacts.Z, false).ToBytes());
         ModuleLoader.Load(path);
         Type target = Type.GetType("LegacyAttributeDemo.Target");
@@ -1174,7 +1174,7 @@ void test_closed_declaring_type_can_be_rebuilt_after_gc() {
     input.Name = "demo.declaringowner";
     string tmp = _tmpRoot();
     Directory.Create(tmp);
-    string path = Path.Join(tmp, "demo.declaringowner.zpkg");
+    string path = Path.Join(tmp, "demo.declaringowner.zbin");
     CompileArtifacts artifacts = PackageCompile.Compile(input);
     Assert.Equal(0, artifacts.ErrorCount);
     File.WriteAllBytes(path, ZpkgWriter.WritePacked(artifacts.Z, false).ToBytes());
@@ -1200,7 +1200,7 @@ string _pluginVersion(string dir, string version, string libs) {
     dep.Name = "demo.privateversion";
     CompileArtifacts dependency = PackageCompile.Compile(dep);
     Assert.Equal(0, dependency.ErrorCount);
-    File.WriteAllBytes(Path.Join(dir, "demo.privateversion.zpkg"), ZpkgWriter.WritePacked(dependency.Z, false).ToBytes());
+    File.WriteAllBytes(Path.Join(dir, "demo.privateversion.zbin"), ZpkgWriter.WritePacked(dependency.Z, false).ToBytes());
     CompileInputs entry = _inputs("namespace Isolated; using LocalDep; public class Entry {"
         + " private static int count; private int n;"
         + " public Entry() { this.n = 6; }"
@@ -1213,7 +1213,7 @@ string _pluginVersion(string dir, string version, string libs) {
     entry.DepCount = 1;
     CompileArtifacts art = PackageCompile.Compile(entry);
     Assert.Equal(0, art.ErrorCount);
-    string path = Path.Join(dir, "demo.isolated.zpkg");
+    string path = Path.Join(dir, "demo.isolated.zbin");
     File.WriteAllBytes(path, ZpkgWriter.WritePacked(art.Z, false).ToBytes());
     return path;
 }

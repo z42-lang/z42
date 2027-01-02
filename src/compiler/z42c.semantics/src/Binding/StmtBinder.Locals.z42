@@ -6,6 +6,13 @@ using Z42.Symbols;
 
 public sealed partial class StmtBinder {
     private BoundStmt _bindReturn(ReturnStmt r, TypeEnv env, Z42Type ret) {
+            if (env != null && env.IsRefReturnContext) {
+                return this._bindRefReturn(r, env, ret);
+            }
+            if (r.IsRef) {
+                this._tc._diags.Error(DiagnosticCodes.RefArgModifierUnexpected,
+                    "cannot use `return ref` in a function that does not return by reference", r.Span);
+            }
             if (r.HasValue) {
                 // add-target-typed-new：`return new()` 以函数返回类型为目标。
                 BoundExpr val = this._tc._expr.BindWithTarget(r.Value, ret, env);
@@ -20,6 +27,42 @@ public sealed partial class StmtBinder {
                 return new BoundReturn(true, val, r.Span);
             }
             return new BoundReturn(false, new BoundLitNull(new Z42VoidType(), r.Span), r.Span);
+    }
+
+    private BoundStmt _bindRefReturn(ReturnStmt r, TypeEnv env, Z42Type ret) {
+        if (!r.HasValue || !r.IsRef) {
+            this._tc._diags.Error(DiagnosticCodes.RefArgModifierMissing,
+                "function returns by reference — use `return ref <expr>;`", r.Span);
+            if (r.HasValue) { this._tc._expr._bindExpr(r.Value, env); }
+            BoundReturn errRet = new BoundReturn(true, new BoundError("missing return ref", ret, r.Span), r.Span);
+            errRet.IsRef = true;
+            return errRet;
+        }
+        BoundExpr bound = this._tc._expr._bindExpr(r.Value, env);
+        BoundBlock prep = null;
+        bound = RefReturnOps.TryRewriteSpanLvalue(this._tc, r.Value, bound, env, r.Value.Span, ref prep);
+        BoundExpr rawTarget = RefReturnOps.RewriteBareFieldForRef(RefReturnOps.UnwrapRefLoad(bound), env);
+        RefReturnOps.CheckLvalueAndSafety(this._tc, rawTarget, env, r.Value.Span, true);
+        Z42Type elemType = rawTarget != null ? rawTarget.Type() : new Z42ErrorType();
+        if (MustDisposeCheck.IsMustDispose(env.Symbols, elemType)) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "cannot return `[MustDispose]` storage of type `" + Z42Type.DiagName(elemType) + "` by `ref`", r.Value.Span);
+        }
+        if (!(elemType is Z42ErrorType) && !(ret is Z42ErrorType) && !RefArgCheck.MatchesStorage(elemType, ret, true)) {
+            this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
+                "`return ref` target has type `" + Z42Type.DiagName(elemType)
+                + "` but function returns `ref " + Z42Type.DiagName(ret) + "`", r.Value.Span);
+        }
+        BoundExpr refVal = RefReturnOps.IsRawRefValueExpr(rawTarget)
+            ? rawTarget
+            : (new BoundRefArg(rawTarget, new Z42UnknownType(), r.Value.Span) as BoundExpr);
+        BoundReturn br = new BoundReturn(true, refVal, r.Span);
+        br.IsRef = true;
+        if (prep == null) { return br; }
+        BoundStmt[] stmts = new BoundStmt[prep.Count + 1];
+        for (int i = 0; i < prep.Count; i = i + 1) { stmts[i] = prep.Stmts[i]; }
+        stmts[prep.Count] = br;
+        return new BoundBlock(stmts, prep.Count + 1, r.Span);
     }
 
     internal static bool _escapesBoundMustDisposeVar(BoundExpr e) {
@@ -104,9 +147,9 @@ public sealed partial class StmtBinder {
             this._tc._diags.Error(DiagnosticCodes.ConstNeedsInit, "const `" + v.Name + "` must have an initializer", v.Span);
             return;
         }
-        ConstValue cv = ConstEval.Eval(v.Init, env.CollectConsts());
+        ConstValue cv = ConstEval.Eval(v.Init, env.CollectConsts(), env.Symbols, env.ClassName);
         if (cv == null) {
-            bool pureRef = (v.Init is IdentExpr) || (v.Init is MemberExpr && (v.Init as MemberExpr).Target is IdentExpr);
+            bool pureRef = (v.Init is IdentExpr) || (v.Init is MemberExpr && ConstEval.DottedPath((v.Init as MemberExpr).Target) != null);
             if (pureRef) {
                 this._tc._diags.Error(DiagnosticCodes.ConstExprBadRef, "const expression can only reference already-defined const values", v.Span);
             } else {

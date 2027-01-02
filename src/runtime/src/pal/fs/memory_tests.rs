@@ -46,9 +46,9 @@ fn web_stream_timestamp_follows_the_file_instead_of_its_path() {
 #[test]
 fn mount_read_and_write_ops() {
     let fs = MemoryFs::new();
-    fs.mount("/libs/a.zpkg", vec![1, 2, 3]);
-    assert_eq!(fs.read("/libs/a.zpkg").unwrap(), vec![1, 2, 3]);
-    assert_eq!(fs.file_len("/libs/a.zpkg").unwrap(), 3);
+    fs.mount("/libs/a.zbin", vec![1, 2, 3]);
+    assert_eq!(fs.read("/libs/a.zbin").unwrap(), vec![1, 2, 3]);
+    assert_eq!(fs.file_len("/libs/a.zbin").unwrap(), 3);
     assert_eq!(fs.read("/libs/none").unwrap_err().kind(), ErrorKind::NotFound);
 
     fs.write("/out/r.txt", b"hi").unwrap();
@@ -70,20 +70,20 @@ fn mount_read_and_write_ops() {
 #[test]
 fn directories_are_derived_from_file_prefixes() {
     let fs = MemoryFs::new();
-    fs.mount("/libs/a.zpkg", Vec::new());
-    fs.mount("/libs/b.zpkg", Vec::new());
+    fs.mount("/libs/a.zbin", Vec::new());
+    fs.mount("/libs/b.zbin", Vec::new());
     fs.mount("/libs/sub/c.zbc", Vec::new());
     fs.mount("/libs/sub/d.zbc", Vec::new());
-    fs.mount("/libs-backup.zpkg", Vec::new());
+    fs.mount("/libs-backup.zbin", Vec::new());
     assert!(fs.is_dir("/libs") && fs.is_dir("/libs/") && fs.is_dir("/libs/sub"));
-    assert!(!fs.is_dir("/libs/a.zpkg") && !fs.is_dir("/nope"));
+    assert!(!fs.is_dir("/libs/a.zbin") && !fs.is_dir("/nope"));
     fs.create_dir_all("/empty").unwrap();
     assert!(!fs.is_dir("/empty"), "a directory with no file under it does not exist");
 
     let mut names = fs.read_dir("/libs").unwrap();
     names.sort();
-    assert_eq!(names, vec!["a.zpkg", "b.zpkg", "sub"], "direct children only");
-    assert_eq!(fs.glob("/libs/", "*.zpkg").unwrap(), vec!["/libs/a.zpkg", "/libs/b.zpkg"]);
+    assert_eq!(names, vec!["a.zbin", "b.zbin", "sub"], "direct children only");
+    assert_eq!(fs.glob("/libs/", "*.zbin").unwrap(), vec!["/libs/a.zbin", "/libs/b.zbin"]);
     assert_eq!(fs.glob("/libs", "*sub").unwrap(), vec!["/libs/sub"]);
 
     let error = fs.remove_dir("/libs/sub", false).unwrap_err();
@@ -91,9 +91,9 @@ fn directories_are_derived_from_file_prefixes() {
     assert!(fs.exists("/libs/sub/c.zbc"));
 
     fs.remove_dir("/libs/sub", true).unwrap();
-    assert!(!fs.exists("/libs/sub/c.zbc") && fs.exists("/libs/a.zpkg"));
+    assert!(!fs.exists("/libs/sub/c.zbc") && fs.exists("/libs/a.zbin"));
     fs.remove_dir("/libs", true).unwrap();
-    assert!(fs.exists("/libs-backup.zpkg"));
+    assert!(fs.exists("/libs-backup.zbin"));
 }
 
 #[test]
@@ -109,16 +109,16 @@ fn relative_and_absolute_roots_are_distinct() {
 #[test]
 fn windows_paths_and_mounts_share_keys() {
     let fs = MemoryFs::new();
-    fs.mount("/app/main.zpkg", vec![1]);
-    fs.append(r"\app\main.zpkg", &[2]).unwrap();
-    fs.rename(r"\app\main.zpkg", "/app/main.zpkg").unwrap();
-    assert_eq!(fs.read("/app/main.zpkg").unwrap(), vec![1, 2]);
-    assert_eq!(fs.file_len(r"\app\main.zpkg").unwrap(), 2);
-    assert!(fs.exists(r"\app\main.zpkg"));
+    fs.mount("/app/main.zbin", vec![1]);
+    fs.append(r"\app\main.zbin", &[2]).unwrap();
+    fs.rename(r"\app\main.zbin", "/app/main.zbin").unwrap();
+    assert_eq!(fs.read("/app/main.zbin").unwrap(), vec![1, 2]);
+    assert_eq!(fs.file_len(r"\app\main.zbin").unwrap(), 2);
+    assert!(fs.exists(r"\app\main.zbin"));
     assert!(fs.is_dir(r"\app\"));
-    assert_eq!(fs.glob(r"\app\", "*.zpkg").unwrap(), vec!["/app/main.zpkg"]);
+    assert_eq!(fs.glob(r"\app\", "*.zbin").unwrap(), vec!["/app/main.zbin"]);
     fs.remove_dir(r"\app\", true).unwrap();
-    assert!(!fs.exists("/app/main.zpkg"));
+    assert!(!fs.exists("/app/main.zbin"));
 }
 
 #[test]

@@ -127,8 +127,8 @@ pub(crate) const fn host_sidecar_ext() -> &'static str {
     }
 }
 
-/// Strip `.zpkg` or `.zbc` (case-insensitive) from `program_path` without truncating
-/// dotted package stems such as `z42.core.zpkg` → `z42.core.aot.<ext>`.
+/// Strip `.zbin`, `.zpkg`, or `.zbc` (case-insensitive) from `program_path` without truncating
+/// dotted package stems such as `z42.core.zbin` → `z42.core.aot.<ext>`.
 pub(crate) fn sidecar_path_for(program_path: &Path, ext: &str) -> PathBuf {
     let parent = program_path.parent();
     let file_name = program_path
@@ -144,7 +144,10 @@ pub(crate) fn sidecar_path_for(program_path: &Path, ext: &str) -> PathBuf {
 }
 
 pub(crate) fn strip_program_ext(file_name: &str) -> &str {
-    if file_name.len() > 5 && file_name[file_name.len() - 5..].eq_ignore_ascii_case(".zpkg") {
+    if file_name.len() > 5
+        && (file_name[file_name.len() - 5..].eq_ignore_ascii_case(".zbin")
+            || file_name[file_name.len() - 5..].eq_ignore_ascii_case(".zpkg"))
+    {
         &file_name[..file_name.len() - 5]
     } else if file_name.len() > 4 && file_name[file_name.len() - 4..].eq_ignore_ascii_case(".zbc") {
         &file_name[..file_name.len() - 4]

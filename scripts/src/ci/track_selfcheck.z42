@@ -1,13 +1,20 @@
 namespace Z42Xtask;
 
 class CiTrackFake : CiTracker {
+    public string EventName = "push";
+    public string Branch = "main";
+    public int PageReads;
     public bool Sdk;
     public int Writes;
     public string Logs = "FAIL Suite.test_bad: mismatch\nFAIL Suite.test_other: reason";
     public override JsonValue Get(string path) {
-        return JsonValue.Parse("{\"status\":\"completed\",\"path\":\".github/workflows/ci.yml\",\"event\":\"push\",\"head_branch\":\"main\",\"head_repository\":{\"full_name\":\"o/r\"},\"conclusion\":\"failure\",\"run_attempt\":1,\"head_sha\":\"abc\"}");
+        var run = JsonValue.Parse("{\"status\":\"completed\",\"path\":\".github/workflows/ci.yml\",\"event\":\"push\",\"head_branch\":\"main\",\"head_repository\":{\"full_name\":\"o/r\"},\"conclusion\":\"failure\",\"run_attempt\":1,\"head_sha\":\"abc\"}");
+        run.Set("event", JsonValue.OfString(this.EventName));
+        run.Set("head_branch", JsonValue.OfString(this.Branch));
+        return run;
     }
     public override JsonValue Pages(string path, string key = "") {
+        this.PageReads += 1;
         if (key == "jobs") {
             if (this.Sdk) {
                 return JsonValue.Parse("[{\"name\":\"package-host(windows-x64)\",\"id\":9,\"conclusion\":\"failure\"}]");
@@ -44,6 +51,21 @@ void _ciTrackChecks() {
         || !_ciFindFailures(marker + "\nother test\n" + missing, false).Contains("missing")
         || !_ciFindFailures(marker + "\nFAIL: basic/ctor (missing bytecode)", false).Contains("basic/ctor")) {
         throw new Exception("CI must distinguish the expected missing-bytecode selfcheck from real failures");
+    }
+    foreach (string eventName in new string[]{ "pull_request", "pull_request_target", "push", "schedule", "workflow_dispatch" }) {
+        var check = new CiTrackFake();
+        check.EventName = eventName;
+        check.Branch = "feature";
+        _gateAssert(_ciTrack(check, "o/r", "2", false) == 0 && check.PageReads == 0 && check.Writes == 0,
+            "ignore non-main runs before fetching jobs");
+        check.Branch = "main";
+        if (eventName.StartsWith("pull_request")) {
+            _gateAssert(_ciTrack(check, "o/r", "2", false) == 0 && check.PageReads == 0 && check.Writes == 0,
+                "never file issues for PR runs, even when the head is named main");
+        } else {
+            _gateAssert(_ciTrack(check, "o/r", "2", false) == 1 && check.Writes == 1,
+                "track main failures for " + eventName);
+        }
     }
     var api = new CiTrackFake();
     if (_ciTrack(api, "o/r", "2", true) != 1 || api.Writes != 0 || _ciTrack(api, "o/r", "2", false) != 1 || api.Writes != 1) {

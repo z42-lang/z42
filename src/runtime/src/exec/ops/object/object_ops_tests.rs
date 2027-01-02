@@ -345,7 +345,7 @@ fn generic_reference_type_param_arrays_pack_as_ref_mode() {
         id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     vm.loader().install_lazy_loader(None, 0);
-    if let Some(loader) = vm.core.loader.lazy_loader.write().as_mut() {
+    if let Some(loader) = vm.core().loader().lazy_loader.write().as_mut() {
         loader.insert_type(user_class.name.clone(), user_class);
         loader.insert_type(user_enum.name.clone(), user_enum);
         loader.insert_type(list_td.name.clone(), Arc::clone(&list_td));
@@ -389,6 +389,11 @@ fn large_non_escaping_arrays_bypass_stack_arena_for_packed_heap() {
     assert!(matches!(small, Value::StackArray { .. }));
     let large = array_new(&vm, &Value::I64((cap + 1) as i64), TAG_I32, ElemType::intern("int"), false, None, None, Some(|| 1u32)).unwrap();
     assert!(matches!(large, Value::Array(_)));
+
+    let small_ref = array_new(&vm, &Value::I64(cap as i64), 0, ElemType::intern("object"), false, None, None, Some(|| 1u32)).unwrap();
+    assert!(matches!(small_ref, Value::StackArray { .. }));
+    let large_ref = array_new(&vm, &Value::I64((cap + 1) as i64), 0, ElemType::intern("object"), false, None, None, Some(|| 1u32)).unwrap();
+    assert!(matches!(large_ref, Value::Array(_)));
 
     let small_lit = array_new_lit(&vm, (0..cap).map(|i| Value::I64(i as i64)), ElemType::intern("int"), Some(|| 1u32)).unwrap();
     assert!(matches!(small_lit, Value::StackArray { .. }));

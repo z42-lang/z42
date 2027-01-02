@@ -1,0 +1,107 @@
+// Wave 4 标准库测试：struct[] 上的 Array.Sort/FindAll/Resize、List<struct>.Sort 及 List<T>.AsSpan/AsReadOnlySpan。
+namespace Z42CoreStructArrayAndListSpanTests;
+
+using Std;
+using Std.Collections;
+using Std.Harness;
+
+struct Pair : IComparable<Pair> {
+    public int Key;
+    public int Val;
+
+    public Pair(int k, int v) {
+        this.Key = k;
+        this.Val = v;
+    }
+
+    public int CompareTo(Pair other) {
+        return this.Key - other.Key;
+    }
+}
+
+[Test]
+void test_array_sort_findall_resize_on_struct_array() {
+    Pair[] arr = new Pair[4];
+    arr[0] = new Pair(30, 3);
+    arr[1] = new Pair(10, 1);
+    arr[2] = new Pair(40, 4);
+    arr[3] = new Pair(20, 2);
+
+    Array.Sort<Pair>(arr);
+    Assert.Equal(10, arr[0].Key);
+    Assert.Equal(20, arr[1].Key);
+    Assert.Equal(30, arr[2].Key);
+    Assert.Equal(40, arr[3].Key);
+
+    Array.Sort<Pair>(arr, (Pair a, Pair b) => b.Key - a.Key);
+    Assert.Equal(40, arr[0].Key);
+    Assert.Equal(10, arr[3].Key);
+
+    Pair[] big = Array.FindAll<Pair>(arr, (Pair p) => p.Key >= 30);
+    Assert.Equal(2, big.Length);
+    Assert.Equal(40, big[0].Key);
+    Assert.Equal(30, big[1].Key);
+
+    Pair[] grown = Array.Resize<Pair>(arr, 6);
+    Assert.Equal(6, grown.Length);
+    Assert.Equal(40, grown[0].Key);
+    Assert.Equal(0, grown[4].Key);
+    Assert.Equal(0, grown[5].Key);
+}
+
+[Test]
+void test_list_sort_on_struct() {
+    var xs = new List<Pair>();
+    xs.Add(new Pair(3, 30));
+    xs.Add(new Pair(1, 10));
+    xs.Add(new Pair(2, 20));
+    xs.Sort();
+    Assert.Equal(1, xs[0].Key);
+    Assert.Equal(2, xs[1].Key);
+    Assert.Equal(3, xs[2].Key);
+
+    xs.Sort((Pair a, Pair b) => b.Val - a.Val);
+    Assert.Equal(30, xs[0].Val);
+    Assert.Equal(10, xs[2].Val);
+}
+
+[Test]
+void test_list_as_span_and_as_readonly_span() {
+    var xs = new List<int>(16);
+    xs.Add(10);
+    xs.Add(20);
+    xs.Add(30);
+    xs.Add(40);
+
+    var span = xs.AsSpan();
+    Assert.Equal(4, span.Length);
+    span[1] = 200;
+    Assert.Equal(200, xs[1]);
+
+    var sub = xs.AsSpan(1, 2);
+    Assert.Equal(2, sub.Length);
+    Assert.Equal(200, sub[0]);
+    Assert.Equal(30, sub[1]);
+
+    var tail = xs.AsSpan(2);
+    Assert.Equal(2, tail.Length);
+    Assert.Equal(30, tail[0]);
+    Assert.Equal(40, tail[1]);
+
+    var ro = xs.AsReadOnlySpan();
+    Assert.Equal(4, ro.Length);
+    Assert.Equal(10, ro[0]);
+    Assert.Equal(40, ro[3]);
+
+    var roSub = xs.AsReadOnlySpan(1, 2);
+    Assert.Equal(2, roSub.Length);
+    Assert.Equal(200, roSub[0]);
+
+    bool threw = false;
+    try {
+        xs.AsSpan(0, 5);
+    } catch (ArgumentOutOfRangeException) {
+        threw = true;
+    }
+    Assert.True(threw);
+}

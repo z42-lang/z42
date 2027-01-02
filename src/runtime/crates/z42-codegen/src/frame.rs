@@ -7,7 +7,7 @@ use std::sync::Arc;
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{
     AbiCallArgs, AbiCallArgsKind, AbiExecOutcome, AbiOpaqueSpan, AbiValue, FuncHandle,
-    ThreadHandle,
+    ModuleHandle, ThreadHandle,
 };
 use z42_rs::engine::append::GuardedAppend;
 use z42_rs::engine::guarded_field::GuardedFieldGet;
@@ -657,6 +657,50 @@ unsafe fn inline_pop_frame(services: &ServiceBundle, ctx: ThreadHandle) {
     unsafe { (services.frame.pop_frame)(ctx) };
 }
 
+/// Cold promotion of a returned `Value::Ref` straddling callee frame pop so the handle
+/// survives `TransientArena` truncation and forwards `ref` params back to caller storage.
+#[cold]
+#[inline(never)]
+pub(crate) unsafe fn promote_return_ref_straddling_pop(
+    services: &ServiceBundle,
+    module: ModuleHandle,
+    ctx: ThreadHandle,
+    frame: *const NativeFrame,
+    ret_val: AbiValue,
+    pop: impl FnOnce(),
+) -> Result<AbiValue, ()> {
+    let idx = ret_val.payload as u32;
+    let mut ref_fid = (ret_val.payload >> 32) as u32;
+    let st = unsafe {
+        crate::ref_args::with_active_ref_writebacks(frame, |wbs| {
+            let mut req = z42_rs::engine::services::AbiRefOpReq::new(
+                z42_rs::engine::services::RefOpKind::StageReturn,
+                &mut ref_fid,
+            );
+            req.slot_or_idx = idx;
+            req.name = z42_abi::types::AbiStr {
+                ptr: wbs.as_ptr().cast::<u8>(),
+                len: wbs.len(),
+            };
+            (services.structs.ref_op)(ctx, module, &req, core::ptr::null_mut())
+        })
+    };
+    pop();
+    if st != z42_abi::component::ComponentStatus::OK {
+        return Err(());
+    }
+    let mut promoted = AbiValue::NULL;
+    let finish_req = z42_rs::engine::services::AbiRefOpReq::new(
+        z42_rs::engine::services::RefOpKind::FinishReturn,
+        core::ptr::null_mut(),
+    );
+    let st2 = unsafe { (services.structs.ref_op)(ctx, module, &finish_req, &mut promoted) };
+    if st2 != z42_abi::component::ComponentStatus::OK {
+        return Err(());
+    }
+    Ok(promoted)
+}
+
 /// The single native activation sequence:
 /// inline `FrameStack` push → invoke compiled machine code → inline `FrameStack` pop.
 /// `frame.regs` must already point at live contiguous register storage.
@@ -666,6 +710,7 @@ unsafe fn inline_pop_frame(services: &ServiceBundle, ctx: ThreadHandle) {
 #[inline]
 pub unsafe fn enter_compiled(
     services: &ServiceBundle,
+    module: ModuleHandle,
     ctx: ThreadHandle,
     code: *const u8,
     func: FuncHandle,
@@ -680,6 +725,24 @@ pub unsafe fn enter_compiled(
     };
     unsafe { inline_push_frame(services, ctx, func, regs_ptr) };
     let r = unsafe { jit_fn(frame, ctx) };
+    if r == 0 && frame.has_ret != 0 && frame.ret.tag == z42_abi::types::value_tag::REF {
+        let ret_val = frame.ret;
+        return match unsafe {
+            promote_return_ref_straddling_pop(
+                services,
+                module,
+                ctx,
+                frame as *const NativeFrame,
+                ret_val,
+                || {
+                    inline_pop_frame(services, ctx);
+                },
+            )
+        } {
+            Ok(promoted) => NativeOutcome::Returned(Some(promoted)),
+            Err(()) => NativeOutcome::InternalError,
+        };
+    }
     unsafe { inline_pop_frame(services, ctx) };
     if r == 0 {
         NativeOutcome::Returned(JitFrame::take_ret(frame))
@@ -765,7 +828,7 @@ pub unsafe fn call_entry<R: NativeEngineRuntime>(
             }
         }
     }
-    unsafe { enter_compiled(rt.services(), ctx, entry.code_ptr(), entry.func, frame, true) }
+    unsafe { enter_compiled(rt.services(), rt.module(), ctx, entry.code_ptr(), entry.func, frame, true) }
 }
 
 #[cfg(test)]

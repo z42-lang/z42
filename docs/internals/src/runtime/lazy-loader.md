@@ -5,6 +5,10 @@
 
 ## LazyLoader：zpkg-based 依赖懒加载
 
+VM 按 `.zbin` 查找编译映像，校验格式版本、文件头和 Indexed 成员。
+依赖按清单记录的文件名精确查找，宿主收到原文件名及相同的文件类别。仅改名不会重写已编译的依赖边。
+SDK 隐式预加载的标准库仍为 `z42.core.zbin`。
+
 ### 为什么是 zpkg-based
 
 **为什么不是 namespace-based**：若 Call miss 时从 FQ func_name 提取 namespace
@@ -12,7 +16,7 @@
 zpkg。若 ≥2 个 zpkg 共享同 namespace → `bail!("AmbiguousNamespaceError")`。
 
 **为什么不行**：与 C# BCL 对齐后，`Std.Collections` namespace 同
-时出现在 `z42.core.zpkg`（List / Dictionary）和 `z42.collections.zpkg`
+时出现在 `z42.core.zbin`（List / Dictionary）和 `z42.collections.zbin`
 （Queue / Stack）。namespace-based 模型会拒绝这种合法情况。
 
 **zpkg-based 模型**：对齐 C# CLR 的 AssemblyRef 模型 —— **zpkg 是加载
@@ -240,7 +244,7 @@ load_zpkg_file(file_name):
 ```
 
 **为什么先着色后加载**：若 A 依赖 B、B 又依赖 A（或自依赖），加载 B 时
-`load_zpkg_file("a.zpkg")` 立刻返回（因 A 已在 loaded 集合），避免无限递归。
+`load_zpkg_file("a.zbin")` 立刻返回（因 A 已在 loaded 集合），避免无限递归。
 
 ### 函数 / 类型冲突（first-wins）
 
@@ -264,14 +268,14 @@ load_zpkg_file(file_name):
 
 ### 按路径或字节加载的去重规则
 
-`ModuleLoader.Load` 和内存加载都按 `.zpkg` 清单中的包名去重。多个包可以共享首个命名空间，
+`ModuleLoader.Load` 和内存加载都按 `.zbin` 清单中的包名去重。多个包可以共享首个命名空间，
 因此每个包都要独立注册函数和类型。例如，同一 VM 内的两个测试包都可以在
 `Std.Json.Tests` 中声明测试。重复加载同一个包时保留首次注册的符号。
 裸 `.zbc` 没有包名，仍按模块名去重。
 
 ### `z42.core` 永不经过懒加载
 
-`z42.core.zpkg` 在 `loader::prepare_startup` 阶段由文件回调或显式目录读取，并在 VM 装配时登记。已加载文件名写入 `initially_loaded_zpkgs`，惰性加载器复用这份记录。
+`z42.core.zbin` 在 `loader::prepare_startup` 阶段由文件回调或显式目录读取，并在 VM 装配时登记。已加载文件名写入 `initially_loaded_zpkgs`，惰性加载器复用这份记录。
 
 ### 两阶段类型加载：cross-zpkg subclass 字段继承
 

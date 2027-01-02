@@ -18,7 +18,7 @@ class MicroFixtureCapture : MicroCapture {
         if (this.Throw) { throw new Exception("capture fixture exception"); }
         bool head = this.Calls % 4 == 1 || this.Calls % 4 == 0;
         _gateAssert(tree.EndsWith(head ? "/head-src" : "/base-src") && vm.EndsWith(head ? "/pr-vm" : "/base-vm")
-            && libs.EndsWith(head ? "/pr-libs" : "/base-libs") && driver == Path.Join(libs, "z42c.driver.zpkg"), "capture keeps head/base tools and source trees paired");
+            && libs.EndsWith(head ? "/pr-libs" : "/base-libs") && driver == Path.Join(libs, "z42c.driver.zbin"), "capture keeps head/base tools and source trees paired");
         if (this.Calls == this.FailAt) { return 17; }
         if (!this.Missing) {
             string name = this.Scenario == "overlap" ? (head ? "micro-overlap" : "micro-base")

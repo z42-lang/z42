@@ -2,7 +2,7 @@
 // compress+decompress round-trips over a ~4 KB semi-compressible buffer.
 // Compression is a canonical CPU hot path; before this bench the library had no
 // coverage at all (stdlib bench baseline gap, 2026-08-27). Run via
-// `z42 xtask.zpkg bench stdlib z42.compression`.
+// `z42 xtask.zbin bench stdlib z42.compression`.
 
 namespace Z42CompressionBench;
 

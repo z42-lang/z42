@@ -7,4 +7,4 @@ kind    = "exe"
 include = ["*.z42"]
 
 [dependencies]
-"zrefvendor" = { path = "../vendor/nosuch.zpkg" }
+"zrefvendor" = { path = "../vendor/nosuch.zbin" }

@@ -189,14 +189,7 @@ pub struct DispatchService {
     pub vcall_frame: unsafe extern "C" fn(
         frame: *mut NativeFrame,
         thread: ThreadHandle,
-        dst: u32,
-        obj: u32,
-        method_ptr: *const u8,
-        method_len: usize,
-        args_ptr: *const u32,
-        argc: usize,
-        ic_ptr: *const c_void,
-        caller_offset: u32,
+        req: *const AbiVCallReq,
     ) -> u8,
     /// Direct-bind generic `VCall` with method type arguments on a [`NativeFrame`].
     pub vcall_mta_frame: unsafe extern "C" fn(
@@ -222,14 +215,7 @@ pub struct DispatchService {
         frame: *mut NativeFrame,
         thread: ThreadHandle,
         module: ModuleHandle,
-        dst: u32,
-        obj: u32,
-        method: AbiStr,
-        args_ptr: *const u32,
-        argc: usize,
-        ic_ptr: *const c_void,
-        caller_offset: u32,
-        mta: AbiOpaqueSpan,
+        req: *const AbiVCallReq,
         out_callee: *mut FuncHandle,
         out_this: *mut AbiValue,
     ) -> u8,
@@ -267,13 +253,7 @@ pub struct DispatchService {
     pub call_native: unsafe extern "C" fn(
         thread: ThreadHandle,
         module: ModuleHandle,
-        mod_name: AbiStr,
-        type_name: AbiStr,
-        symbol: AbiStr,
-        regs_ptr: *const AbiValue,
-        regs_len: usize,
-        arg_indices_ptr: *const u32,
-        arg_indices_len: usize,
+        req: *const AbiCallNativeReq,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
     /// Report unimplemented `CallNativeVtable` opcode (sets fatal internal error).
@@ -336,8 +316,37 @@ pub struct DispatchService {
     /// interpreter frame references `func`.
     pub notify_compiled: unsafe extern "C" fn(thread: ThreadHandle, func: FuncHandle),
 }
+
+/// Request descriptor for [`DispatchService::vcall_frame`] and [`DispatchService::vcall_interp`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiVCallReq {
+    pub dst: u32,
+    pub obj: u32,
+    pub caller_offset: u32,
+    pub _pad: u32,
+    pub method: AbiStr,
+    pub args_ptr: *const u32,
+    pub argc: usize,
+    pub ic_ptr: *const c_void,
+    pub mta: AbiOpaqueSpan,
+}
+
+/// Request descriptor for [`DispatchService::call_native`], fitting the `extern "C"` call into 4 registers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AbiCallNativeReq {
+    pub mod_name: AbiStr,
+    pub type_name: AbiStr,
+    pub symbol: AbiStr,
+    pub regs_ptr: *const AbiValue,
+    pub regs_len: usize,
+    pub arg_indices_ptr: *const u32,
+    pub arg_indices_len: usize,
+}
+
 unsafe impl ComponentInterface for DispatchService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.disp.v1");
-    const VERSION: u32 = 5;
+    const VERSION: u32 = 6;
 }
 

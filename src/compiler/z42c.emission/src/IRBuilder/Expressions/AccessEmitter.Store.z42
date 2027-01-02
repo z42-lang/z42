@@ -76,7 +76,7 @@ public sealed partial class AccessEmitter {
             this._storeInlineField(self, this._ctx.OwnerClassName, id.Name, id.Type(), index, value);
             return;
         }
-        this._storeClassField(self, this._ctx.OwnerCt, field, id.Name, type, value);
+        this._storeClassField(self, this._ctx.OwnerCt, this._ctx.OwnerClassName, field, id.Name, type, value);
     }
 
     private void _storeMember(BoundMember member, TypedReg value) {
@@ -105,11 +105,12 @@ public sealed partial class AccessEmitter {
             return;
         }
         Z42ClassType owner = this._ee._receiverClassType(receiver);
-        this._storeClassField(obj, owner, AccessEmitter._memberField(owner, name), name, member.Type(), value);
+        this._storeClassField(obj, owner, this._ee._classLayoutName(receiver),
+                              AccessEmitter._memberField(owner, name), name, member.Type(), value);
     }
 
-    private void _storeClassField(TypedReg obj, Z42ClassType owner, FieldSymbol field, string name,
-                                  Z42Type type, TypedReg value) {
+    private void _storeClassField(TypedReg obj, Z42ClassType owner, string ownerLayout, FieldSymbol field,
+                                  string name, Z42Type type, TypedReg value) {
         // 继承的属性符号带有 setter 信息。只有缺少字段符号的导入成员才需要查访问器名。
         bool setter = field != null ? field.IsProp && !field.IsPropNoSetter
                                     : owner != null && owner.Methods.ContainsKey("set_" + name);
@@ -117,8 +118,19 @@ public sealed partial class AccessEmitter {
             this._emitSetter(obj, name, type, value);
             return;
         }
-        // 只有 getter 的自动属性在构造器内写后备字段，合法性由 AssignTyper 检查。
-        this._ctx.Emit(new FieldSetInstr(obj, AccessEmitter._storageName(field, name), value));
+        // 只有 getter 的自动属性在构造器内写后备字段，合法性由 AssignTyper 检查；
+        // 若后备字段在类布局里是内联结构体，必须走值区复制而非普通 ref 字段写入。
+        string storage = AccessEmitter._storageName(field, name);
+        if (field != null && field.IsProp && field.IsPropNoSetter && ownerLayout != ""
+            && !PackedUnion.HasInlineStorage(this._ctx.ConcreteUnionType(type))
+            && this._ctx.Gen.Layouts != null) {
+            int inlineIndex = this._ctx.Gen.Layouts.ObjectFieldIndexOf(ownerLayout, storage);
+            if (inlineIndex >= 0) {
+                this._storeInlineField(obj, ownerLayout, storage, type, inlineIndex, value);
+                return;
+            }
+        }
+        this._ctx.Emit(new FieldSetInstr(obj, storage, value));
     }
 
     private void _emitSetter(TypedReg obj, string name, Z42Type type, TypedReg value) {
@@ -174,6 +186,11 @@ public sealed partial class AccessEmitter {
     }
 
     private void _storeElement(BoundIndex element, TypedReg value) {
+        Z42ClassType iaDef = null; Z42Type iaElem = null; int iaLen = 0;
+        if (Z42ClassType.TryGetInlineArray(element.Target.Type(), ref iaDef, ref iaElem, ref iaLen)) {
+            this._emitInlineArraySet(element, iaDef, iaLen, value);
+            return;
+        }
         Z42Type type = this._ctx.ConcreteUnionType(element.Type());
         string layout = PackedUnion.HasInlineStorage(type) ? "" : this._ee._arrayElementBlobName(element.Type());
         if (layout != "") {
@@ -186,5 +203,24 @@ public sealed partial class AccessEmitter {
         TypedReg array = this._ee._emitBefore(element.Target, element.Index);
         TypedReg index = this._ee.Emit(element.Index);
         this._ctx.Emit(new ArraySetInstr(array, index, value));
+    }
+
+    private void _emitInlineArraySet(BoundIndex element, Z42ClassType iaDef, int iaLen, TypedReg value) {
+        int ck = AccessEmitter._tryConstInlineIndex(element.Index, iaLen);
+        if (ck >= 0) {
+            string fname = ck == 0 ? iaDef.OwnFieldNames[0] : (IrInlineArray.ElemPrefix + ck.ToString());
+            this._emitBlobField(element.Target, fname, element.Type(), value);
+            return;
+        }
+        this._ee._blobStructName(element.Target.Type());
+        if (this._ee._isBlobStruct(element.Type())) { this._ee._blobStructName(element.Type()); }
+        var path = this._structPath(element.Target, 0);
+        TypedReg rootReg = this._ctx.Alloc(IrType.Str);
+        this._ctx.Emit(new ConstStrInstr(rootReg, this._ctx.Gen.Intern(path.Layout)));
+        TypedReg pathReg = this._emitOptStructPath(path.Indices);
+        TypedReg idxReg = this._ee.Emit(element.Index);
+        TypedReg voidDst = this._ctx.Alloc(IrType.Void);
+        this._ctx.Emit(new BuiltinInstr(voidDst, "__inline_array_set",
+            new TypedReg[] { path.Root, rootReg, pathReg, idxReg, value }, 5));
     }
 }

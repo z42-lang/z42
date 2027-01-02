@@ -28,7 +28,7 @@ fn single_import_emits_all_prefixes() {
 #[test]
 fn deeper_namespace_emits_three_segment_prefix() {
     // Regression: Std.IO.Binary.BinaryWriter.WriteByte must yield
-    // "Std.IO.Binary" so lazy loader pulls in z42.io.binary.zpkg.
+    // "Std.IO.Binary" so lazy loader pulls in z42.io.binary.zbin.
     assert_eq!(
         ns(&["Std.IO.Binary.BinaryWriter.WriteByte"]),
         vec!["Std", "Std.IO", "Std.IO.Binary", "Std.IO.Binary.BinaryWriter"]
@@ -161,8 +161,8 @@ fn test_resolve_namespace_ambiguous_returns_both() {
     let tmp = std::env::temp_dir().join(format!("z42_test_{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
 
-    make_fake_zpkg(&tmp, "libA.zpkg", &["z42.conflict"]);
-    make_fake_zpkg(&tmp, "libB.zpkg", &["z42.conflict"]);
+    make_fake_zpkg(&tmp, "libA.zbin", &["z42.conflict"]);
+    make_fake_zpkg(&tmp, "libB.zbin", &["z42.conflict"]);
 
     let result = resolve_namespace(&crate::pal::fs::LocalFs, "z42.conflict", &[tmp.clone()]);
     std::fs::remove_dir_all(&tmp).ok();
@@ -174,8 +174,8 @@ fn test_resolve_namespace_ambiguous_returns_both() {
         .iter()
         .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
         .collect();
-    assert!(names.contains("libA.zpkg"));
-    assert!(names.contains("libB.zpkg"));
+    assert!(names.contains("libA.zbin"));
+    assert!(names.contains("libB.zbin"));
 }
 
 
@@ -602,10 +602,10 @@ fn transitive_flag_clears_in_one_round_for_a_marker_base() {
 
 // ── indexed zpkg load（add-indexed-zpkg-min-patch，zpkg 0.24）─────────────────
 
-/// committed fixture: indexed 主文件 + 散装自包含 zbc（src/compiler/z42.package/tests/fixtures/zpkg-format/indexed-minimal）。
+/// committed fixture: indexed 主文件 + 散装自包含 zbc（src/compiler/z42.binary/tests/fixtures/zpkg-format/indexed-minimal）。
 fn indexed_fixture_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("Z42_RUNTIME_DIR"))
-        .join("../compiler/z42.package/tests/fixtures/zpkg-format/indexed-minimal")
+        .join("../compiler/z42.binary/tests/fixtures/zpkg-format/indexed-minimal")
 }
 
 #[test]
@@ -614,11 +614,11 @@ fn indexed_zpkg_loads_via_path() {
     let base = std::env::temp_dir().join("z42-indexed-load-ok");
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
-    std::fs::copy(indexed_fixture_dir().join("source.zpkg"), base.join("demo.indexed.zpkg")).unwrap();
+    std::fs::copy(indexed_fixture_dir().join("source.zbin"), base.join("demo.indexed.zbin")).unwrap();
     std::fs::copy(indexed_fixture_dir().join("source.zbc"), base.join("source.zbc")).unwrap();
 
     let art = crate::loader::decode_program_file(&crate::pal::fs::LocalFs,
-        base.join("demo.indexed.zpkg").to_str().unwrap(),
+        base.join("demo.indexed.zbin").to_str().unwrap(),
     )
     .expect("indexed zpkg loads through the path-aware loader");
     assert!(!art.module.functions.is_empty(), "scattered zbc functions merged");
@@ -629,13 +629,13 @@ fn indexed_zpkg_rejects_hash_mismatch() {
     let base = std::env::temp_dir().join("z42-indexed-load-bad");
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
-    std::fs::copy(indexed_fixture_dir().join("source.zpkg"), base.join("demo.indexed.zpkg")).unwrap();
+    std::fs::copy(indexed_fixture_dir().join("source.zbin"), base.join("demo.indexed.zbin")).unwrap();
     let mut zbc = std::fs::read(indexed_fixture_dir().join("source.zbc")).unwrap();
     zbc.push(0x78); // 篡改散装 zbc → 内容 hash 必不符
     std::fs::write(base.join("source.zbc"), zbc).unwrap();
 
     let err = match crate::loader::decode_program_file(&crate::pal::fs::LocalFs,
-        base.join("demo.indexed.zpkg").to_str().unwrap(),
+        base.join("demo.indexed.zbin").to_str().unwrap(),
     ) {
         Ok(_) => panic!("tampered scattered zbc must be rejected"),
         Err(e) => e,
@@ -646,7 +646,7 @@ fn indexed_zpkg_rejects_hash_mismatch() {
 #[test]
 fn indexed_zpkg_bytes_only_load_is_rejected() {
     // 字节 API（embedding）无包目录 → 明确拒绝而非静默。
-    let raw = std::fs::read(indexed_fixture_dir().join("source.zpkg")).unwrap();
+    let raw = std::fs::read(indexed_fixture_dir().join("source.zbin")).unwrap();
     let err = match crate::loader::decode_program_bytes(&raw) {
         Ok(_) => panic!("indexed from bytes alone must be rejected"),
         Err(e) => e,
@@ -1241,7 +1241,7 @@ fn own_methods_are_the_functions_under_the_class_name() {
 #[test]
 fn packed_zpkg_maps_rmet_section_zero_copy() {
     let core_zpkg = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../artifacts/intermediate/libraries/flat/release/z42.core.zpkg");
+        .join("../../artifacts/intermediate/libraries/flat/release/z42.core.zbin");
     if !core_zpkg.exists() {
         return;
     }
@@ -1249,8 +1249,8 @@ fn packed_zpkg_maps_rmet_section_zero_copy() {
         crate::pal::fs::default_vfs().as_ref(),
         core_zpkg.to_str().expect("utf8 path"),
     )
-    .expect("decode z42.core.zpkg");
-    let meta = decoded.module.mmap_meta().expect("z42.core.zpkg should carry RMET section");
+    .expect("decode z42.core.zbin");
+    let meta = decoded.module.mmap_meta().expect("z42.core.zbin should carry RMET section");
     assert!(meta.is_mmap_backed(), "disk-backed zpkg should use zero-copy OS mmap");
     assert!(meta.types().len() > 50, "expected >50 types in z42.core RMET, got {}", meta.types().len());
     assert!(meta.fields().len() > 50, "expected >50 fields in z42.core RMET, got {}", meta.fields().len());
@@ -1263,3 +1263,14 @@ fn packed_zpkg_maps_rmet_section_zero_copy() {
     assert!(!meta.str_at(f.type_name_off, f.type_name_len).is_empty());
 }
 
+
+#[test]
+fn indexed_zbin_checks_members_relative_to_the_main_file() {
+    let fs = crate::pal::fs::MemoryFs::new();
+    let dir = indexed_fixture_dir();
+    fs.mount("/app/demo.zbin", std::fs::read(dir.join("source.zbin")).unwrap());
+    assert!(decode_program_file(&fs, "/app/demo.zbin").is_err());
+    fs.mount("/app/source.zbc", std::fs::read(dir.join("source.zbc")).unwrap());
+    let image = decode_program_file(&fs, "/app/demo.zbin").unwrap();
+    assert!(!image.module.functions.is_empty());
+}

@@ -169,6 +169,52 @@ impl Heap {
         self.alloc_array_block_zero_from(desc, len, layout, zero_from, init)
     }
 
+    /// Single-TLAB-lookup fast path for zero-initialized non-struct arrays. Returns `None`
+    /// whenever the slow path is required (strict OOM, bounded heap, active sampler, LOH size,
+    /// TLAB refill/flush budget, or pending hole refill).
+    #[inline]
+    pub(crate) fn alloc_array_tlab_fast(
+        &self,
+        desc: &'static crate::object::ArrayDesc,
+        len: usize,
+    ) -> Option<crate::object::ArrRef> {
+        use std::sync::atomic::Ordering;
+        crate::gc::to_vm::debug_assert_not_native_parked();
+        if self.strict_oom_atomic.load(Ordering::Relaxed)
+            || self.max_bytes_atomic.load(Ordering::Relaxed) != u64::MAX
+            || self.sampler_active.load(Ordering::Relaxed)
+        {
+            return None;
+        }
+        let payload = desc.payload_bytes(len, None)?;
+        let (footprint, size_class) =
+            crate::gc::var_region::class_for_with_limit(payload, self.loh_bytes);
+        if size_class == crate::gc::var_region::OVERSIZED_CLASS {
+            return None;
+        }
+        let size = (crate::object::header::GcBlockHeader::DATA_OFFSET + payload) as u64;
+        let vref = crate::gc::tlab::try_with_armed_tlab(|tlab| {
+            if tlab.heap_epoch != self.epoch {
+                return None;
+            }
+            let next_bytes = tlab.pending_bytes + size;
+            if next_bytes >= tlab.flush_budget {
+                return None;
+            }
+            let vref = tlab
+                .var
+                .as_mut()?
+                .fill(payload, footprint, size_class, desc.block_type())?;
+            tlab.pending_allocs += 1;
+            tlab.pending_bytes = next_bytes;
+            Some(vref)
+        })?;
+        let vref = self.shade_var_newborn(vref);
+        // SAFETY: fresh unpublished zeroed block sized for `payload` bytes.
+        unsafe { crate::object::ArrayObject::install(vref.header_raw(), payload, desc, None) };
+        vref.publish();
+        Some(crate::object::ArrRef::from_var(vref))
+    }
 
     pub fn alloc_closure(&self, data: ClosureData) -> Value {
         self.alloc_closure_in_region(data)
@@ -180,6 +226,67 @@ impl Heap {
 
     pub fn alloc_str(&self, s: &str) -> crate::object::Str {
         self.alloc_str_in_region(s)
+    }
+
+    /// Single-TLAB-lookup fast path for allocating a GC string from already-validated UTF-8 bytes
+    /// with known ASCII status. Skips payload zeroing before copying and falls back to `None`
+    /// whenever the slow path is required.
+    ///
+    /// # Safety
+    /// `bytes` must be valid UTF-8, and `is_ascii` must match `bytes.is_ascii()`.
+    #[inline]
+    pub(crate) unsafe fn alloc_str_tlab_fast(
+        &self,
+        bytes: &[u8],
+        is_ascii: bool,
+    ) -> Option<crate::object::Str> {
+        use std::sync::atomic::Ordering;
+        crate::gc::to_vm::debug_assert_not_native_parked();
+        if self.strict_oom_atomic.load(Ordering::Relaxed)
+            || self.max_bytes_atomic.load(Ordering::Relaxed) != u64::MAX
+            || self.sampler_active.load(Ordering::Relaxed)
+        {
+            return None;
+        }
+        let total = bytes.len();
+        if total > u32::MAX as usize {
+            return None;
+        }
+        let (footprint, size_class) =
+            crate::gc::var_region::class_for_with_limit(total, self.loh_bytes);
+        if size_class == crate::gc::var_region::OVERSIZED_CLASS {
+            return None;
+        }
+        let size = (crate::object::header::GcBlockHeader::DATA_OFFSET + total) as u64;
+        let vref = crate::gc::tlab::try_with_armed_tlab(|tlab| {
+            if tlab.heap_epoch != self.epoch {
+                return None;
+            }
+            let next_bytes = tlab.pending_bytes + size;
+            if next_bytes >= tlab.flush_budget {
+                return None;
+            }
+            let vref = tlab.var.as_mut()?.fill_zero_from(
+                total,
+                footprint,
+                size_class,
+                crate::object::header::BlockType::Str,
+                total,
+            )?;
+            tlab.pending_allocs += 1;
+            tlab.pending_bytes = next_bytes;
+            Some(vref)
+        })?;
+        let vref = self.shade_var_newborn(vref);
+        // SAFETY: fresh unpublished `BlockType::Str` block of `total` bytes; caller guarantees valid UTF-8.
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), vref.payload_as_ptr::<u8>(), total);
+        }
+        if is_ascii {
+            vref.set_ascii_str();
+        }
+        vref.publish();
+        Some(crate::object::Str::from_var_ref(vref))
     }
 
     /// Allocate a GC string from `&str`, skipping the `is_ascii()` byte scan when the caller

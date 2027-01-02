@@ -180,10 +180,11 @@ public sealed class BoundTypeof : BoundExpr {
     public string  TargetName;
     public TypeofSource Source;
     private Z42Type _t;
+    public bool IsSizeof;
     public BoundTypeof(Z42Type target, string targetName, Z42Type t, Span span) { this.Span = span; this.Target = target; this.TargetName = targetName; this._t = t; this.Source = TypeofSource.Concrete; }
     public override Z42Type Type() { return this._t; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitTypeof(this, d); }
-    public override string Dump() { return "(typeof " + this.Target.Name() + " :" + this._t.Name() + ")"; }
+    public override string Dump() { return (this.IsSizeof ? "(sizeof " : "(typeof ") + this.Target.Name() + " :" + this._t.Name() + ")"; }
 }
 
 // methodof(Type.Member(签名)) → Std.Reflection.MethodInfo（add-method-reference）。
@@ -341,7 +342,13 @@ public sealed class BoundRefArg : BoundExpr {
     private Z42Type _t;   // Z42UnknownType（地址寄存器无具体类型）
     public bool IsDiscard;   // simplify-ref-parameters：`ref _`（隐藏零值槽，用户引用不到）
     public int  AwaitSeqAtBind;
-    public BoundRefArg(BoundExpr inner, Z42Type t, Span span) { this.Span = span; this.Inner = inner; this._t = t; this.IsVarDecl = false; this.VarName = ""; this.IsDiscard = false; this.AwaitSeqAtBind = 0; }
+    public BoundStmt[] Prelude;
+    public int PreludeCount;
+    public BoundRefArg(BoundExpr inner, Z42Type t, Span span) {
+        this.Span = span; this.Inner = inner; this._t = t;
+        this.IsVarDecl = false; this.VarName = ""; this.IsDiscard = false; this.AwaitSeqAtBind = 0;
+        this.Prelude = null; this.PreludeCount = 0;
+    }
     public override Z42Type Type() { return this._t; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitRefArg(this, d); }
     public override string Dump() { return "(ref-arg " + this.Inner.Dump() + " :" + this._t.Name() + ")"; }

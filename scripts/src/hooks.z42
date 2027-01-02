@@ -7,7 +7,7 @@
 //
 // 注入约定（builder_hooks.z42）：`namespace Build;` + `class ProjectHooks : BuildHooks`。接线 =
 // manifest [plugins] 的源集条目 `xtask.hooks` 只圈本文件，z42b 用注入的同一 ICompiler 代建
-// → ModuleLoader.Load → 反射实例化；源集条目自动排除出 [sources]，本文件不进 xtask.zpkg。
+// → ModuleLoader.Load → 反射实例化；源集条目自动排除出 [sources]，本文件不进 xtask.zbin。
 namespace Build;
 
 using Std.Collections;

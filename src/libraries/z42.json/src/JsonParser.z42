@@ -1,13 +1,24 @@
 namespace Std.Json;
+using Std.Buffers;
+using Std.Numerics;
 
 internal sealed class JsonParseShape {
-    internal string[] _keys;
-    internal int[] _start;
-    internal int[] _len;
-    internal int _count;
-    internal byte _first;
-    internal JsonParseShape(string[] keys, int[] start, int[] len, int count, byte first) {
-        this._keys = keys; this._start = start; this._len = len; this._count = count; this._first = first;
+    internal readonly string[] _keys;
+    internal readonly byte[] _keyBytes;
+    internal readonly int[] _off;
+    internal readonly int[] _len;
+    internal readonly int[] _tokLen;
+    internal readonly long[] _tokW0;
+    internal readonly long[] _tokW1;
+    internal readonly int _count;
+    internal readonly byte _first;
+    internal JsonParseShape(
+        string[] keys, byte[] keyBytes, int[] off, int[] len,
+        int[] tokLen, long[] tokW0, long[] tokW1, int count, byte first
+    ) {
+        this._keys = keys; this._keyBytes = keyBytes; this._off = off; this._len = len;
+        this._tokLen = tokLen; this._tokW0 = tokW0; this._tokW1 = tokW1;
+        this._count = count; this._first = first;
     }
 }
 
@@ -27,14 +38,16 @@ public sealed class JsonParser {
     private int[] _keyHash;
     private int[] _keyStart;
     private int[] _keyLen;
-    // 2-slot object shape cache (strict mode, <=8 unescaped unique keys) sharing exact-length key arrays.
+    // 2-slot object shape cache (strict mode, <=8 unescaped unique keys) sharing immutable key arrays.
     private JsonParseShape _s0;
     private JsonParseShape _s1;
+    private static JsonParseShape _shared0;
+    private static JsonParseShape _shared1;
 
     /// 以 `src` 为输入构建严格模式（RFC 8259）解析器；宽松语法见 Relaxed。
     public JsonParser(string src) {
         int n = src.ByteLength;
-        byte[] bytes = new byte[n];
+        byte[] bytes = new byte[n < 16 ? 16 : n];
         if (n > 0) { src.CopyUtf8To(0, bytes, 0, n); }
         this._bytes = bytes;
         this._len = n;
@@ -46,13 +59,51 @@ public sealed class JsonParser {
         this._keyHash = null;
         this._keyStart = null;
         this._keyLen = null;
-        this._s0 = null;
-        this._s1 = null;
+        this._s0 = JsonParser._shared0;
+        this._s1 = JsonParser._shared1;
     }
 
     // 仅供 JsonTokenReader 逐个解析标量。输入在下一次读取时会被覆盖，
     // 不得在此路径使用文档解析器的键缓存或对象形状缓存。
     internal JsonParser() {}
+
+    internal void ResetStrict(string src) {
+        int n = src.ByteLength;
+        byte[] bytes = this._bytes;
+        int need = n < 16 ? 16 : n;
+        if (bytes == null || bytes.Length < need) {
+            int cap = bytes == null ? 256 : bytes.Length * 2;
+            if (cap < need) { cap = need; }
+            bytes = new byte[cap];
+            this._bytes = bytes;
+        }
+        if (n > 0) { src.CopyUtf8To(0, bytes, 0, n); }
+        this._len = n;
+        this._pos = 0;
+        this._relaxed = false;
+        this._depth = 0;
+        if (this._s0 == null) {
+            this._s0 = JsonParser._shared0;
+            this._s1 = JsonParser._shared1;
+        }
+    }
+
+    internal bool CanPool() {
+        return this._bytes != null && this._bytes.Length <= 65536
+            && (this._strBuf == null || this._strBuf.Length <= 8192);
+    }
+
+    internal void ClearTransient() {
+        this._len = 0;
+        this._pos = 0;
+        this._depth = 0;
+        if (this._keyStr != null) {
+            this._keyStr = null;
+            this._keyHash = null;
+            this._keyStart = null;
+            this._keyLen = null;
+        }
+    }
 
     internal JsonValue ParseToken(byte[] bytes, int length, bool discard) {
         this._bytes = bytes;
@@ -70,6 +121,8 @@ public sealed class JsonParser {
     public static JsonParser Relaxed(string src) {
         JsonParser p = new JsonParser(src);
         p._relaxed = true;
+        p._s0 = null;
+        p._s1 = null;
         return p;
     }
 
@@ -117,7 +170,20 @@ public sealed class JsonParser {
         bool relaxed = this._relaxed;
         while (p < n) {
             byte b = bs[p];
-            if (b == 32 || b == 10 || b == 13 || b == 9) {
+            if (b == 32) {
+                p++;
+                while (p + 8 <= n) {
+                    long diff = BinaryPrimitives.ReadInt64LittleEndian(bs, p) ^ 0x2020202020202020L;
+                    if (diff == 0L) {
+                        p = p + 8;
+                        continue;
+                    }
+                    p = p + (BitOperations.TrailingZeroCount(diff) >> 3);
+                    break;
+                }
+                continue;
+            }
+            if (b == 10 || b == 13 || b == 9) {
                 p++;
                 continue;
             }
@@ -283,10 +349,30 @@ public sealed class JsonParser {
         return this.ParseEscapedString(start, p);
     }
 
+    private static int _scanPlainString(byte[] bs, int p, int n) {
+        if (p + 8 <= n) {
+            long m80 = (0x80808080L << 32) | 0x80808080L;
+            while (p + 8 <= n) {
+                long w = BinaryPrimitives.ReadInt64LittleEndian(bs, p);
+                long q = w ^ 0x2222222222222222L;
+                long sl = w ^ 0x5C5C5C5C5C5C5C5CL;
+                long hits = (((w - 0x2020202020202020L) & ~w)
+                    | ((q - 0x0101010101010101L) & ~q)
+                    | ((sl - 0x0101010101010101L) & ~sl)) & m80;
+                if (hits == 0L) {
+                    p = p + 8;
+                    continue;
+                }
+                return p + (BitOperations.TrailingZeroCount(hits) >> 3);
+            }
+        }
+        return p;
+    }
+
     private void SkipStringValue(int p) {
         byte[] bs = this._bytes;
         int n = this._len;
-        p = p + 1;
+        p = JsonParser._scanPlainString(bs, p + 1, n);
         while (p < n) {
             byte b = bs[p];
             if (b == 34) { this._pos = p + 1; return; }
@@ -300,7 +386,7 @@ public sealed class JsonParser {
         byte[] bs = this._bytes;
         int n = this._len;
         int start = p + 1;
-        p = start;
+        p = JsonParser._scanPlainString(bs, start, n);
         while (p < n) {
             byte b = bs[p];
             if (b == 34) {
@@ -326,7 +412,7 @@ public sealed class JsonParser {
         int p = this._pos;
         if (p >= n || bs[p] != 34) { throw this.Err("expected '\"'"); }
         int start = p + 1;
-        p = start;
+        p = JsonParser._scanPlainString(bs, start, n);
         while (p < n) {
             byte b = bs[p];
             if (b == 34) {
@@ -351,27 +437,42 @@ public sealed class JsonParser {
     }
 
     private string ParseEscapedString(int start, int p) {
-        byte[] bs = this._bytes;
-        int n = this._len;
-        int prefix = p - start;
+        byte[] bs = this._bytes; int n = this._len; int prefix = p - start;
         byte[] buf = this._strBuf;
         if (buf == null || buf.Length < prefix + 64) { buf = this.EnsureStrBuf(prefix + 64); }
-        int limit = buf.Length - 4;
+        int limit = buf.Length - 8;
         if (prefix > 0) {
-            if (prefix <= 16) { for (int i = 0; i < prefix; i++) { buf[i] = bs[start + i]; } }
-            else { Array.Copy(bs, start, buf, 0, prefix); }
+            if (prefix <= 8 && start + 8 <= bs.Length) {
+                BinaryPrimitives.WriteInt64LittleEndian(buf, 0, BinaryPrimitives.ReadInt64LittleEndian(bs, start));
+            } else if (prefix <= 16) {
+                for (int i = 0; i < prefix; i++) { buf[i] = bs[start + i]; }
+            } else { Array.Copy(bs, start, buf, 0, prefix); }
         }
+        long m80 = (0x80808080L << 32) | 0x80808080L;
         int write = prefix;
         while (p < n) {
             byte b = bs[p];
-            if (b == 34) {
-                this._pos = p + 1;
-                return String.FromUtf8(buf, 0, write);
-            }
-            if (write > limit) { buf = this.EnsureStrBuf(write + 64); limit = buf.Length - 4; }
+            if (b == 34) { this._pos = p + 1; return String.FromUtf8(buf, 0, write); }
+            if (write > limit) { buf = this.EnsureStrBuf(write + 64); limit = buf.Length - 8; }
             if (b != 92) {
-                if (b < 32) { this._pos = p; throw this.Err("unescaped control character in string"); }
-                buf[write] = b; write++; p++;
+                while (p + 8 <= n && write <= limit) {
+                    long w = BinaryPrimitives.ReadInt64LittleEndian(bs, p);
+                    long q = w ^ 0x2222222222222222L;
+                    long sl = w ^ 0x5C5C5C5C5C5C5C5CL;
+                    long hits = (((w - 0x2020202020202020L) & ~w)
+                        | ((q - 0x0101010101010101L) & ~q)
+                        | ((sl - 0x0101010101010101L) & ~sl)) & m80;
+                    BinaryPrimitives.WriteInt64LittleEndian(buf, write, w);
+                    if (hits == 0L) { write = write + 8; p = p + 8; continue; }
+                    int step = BitOperations.TrailingZeroCount(hits) >> 3;
+                    write = write + step; p = p + step;
+                    if (bs[p] == 34) { this._pos = p + 1; return String.FromUtf8(buf, 0, write); }
+                    break;
+                }
+                if (write <= limit && p < n && bs[p] != 92 && bs[p] != 34) {
+                    if (bs[p] < 32) { this._pos = p; throw this.Err("unescaped control character in string"); }
+                    buf[write] = bs[p]; write++; p++;
+                }
                 continue;
             }
             p++;
@@ -617,7 +718,7 @@ public sealed class JsonParser {
             byte c = bs[p]; JsonValue v = null;
             if (c >= 48 && c <= 57 && p + 1 < n && (bs[p + 1] == 44 || bs[p + 1] == 93)) {
                 v = smallInts[c - 48]; p++;
-            } else if (c == 110 && p + 3 < n && bs[p + 1] == 117 && bs[p + 2] == 108 && bs[p + 3] == 108) {
+            } else if (c == 110 && p + 4 <= n && BinaryPrimitives.ReadInt32LittleEndian(bs, p) == 0x6C6C756E) {
                 v = JsonValue._nullSingleton; p = p + 4;
             } else { this._pos = p; v = this.ParseValue(); p = this._pos; }
             items[count] = v; count++;
@@ -639,18 +740,61 @@ public sealed class JsonParser {
         return p;
     }
 
+    private int MatchShapeKey0Slow(int p, JsonParseShape sh) {
+        byte[] bs = this._bytes; int n = this._len;
+        int l0 = sh._len[0]; int end0 = p + 1 + l0;
+        if (end0 >= n || bs[end0] != 34) { return -1; }
+        byte[] kb = sh._keyBytes; int off0 = sh._off[0];
+        for (int j = 1; j < l0; j++) { if (bs[p + 1 + j] != kb[off0 + j]) { return -1; } }
+        int after = end0 + 1;
+        if (after < n && bs[after] == 58) { return after + 1; }
+        return this.ExpectColonSlow(after);
+    }
+
+    private JsonValue TryAdvanceShapeKeySlow(JsonParseShape sh, JsonValue[] vals, int k, int p) {
+        byte[] bs = this._bytes; int n = this._len; string[] sKeys = sh._keys; int sc = sh._count;
+        if (p + 1 < n && bs[p] == 44 && bs[p + 1] == 34) { p++; }
+        else {
+            p = this.ExpectCommaOrKeySlow(p);
+            if (p < 0) { return this.FinishShortShapedObject(sKeys, vals, k, -1 - p); }
+        }
+        int lk = sh._len[k]; int endk = p + 1 + lk; bool match = endk < n && bs[endk] == 34;
+        if (match) {
+            byte[] kb = sh._keyBytes; int offk = sh._off[k];
+            for (int j = 0; j < lk; j++) { if (bs[p + 1 + j] != kb[offk + j]) { match = false; break; } }
+        }
+        if (!match) { return this.FinishPartialShapedObject(sKeys, vals, k, sc < 4 ? 4 : sc * 2, p); }
+        int after = endk + 1;
+        this._pos = (after < n && bs[after] == 58) ? after + 1 : this.ExpectColonSlow(after);
+        return null;
+    }
+
+    private JsonValue ParseShapedSubObject(int p) {
+        byte[] bs = this._bytes; int n = this._len;
+        int d = this._depth; this._depth = d + 1;
+        JsonValue v = null;
+        if (p + 2 < n && bs[p + 1] == 34) {
+            byte f = bs[p + 2]; JsonParseShape s1 = this._s1; JsonParseShape s0 = this._s0;
+            if (s1 != null && s1._first == f) { v = this.TryParseShapedObject(p + 1, s1); }
+            else if (s0 != null && s0._first == f) { v = this.TryParseShapedObject(p + 1, s0); }
+        }
+        if (v == null) { this._pos = p; v = this.ParseObject(); }
+        this._depth = d;
+        return v;
+    }
+
     private JsonValue TryParseShapedObject(int p, JsonParseShape sh) {
         if (this._depth >= 255) { return null; }
         byte[] bs = this._bytes; int n = this._len;
-        int[] sStart = sh._start; int[] sLen = sh._len; int sc = sh._count; string[] sKeys = sh._keys;
-        int l0 = sLen[0]; int end0 = p + 1 + l0;
-        if (end0 >= n || bs[end0] != 34) { return null; }
-        int st0 = sStart[0];
-        for (int j = 1; j < l0; j++) { if (bs[p + 1 + j] != bs[st0 + j]) { return null; } }
+        int[] tokLen = sh._tokLen; long[] tokW0 = sh._tokW0; long[] tokW1 = sh._tokW1;
+        int t0 = tokLen[0];
+        if (t0 <= 8 && p + 8 <= n && ((BinaryPrimitives.ReadInt64LittleEndian(bs, p) ^ tokW0[0]) & tokW1[0]) == 0L) { p = p + t0; }
+        else if (t0 > 8 && t0 <= 16 && p + t0 <= n && BinaryPrimitives.ReadInt64LittleEndian(bs, p) == tokW0[0] && BinaryPrimitives.ReadInt64LittleEndian(bs, p + t0 - 8) == tokW1[0]) { p = p + t0; }
+        else { p = this.MatchShapeKey0Slow(p, sh); if (p < 0) { return null; } }
+        int sc = sh._count; string[] sKeys = sh._keys;
         JsonValue[] vals = new JsonValue[sc]; JsonValue[] smallInts = JsonValue._smallInts;
-        p = end0 + 1; int k = 0;
+        int k = 0;
         while (true) {
-            if (p < n && bs[p] == 58) { p++; } else { p = this.ExpectColonSlow(p); }
             if (p < n && bs[p] == 32) { p++; }
             byte c = p < n ? bs[p] : (byte)0;
             JsonValue v = null;
@@ -666,32 +810,25 @@ public sealed class JsonParser {
                 else { this._pos = p; v = this.ParseNumber(); p = this._pos; }
             } else if (c == 34) {
                 v = this.ParseStringValue(p); p = this._pos;
-            } else if (c == 116 && p + 3 < n && bs[p + 1] == 114 && bs[p + 2] == 117 && bs[p + 3] == 101) { v = JsonValue._trueSingleton; p = p + 4; }
-            else if (c == 102 && p + 4 < n && bs[p + 1] == 97 && bs[p + 2] == 108 && bs[p + 3] == 115 && bs[p + 4] == 101) { v = JsonValue._falseSingleton; p = p + 5; }
-            else if (c == 110 && p + 3 < n && bs[p + 1] == 117 && bs[p + 2] == 108 && bs[p + 3] == 108) { v = JsonValue._nullSingleton; p = p + 4; }
-            else if (c == 123) {
-                int d = this._depth; this._depth = d + 1;
-                if (p + 2 < n && bs[p + 1] == 34) {
-                    byte f = bs[p + 2]; JsonParseShape s1 = this._s1; JsonParseShape s0 = this._s0;
-                    if (s1 != null && s1._first == f) { v = this.TryParseShapedObject(p + 1, s1); }
-                    else if (s0 != null && s0._first == f) { v = this.TryParseShapedObject(p + 1, s0); }
-                }
-                if (v == null) { this._pos = p; v = this.ParseObject(); }
-                this._depth = d; p = this._pos;
-            } else if (c == 91) {
-                int d = this._depth; this._depth = d + 1; v = this.ParseSmallArray(p); this._depth = d; p = this._pos;
-            } else { this._pos = p; v = this.ParseValue(); p = this._pos; }
+            } else if (c == 116 && p + 4 <= n && BinaryPrimitives.ReadInt32LittleEndian(bs, p) == 0x65757274) { v = JsonValue._trueSingleton; p = p + 4; }
+            else if (c == 102 && p + 5 <= n && BinaryPrimitives.ReadInt32LittleEndian(bs, p + 1) == 0x65736C61) { v = JsonValue._falseSingleton; p = p + 5; }
+            else if (c == 110 && p + 4 <= n && BinaryPrimitives.ReadInt32LittleEndian(bs, p) == 0x6C6C756E) { v = JsonValue._nullSingleton; p = p + 4; }
+            else if (c == 123) { v = this.ParseShapedSubObject(p); p = this._pos; }
+            else if (c == 91) { int d = this._depth; this._depth = d + 1; v = this.ParseSmallArray(p); this._depth = d; p = this._pos; }
+            else { this._pos = p; v = this.ParseValue(); p = this._pos; }
             vals[k] = v; k++;
             if (k == sc) {
                 if (p < n && bs[p] == 125) { this._pos = p + 1; JsonValue ov = new JsonValue(); ov._kind = 6; ov._keys = sKeys; ov._items = vals; ov._count = sc; return ov; }
                 return this.FinishShapedEndSlow(sKeys, vals, sc, p);
             }
-            if (p + 1 < n && bs[p] == 44 && bs[p + 1] == 34) { p++; }
-            else { p = this.ExpectCommaOrKeySlow(p); if (p < 0) { return this.FinishShortShapedObject(sKeys, vals, k, -1 - p); } }
-            int lk = sLen[k]; int endk = p + 1 + lk; bool match = endk < n && bs[endk] == 34;
-            if (match) { int stk = sStart[k]; for (int j = 0; j < lk; j++) { if (bs[p + 1 + j] != bs[stk + j]) { match = false; break; } } }
-            if (!match) { return this.FinishPartialShapedObject(sKeys, vals, k, sc < 4 ? 4 : sc * 2, p); }
-            p = endk + 1;
+            int tk = tokLen[k];
+            if (tk <= 8 && p + 8 <= n && ((BinaryPrimitives.ReadInt64LittleEndian(bs, p) ^ tokW0[k]) & tokW1[k]) == 0L) { p = p + tk; }
+            else if (tk > 8 && tk <= 16 && p + tk <= n && BinaryPrimitives.ReadInt64LittleEndian(bs, p) == tokW0[k] && BinaryPrimitives.ReadInt64LittleEndian(bs, p + tk - 8) == tokW1[k]) { p = p + tk; }
+            else {
+                JsonValue done = this.TryAdvanceShapeKeySlow(sh, vals, k, p);
+                if (done != null) { return done; }
+                p = this._pos;
+            }
         }
     }
 
@@ -729,12 +866,53 @@ public sealed class JsonParser {
 
     private void RecordObjectShape(JsonValue obj, int[] starts, int[] lens, int recorded) {
         int cnt = obj._count;
-        if (cnt <= 0 || cnt != recorded || cnt > 8) { return; }
+        if (cnt <= 0 || cnt != recorded || cnt > 8 || lens[0] <= 0) { return; }
         string[] exactKeys = new string[cnt];
         Array.Copy(obj._keys, exactKeys, cnt);
         obj._keys = exactKeys;
+        int totalTok = 0;
+        for (int i = 0; i < cnt; i++) {
+            if (lens[i] <= 0) { return; }
+            totalTok = totalTok + lens[i] + (i == 0 ? 3 : 4);
+        }
+        byte[] kb = new byte[totalTok + 16];
+        int[] off = new int[cnt];
+        int[] kl = new int[cnt];
+        int[] tokLen = new int[cnt];
+        long[] tokW0 = new long[cnt];
+        long[] tokW1 = new long[cnt];
+        byte[] src = this._bytes;
+        int cur = 0;
+        for (int i = 0; i < cnt; i++) {
+            int lk = lens[i];
+            kl[i] = lk;
+            int tlen = lk + (i == 0 ? 3 : 4);
+            tokLen[i] = tlen;
+            int keyOff = cur + (i == 0 ? 1 : 2);
+            if (i == 0) {
+                kb[cur] = (byte)34;
+            } else {
+                kb[cur] = (byte)44;
+                kb[cur + 1] = (byte)34;
+            }
+            off[i] = keyOff;
+            Array.CopyRange(src, starts[i], kb, keyOff, lk);
+            kb[keyOff + lk] = (byte)34;
+            kb[keyOff + lk + 1] = (byte)58;
+            if (tlen <= 8) {
+                tokW0[i] = BinaryPrimitives.ReadInt64LittleEndian(kb, cur);
+                tokW1[i] = tlen == 8 ? -1L : ((1L << (tlen * 8)) - 1L);
+            } else if (tlen <= 16) {
+                tokW0[i] = BinaryPrimitives.ReadInt64LittleEndian(kb, cur);
+                tokW1[i] = BinaryPrimitives.ReadInt64LittleEndian(kb, cur + tlen - 8);
+            }
+            cur = cur + tlen;
+        }
+        JsonParseShape sh = new JsonParseShape(exactKeys, kb, off, kl, tokLen, tokW0, tokW1, cnt, src[starts[0]]);
         this._s1 = this._s0;
-        this._s0 = new JsonParseShape(exactKeys, starts, lens, cnt, this._bytes[starts[0]]);
+        this._s0 = sh;
+        JsonParser._shared1 = JsonParser._shared0;
+        JsonParser._shared0 = sh;
     }
 
     private JsonValue ParseObject() {
@@ -805,10 +983,11 @@ public sealed class JsonParser {
     private JsonValue ParseStrictArray(int p) {
         if (this._depth > 256) { throw this.Err("nesting too deep (max 256)"); }
         byte[] bs = this._bytes; int n = this._len;
+        int initCap = (p <= 4 && n >= 1024) ? 32 : ((p <= 4 && n >= 256) ? 16 : 4);
         p++;
         if (p < n && bs[p] <= 32) { p = this.SkipWs(p); }
         if (p < n && bs[p] == 93) { this._pos = p + 1; return JsonValue.OfArray(); }
-        JsonValue[] items = new JsonValue[4]; int count = 0; JsonValue[] smallInts = JsonValue._smallInts;
+        JsonValue[] items = new JsonValue[initCap]; int count = 0; JsonValue[] smallInts = JsonValue._smallInts;
         while (true) {
             if (p < n && bs[p] == 32) { p++; }
             JsonValue v = null;
@@ -821,14 +1000,17 @@ public sealed class JsonParser {
                     else { JsonValue nv = new JsonValue(); nv._kind = 2; nv._long = (long)iv; v = nv; }
                     p = q;
                 } else { this._pos = p; v = this.ParseNumber(); p = this._pos; }
-            } else if (c == 110 && p + 3 < n && bs[p + 1] == 117 && bs[p + 2] == 108 && bs[p + 3] == 108) { v = JsonValue._nullSingleton; p = p + 4; }
-            else if (c == 116 && p + 3 < n && bs[p + 1] == 114 && bs[p + 2] == 117 && bs[p + 3] == 101) { v = JsonValue._trueSingleton; p = p + 4; }
-            else if (c == 102 && p + 4 < n && bs[p + 1] == 97 && bs[p + 2] == 108 && bs[p + 3] == 115 && bs[p + 4] == 101) { v = JsonValue._falseSingleton; p = p + 5; }
+            } else if (c == 110 && p + 4 <= n && BinaryPrimitives.ReadInt32LittleEndian(bs, p) == 0x6C6C756E) { v = JsonValue._nullSingleton; p = p + 4; }
+            else if (c == 116 && p + 4 <= n && BinaryPrimitives.ReadInt32LittleEndian(bs, p) == 0x65757274) { v = JsonValue._trueSingleton; p = p + 4; }
+            else if (c == 102 && p + 5 <= n && BinaryPrimitives.ReadInt32LittleEndian(bs, p + 1) == 0x65736C61) { v = JsonValue._falseSingleton; p = p + 5; }
             else if (c == 34) { v = this.ParseStringValue(p); p = this._pos; }
             else if (c == 123 && this._depth < 255) {
                 int d = this._depth; this._depth = d + 1;
-                JsonParseShape s0 = this._s0;
-                if (p + 2 < n && bs[p + 1] == 34 && s0 != null && s0._first == bs[p + 2]) { v = this.TryParseShapedObject(p + 1, s0); }
+                if (p + 2 < n && bs[p + 1] == 34) {
+                    byte f = bs[p + 2]; JsonParseShape s0 = this._s0; JsonParseShape s1 = this._s1;
+                    if (s0 != null && s0._first == f) { v = this.TryParseShapedObject(p + 1, s0); }
+                    else if (s1 != null && s1._first == f) { v = this.TryParseShapedObject(p + 1, s1); }
+                }
                 if (v == null) { this._pos = p; v = this.ParseObject(); }
                 this._depth = d; p = this._pos;
             } else { this._pos = p; v = this.ParseValue(); p = this._pos; }

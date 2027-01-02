@@ -99,7 +99,7 @@ int _microCapturePair(
         string output = head ? current : previous;
         if (File.Exists(output)) { File.Delete(output); }
         int rc = capture.Capture(_microPath(root, tree), _microPath(root, vm), libs,
-            driver.Length > 0 ? _microPath(root, driver) : Path.Join(libs, "z42c.driver.zpkg"), output, owners);
+            driver.Length > 0 ? _microPath(root, driver) : Path.Join(libs, "z42c.driver.zbin"), output, owners);
         if (rc != 0) { return rc; }
         if (!File.Exists(output)) { ConsoleError.WriteLine("micro capture did not write " + output); return 2; }
     }

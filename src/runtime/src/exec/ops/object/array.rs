@@ -72,9 +72,7 @@ fn struct_elem_handle(ctx: &VmContext, arr: ArrRef, i: usize, fid: u32) -> Value
 fn array_get_rare(ctx: &VmContext, arr: &Value, idx: &Value) -> OpResult<Value> {
     match arr {
         Value::StackArray { idx: aidx, frame_id: afid } => {
-            ctx.exec().with_stack_array(*aidx, *afid, |a| {
-                checked_index(ArrayOp::Get, idx, a.len()).map(|i| a[i])
-            })?
+            ctx.exec().stack_array_get(*aidx, *afid, |len| checked_index(ArrayOp::Get, idx, len))?
         }
         other => Err(not_an_array(ArrayOp::Get, other)),
     }
@@ -117,9 +115,7 @@ pub fn array_set(ctx: &VmContext, arr: &Value, idx: &Value, v: &Value) -> OpResu
 fn array_set_rare(ctx: &VmContext, arr: &Value, idx: &Value, v: &Value) -> OpResult<()> {
     match arr {
         Value::StackArray { idx: aidx, frame_id } => {
-            ctx.exec().with_stack_array_mut(*aidx, *frame_id, |a, mode| {
-                checked_index(ArrayOp::Set, idx, a.len()).map(|i| a[i] = mode.stored_value(*v))
-            })?
+            ctx.exec().stack_array_set(*aidx, *frame_id, *v, |len| checked_index(ArrayOp::Set, idx, len))?
         }
         other => Err(not_an_array(ArrayOp::Set, other)),
     }
@@ -131,7 +127,7 @@ pub fn array_len(ctx: &VmContext, arr: &Value) -> OpResult<i64> {
     match arr {
         Value::Array(rc) => Ok(rc.borrow().len() as i64),
         Value::StackArray { idx, frame_id } => {
-            Ok(ctx.exec().with_stack_array(*idx, *frame_id, |a| a.len() as i64)?)
+            Ok(ctx.exec().stack_array_len(*idx, *frame_id)? as i64)
         }
         other => Err(not_an_array(ArrayOp::Len, other)),
     }
@@ -155,11 +151,54 @@ pub(crate) fn elem_load(ctx: &VmContext, gc: &ArrRef, i: usize) -> OpResult<Valu
     super::array_bulk::elem_get_boxed(ctx, gc, i)
 }
 
-/// 经 `ref` 写元素：与 `ArraySet` 同一条写入 + 写屏障规则。
+/// 经 `ref` 写元素：与 `ArraySet` 同一条写入 + 写屏障规则，并支持把帧内 `StructRef` / `StructRefHeap`
+/// 直接写入 `ArrayMode::Struct`（零装箱）或按需装箱写入 `Ref`/`Mixed` 数组。
 pub(crate) fn elem_store(ctx: &VmContext, gc: &ArrRef, i: usize, v: &Value) -> OpResult<()> {
-    let len = gc.borrow().len();
+    let (len, is_struct) = {
+        let a = gc.borrow();
+        (a.len(), a.mode() == ArrayMode::Struct)
+    };
     if i >= len { return Err(OpError::index_out_of_range(i as i64, len)); }
-    crate::object::store_array_element(ctx.heap(), gc, i, v);
+    if is_struct && matches!(v, Value::StructRef { .. } | Value::StructRefHeap { .. }) {
+        let mut stored_refs = smallvec::SmallVec::<[Value; 4]>::new();
+        {
+            let a = gc.borrow();
+            if let Some(layout) = a.inline_union_layout() {
+                write_inline_union(ctx, a, i, v, layout)?;
+                if layout.ref_count() != 0 {
+                    crate::object::barrier_array_range(ctx.heap(), gc, i, 1);
+                }
+                return Ok(());
+            }
+            let (bytes, refs) = match v {
+                Value::StructRef { idx, frame_id } => ctx.exec().with_struct_slot(*idx, *frame_id, |slot| {
+                    (slot.bytes.to_vec(), slot.refs.to_vec())
+                })?,
+                Value::StructRefHeap { idx, frame_id } => {
+                    let (b, r, _, _) = crate::exec::ops::structs::snapshot_struct_view(ctx, *idx, *frame_id)?;
+                    (b, r)
+                }
+                _ => unreachable!(),
+            };
+            a.write_struct_elem(i, &bytes, &refs, &mut |r| {
+                if r.is_heap_ref() { stored_refs.push(*r); }
+            })?;
+        }
+        let owner = Value::Array(*gc);
+        for r in &stored_refs {
+            ctx.heap().write_barrier_array_elem(&owner, i, r);
+        }
+        return Ok(());
+    }
+    let stored = match v {
+        Value::StructRef { idx, frame_id } => crate::exec::ops::box_struct_slot(ctx, *idx, *frame_id)?,
+        Value::StructRefHeap { idx, frame_id } => {
+            let (bytes, refs, _, name) = crate::exec::ops::structs::snapshot_struct_view(ctx, *idx, *frame_id)?;
+            super::struct_leaf::box_struct_blob(ctx, &name, &bytes, &refs)?
+        }
+        _ => *v,
+    };
+    crate::object::store_array_element(ctx.heap(), gc, i, &stored);
     Ok(())
 }
 
@@ -175,10 +214,16 @@ pub(crate) fn array_size(len: &Value) -> OpResult<usize> {
     }
 }
 
-/// Maximum element count routed to `StackArena`'s 16 B/elem `Value` slab. Larger arrays
-/// stay on the packed GC heap so they keep 1–8 B/elem density, inline interpreter/JIT fast
-/// paths (including OSR-inherited arrays), and heap-limit enforcement.
+/// Maximum element count routed to `StackArena` (packed `prim_slab` for primitives,
+/// 16 B/elem `Value` slab for reference/mixed). Arrays larger than this bypass `StackArena`
+/// for packed heap `Value::Array` so `interp`/`jit` direct-pointer indexing fastpaths apply;
+/// loop-local primitive arrays up to 4 KiB are separately hoisted and zeroed by `IrLoopAllocReuse`.
 pub(crate) const MAX_STACK_ARRAY_LEN: usize = 64;
+
+#[inline]
+pub(crate) fn stack_array_fits(_kind: ElemKind, len: usize) -> bool {
+    len <= MAX_STACK_ARRAY_LEN
+}
 
 /// `ArrayNew`：`len` 个元素的数组。
 ///
@@ -187,7 +232,8 @@ pub(crate) const MAX_STACK_ARRAY_LEN: usize = 64;
 ///   （M13，`List<int>` 的 backing 每元素 4 B）。方法级型参从当前激活解析。
 /// - `bound`：`new T[n]` 在运行期绑定的实参。已绑定的值 struct 使用连续布局；
 ///   引用和未绑定的型参使用擦除存储。反射报告实际绑定的元素类型。
-/// - `stack`：编译器证明不逃逸且运行期允许时给出栈帧号；长度不超过 [`MAX_STACK_ARRAY_LEN`] 时进栈 arena。
+/// - `stack`：编译器证明不逃逸且运行期允许时给出栈帧号；基元数组 ≤ [`MAX_STACK_PRIM_ARRAY_BYTES`]
+///   或引用/混合数组 ≤ [`MAX_STACK_ARRAY_LEN`] 时进栈 arena。
 #[allow(clippy::too_many_arguments)]
 pub fn array_new<F: FnOnce() -> u32>(
     ctx: &VmContext, len: &Value, elem_tag: u8, element_type: ElemType,
@@ -225,7 +271,7 @@ pub fn array_new<F: FnOnce() -> u32>(
                 default_value_for_tag(elem_tag)
             }
         });
-    if n <= MAX_STACK_ARRAY_LEN {
+    if stack_array_fits(kind, n) {
         if let Some(frame_id) = stack {
             return Ok(ctx.exec().alloc_typed_stack_array_filled(
                 frame_id(),
@@ -270,7 +316,7 @@ pub fn array_elem_for_activation<'a>(
 
 fn substituted_elem(ctx: &VmContext, element: ElemType, method_args: &[std::sync::Arc<str>], receiver: Option<&Value>) -> ElemType {
     let env = crate::exec::type_param_env::TypeParamEnv::new(method_args, receiver);
-    ElemType::intern(&env.substitute(ctx, &element))
+    ElemType::intern(&env.substituted(ctx, &element))
 }
 
 /// `new T[n]`'s element type as bound at run time: the argument's name, interned. `None` when
@@ -383,7 +429,7 @@ pub fn array_new_lit<F: FnOnce() -> u32>(
         }
         ElemMode::Kind(k) => k,
     };
-    if n <= MAX_STACK_ARRAY_LEN {
+    if stack_array_fits(kind, n) {
         if let Some(frame_id) = stack {
             return Ok(ctx.exec().alloc_typed_stack_array_iter(frame_id(), element_type, kind, elems));
         }

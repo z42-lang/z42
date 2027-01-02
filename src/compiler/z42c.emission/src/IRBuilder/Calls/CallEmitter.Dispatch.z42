@@ -57,6 +57,11 @@ public sealed partial class CallEmitter {
         TypedReg[] sargs = this._emitArgs(c.Args, c.ArgCount, c.Receiver);
         // Object-protocol overrides operate on the array element's value snapshot.
         TypedReg srecv = objectMethod ? this._ee.Emit(c.Receiver) : this._ee._emitStructReceiver(c.Receiver);
+        if (!objectMethod && this._ctx.InReadonlyStructMember && this._ee._isRootedInThis(c.Receiver)
+            && !CallEmitter._isReadonlyStructCall(c, this._ee._receiverClassType(c.Receiver.Type()))) {
+            srecv = this._ee._copyArgument(srecv, c.Receiver.Type());
+        }
+        bool isRefRet = c.CalleeSig != null && c.CalleeSig.IsRefReturn;
         string sname = this._ee._blobStructName(c.Receiver.Type());
         string fqm = this._ctx.QualifyLayout(sname) + "." + c.MethodName;
         if (c.MethodTypeArgCount > 0 && c.Receiver.Type() is Z42InstantiatedType inst) {
@@ -65,9 +70,14 @@ public sealed partial class CallEmitter {
         }
         if (this._needsUnionBody(fqm)) {
             return this._emitCallSretAwareG(this._specializeGenericBody(fqm, c), srecv, sargs, c.ArgCount,
-                c.Type(), this._methodTypeArgNames(c), c.MethodTypeArgCount);
+                c.Type(), this._methodTypeArgNames(c), c.MethodTypeArgCount, null, isRefRet);
         }
-        return this._emitCallSretAware(fqm, srecv, sargs, c.ArgCount, c.Type());
+        return this._emitCallSretAware(fqm, srecv, sargs, c.ArgCount, c.Type(), isRefRet);
+    }
+
+    private static bool _isReadonlyStructCall(BoundCall c, Z42ClassType recvCt) {
+        if (recvCt != null && recvCt.IsReadonlyStruct) { return true; }
+        return c.InstanceMethod != null && c.InstanceMethod.IsReadonlyMember;
     }
 
     // 委托没有虚表，窄基元的运行期表示又无法辨别原始位宽。只在目标明确时直呼。
@@ -84,6 +94,9 @@ public sealed partial class CallEmitter {
     private string _directTarget(BoundCall c) {
         Z42Type type = c.Receiver.Type();
         if (type is Z42InterfaceType) { return ""; }
+        if (type is Z42ClassType enumCt && enumCt.IsEnum && !this._isObjectVirtualName(c.MethodName)) {
+            return enumCt.Fqn() + "." + c.MethodName;
+        }
         bool isSelfReceiver = (c.Receiver is BoundIdent self && self.Name == "this")
             || (c.Receiver is BoundCapturedIdent capSelf && capSelf.Name == "this");
         if (isSelfReceiver && c.IfaceSlot == "" && c.OpenIfaceSlot == null) {
@@ -111,23 +124,24 @@ public sealed partial class CallEmitter {
     }
 
     private TypedReg _dispatchInstance(BoundCall c, TypedReg recv, TypedReg[] args) {
-        string narrow = this._narrowTarget(c);
+        bool isRefRet = c.CalleeSig != null && c.CalleeSig.IsRefReturn;
+        string narrow = isRefRet ? "" : this._narrowTarget(c);
         if (narrow != "") {
             TypedReg[] full = CallPlan.Arguments(recv, args, c.ArgCount, null);
             TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
             this._ctx.Emit(new CallInstr(dst, narrow, full, full.Length));
             return dst;
         }
-        string specSret = this._specSretName(c);
-        bool retStruct = specSret != "" || this._ee._isBlobStruct(c.Type());
+        string specSret = isRefRet ? "" : this._specSretName(c);
+        bool retStruct = !isRefRet && (specSret != "" || this._ee._isBlobStruct(c.Type()));
         TypedReg sretH = null;
         if (retStruct) {
             Z42Type resultType = specSret != "" ? c.InstRetType : c.Type();
             sretH = this._allocReturnSlot(resultType, specSret);
         }
         // 未解析的强转链由运行时决定返回类型。
-        int itag = this._ctx.ToIrType(c.Type());
-        if (this._ee._castUnknownChain(c.Receiver)) { itag = IrType.Unknown; }
+        int itag = isRefRet ? IrType.Unknown : this._ctx.ToIrType(c.Type());
+        if (!isRefRet && this._ee._castUnknownChain(c.Receiver)) { itag = IrType.Unknown; }
         string target = this._directTarget(c);
         if (target == "" && c.MethodTypeArgCount == 0 && !retStruct && c.OpenIfaceSlot == null) {
             if (c.IfaceSlot != "") {

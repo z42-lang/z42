@@ -57,6 +57,8 @@ public sealed class FunctionEmitter {
         this._ctx.ActiveNs = this._gen.ActiveNs; this._ctx.ActiveNsCount = this._gen.ActiveNsCount;  // path C
         this._ctx.LocalClasses = this._gen.LocalClasses;
         this._ctx.OwnerCt = owner;                                 // fqn-tables 5d：Owner*Name 的限定按它的声明 ns
+        this._ctx.InReadonlyStructMember = isInstance && !md.IsCtor && owner != null && owner.IsStruct
+            && (owner.IsReadonlyStruct || Mod.Has(md.ModFlags, Mod.Readonly));
         this._ctx.ClassTpNames = classTp;
         this._ctx.ClassTpCount = classTpCount;
         this._ctx.CurFnName = name;                               // lift 命名（port-z42c-closures）
@@ -134,6 +136,7 @@ public sealed class FunctionEmitter {
             : this._ctx.ConcreteUnionType(unionSignature.Ret);
         string name = unionSignature == null ? "" : this._specializedUnionSigName(type, md.Span);
         if (name == "") { name = this._sigTypeName(md.RetType, tp, tpc); }
+        if (md.IsRefReturn) { return name; }
         UnionStorageLayout union = UnionStorageLayout.WideFor(type);
         string layout = union == null ? this._blobStructNameT(type) : "";
         if (union == null && layout == "") { return name; }
@@ -157,9 +160,10 @@ public sealed class FunctionEmitter {
         // release 模式下 DBUG 字节不写入 MODS——由 ZpkgWriter._buildMods(isRelease) 控制。
         IrLineEntry[] lines = DebugSnapshot.Lines(this._ctx.Lines, this._ctx.LineCount);
         IrLocalVarEntry[] localVars = this._ctx.SnapshotLocals();
+        string execMode = FunctionEmitter._readExecMode(md);
         IrFunction irf = new IrFunction(name, totalParams, retName, isStaticMethod,
                               this._ctx.Blocks, this._ctx.BlockCount, this._ctx.MaxReg,
-                              "Interp", paramTypes, totalParams, regTypes, this._ctx.RegTagCount,
+                              execMode, paramTypes, totalParams, regTypes, this._ctx.RegTagCount,
                               lines, lines.Length, localVars, localVars.Length);
         // fix-call-arity-skew：sret 是**物理签名**的一部分（末尾隐藏返回槽），却不计入 ParamCount。把它显式记进
         // 元数据，运行期才能精确判「这条调用的实参数和被调方签名对不对得上」——否则只能猜（见 proposal 方案 A/B）。
@@ -506,15 +510,15 @@ public sealed class FunctionEmitter {
             fe.SeedMethodTp(this._ctx.MethodTpNames, this._ctx.MethodTpCount);
             IrFunction f = fe.EmitFunction(lifted, lfn.Decl, lfn.Body, false, false, null, new string[0], 0);
             if (lfn.Decl.IsNoSuspend) {
-                IrAttrRef[] fa = new IrAttrRef[1];
-                fa[0] = new IrAttrRef(IrAsync.NoSuspendSentinel, "");
-                f.Attrs = fa;
-                f.AttrCount = 1;
+                f.Attrs = ClassDescBuilder._appendAttrRef(f.Attrs != null ? f.Attrs : new IrAttrRef[0], IrAsync.NoSuspendSentinel, "");
+                f.AttrCount = f.Attrs.Length;
             } else if (lfn.Decl.MaySuspend) {
-                IrAttrRef[] fa = new IrAttrRef[1];
-                fa[0] = new IrAttrRef(IrAsync.InferredSentinel, "");
-                f.Attrs = fa;
-                f.AttrCount = 1;
+                f.Attrs = ClassDescBuilder._appendAttrRef(f.Attrs != null ? f.Attrs : new IrAttrRef[0], IrAsync.InferredSentinel, "");
+                f.AttrCount = f.Attrs.Length;
+            }
+            if (lfn.Decl.IsRefReturn) {
+                f.Attrs = ClassDescBuilder._appendAttrRef(f.Attrs != null ? f.Attrs : new IrAttrRef[0], IrRefReturn.Sentinel, "");
+                f.AttrCount = f.Attrs.Length;
             }
             this._gen.AddLifted(f);
             return;
@@ -571,4 +575,10 @@ public sealed class FunctionEmitter {
     // BoundSeqExpr（集合字面量脱糖）的 prelude 语句发射入口——由 ExprEmitter 反向调用；委派语句簇。
     public void EmitStmt(BoundStmt s) { this._stmt._emitStmt(s); }
 
+    private static string _readExecMode(MethodDecl md) {
+        if (md != null && (md.ExecMode == "Jit" || md.ExecMode == "Interp")) {
+            return md.ExecMode;
+        }
+        return "Interp";
+    }
 }

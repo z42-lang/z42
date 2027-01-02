@@ -429,3 +429,109 @@ pub(super) fn compute_local_null_and_gc_masks(
 
     (null_mask, gc_local_mask)
 }
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn should_enable_direct_call_ic(
+    is_aot: bool,
+    has_call_or_obj_new: bool,
+    func_name: &str,
+    max_reg: u32,
+    blocks: &[IrBlock],
+    in_loop: &[bool],
+    is_throw_block: &[bool],
+    insns: &[IrInsn],
+    call_sites: &[IrCallSite],
+    vcall_sites: &[IrVCallSite],
+    aux_sites: &[IrAuxSite],
+) -> (bool, bool) {
+    use z42_rs::engine::ir::IrStrIntrinsic;
+    if is_aot || !cfg!(target_pointer_width = "64") || !has_call_or_obj_new {
+        return (false, false);
+    }
+    let mut direct_call_candidates = 0usize;
+    let mut max_calls_in_block = 0usize;
+    let mut has_hot_direct_call = false;
+    for (bi, blk) in blocks.iter().enumerate() {
+        if is_throw_block[bi] {
+            continue;
+        }
+        let start = blk.insns_start as usize;
+        let end = start + blk.insns_len as usize;
+        let mut blk_calls = 0usize;
+        for insn in &insns[start..end] {
+            match *insn {
+                IrInsn::Call { dst, site } => {
+                    let cs = call_sites[site as usize];
+                    let args_slice = unsafe { cs.args.as_slice() };
+                    if cs.mta.len == 0
+                        && cs.direct_reader.entry.is_null()
+                        && cs.str_intrinsic == IrStrIntrinsic::None
+                        && args_slice.len() <= 8
+                        && dst <= max_reg
+                        && args_slice.iter().all(|&r| r <= max_reg)
+                    {
+                        direct_call_candidates += 1;
+                        blk_calls += 1;
+                        if in_loop[bi] || unsafe { cs.func.as_str() } == func_name {
+                            has_hot_direct_call = true;
+                        }
+                    }
+                }
+                IrInsn::VCall { dst, obj, site } => {
+                    let vs = vcall_sites[site as usize];
+                    let args_slice = unsafe { vs.args.as_slice() };
+                    if vs.mta.len == 0
+                        && vs.str_intrinsic == IrStrIntrinsic::None
+                        && !vs.ic_ptr.is_null()
+                        && args_slice.len() <= 7
+                        && dst <= max_reg
+                        && obj <= max_reg
+                        && args_slice.iter().all(|&r| r <= max_reg)
+                    {
+                        direct_call_candidates += 1;
+                        blk_calls += 1;
+                        if in_loop[bi] {
+                            has_hot_direct_call = true;
+                        }
+                    }
+                }
+                IrInsn::ObjNew { dst, site } => {
+                    if let IrAuxSite::ObjNew {
+                        args,
+                        object_args_raw,
+                        site_ptr,
+                        ctor_known,
+                        stack_alloc,
+                        ..
+                    } = aux_sites[site as usize]
+                    {
+                        let args_slice = unsafe { args.as_slice() };
+                        if object_args_raw.is_null()
+                            && !site_ptr.is_null()
+                            && stack_alloc == 0
+                            && (ctor_known & 2) == 0
+                            && (!args_slice.is_empty() || (ctor_known & 1) != 0)
+                            && args_slice.len() <= 7
+                            && dst <= max_reg
+                            && args_slice.iter().all(|&r| r <= max_reg)
+                        {
+                            direct_call_candidates += 1;
+                            if in_loop[bi] {
+                                has_hot_direct_call = true;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if blk_calls > max_calls_in_block {
+            max_calls_in_block = blk_calls;
+        }
+    }
+    let allow_non_loop_direct_calls =
+        direct_call_candidates <= 4 || (direct_call_candidates <= 12 && max_calls_in_block <= 2);
+    let enable =
+        has_hot_direct_call || (allow_non_loop_direct_calls && direct_call_candidates > 0);
+    (enable, allow_non_loop_direct_calls)
+}

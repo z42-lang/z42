@@ -2,7 +2,7 @@
 // Called by _cmdExportIos in launcher_export.z42.
 //
 // Generates a bare .xcodeproj (project.pbxproj with deterministic 24-char hex IDs),
-// a Swift AppDelegate host, and Info.plist. The z42 app bytecode (app.zpkg) is
+// a Swift AppDelegate host, and Info.plist. The z42 app bytecode (app.zbin) is
 // included as a bundle resource; z42.framework is expected in <outputDir>/
 // (copy from the platform SDK, or install with `z42 workload install ios`).
 namespace Z42.Workload.Ios;
@@ -72,7 +72,7 @@ void _generateIosProject(string outputDir, string name, string bundleId,
 
 bool _iosCopyApplication(string source, string destination) {
     if (source.Length == 0) { return false; }
-    File.Copy(source, Path.Join(destination, "app.zpkg"));
+    File.Copy(source, Path.Join(destination, "app.zbin"));
     string config = source.Substring(0, source.Length - 5) + ".runtimeconfig.toml";
     if (!File.Exists(config)) { return false; }
     File.Copy(config, Path.Join(destination, "app.runtimeconfig.toml"));
@@ -124,7 +124,7 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
 
     b = b + "/* Begin PBXFileReference section */\n";
     b = b + "\t\t" + iFrMain + " = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = \"<group>\"; };\n";
-    b = b + "\t\t" + iFrZpkg + " = {isa = PBXFileReference; lastKnownFileType = file; path = app.zpkg; sourceTree = \"<group>\"; };\n";
+    b = b + "\t\t" + iFrZpkg + " = {isa = PBXFileReference; lastKnownFileType = file; path = app.zbin; sourceTree = \"<group>\"; };\n";
     if (hasConfig) { b = b + "\t\t" + iFrConfig + " = {isa = PBXFileReference; lastKnownFileType = text; path = app.runtimeconfig.toml; sourceTree = \"<group>\"; };\n"; }
     if (shared) { b = b + "\t\t" + iFrXcfw + " = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = z42.framework; sourceTree = \"<group>\"; };\n"; }
     b = b + "\t\t" + iFrApp + " = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = " + name + ".app; sourceTree = BUILT_PRODUCTS_DIR; };\n";
@@ -257,11 +257,11 @@ string _iosAppDelegateSwift(bool launchArgs, bool shared) {
         c = c + "            guard !owned.contains(where: { $0 == nil }) else { return }\n";
         c = c + "            let argv = owned.map { $0.map { UnsafePointer($0) } }\n";
         c = c + "            let status = argv.withUnsafeBufferPointer { buffer in\n";
-        c = c + "                z42_host_run_app(host, \"app.zpkg\", nil, buffer.count, buffer.baseAddress)\n";
+        c = c + "                z42_host_run_app(host, \"app.zbin\", nil, buffer.count, buffer.baseAddress)\n";
         c = c + "            }\n";
         c = c + "            if status != Z42_HOST_OK {\n";
     } else {
-        c = c + "            if z42_host_run_app(host, \"app.zpkg\", nil, 0, nil) != Z42_HOST_OK {\n";
+        c = c + "            if z42_host_run_app(host, \"app.zbin\", nil, 0, nil) != Z42_HOST_OK {\n";
     }
     c = c + "                NSLog(\"z42: %@\", String(cString: z42_host_last_error(host).message))\n";
     c = c + "            }\n";

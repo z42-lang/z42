@@ -73,7 +73,7 @@ int _prepareAotFixtures(string root, string dir) {
     string libs = File.CreateTempDir("z42-aot-fixture-libs-");
     try {
         _copyStdlibZpkgs(_libsDir(root), libs);
-        _copyFile(Path.Join(v1Dir, "aot.dep.zpkg"), Path.Join(libs, "aot.dep.zpkg"));
+        _copyFile(Path.Join(v1Dir, "aot.dep.zbin"), Path.Join(libs, "aot.dep.zbin"));
         int c2 = _buildAotFixturePkg(root, libs, "src/runtime/tests/data/aot_e2e/app/z42.toml", v1Dir);
         if (c2 != 0) { return c2; }
     } finally {

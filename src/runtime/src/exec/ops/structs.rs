@@ -18,7 +18,11 @@ pub(crate) use relayout::{adapt_imported_struct, erased_layout, erased_payload};
 
 #[path = "struct_region_copy.rs"]
 mod region_copy;
-pub(crate) use region_copy::copy_struct_region;
+pub(crate) use region_copy::{copy_struct_region, read_region, write_region};
+
+#[path = "inline_array.rs"]
+mod inline_array;
+pub(crate) use inline_array::{inline_array_addr, inline_array_get, inline_array_set};
 
 /// Allocate a zeroed struct blob stamped with the current activation id. The slot remembers
 /// the loaded type its layout came from, so boxing the value later need not look it up again.
@@ -236,7 +240,7 @@ fn copy_struct_source(
 
 
 /// Resolve a declared field spelling as-is, then under the owner namespace.
-pub(super) fn qualify_field_type(ctx: &VmContext, tag: &str, owner_fq: &str) -> Option<std::sync::Arc<str>> {
+pub(crate) fn qualify_field_type(ctx: &VmContext, tag: &str, owner_fq: &str) -> Option<std::sync::Arc<str>> {
     // 已经能直接查到（本来就是 FQ、或是基元）⇒ 原样。
     if ctx.loader().resolve_type(tag).is_some() {
         return Some(tag.into());
@@ -394,8 +398,8 @@ pub(crate) fn snapshot_struct_view(
 }
 
 
-#[inline]
-fn validate_base_space(root_is_struct: bool, root_type: &str, base_val: &Value, who: &str) -> Result<()> {
+#[inline(always)]
+pub(crate) fn base_space_matches(root_is_struct: bool, base_val: &Value) -> bool {
     let base_is_struct_space = match base_val {
         Value::StructRef { .. } | Value::StructRefHeap { .. } => Some(true),
         Value::Object(_) | Value::StackObject { .. } => Some(false),
@@ -403,18 +407,27 @@ fn validate_base_space(root_is_struct: bool, root_type: &str, base_val: &Value, 
         // 是个 struct 类型的 `ScriptObject`）——由 root_type 说了算，不在这里判。
         _ => None,
     };
-    if let Some(base_is_struct) = base_is_struct_space {
-        // 装箱 struct：base 是 Object 但 root 是 struct —— 合法，跳过。
-        let boxed_struct = root_is_struct && !base_is_struct && matches!(base_val, Value::Object(_));
-        if !boxed_struct && root_is_struct != base_is_struct {
-            anyhow::bail!(
-                "{who}: the instruction says the path is rooted at `{root_type}` (a {}), but the \
-                 base register holds {base_val:?} — the two disagree about which offset \
-                 numbering space applies (blob-relative vs composed-object-relative), so the \
-                 resolved offset would be measured from the wrong origin.",
-                if root_is_struct { "value struct" } else { "class" },
-            );
+    match base_is_struct_space {
+        Some(base_is_struct) => {
+            // 装箱 struct：base 是 Object 但 root 是 struct —— 合法，跳过。
+            let boxed_struct =
+                root_is_struct && !base_is_struct && matches!(base_val, Value::Object(_));
+            boxed_struct || root_is_struct == base_is_struct
         }
+        None => true,
+    }
+}
+
+#[inline]
+fn validate_base_space(root_is_struct: bool, root_type: &str, base_val: &Value, who: &str) -> Result<()> {
+    if !base_space_matches(root_is_struct, base_val) {
+        anyhow::bail!(
+            "{who}: the instruction says the path is rooted at `{root_type}` (a {}), but the \
+             base register holds {base_val:?} — the two disagree about which offset \
+             numbering space applies (blob-relative vs composed-object-relative), so the \
+             resolved offset would be measured from the wrong origin.",
+            if root_is_struct { "value struct" } else { "class" },
+        );
     }
     Ok(())
 }
@@ -439,8 +452,8 @@ pub fn resolve_for_access(
     Ok(resolve_struct_path_on_owner(ctx, root_type, path, base_val, false)?.0)
 }
 
-const STRUCT_FIELD_CACHE_VALID: u64 = 1 << 63;
-const STRUCT_FIELD_CACHE_IS_STRUCT: u64 = 1 << 32;
+pub(crate) const STRUCT_FIELD_CACHE_VALID: u64 = 1 << 63;
+pub(crate) const STRUCT_FIELD_CACHE_IS_STRUCT: u64 = 1 << 32;
 
 /// Cached fast path for [`resolve_for_access`] using a per-site `AtomicU64`.
 ///

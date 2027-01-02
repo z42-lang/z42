@@ -10,6 +10,19 @@ pub struct StructArrayElem {
     pub index: u32,
 }
 
+/// Underlying storage owner of an inline element or sub-struct addressed by [`RefKind::InlineElem`].
+#[derive(Debug, Clone)]
+pub enum InlineRefOwner {
+    /// Frame-arena `Value::StructRef { idx, frame_id }`.
+    FrameStruct { idx: u32, frame_id: u32 },
+    /// Heap object or boxed struct (`Value::Object` / `Value::BoxedStruct`).
+    HeapObject { gc_ref: crate::object::ObjRef, is_boxed_struct: bool },
+    /// Stack-allocated object (`Value::StackObject { idx, frame_id }`).
+    StackObject { idx: u32, frame_id: u32 },
+    /// Element `index` of a `struct[]` (`ArrayMode::Struct`) heap array.
+    StructArray { gc_ref: ArrRef, index: u32 },
+}
+
 /// The underlying location named by a [`crate::object::Value::Ref`].
 #[derive(Debug, Clone)]
 pub enum RefKind {
@@ -20,6 +33,13 @@ pub enum RefKind {
     Array { gc_ref: ArrRef, idx: usize },
     /// 指向 caller 对象的命名字段。
     Field { gc_ref: crate::object::ObjRef, field_name: String },
+    /// 指向 `[InlineArray(N)]` 或内联值类型切片的精确字节偏移位置。
+    InlineElem {
+        owner: InlineRefOwner,
+        byte_offset: u32,
+        struct_type: Option<std::sync::Arc<str>>,
+        leaf_tag: u8,
+    },
 }
 
 /// Origin of a [`crate::object::Value::PinnedView`]. Recorded for diagnostics; both kinds

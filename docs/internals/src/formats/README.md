@@ -3,11 +3,13 @@
 zbc（字节码）、zpkg（包）、IR —— **编译器与运行时之间的协议**：z42c 产出、z42vm 消费。
 两边的人都要查，所以独立成部分。
 
+本节的 zpkg 指编译容器。发布类库的 `.zbin` 使用同一编码。`z42 package pack` 生成的 `.zpkg` 是分发归档，见[分发包清单](../compiler/project-model.md#分发包清单的读取边界)。
+
 | 格式 | 是什么 | 权威实现 |
 |---|---|---|
-| [zbc](zbc.md) | 单个编译单元的字节码 | `src/compiler/z42.package/src/Zbc/` ↔ `src/runtime/crates/z42-zpkg/src/reader/` |
-| [zpkg](zpkg.md) | 包元数据、模块段体或独立 zbc 的目录，以及可选的调试符号容器 | `src/compiler/z42.package/src/ZpkgWriter.z42`、`Zpkg/Writing/ZpkgIndexedWriter.z42` ↔ z42 和 Rust 读端 |
-| [IR](ir.md) | 指令集与类型映射 | `z42.package/src/Ir*.z42` |
+| [zbc](zbc.md) | 单个编译单元的字节码 | `src/compiler/z42.binary/src/Zbc/` ↔ `src/runtime/crates/z42-zpkg/src/reader/` |
+| [zpkg](zpkg.md) | 包元数据、模块段体或独立 zbc 的目录，以及可选的调试符号容器 | `src/compiler/z42.binary/src/ZpkgWriter.z42`、`Zpkg/Writing/ZpkgIndexedWriter.z42` ↔ z42 和 Rust 读端 |
+| [IR](ir.md) | 指令集与类型映射 | `z42.binary/src/Ir*.z42` |
 
 ## strict-pin：没有跨版本兼容
 

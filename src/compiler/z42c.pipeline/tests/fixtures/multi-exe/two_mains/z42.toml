@@ -1,5 +1,5 @@
 # unify-run-modes P3: one project, two [[exe]] targets sharing [sources].
-# `z42c build` must produce dist/greet.zpkg + dist/farewell.zpkg, each with its
+# `z42c build` must produce dist/greet.zbin + dist/farewell.zbin, each with its
 # own baked entry. No local deps (stdlib only). pack=true → packed zpkgs.
 [project]
 name    = "multiexe.demo"

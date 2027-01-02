@@ -4,10 +4,12 @@ using Z42.IR;
 using Z42.Symbols;
 using Z42.Syntax;
 
-// 保留可由 GC 追踪的数组引用和已求值的下标，不向帧外传递地址。
+// ref 局部声明与查找：一维数组与 Span<T> 保持零 TransientArena 的 ViewBinding 槽位展开；
+// 其余可寻址左值（局部变量、形参、对象字段、[InlineArray] 元素、ref 返回调用）绑定到 $refSlot 寄存器。
 internal static class RefLocalBinder {
     internal static BoundStmt Bind(TypeChecker tc, VarDeclStmt decl, TypeEnv env) {
         Span sp = decl.Span;
+        if (decl.Init == null) { return ViewBinding.Reject(tc, sp); }
         bool reverse = ViewBinding.Reverse(decl.Init);
         Expr source = null;
         Expr subscript = null;
@@ -19,19 +21,60 @@ internal static class RefLocalBinder {
             source = ix.Target;
             subscript = ix.Indices[0];
         }
-        if (source == null) { return ViewBinding.Reject(tc, sp); }
-        var target = tc._expr._bindExpr(source, env);
-        var index = tc._expr._bindExpr(subscript, env);
-        Z42Type element = ViewBinding.Element(target.Type());
-        if (element == null || index.Type().CanonName() != "int") { return ViewBinding.Reject(tc, sp); }
-        if (!(decl.Type is NamedType && (decl.Type as NamedType).Name == "var")
-            && !RefArgCheck.MatchesStorage(element, env.ResolveType(decl.Type), true)) {
-            tc._diags.Error(DiagnosticCodes.TypeMismatch, "ref local type must match the array element type", sp);
+        if (source != null) {
+            int diagBefore = tc._diags.Count();
+            BoundExpr target = tc._expr._bindExpr(source, env);
+            Z42Type viewElem = ViewBinding.Element(target.Type());
+            if (viewElem != null) {
+                BoundExpr index = tc._expr._bindExpr(subscript, env);
+                if (index.Type().CanonName() != "int") { return ViewBinding.Reject(tc, sp); }
+                RefLocalBinder._checkDeclaredType(tc, decl, viewElem, env, sp);
+                tc.DefineLocal(env, decl.Name, viewElem, sp);
+                if (env.RefLocals == null) { env.RefLocals = new StrMap(); }
+                env.HasRefLocals = true;
+                return ViewBinding.Store(tc, decl, target, index, viewElem, reverse, env);
+            }
+            if (reverse) { return ViewBinding.Reject(tc, sp); }
+            tc._diags.TruncateTo(diagBefore);
         }
-        tc.DefineLocal(env, decl.Name, element, sp);
+        return RefLocalBinder._bindGeneral(tc, decl, env, sp);
+    }
+
+    private static BoundStmt _bindGeneral(TypeChecker tc, VarDeclStmt decl, TypeEnv env, Span sp) {
+        BoundExpr boundInit = tc._expr._bindExpr(decl.Init, env);
+        BoundExpr rawInner = RefReturnOps.RewriteBareFieldForRef(RefReturnOps.UnwrapRefLoad(boundInit), env);
+        RefReturnOps.CheckLvalueAndSafety(tc, rawInner, env, sp, false);
+        Z42Type elemType = rawInner != null ? rawInner.Type() : new Z42ErrorType();
+        if (MustDisposeCheck.IsMustDispose(env.Symbols, elemType)) {
+            tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "cannot bind `[MustDispose]` value of type `" + Z42Type.DiagName(elemType) + "` by `ref`", sp);
+        }
+        RefLocalBinder._checkDeclaredType(tc, decl, elemType, env, sp);
+        if (rawInner is BoundIdent bid) {
+            BoundVarDeclStmt noInit = tc._noInitLocals.Get(bid.Name) as BoundVarDeclStmt;
+            if (noInit != null && noInit.Init == null) {
+                noInit.Init = new BoundDefault(noInit.VarType, 0 - 1, noInit.Span);
+            }
+        }
+        tc.DefineLocal(env, decl.Name, elemType, sp);
         if (env.RefLocals == null) { env.RefLocals = new StrMap(); }
         env.HasRefLocals = true;
-        return ViewBinding.Store(tc, decl, target, index, element, reverse, env);
+        string slotName = RefReturnOps.SlotPrefix + decl.Name + "_" + tc._expr._freshColl();
+        bool returnSafe = RefReturnOps.IsReturnSafeTarget(rawInner, env);
+        env.RefLocals.Put(decl.Name, new RefLocalEntry(slotName, elemType, returnSafe, tc._awaitSeq));
+        BoundExpr initRefExpr = RefReturnOps.IsRawRefValueExpr(rawInner)
+            ? rawInner
+            : (new BoundRefArg(rawInner, new Z42UnknownType(), sp) as BoundExpr);
+        return new BoundVarDeclStmt(slotName, new Z42UnknownType(), initRefExpr, sp);
+    }
+
+    private static void _checkDeclaredType(TypeChecker tc, VarDeclStmt decl, Z42Type elemType, TypeEnv env, Span sp) {
+        if (!(decl.Type is NamedType && (decl.Type as NamedType).Name == "var")
+            && !RefArgCheck.MatchesStorage(elemType, env.ResolveType(decl.Type), true)) {
+            tc._diags.Error(DiagnosticCodes.TypeMismatch,
+                "ref local type `" + Z42Type.DiagName(env.ResolveType(decl.Type))
+                + "` must exactly match target storage type `" + Z42Type.DiagName(elemType) + "`", sp);
+        }
     }
 
     internal static BoundExpr Lookup(TypeChecker tc, IdentExpr id, TypeEnv env) {
@@ -43,10 +86,18 @@ internal static class RefLocalBinder {
                     tc._diags.Error(DiagnosticCodes.RefArgNotAddressable, "cannot capture a ref local", id.Span);
                     return new BoundError("captured ref local", new Z42ErrorType(), id.Span);
                 }
-                BoundIndex slot = scope.RefLocals.Get(id.Name) as BoundIndex;
-                return new BoundIndex(slot.Target, slot.Index, slot.Type(), id.Span);
+                object entryObj = scope.RefLocals.Get(id.Name);
+                if (entryObj is BoundIndex slot) {
+                    return new BoundIndex(slot.Target, slot.Index, slot.Type(), id.Span);
+                }
+                RefLocalEntry entry = entryObj as RefLocalEntry;
+                if (entry.HazardSeqAtBind != tc._awaitSeq) {
+                    tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                        "cannot use `ref` local `" + id.Name + "` across a suspension point", id.Span);
+                }
+                return RefReturnOps.MakeRefLoad(new BoundIdent(entry.SlotName, entry.ElemType, id.Span), entry.ElemType, id.Span);
             }
-            if (scope.Vars.ContainsKey(id.Name)) { break; }
+            if (scope.Vars.ContainsKey(id.Name) && (scope.RefLocals == null || !scope.RefLocals.ContainsKey(id.Name))) { break; }
             if (scope.IsFnBoundary) { crossed = true; }
             scope = scope.Parent;
         }

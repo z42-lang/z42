@@ -7,22 +7,10 @@ use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData};
 use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::Module as CraneliftModule;
-use z42_rs::engine::ir::{AbiStr, IrFunction, IrInsn, IrType};
+use z42_rs::engine::ir::{AbiStr, IrAuxSite, IrFunction, IrInsn, IrType};
 use z42_rs::engine::layout::VmLayout;
 
 pub use crate::imports::HelperIds;
-use insn_dispatch::{
-    prescan_needed_helpers, F_ADD, F_AND, F_ARRAY_GET, F_ARRAY_LEN, F_ARRAY_NEW, F_ARRAY_NEW_LIT,
-    F_ARRAY_SET, F_AS_CAST, F_BIT_AND, F_BIT_NOT, F_BIT_OR, F_BIT_XOR, F_BUILTIN, F_CALL,
-    F_CALL_INDIRECT, F_CONST_BOOL, F_CONST_CHAR, F_CONST_F64, F_CONST_I32, F_CONST_I64,
-    F_CONST_NULL, F_CONST_STR, F_CONVERT, F_COPY, F_DEFAULT_OF, F_DIV, F_EQ, F_EXCEPTIONS,
-    F_FIELD_GET, F_FIELD_SET, F_GE, F_GET_BOOL, F_GT, F_IS_INSTANCE, F_LE, F_LOAD_ELEM_ADDR,
-    F_LOAD_FIELD_ADDR, F_LOAD_FN, F_LOAD_LOCAL_ADDR, F_LOAD_WITNESS, F_LT, F_METHOD_DEFAULT,
-    F_METHOD_STRUCT, F_METHOD_TYPE_ARG, F_MK_CLOS, F_MUL, F_NATIVE_MODULE, F_NE, F_NEG, F_NOT,
-    F_OBJ_NEW, F_OR, F_PIN_PTR, F_REM, F_SHL, F_SHR, F_STATIC_GET, F_STATIC_SET, F_STRUCT_ALLOC,
-    F_STRUCT_COPY, F_STRUCT_COPY_DYN, F_STRUCT_GET_PRIM, F_STRUCT_SET_PRIM, F_STR_CONCAT, F_SUB,
-    F_THROW, F_TO_STR, F_TYPEOF, F_UNPIN_PTR, F_VCALL,
-};
 use reg_access::{
     load_payload, load_payload_i64, load_tag, reg_addr, store_const_tag, store_tag_const,
     store_tagged, RegCache, TAG_BOOL, TAG_CHAR, TAG_F64, TAG_FUNCREF, TAG_I64, TAG_NULL, TAG_STR,
@@ -31,7 +19,7 @@ use reg_access::{
 mod reg_access;
 mod ctx;
 mod hoist;
-mod hoist_append;
+mod hoist_loops;
 mod bce;
 use ctx::TxCtx;
 mod value;
@@ -39,20 +27,22 @@ mod arith;
 mod compare;
 mod convert;
 mod call;
-mod call_direct;
+mod call_ic;
 mod array;
-mod array_ref;
+mod array_get;
 mod array_new;
 #[cfg(target_pointer_width = "64")]
 mod array_layout;
 #[cfg(target_pointer_width = "64")]
 mod object_layout;
+mod obj_new;
 mod object;
 mod object_ic;
 mod structs;
 mod term;
 mod str_intrinsics;
 mod native_mem;
+mod num_intrinsics;
 mod barrier;
 mod field_ic;
 mod ic_append;
@@ -63,7 +53,6 @@ mod ic_key_get;
 mod ic_vcall;
 mod ic_vcall_expr;
 mod static_field;
-mod insn_dispatch;
 
 mod control;
 mod analysis;
@@ -73,8 +62,11 @@ mod reg_var;
 mod predicates;
 mod emit_int;
 mod emit_fc;
+mod helper_refs;
+mod insn_dispatch;
 
 use analysis::*;
+use analysis_masks::should_enable_direct_call_ic;
 use control::*;
 use emit_fc::*;
 use emit_int::*;
@@ -181,98 +173,26 @@ pub fn translate_function<M: CraneliftModule>(
     };
 
     let (need, has_async_builtin) =
-        prescan_needed_helpers(blocks, insns, aux_sites, exceptions, reg_types);
+        helper_refs::scan_needed_helpers(blocks, insns, reg_types, aux_sites, exceptions);
 
-    // Sentinel placeholder for helpers unreachable in this function (must stay < u32::MAX,
-    // which Cranelift reserves as the PackedOption None tag).
-    let unused_ref = cranelift_codegen::ir::FuncRef::from_u32(u32::MAX - 1);
-    macro_rules! imp {
-        ($id:expr) => {
-            module.declare_func_in_func($id, builder.func)
-        };
-    }
-    macro_rules! imp_if {
-        ($mask:expr, $id:expr) => {
-            if (need & ($mask)) != 0 {
-                module.declare_func_in_func($id, builder.func)
-            } else {
-                unused_ref
-            }
-        };
-    }
-
-    let hr_check_safepoint_slow = imp!(helper_ids.check_safepoint_slow);
-    let hr_stack_overflow = imp!(helper_ids.stack_overflow);
-
-    let hr_const_i32 = imp_if!(F_CONST_I32, helper_ids.const_i32);
-    let hr_const_i64 = imp_if!(F_CONST_I64, helper_ids.const_i64);
-    let hr_const_f64 = imp_if!(F_CONST_F64, helper_ids.const_f64);
-    let hr_const_bool = imp_if!(F_CONST_BOOL, helper_ids.const_bool);
-    let hr_const_char = imp_if!(F_CONST_CHAR, helper_ids.const_char);
-    let hr_const_null = imp_if!(F_CONST_NULL, helper_ids.const_null);
-    let hr_const_str = imp_if!(F_CONST_STR, helper_ids.const_str);
-    let hr_copy = imp_if!(F_COPY, helper_ids.copy);
-    let hr_add = imp_if!(F_ADD, helper_ids.arith.add);
-    let hr_sub = imp_if!(F_SUB, helper_ids.arith.sub);
-    let hr_mul = imp_if!(F_MUL, helper_ids.arith.mul);
-    let hr_div = imp_if!(F_DIV, helper_ids.arith.div);
-    let hr_rem = imp_if!(F_REM, helper_ids.arith.rem);
-    let hr_eq = imp_if!(F_EQ, helper_ids.arith.eq);
-    let hr_ne = imp_if!(F_NE, helper_ids.arith.ne);
-    let hr_lt = imp_if!(F_LT, helper_ids.arith.lt);
-    let hr_le = imp_if!(F_LE, helper_ids.arith.le);
-    let hr_gt = imp_if!(F_GT, helper_ids.arith.gt);
-    let hr_ge = imp_if!(F_GE, helper_ids.arith.ge);
-    let hr_and = imp_if!(F_AND, helper_ids.arith.and);
-    let hr_or = imp_if!(F_OR, helper_ids.arith.or);
-    let hr_not = imp_if!(F_NOT, helper_ids.arith.not);
-    let hr_neg = imp_if!(F_NEG, helper_ids.arith.neg);
-    let hr_bit_and = imp_if!(F_BIT_AND, helper_ids.arith.bit_and);
-    let hr_bit_or = imp_if!(F_BIT_OR, helper_ids.arith.bit_or);
-    let hr_bit_xor = imp_if!(F_BIT_XOR, helper_ids.arith.bit_xor);
-    let hr_bit_not = imp_if!(F_BIT_NOT, helper_ids.arith.bit_not);
-    let hr_shl = imp_if!(F_SHL, helper_ids.arith.shl);
-    let hr_shr = imp_if!(F_SHR, helper_ids.arith.shr);
-    let hr_eq_str = imp_if!(F_EQ | F_NE, helper_ids.arith.eq_str);
-    let hr_str_index_of = imp_if!(F_CALL | F_VCALL, helper_ids.arith.str_index_of);
-    let hr_add_str = imp_if!(F_ADD, helper_ids.arith.add_str);
-    let hr_to_str_u64 = imp_if!(F_TO_STR, helper_ids.arith.to_str_u64);
-    let hr_add_str_u64 = imp_if!(F_ADD, helper_ids.arith.add_str_u64);
-    let hr_str_concat = imp_if!(F_STR_CONCAT, helper_ids.str_concat);
-    let hr_to_str = imp_if!(F_TO_STR, helper_ids.to_str);
     let in_loop = hoist::loop_blocks(blocks);
     let is_throw_block: Vec<bool> = blocks
         .iter()
         .map(|b| matches!(b.terminator, z42_rs::engine::ir::IrTerm::Throw { .. }))
         .collect();
-    let (allow_non_loop_direct_calls, enable_direct_call_ic) =
-        insn_dispatch::scan_direct_call_policy(
-            is_aot,
-            need,
-            blocks,
-            insns,
-            call_sites,
-            vcall_sites,
-            aux_sites,
-            &in_loop,
-            &is_throw_block,
-            func.max_reg,
-            func_name,
-        );
-
-    let hr_call = imp_if!(F_CALL, helper_ids.call);
-    let hr_call_append = imp_if!(F_CALL, helper_ids.call_append);
-    let hr_call_direct = if enable_direct_call_ic {
-        module.declare_func_in_func(helper_ids.call_direct, builder.func)
-    } else {
-        hr_stack_overflow
-    };
-    let hr_call_mta = imp_if!(F_CALL, helper_ids.call_mta);
-    let hr_direct_call_post_cold = if enable_direct_call_ic {
-        module.declare_func_in_func(helper_ids.direct_call_post_cold, builder.func)
-    } else {
-        hr_stack_overflow
-    };
+    let (enable_direct_call_ic, allow_non_loop_direct_calls) = should_enable_direct_call_ic(
+        is_aot,
+        (need & (helper_refs::F_CALL | helper_refs::F_VCALL | helper_refs::F_OBJ_NEW)) != 0,
+        func_name,
+        func.max_reg,
+        blocks,
+        &in_loop,
+        &is_throw_block,
+        insns,
+        call_sites,
+        vcall_sites,
+        aux_sites,
+    );
     let (sig_jit_fn, direct_call_frame_slot) = if enable_direct_call_ic {
         let mut s = module.make_signature();
         s.params.push(AbiParam::new(ptr));
@@ -379,81 +299,14 @@ pub fn translate_function<M: CraneliftModule>(
     } else {
         local_count_normal > 8
     };
-    let hr_null_locals = if need_null_helper {
-        Some(module.declare_func_in_func(helper_ids.null_locals, builder.func))
-    } else {
-        None
-    };
-    let hr_builtin = imp_if!(F_BUILTIN, helper_ids.builtin);
-    let hr_capture_direct_suspend = imp_if!(
-        F_CALL | F_VCALL | F_CALL_INDIRECT | F_BUILTIN,
-        helper_ids.capture_direct_suspend
+    let helpers = helper_refs::DeclaredHelpers::declare(
+        module,
+        builder.func,
+        helper_ids,
+        need,
+        enable_direct_call_ic,
+        need_null_helper,
     );
-    let hr_native_module = imp_if!(F_NATIVE_MODULE, helper_ids.native_module);
-    let hr_array_new = imp_if!(F_ARRAY_NEW, helper_ids.array_new);
-    let hr_array_new_zeroed_fast = imp_if!(F_ARRAY_NEW, helper_ids.array_new_zeroed_fast);
-    let hr_str_from_utf8_fast = imp_if!(F_CALL, helper_ids.str_from_utf8_fast);
-    let hr_array_new_lit = imp_if!(F_ARRAY_NEW_LIT, helper_ids.array_new_lit);
-    let hr_array_get = imp_if!(F_ARRAY_GET, helper_ids.array_get);
-    let hr_array_data_opt = imp_if!(F_ARRAY_GET | F_ARRAY_SET, helper_ids.array_data_opt);
-    let hr_array_data = hr_array_data_opt;
-    let hr_array_ref_data = imp_if!(F_ARRAY_GET, helper_ids.array_ref_data_opt);
-    let hr_array_set = imp_if!(F_ARRAY_SET, helper_ids.array_set);
-    let hr_array_len = imp_if!(F_ARRAY_LEN, helper_ids.array_len);
-    let hr_obj_new = imp_if!(F_OBJ_NEW, helper_ids.obj_new);
-    let hr_obj_new_ctorless_fast = imp_if!(F_OBJ_NEW, helper_ids.obj_new_ctorless_fast);
-    let hr_obj_new_plain_alloc_fast = if enable_direct_call_ic && (need & F_OBJ_NEW) != 0 {
-        module.declare_func_in_func(helper_ids.obj_new_plain_alloc_fast, builder.func)
-    } else {
-        hr_stack_overflow
-    };
-    let hr_obj_new_direct = if enable_direct_call_ic && (need & F_OBJ_NEW) != 0 {
-        module.declare_func_in_func(helper_ids.obj_new_direct, builder.func)
-    } else {
-        hr_stack_overflow
-    };
-    let hr_typeof = imp_if!(F_TYPEOF, helper_ids.typeof_op);
-    let hr_field_get = imp_if!(F_FIELD_GET, helper_ids.field_get);
-    let hr_field_set = imp_if!(F_FIELD_SET, helper_ids.field_set);
-    let hr_vcall = imp_if!(F_VCALL, helper_ids.vcall);
-    let hr_vcall_leaf = imp_if!(F_VCALL, helper_ids.vcall_leaf);
-    let hr_vcall_direct = if enable_direct_call_ic && (need & F_VCALL) != 0 {
-        module.declare_func_in_func(helper_ids.vcall_direct, builder.func)
-    } else {
-        hr_stack_overflow
-    };
-    let hr_vcall_mta = imp_if!(F_VCALL, helper_ids.vcall_mta);
-    let hr_is_instance = imp_if!(F_IS_INSTANCE, helper_ids.is_instance);
-    let hr_is_instance_ic = imp_if!(F_IS_INSTANCE, helper_ids.is_instance_ic);
-    let hr_as_cast = imp_if!(F_AS_CAST, helper_ids.as_cast);
-    let hr_as_cast_ic = imp_if!(F_AS_CAST, helper_ids.as_cast_ic);
-    let hr_static_get = imp_if!(F_STATIC_GET, helper_ids.static_get);
-    let hr_static_set = imp_if!(F_STATIC_SET, helper_ids.static_set);
-    let hr_struct_alloc = imp_if!(F_STRUCT_ALLOC, helper_ids.struct_alloc);
-    let hr_struct_copy = imp_if!(F_STRUCT_COPY, helper_ids.struct_copy);
-    let hr_struct_copy_dynamic = imp_if!(F_STRUCT_COPY_DYN, helper_ids.struct_copy_dynamic);
-    let hr_struct_field_get_prim = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_prim);
-    let hr_struct_field_set_prim = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_prim);
-    let hr_load_local_addr = imp_if!(F_LOAD_LOCAL_ADDR, helper_ids.load_local_addr);
-    let hr_load_elem_addr = imp_if!(F_LOAD_ELEM_ADDR, helper_ids.load_elem_addr);
-    let hr_load_field_addr = imp_if!(F_LOAD_FIELD_ADDR, helper_ids.load_field_addr);
-    let hr_pin_ptr = imp_if!(F_PIN_PTR, helper_ids.pin_ptr);
-    let hr_unpin_ptr = imp_if!(F_UNPIN_PTR, helper_ids.unpin_ptr);
-    let hr_get_bool = imp_if!(F_GET_BOOL, helper_ids.get_bool);
-    let hr_throw = imp_if!(F_THROW, helper_ids.throw);
-    let hr_install_catch = imp_if!(F_EXCEPTIONS, helper_ids.install_catch);
-    let hr_install_local_catch = imp_if!(F_EXCEPTIONS, helper_ids.install_local_catch);
-    let hr_match_catch_type = imp_if!(F_EXCEPTIONS, helper_ids.match_catch_type);
-    let hr_fatal_pending = imp_if!(F_EXCEPTIONS, helper_ids.fatal_pending);
-    let hr_load_fn = imp_if!(F_LOAD_FN, helper_ids.load_fn);
-    let hr_mk_clos = imp_if!(F_MK_CLOS, helper_ids.mk_clos);
-    let hr_call_indirect = imp_if!(F_CALL_INDIRECT, helper_ids.call_indirect);
-    let hr_default_of = imp_if!(F_DEFAULT_OF, helper_ids.default_of);
-    let hr_method_type_arg = imp_if!(F_METHOD_TYPE_ARG, helper_ids.method_type_arg);
-    let hr_load_method_witness = imp_if!(F_LOAD_WITNESS, helper_ids.load_method_witness);
-    let hr_method_struct_alloc = imp_if!(F_METHOD_STRUCT, helper_ids.method_struct_alloc);
-    let hr_method_default = imp_if!(F_METHOD_DEFAULT, helper_ids.method_default);
-    let hr_convert = imp_if!(F_CONVERT, helper_ids.convert);
 
     emit_stack_check(
         &mut builder,
@@ -461,7 +314,7 @@ pub fn translate_function<M: CraneliftModule>(
         layout,
         ctx_val,
         frame_val,
-        hr_stack_overflow,
+        helpers.hr_stack_overflow,
     );
 
     let regs_base = builder.ins().load(
@@ -479,7 +332,7 @@ pub fn translate_function<M: CraneliftModule>(
     // from both prologue nulling and `Function::jit_gc_root_mask`.
     if entry_mode == EntryMode::Normal {
         let flags = MemFlagsData::trusted();
-        if let Some(hr_nl) = hr_null_locals {
+        if let Some(hr_nl) = helpers.hr_null_locals {
             let start = builder.ins().iconst(ptr, first_local as i64);
             let end = builder.ins().iconst(ptr, frame_len_normal as i64);
             builder.ins().call(hr_nl, &[regs_base, start, end]);
@@ -506,7 +359,7 @@ pub fn translate_function<M: CraneliftModule>(
         layout,
         ctx_val,
         frame_val,
-        hr_check_safepoint_slow,
+        helpers.hr_check_safepoint_slow,
         0,
     );
 
@@ -584,8 +437,10 @@ pub fn translate_function<M: CraneliftModule>(
     }
 
     let can_hoist_b0 = hoist::can_hoist_after_entry(blocks, &in_loop, exceptions);
-    let hoist_arr_hr = ((need & (F_ARRAY_GET | F_ARRAY_SET)) != 0).then_some(hr_array_data_opt);
-    let hoist_ref_hr = ((need & F_ARRAY_GET) != 0).then_some(hr_array_ref_data);
+    let hoist_arr_hr = ((need & (helper_refs::F_ARRAY_GET | helper_refs::F_ARRAY_SET)) != 0)
+        .then_some(helpers.hr_array_data_opt);
+    let hoist_ref_hr =
+        ((need & helper_refs::F_ARRAY_GET) != 0).then_some(helpers.hr_array_ref_data);
 
     let mut hoisted_arrays = std::collections::HashMap::new();
     let mut hoisted_fields = field_ic::HoistedFields::new();
@@ -809,107 +664,112 @@ pub fn translate_function<M: CraneliftModule>(
                 hoisted_ref_arrays: &mut hoisted_ref_arrays,
                 scoped_hoists: &mut scoped_hoists,
                 hoist_preheaders: &hoist_plan.is_preheader,
-                hr_array_ref_data,
-                hr_const_i32,
-                hr_const_i64,
-                hr_const_f64,
-                hr_const_bool,
-                hr_const_char,
-                hr_const_null,
-                hr_const_str,
-                hr_copy,
-                hr_add,
-                hr_sub,
-                hr_mul,
-                hr_div,
-                hr_rem,
-                hr_eq,
-                hr_ne,
-                hr_lt,
-                hr_le,
-                hr_gt,
-                hr_ge,
-                hr_and,
-                hr_or,
-                hr_not,
-                hr_neg,
-                hr_bit_and,
-                hr_bit_or,
-                hr_bit_xor,
-                hr_bit_not,
-                hr_shl,
-                hr_shr,
-                hr_eq_str,
-                hr_str_index_of,
-                hr_add_str,
-                hr_to_str_u64,
-                hr_add_str_u64,
-                hr_str_concat,
-                hr_to_str,
-                hr_call,
-                hr_call_append,
-                hr_call_direct,
-                hr_call_mta,
-                hr_direct_call_post_cold,
+                hr_array_ref_data: helpers.hr_array_ref_data,
+                hr_const_i32: helpers.hr_const_i32,
+                hr_const_i64: helpers.hr_const_i64,
+                hr_const_f64: helpers.hr_const_f64,
+                hr_const_bool: helpers.hr_const_bool,
+                hr_const_char: helpers.hr_const_char,
+                hr_const_null: helpers.hr_const_null,
+                hr_const_str: helpers.hr_const_str,
+                hr_copy: helpers.hr_copy,
+                hr_add: helpers.hr_add,
+                hr_sub: helpers.hr_sub,
+                hr_mul: helpers.hr_mul,
+                hr_div: helpers.hr_div,
+                hr_rem: helpers.hr_rem,
+                hr_eq: helpers.hr_eq,
+                hr_ne: helpers.hr_ne,
+                hr_lt: helpers.hr_lt,
+                hr_le: helpers.hr_le,
+                hr_gt: helpers.hr_gt,
+                hr_ge: helpers.hr_ge,
+                hr_and: helpers.hr_and,
+                hr_or: helpers.hr_or,
+                hr_not: helpers.hr_not,
+                hr_neg: helpers.hr_neg,
+                hr_bit_and: helpers.hr_bit_and,
+                hr_bit_or: helpers.hr_bit_or,
+                hr_bit_xor: helpers.hr_bit_xor,
+                hr_bit_not: helpers.hr_bit_not,
+                hr_shl: helpers.hr_shl,
+                hr_shr: helpers.hr_shr,
+                hr_eq_str: helpers.hr_eq_str,
+                hr_str_index_of: helpers.hr_str_index_of,
+                hr_add_str: helpers.hr_add_str,
+                hr_to_str_u64: helpers.hr_to_str_u64,
+                hr_add_str_u64: helpers.hr_add_str_u64,
+                hr_str_concat: helpers.hr_str_concat,
+                hr_to_str: helpers.hr_to_str,
+                hr_call: helpers.hr_call,
+                hr_call_append: helpers.hr_call_append,
+                hr_call_direct: helpers.hr_call_direct,
+                hr_call_mta: helpers.hr_call_mta,
+                hr_direct_call_post_cold: helpers.hr_direct_call_post_cold,
                 direct_call_ctx,
                 in_cold_path: false,
                 in_loop: &in_loop,
                 is_throw_block: &is_throw_block,
                 allow_non_loop_direct_calls,
-                hr_builtin,
-                hr_capture_direct_suspend,
-                hr_native_module,
-                hr_array_new,
-                hr_array_new_zeroed_fast,
-                hr_str_from_utf8_fast,
-                hr_array_new_lit,
-                hr_array_get,
-                hr_array_data,
-                hr_array_set,
-                hr_array_len,
-                hr_obj_new,
-                hr_obj_new_ctorless_fast,
-                hr_obj_new_plain_alloc_fast,
-                hr_obj_new_direct,
-                hr_typeof,
-                hr_field_get,
-                hr_field_set,
-                hr_vcall,
-                hr_vcall_leaf,
-                hr_vcall_direct,
-                hr_vcall_mta,
-                hr_is_instance,
-                hr_is_instance_ic,
-                hr_as_cast,
-                hr_as_cast_ic,
-                hr_static_get,
-                hr_static_set,
-                hr_struct_alloc,
-                hr_struct_copy,
-                hr_struct_copy_dynamic,
-                hr_struct_field_get_prim,
-                hr_struct_field_set_prim,
-                hr_load_local_addr,
-                hr_load_elem_addr,
-                hr_load_field_addr,
-                hr_pin_ptr,
-                hr_unpin_ptr,
-                hr_get_bool,
-                hr_throw,
-                hr_install_catch,
-                hr_install_local_catch,
-                hr_match_catch_type,
-                hr_load_fn,
-                hr_mk_clos,
-                hr_call_indirect,
-                hr_default_of,
-                hr_method_type_arg,
-                hr_load_method_witness,
-                hr_method_struct_alloc,
-                hr_method_default,
-                hr_convert,
-                hr_check_safepoint_slow,
-                hr_fatal_pending,
+                hr_builtin: helpers.hr_builtin,
+                hr_capture_direct_suspend: helpers.hr_capture_direct_suspend,
+                hr_native_module: helpers.hr_native_module,
+                hr_array_new: helpers.hr_array_new,
+                hr_array_new_zeroed_fast: helpers.hr_array_new_zeroed_fast,
+                hr_str_from_utf8_fast: helpers.hr_str_from_utf8_fast,
+                hr_array_new_lit: helpers.hr_array_new_lit,
+                hr_array_get: helpers.hr_array_get,
+                hr_array_data: helpers.hr_array_data_opt,
+                hr_array_set: helpers.hr_array_set,
+                hr_array_len: helpers.hr_array_len,
+                hr_obj_new: helpers.hr_obj_new,
+                hr_obj_new_ctorless_fast: helpers.hr_obj_new_ctorless_fast,
+                hr_obj_new_plain_alloc_fast: helpers.hr_obj_new_plain_alloc_fast,
+                hr_obj_new_direct: helpers.hr_obj_new_direct,
+                hr_typeof: helpers.hr_typeof,
+                hr_field_get: helpers.hr_field_get,
+                hr_field_set: helpers.hr_field_set,
+                hr_vcall: helpers.hr_vcall,
+                hr_vcall_leaf: helpers.hr_vcall_leaf,
+                hr_vcall_direct: helpers.hr_vcall_direct,
+                hr_vcall_mta: helpers.hr_vcall_mta,
+                hr_is_instance: helpers.hr_is_instance,
+                hr_is_instance_ic: helpers.hr_is_instance_ic,
+                hr_as_cast: helpers.hr_as_cast,
+                hr_as_cast_ic: helpers.hr_as_cast_ic,
+                hr_static_get: helpers.hr_static_get,
+                hr_static_set: helpers.hr_static_set,
+                hr_struct_alloc: helpers.hr_struct_alloc,
+                hr_struct_alloc_fast: helpers.hr_struct_alloc_fast,
+                hr_struct_copy: helpers.hr_struct_copy,
+                hr_struct_copy_dynamic: helpers.hr_struct_copy_dynamic,
+                hr_struct_field_get_prim: helpers.hr_struct_field_get_prim,
+                hr_struct_field_get_fast: helpers.hr_struct_field_get_fast,
+                hr_struct_field_get_scalar: helpers.hr_struct_field_get_scalar,
+                hr_struct_field_set_prim: helpers.hr_struct_field_set_prim,
+                hr_struct_field_set_fast: helpers.hr_struct_field_set_fast,
+                hr_struct_field_set_scalar: helpers.hr_struct_field_set_scalar,
+                hr_load_local_addr: helpers.hr_load_local_addr,
+                hr_load_elem_addr: helpers.hr_load_elem_addr,
+                hr_load_field_addr: helpers.hr_load_field_addr,
+                hr_pin_ptr: helpers.hr_pin_ptr,
+                hr_unpin_ptr: helpers.hr_unpin_ptr,
+                hr_get_bool: helpers.hr_get_bool,
+                hr_throw: helpers.hr_throw,
+                hr_install_catch: helpers.hr_install_catch,
+                hr_install_local_catch: helpers.hr_install_local_catch,
+                hr_match_catch_type: helpers.hr_match_catch_type,
+                hr_load_fn: helpers.hr_load_fn,
+                hr_mk_clos: helpers.hr_mk_clos,
+                hr_call_indirect: helpers.hr_call_indirect,
+                hr_default_of: helpers.hr_default_of,
+                hr_method_type_arg: helpers.hr_method_type_arg,
+                hr_load_method_witness: helpers.hr_load_method_witness,
+                hr_method_struct_alloc: helpers.hr_method_struct_alloc,
+                hr_method_default: helpers.hr_method_default,
+                hr_convert: helpers.hr_convert,
+                hr_check_safepoint_slow: helpers.hr_check_safepoint_slow,
+                hr_fatal_pending: helpers.hr_fatal_pending,
                 bool_mem_needed: &bool_mem_needed,
                 addr_taken_regs: &addr_taken_regs,
                 may_hold_ref: &may_hold_ref,
@@ -928,23 +788,188 @@ pub fn translate_function<M: CraneliftModule>(
                 unit_step_safepoint_reg,
             };
 
-            cx.translate_block_pass(
-                slice,
-                block.insns_len as usize,
-                block.terminator,
+            let early_b0_modes = if cfg!(target_pointer_width = "64")
+                && !is_bce_fast
+                && block_idx == 0
+                && entry_mode == EntryMode::Normal
+                && can_hoist_b0
+                && hoist_arr_hr.is_some()
+            {
+                let after_b0_written =
+                    hoist::collect_mutated_regs_after_entry(blocks, insns, exceptions);
+                hoist::collect_inline_packed_modes(
+                    reg_types,
+                    blocks,
+                    &in_loop,
+                    insns,
+                    &after_b0_written,
+                    cx.hoisted_arrays,
+                )
+                .into_iter()
+                .filter(|&(arr, _)| reg_defs.get(arr as usize).copied() == Some(1))
+                .collect::<std::collections::HashMap<_, _>>()
+            } else {
+                std::collections::HashMap::new()
+            };
+
+            let mut local_i = 0usize;
+            while local_i < slice.len() {
+                let instr = &slice[local_i];
+                let next_instr = slice.get(local_i + 1);
+                cx.local_i = local_i;
+                cx.pending_br_cond = None;
+                cx.prev_tagged_reg = cx.pending_tagged_reg.take();
+                let early_hoist_dst = instr
+                    .written_reg()
+                    .filter(|d| early_b0_modes.contains_key(d));
+                cx.next_field_obj = early_hoist_dst.or_else(|| match next_instr {
+                    Some(
+                        IrInsn::FieldGet { obj, .. }
+                        | IrInsn::FieldSet { obj, .. }
+                        | IrInsn::VCall { obj, .. },
+                    ) => Some(*obj),
+                    _ => None,
+                });
+                cx.next_is_legacy_suspend = is_legacy_suspend_follower(next_instr, aux_sites);
+                if !instr_uses_int_cache(reg_types, instr) {
+                    cx.cache.flush(cx.builder, cx.regs_base);
+                }
+                if insn_dispatch::try_fuse_guarded_index_get_convert(
+                    &mut cx,
+                    entry_mode,
+                    instr,
+                    next_instr,
+                    reg_types,
+                    &reg_defs,
+                    &reg_uses,
+                    call_sites,
+                ) {
+                    local_i += 2;
+                    continue;
+                }
+                insn_dispatch::dispatch_insn(&mut cx, instr, func.max_reg, func_name)?;
+                if let Some(dst) = instr.written_reg() {
+                    #[cfg(target_pointer_width = "64")]
+                    if let Some(mode) = early_b0_modes.get(&dst).copied() {
+                        if !cx.hoisted_arrays.contains_key(&dst) {
+                            cx.cache.flush(cx.builder, cx.regs_base);
+                            let cached = cx
+                                .pending_tagged_reg
+                                .take()
+                                .filter(|(r, _, _)| *r == dst)
+                                .map(|(_, t, p)| (t, p));
+                            let vals = hoist::emit_inline_packed_array_mode(
+                                cx.builder,
+                                layout,
+                                ptr,
+                                regs_base,
+                                dst,
+                                mode,
+                                cached,
+                            );
+                            cx.hoisted_arrays.insert(dst, vals);
+                        }
+                    }
+                    let idx = dst as usize;
+                    if let Some(slot) = cx.block_int_consts.get_mut(idx) {
+                        *slot = if !addr_taken_regs.get(idx).copied().unwrap_or(false)
+                            && reg_types.get(idx).copied().is_some_and(IrType::is_integer)
+                        {
+                            match *instr {
+                                IrInsn::ConstI32 { val, .. } => Some(val as i64),
+                                IrInsn::ConstI64 { val, .. } => Some(val),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                    }
+                }
+                if entry_mode == EntryMode::AsyncResume
+                    && is_resume_site(instr, next_instr, aux_sites)
+                {
+                    let after_blk = resume_after_blocks[next_resume_site];
+                    next_resume_site += 1;
+                    cx.pending_br_cond = None;
+                    cx.block_int_consts.fill(None);
+                    cx.cache.flush(cx.builder, cx.regs_base);
+                    cx.builder.ins().jump(after_blk, &[]);
+                    cx.builder.switch_to_block(after_blk);
+                }
+                local_i += 1;
+            }
+            insn_dispatch::emit_post_block_hoists(
+                &mut cx,
                 is_bce_fast,
+                block_idx,
                 entry_mode,
                 can_hoist_b0,
+                reg_types,
+                func.max_reg,
+                blocks,
+                &in_loop,
+                insns,
+                strs,
+                call_sites,
+                &reg_reads,
+                &reg_defs,
+                &reg_uses,
+                exceptions,
+                layout,
+                ptr,
+                frame_val,
+                ctx_val,
+                regs_base,
                 hoist_arr_hr,
                 hoist_ref_hr,
-                &reg_uses,
+                barrier.is_some(),
                 &hoist_plan,
-                &bce_by_pre,
-                &fast_targets,
-                &mut bce_fast_blocks,
-                &resume_after_blocks,
-                &mut next_resume_site,
-            )?;
+            );
+            let bce_pre_owned = if !is_bce_fast {
+                bce_by_pre.get(&block_idx).and_then(|bce| {
+                    let bound_ok = if bce.bound_is_ref {
+                        cx.hoisted_ref_arrays.contains_key(&bce.bound_arr)
+                            || cx
+                                .scoped_hoists
+                                .get_ref_array(bce.bound_arr, bce.body_idx)
+                                .is_some()
+                    } else {
+                        cx.hoisted_arrays.contains_key(&bce.bound_arr)
+                            || cx
+                                .scoped_hoists
+                                .get_array(bce.bound_arr, bce.body_idx)
+                                .is_some()
+                    };
+                    if !bound_ok {
+                        return None;
+                    }
+                    let active_extra: Vec<u32> = bce
+                        .extra_arrs
+                        .iter()
+                        .map(|&(a, _)| a)
+                        .filter(|&a| {
+                            cx.hoisted_arrays.contains_key(&a)
+                                || cx.scoped_hoists.get_array(a, bce.body_idx).is_some()
+                        })
+                        .collect();
+                    let fast_blk = if bce.body_idx == bce.latch_idx {
+                        let target = cx.builder.create_block();
+                        bce_fast_blocks.insert(bce.body_idx, (target, active_extra.clone()));
+                        target
+                    } else {
+                        for (offset, &target) in fast_targets[bce.body_idx..=bce.latch_idx].iter().enumerate() {
+                            bce_fast_blocks.insert(bce.body_idx + offset, (target, active_extra.clone()));
+                        }
+                        fast_targets[bce.body_idx]
+                    };
+                    Some((bce, fast_blk, active_extra))
+                })
+            } else {
+                None
+            };
+            cx.bce_pre_target = bce_pre_owned;
+            cx.local_i = block.insns_len as usize;
+            cx.tr_terminator(block.terminator)?;
         }
     }
 

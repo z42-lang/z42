@@ -13,7 +13,7 @@ z42c 是用 z42 写的编译器，由上一代 z42c 编译自己。结论：**�
 |---|---|---|---|
 | `z42c.core` | lib | Span / Diagnostic / Features | — |
 | `z42c.syntax` | lib | Lexer + Parser + AST | core |
-| `z42.package` | lib | IR 模型 + zbc/zpkg 读写后端 | — |
+| `z42.binary` | lib | IR 模型 + zbc/zpkg 读写后端 | — |
 | `z42.project` | lib | 工程清单模型 | — |
 | `z42c.symbols` | lib | 符号收集、符号表、类型模型（`Z42Type` 家族）、导入符号装载 | syntax, core, package |
 | `z42c.optimization` | lib | IR → IR 优化管线 + `Opt` 开关 | package |
@@ -28,7 +28,7 @@ z42c 是用 z42 写的编译器，由上一代 z42c 编译自己。结论：**�
 
 依赖列与 `z42.workspace.toml` 的 `[workspace.build.graph]` 逐边一致（短名省 `z42c.` 前缀）。
 
-各包另依赖 stdlib（`z42.core` / `z42.io` / `z42.toml` 等，自动可用）。`z42.package` / `z42.project` / `z42c.core` / `z42c.syntax` 与 `z42.core` 合称**自依赖库**：z42c 运行期与编译期都要用它们，而它们又由 z42c 构建（见轴 ④）。普通工程的解析域只有 shipped `libs/`，要用编译器域库须在 `[dependencies]` 按名声明。
+各包另依赖 stdlib（`z42.core` / `z42.io` / `z42.toml` 等，自动可用）。`z42.binary` / `z42.project` / `z42c.core` / `z42c.syntax` 与 `z42.core` 合称**自依赖库**：z42c 运行期与编译期都要用它们，而它们又由 z42c 构建（见轴 ④）。普通工程的解析域只有 shipped `libs/`，要用编译器域库须在 `[dependencies]` 按名声明。
 
 编译器成员间的构建顺序和编译期可见性由显式图决定。成员 `[dependencies]` 中的内部引用必须在图中有直接边，图中的边无需逐条写回成员清单。
 `xtask check xtask` 校验全部成员（含非默认的 `z42.doc`），独立测试项目不参与。成员不能反向依赖可执行入口 `z42c.driver`。上一代 driver 执行预建属于跨代工具调用，不引入当前图的边。
@@ -92,7 +92,7 @@ z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写
 包内仍可并行。编译器工作区没有编译器插件，不带 `--package-jobs` 的 `z42c build --workspace --release`
 缺省也走这条路径。要由隔离的 worker 并行构建已就绪的包，加 `--package-jobs 4`。显式图要求独立的成员输出目录。
 
-**stdlib 由 z42c 构建**：`xtask build stdlib` 用 z42vm 跑 `z42c.driver.zpkg build --workspace --workspace-in-process --release`，per-member 落 `artifacts/build/libraries/<name>/<profile>/dist/`，再 verify + 装配 flat view。整个 stdlib 构建同时是 z42c 的 dogfood。
+**stdlib 由 z42c 构建**：`xtask build stdlib` 用 z42vm 跑 `z42c.driver.zbin build --workspace --workspace-in-process --release`，per-member 落 `artifacts/build/libraries/<name>/<profile>/dist/`，再 verify + 装配 flat view。整个 stdlib 构建同时是 z42c 的 dogfood。
 
 ### 运行 z42c 的库目录
 
@@ -100,7 +100,7 @@ z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写
 
 ## 共享查找表
 
-`z42.package` 的 `Z42.IR.StrMap` 是编译栈共用的 string→object 开放寻址表，无删除。
+`z42.binary` 的 `Z42.IR.StrMap` 是编译栈共用的 string→object 开放寻址表，无删除。
 `TryAdd` 保持 first-wins：键已存在时返回 false，既不覆盖值（包括 null）也不扩容。
 新键先计算一次哈希并探测空槽，容量足够时直接写入；需要增长时先重排，再按新容量重新探测。
 空表共享的只读哨兵必须在首次写入前换成独立数组。`Find` 返回的槽号只在下一次 `Put` /
@@ -110,7 +110,7 @@ z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写
 
 `z42c.driver` 基于 `Std.Cli.Command` 提供声明式命令树：`build [<manifest>]`（含 `--workspace`、`-o|--output|--output-dir`）、`emit-zbc <src> <out>`、`emit-zbc-batch <manifest>` 与 `dump <keywords|tokens|ast|doc|bound|ir>`。完整列表见 `z42c --help`。
 
-## .zbc 写入器（`z42.package/src/Zbc/`）
+## .zbc 写入器（`z42.binary/src/Zbc/`）
 
 - **架构**：`ByteWriter`（`byte[]` + LE 助手）→ 各指令类的 `IrInstr.Write(ZbcEncoder)`（指令布局跟指令类走；`ZbcEncoder` 打包缓冲 / 串池 / token 分配器，每函数一个）+ `ZbcInstructionWriter`（终结符编码、串池预扫）→ `ZbcWriter`（intern 预扫 + 分段组装）；读端 `ZbcInstructionReader.Retype` 按 `IrInstr.TagReg` 回填 REGT；`TokenAllocator`（插入序 index）；`ZbcStringPool`（插入序 = STRS 字节序）。格式规格见 [zpkg](../formats/zpkg.md)。
 - 语义分析、常量折叠和编码共享 `NumericLiteral.ParseInteger` 与 `NumericLiteral.NormalizeFloat`。浮点位转换使用 `BitConverter`。
@@ -154,7 +154,7 @@ z42c / stdlib / xtask (z42)  ──互为前置──►  自举环
 
 ### 轴 ④ 的破环预建
 
-`_ensureBootstrapSelfDepLibs`（`scripts/src/build/compiler.z42`）在 workspace 自建**前**，用当前 driver（冷启动 = 上一 nightly 种子）把**当前源**的 `z42.core` → `z42.project` → `z42.package` → `z42c.core` → `z42c.syntax` 依次编进 flat（顺序即依赖序，先于其消费者）。理由：z42c 源若消费这些库的新 API 而 flat 里是种子带来的旧版，自建会 `unknown type` / `no field`；若 fresh z42c emit 的调用钉在旧库上，运行期加载真库时解析不到（`undefined function`）。
+`_ensureBootstrapSelfDepLibs`（`scripts/src/build/compiler.z42`）在 workspace 自建**前**，用当前 driver（冷启动 = 上一 nightly 种子）把**当前源**的 `z42.core` → `z42.project` → `z42.binary` → `z42c.core` → `z42c.syntax` 依次编进 flat（顺序即依赖序，先于其消费者）。理由：z42c 源若消费这些库的新 API 而 flat 里是种子带来的旧版，自建会 `unknown type` / `no field`；若 fresh z42c emit 的调用钉在旧库上，运行期加载真库时解析不到（`undefined function`）。
 
 - **不 warm-skip**：「已在 flat 就跳过」等价于「z42c 不消费这些库的新 API」，不成立；源未变时增量缓存近零成本，源变了本就该重建。
 - **推论**：对上述自依赖库，「z42c 源用它们的新 API」由预建自动破环，可同 commit 加成员并消费，无需等 nightly。轴 ③ 的「晚一个 nightly」只约束**其余 stdlib 库**（`z42.collections` / `z42.threading` / …）与 **xtask 源**（xtask 用种子 SDK 编，不受预建保护）。
@@ -167,7 +167,7 @@ z42c / stdlib / xtask (z42)  ──互为前置──►  自举环
 
 **重命名 / 删除一个 driver 运行期要调的符号不是增量**：预建用**当前源**重建自依赖库，加 API 时旧 FQN 还在、
 上一版 driver 运行期照旧解析得到；但**改名或删除会抹掉旧 FQN**，而跑这轮 bootstrap 的正是那个 driver ⇒
-它在中途就死。实测（想把 `Z42.Build.Project` ↔ `Z42.Package` 互换）：
+它在中途就死。实测（想把 `Z42.Build.Project` ↔ `Z42.Binary` 互换）：
 
 ```
 Std.MissingSymbolException: undefined function `Z42.Build.Project.ManifestLoader.Load$1$string`
@@ -189,7 +189,7 @@ Std.MissingSymbolException: undefined function `Z42.Build.Project.ManifestLoader
 
 | 改的是 | 别名形态 | 先例 |
 |---|---|---|
-| **包名（文件名）**，命名空间没动 | 同内容**两个文件名** | `z42.ir` → `z42.package` |
+| **包名（文件名）**，命名空间没动 | 同内容**两个文件名** | 历史改名 `z42.ir` → `z42.package`（今 `z42.binary`） |
 | **命名空间**，文件名没动 | 只能**旁置**一份到消费者的 entry 目录 | — |
 
 这两条已实测否证，别再试：
@@ -203,7 +203,7 @@ Std.MissingSymbolException: undefined function `Z42.Build.Project.ManifestLoader
 的副本供编译期用；再把这份新名产物 `cp` 到消费者 zpkg 旁边（搜索序 `[entry-dir, Z42_LIBS, probing]`，
 entry-dir 最优先）供运行期用。两件齐了，改名就能**一步落**，不必拆成跨 nightly 的三步。
 
-> ⭐ **消掉这一整类危险的思路**：把旧 `<pkg>.zpkg` 拷进 driver **自己的 dist**（同样靠 entry-dir 最优先），
+> ⭐ **消掉这一整类危险的思路**：把旧 `<pkg>.zbin` 拷进 driver **自己的 dist**（同样靠 entry-dir 最优先），
 > 带改名的 stdlib 重建就过去了——即「让编译器对它运行期要用的 stdlib 库自包含」。注意
 > `scripts/src/build/stdlib.z42` 步骤 4 的注释本就写着要给 driver「稳定 stdlib 快照」，而
 > 「fresh member 从 workspace dist 解析、优先于快照」恰好把那个意图吃掉了。
@@ -269,7 +269,7 @@ kind=lib，经 z42b 运行；`z42.harness` 自动可用，不在 toml 声明。�
 
 ### self-hosting-future-seed-syntax-capability
 
-- **当前形态**：种子的校验只有**格式**维度——`ci-bootstrap` 的版本差 gate 比种子 `z42c.driver.zpkg` 的
+- **当前形态**：种子的校验只有**格式**维度——`ci-bootstrap` 的版本差 gate 比种子 `z42c.driver.zbin` 的
   zpkg minor 与当前 writer minor（不等则走两代自举），strict-pin 也天然拒读旧格式。
   **语法能力维度没有校验**：种子 z42c 若不懂当前源码用的新语法，只会在编译期以普通编译错误暴露，
   而不是"种子太旧"这类明确诊断。
@@ -281,10 +281,8 @@ kind=lib，经 z42b 运行；`z42.harness` 自动可用，不在 toml 声明。�
 
 ### self-hosting-future-remote-deps
 
-- **触发原因**：现无整体包管理；workspace 兄弟解析只支持「从当前 workspace 找本地项目」
-- **前置依赖**：registry / git-URL 依赖来源 + 版本求解 + 下载缓存机制的整体设计
-- **触发条件**：跨 workspace / 第三方包分发需求出现时
-- **当前 workaround**：所有非 stdlib 依赖必须是同 workspace 的本地 member 且在 toml 声明
+- **现状**：普通工程可引用本地源码、已发布的 `.zbin` 或按摘要恢复的分发包。下载和恢复由 `z42 package` 显式执行，编译阶段保持离线。
+- **自举边界**：若编译器自身开始依赖远程包，需要给每个冷启动入口提供匹配的种子和离线依赖，并核对工作区的输入范围。现有的下载缓存不负责版本范围求解。
 
 ### self-hosting-future-z42c-stdlib-jit
 

@@ -38,7 +38,7 @@ EvalResult r2 = Script.Eval(s, "add(4, 5)");       // 跨轮裸调 → r2.Value 
 ## 如何测试验证
 本库随编译器 workspace 构建，`tests/` 由 stdlib 跑测器枚举（`xtask test stdlib` 认 `src/compiler/` 与 `src/libraries/` 两个根）：
 ```bash
-./xtask build compiler                 # 含本库；产物 artifacts/build/compiler/z42.scripting/release/dist/z42.scripting.zpkg
+./xtask build compiler                 # 含本库；产物 artifacts/build/compiler/z42.scripting/release/dist/z42.scripting.zbin
 ./xtask test stdlib z42.scripting      # tests/repl/：直接驱动 Script.Eval / Completeness / Completer 的 [Test]（不经行编辑，免 tty）
 ./xtask build toolchain                # 编 z42.repl / z42.interactive，验证下游可链接
 ```

@@ -116,7 +116,7 @@ public static partial class ImportedSymbolLoader {
                 // ⚠️ 此处原有一条「不新增 ExportedClass 字段 ← bootstrap 越界」的论证，已于
                 // add-associated-types  删除：它写下时（ea3f0c73, 08-12）就已失效 13 天——
                 // _ensureBootstrapSelfDepLibs 的破环预建自 07596b57 (07-30) 起**总是**用当前 driver 把
-                // 当前源 z42.package 建进 build-libs（不 warm-skip），z42c 源用当前源 z42.package 新 API 已是常态
+                // 当前源 z42.binary 建进 build-libs（不 warm-skip），z42c 源用当前源 z42.binary 新 API 已是常态
                 // （先例：IsSealed / Visibility / IsDeprecated / ExportedMethod.TypeParamCount / StrMap.Find）。
                 // 唯一仍有效的约束是**种子 ABI**：新字段不得进 ctor 签名，须 ctor 内给默认值 + 构造后赋值。
                 // 机制见 docs/internals/src/compiler/self-hosting.md 轴④。
@@ -132,6 +132,9 @@ public static partial class ImportedSymbolLoader {
                 // 种子 ABI 安全：IsRecord 不进 ExportedClass ctor 签名，默认 false、构造后赋值。
                 nct.IsRecord = cl.IsRecord;
                 nct.IsMustDispose = cl.IsMustDispose;
+                nct.IsReadonlyStruct = nct.IsStruct && cl.IsReadonlyStruct;
+                nct.InlineArrayLength = nct.IsStruct ? cl.InlineArrayLength : 0;
+                nct.IsClosedHierarchy = cl.IsClosedHierarchy;
                 HandlerRegistry.ApplyStructLayoutSpec(nct, cl.StructLayoutSpec);
                 if (cl.NativePlaneSpec != null && cl.NativePlaneSpec != "") {
                     nct.HasNativePlane = true;
@@ -254,9 +257,10 @@ public static partial class ImportedSymbolLoader {
                 SymbolTable.NoteNsInto(r.FuncOriginAll, fzBase, em.Namespace + "#" + pkgName);
             }
             string fzFqn = SymbolTable.QualOf(em.Namespace, fz.Name);
-            if (fz.IsStaticNoSuspend) {
-                r.StaticNoSuspend.Put(fzFqn, "1");
-            }
+            if (fz.IsStaticNoSuspend) { r.StaticNoSuspend.Put(fzFqn, "1"); }
+            if (fz.IsPureIr) { r.StaticPure.Put(fzFqn, "1"); }
+            if (fz.IsSpeculatableIr) { r.StaticSpeculatable.Put(fzFqn, "1"); }
+            if (fz.ReadOnlyParamsIr != null && fz.ReadOnlyParamsIr != "") { r.ReadOnlyParams.Put(fzFqn, fz.ReadOnlyParamsIr); }
             if (!r.FunctionsByFqn.ContainsKey(fzFqn)) {
                 string[] ftps = ImportedSymbolLoader._tpsWith(new string[0], 0, fz.TypeParams);
                 int ftpc = ftps.Length;
@@ -269,6 +273,7 @@ public static partial class ImportedSymbolLoader {
                 ImportedSymbolLoader._fillAsyncMeta(sig, fz.Params, fz.ParamCount, fz.IsAsync, fz.RetIsAsyncDelegate, fz.RetIsNoSuspendDelegate);
                 sig.IsInferredAsync = fz.IsInferredAsync;
                 sig.IsNoSuspend = fz.IsNoSuspend;
+                sig.IsRefReturn = fz.IsRefReturn;
                 MethodSymbol fsym = new MethodSymbol(fzBase, "public", sig, false, "", false, null);
                 fsym.RequiredUnionTypes = fz.UnionTypes;
                 fsym.RegKey = fz.Name;
@@ -358,6 +363,7 @@ public static partial class ImportedSymbolLoader {
                         ImportedSymbolLoader._fillParamMeta(msig, mz.Params, mz.ParamCount, mz.RefInfoKnown, mz.RetIsNullable, mz.ReturnTupleNames);   // PR6
                         ImportedSymbolLoader._fillAsyncMeta(msig, mz.Params, mz.ParamCount, mz.IsAsync, mz.RetIsAsyncDelegate, mz.RetIsNoSuspendDelegate);
                         msig.IsNoSuspend = mz.IsNoSuspend;
+                        msig.IsRefReturn = mz.IsRefReturn;
                         // add-interface-satisfaction-check：`isStatic` 此前硬编码 `false`，
                         // 而 `mz.IsStatic` 明明就在手上 ⇒ 跨包看 `INumber.op_Add` 这类
                         // **static abstract** 接口成员会被当成实例方法。与 #523 修的四条

@@ -3,7 +3,7 @@
 namespace Z42.Pipeline;
 
 using Z42.IR;
-using Z42.Package;
+using Z42.Binary;
 
 // 一次扫描的产物束。
 public sealed class DepScanResult {
@@ -23,7 +23,7 @@ public sealed class DepScanResult {
     public ZpkgInfo[] Opened;      // 已 Open 的 lib 包（与 OpenedDirs/OpenedNames/Loaded 平行）；
                                    // repl-scan-nsindex-cache 命中路径下初始 null（惰性），首次 _loadOpenedPackage 时按 OpenedPaths 现开
     public string[]   OpenedDirs;  // 各包所在目录（Rebuild 的 pkgDir，indexed 包读散装 zbc 需要）
-    public string[]   OpenedNames; // 各包 basename（"z42.io.zpkg"）——FileOf(ns) 定位后据此找索引
+    public string[]   OpenedNames; // 各包 basename（"z42.io.zbin"）——FileOf(ns) 定位后据此找索引
     public bool[]     Loaded;      // 各包是否已产出 Exported/DepIndex
     public int        OpenedCount;
     // repl-scan-nsindex-cache：惰性 open 支持——OpenedPaths[i] = 第 i 包全路径（Opened[i]==null 时据此现开）；
@@ -82,8 +82,8 @@ public sealed class DepScanResult {
     }
 }
 
-// repl-scan-nsindex-cache：ns 索引一条目——一个 *.zpkg 的 basename + 是否 exe + 声明的命名空间列表。
-// 索引按 sorted *.zpkg 顺序逐条存；指纹匹配保证 paths[i] ↔ index[i] 一一对应。
+// repl-scan-nsindex-cache：ns 索引一条目——一个 *.zbin 的 basename + 是否 exe + 声明的命名空间列表。
+// 索引按 sorted *.zbin 顺序逐条存；指纹匹配保证 paths[i] ↔ index[i] 一一对应。
 public sealed class NsIndexEntry {
     public string Basename; public bool IsExe; public string[] Nss;
     // repl-type-nsindex：与 Nss 平行——NsTypes[i] = Nss[i] 里声明的类型短名（逗号连接）。

@@ -1,7 +1,7 @@
 namespace Std;
 
 // 单一声明点：__*_to_bits / __*_from_bits 这些 VM intrinsics 只在这里声明，
-// z42.io.binary 与 z42.package 都委托到这里，而不是重复声明 extern。
+// z42.io.binary 与 z42.binary 都委托到这里，而不是重复声明 extern。
 //
 // 与 Convert（字符串↔数值）不同，这些是保值的位级转换。
 

@@ -14,7 +14,7 @@
 | `z42c.core` | lib | [Diagnostic](z42c.core/src/Diagnostic.z42)、[LineMap](z42c.core/src/Source/LineMap.z42)、[PrimitiveTypes](z42c.core/src/Names/PrimitiveTypes.z42) | `Z42.Core`（源文本与区间 / 诊断与渲染 / 退出码 / 语言特性 / 共享命名与基元表）|
 | `z42c.syntax` | lib | [Lexer](z42c.syntax/src/Lexer.z42)、[Parser](z42c.syntax/src/Parser.z42) | `Z42.Syntax`（Lexer + Parser + AST + 诊断局部抑制 `SuppressionSet`）|
 | `z42c.plugin` | lib | [AnalyzerDriver](z42c.plugin/src/AnalyzerDriver.z42)、[GeneratorDriver](z42c.plugin/src/GeneratorDriver.z42) | `Z42.Analyzers` + `Z42.Generators`（编译期插件契约包合一：analyzer 契约/加载/驱动/`[lints]` + generator 契约/加载/多轮引擎/内建 `[Forward]`）|
-| `z42.package` | lib | [ZpkgReader](z42.package/src/ZpkgReader.z42)、[ZpkgWriter](z42.package/src/ZpkgWriter.z42) | `Z42.IR` / `Z42.Zbc` / `Z42.Package`（IR 模型 + zbc/zpkg/zsym 读写）|
+| `z42.binary` | lib | [ZpkgReader](z42.binary/src/ZpkgReader.z42)、[ZpkgWriter](z42.binary/src/ZpkgWriter.z42) | `Z42.IR` / `Z42.Zbc` / `Z42.Binary`（IR 模型 + zbc/zpkg/zsym 读写）|
 | `z42.project` | lib | [ManifestLoader](z42.project/src/ManifestLoader.z42) | `Z42.Project`（`z42.toml` 清单模型）|
 | `z42.build` | lib | [BuildPipeline](z42.build/src/BuildPipeline.z42) | `Z42.Build`（构建管线框架与进程调度）|
 | `z42c.optimization` | lib | [IrOptPipeline](z42c.optimization/src/IrOptPipeline.z42) | `Z42.Optimization`（IR → IR 优化管线 + `Opt` 开关）|
@@ -26,7 +26,7 @@
 | `z42.scripting` | lib | [Script](z42.scripting/src/Script.z42) | `Z42.Scripting`（REPL / 脚本 eval 内核）|
 | `z42.doc` | lib | [DocQuery](z42.doc/src/DocQuery.z42)、[DocLint](z42.doc/src/DocLint.z42) | `Z42.Doc`（`z42 doc` 引擎：语法级符号索引 + 名字解析 + 输出）|
 
-包间依赖由 `[workspace.build.graph]` 声明，`z42c build --workspace` 只解析当前成员的前置闭包和外部依赖。冷启动由 `_ensureBootstrapSelfDepLibs` 破 z42c ⇄ z42.package 环预建，见 [self-hosting.md](../../docs/internals/src/compiler/self-hosting.md) 轴 ④。
+包间依赖由 `[workspace.build.graph]` 声明，`z42c build --workspace` 只解析当前成员的前置闭包和外部依赖。冷启动由 `_ensureBootstrapSelfDepLibs` 破 z42c ⇄ z42.binary 环预建，见 [self-hosting.md](../../docs/internals/src/compiler/self-hosting.md) 轴 ④。
 
 `z42c` 通过 `z42c.driver/src/Main.z42` 路由 `build` 等命令。CLI 与 HostTarget 共享
 `z42c.pipeline/src/Incremental/IncrementalCompilation.z42` 的文件增量引擎，各自保留入口策略。
@@ -39,7 +39,7 @@
 ## 如何测试验证
 ```bash
 ./xtask test compiler      # z42c 自举不动点 + smoke；跑 tests/<unit>/*.z42.toml 目录单元（semantics / emission / pipeline）
-./xtask test stdlib <pkg>  # 扁平 tests/*.z42 的包：z42c.core / z42c.syntax / z42.package / z42.project / z42.build / z42.scripting
+./xtask test stdlib <pkg>  # 扁平 tests/*.z42 的包：z42c.core / z42c.syntax / z42.binary / z42.project / z42.build / z42.scripting
 ```
 `<member>/tests/<unit>/*.z42.toml` 是独立 lib 项目，由 `xtask test compiler` 单独构建并运行，不是 workspace member；
 `z42c build --workspace` 对其报 WS007（orphan manifest）——非致命、纯提示，可忽略。

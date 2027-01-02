@@ -13,7 +13,7 @@ TargetTooling _prepFixtureTooling(string root, bool noBuild, string vm = "", str
     t.DriverZpkg = provided ? driver : _driverZpkg(root, "release");
     t.Libs = provided ? libs : _libsDir(root);
     t.BuilderZpkg = _toolchainZpkg(root, _z42bToml());
-    Console.WriteLine("→ Building z42b (z42.builder.zpkg; reflective test runner)...");
+    Console.WriteLine("→ Building z42b (z42.builder.zbin; reflective test runner)...");
     t.ExitCode = _buildZ42bWith(root, t.Vm, t.DriverZpkg, t.Libs);
     t.Ok = t.ExitCode == 0;
     return t;

@@ -3,7 +3,7 @@
 namespace Z42.Driver;
 
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Pipeline;
 
 // dist 主文件能否被 preserved 早退原样沿用：pack 模式位（header flags bit0）与本次决议一致，**且**

@@ -9,7 +9,7 @@ using Std.Reflection;   // Activator
 /// 本类把函数与类型发布到宿主执行注册表，供宿主按名称查找。
 /// 具名 zpkg 同时登记到 `AssemblyLoadContext.Default()`。需要卸载时请通过可卸载上下文加载。
 public static class ModuleLoader {
-    /// 按路径加载 .zpkg / .zbc（含依赖闭包）。加载失败（文件缺失 / 格式代差 / indexed zpkg
+    /// 按路径加载 .zbin / .zbc（含依赖闭包）。加载失败（文件缺失 / 格式代差 / indexed zpkg
     /// 缺散装 zbc）抛异常。
     public static void Load(string path) {
         ModuleLoader._load(path);
@@ -36,7 +36,7 @@ public static class ModuleLoader {
 
     /// 把每个程序放进一个**全新隔离的 VM 上下文**运行，按输入顺序返回各自捕获的 stdout。
     ///
-    /// 程序为自包含的 app.zpkg / .zbc，各自拥有独立的堆、静态字段、函数表。
+    /// 程序为自包含的 app.zbin / .zbc，各自拥有独立的堆、静态字段、函数表。
     /// `entries[i]` 是 `paths[i]` 的入口全限定名（"" = 产物内置入口）；`libsDir`
     /// 提供标准库；`jobs` 个上下文并行（<=0 = 按核数，1 = 串行）。
     [Native("__run_goldens_isolated")]

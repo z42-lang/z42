@@ -1,0 +1,156 @@
+// Wave 4 E2E 测试：readonly struct、防御性拷贝、[InlineArray(N)]、循环栈数组零初始化。
+
+readonly struct PointRo {
+    public readonly int X;
+    public readonly int Y;
+
+    public PointRo(int x, int y) {
+        this.X = x;
+        this.Y = y;
+    }
+
+    public int Sum() {
+        return this.X + this.Y;
+    }
+}
+
+struct Counter {
+    public int Value;
+
+    public Counter(int v) {
+        this.Value = v;
+    }
+
+    public int Bump() {
+        this.Value = this.Value + 1;
+        return this.Value;
+    }
+
+    public readonly int PeekThroughBump() {
+        return this.Bump();
+    }
+}
+
+class Holder {
+    public readonly Counter C;
+
+    public Holder(int v) {
+        this.C = new Counter(v);
+    }
+}
+
+[InlineArray(4)]
+struct IntBuf4 {
+    int _e0;
+}
+
+[InlineArray(3)]
+struct PairBuf3 {
+    PointRo _e0;
+}
+
+[InlineArray(4)]
+struct GenBuf4<T> {
+    T _e0;
+}
+
+int SumRo(PointRo p) {
+    return p.X * 10 + p.Y;
+}
+
+void TestReadonlyAndDefensiveCopy() {
+    var p = new PointRo(3, 4);
+    Assert.Equal(7, p.Sum());
+    Assert.Equal(34, SumRo(p));
+
+    var c = new Counter(10);
+    Assert.Equal(11, c.PeekThroughBump());
+    Assert.Equal(10, c.Value);
+    Assert.Equal(11, c.Bump());
+    Assert.Equal(11, c.Value);
+
+    var h = new Holder(20);
+    Assert.Equal(21, h.C.Bump());
+    Assert.Equal(20, h.C.Value);
+}
+
+void TestInlineArrays() {
+    var b = new IntBuf4();
+    b[0] = 10;
+    b[1] = 20;
+    b[2] = 30;
+    b[3] = 40;
+    int sum = 0;
+    for (int i = 0; i < 4; i++) {
+        sum += b[i];
+    }
+    Assert.Equal(100, sum);
+
+    int feSum = 0;
+    foreach (int v in b) {
+        feSum += v;
+    }
+    Assert.Equal(100, feSum);
+
+    // 值拷贝语义：修改副本不影响原件
+    var copy = b;
+    copy[0] = 999;
+    Assert.Equal(10, b[0]);
+    Assert.Equal(999, copy[0]);
+
+    // ref 元素修改
+    ref int r = ref b[2];
+    r = 300;
+    Assert.Equal(300, b[2]);
+
+    // 越界抛 IndexOutOfRangeException
+    bool oob = false;
+    try {
+        int bad = b[4];
+        Assert.Equal(0, bad);
+    } catch (IndexOutOfRangeException) {
+        oob = true;
+    }
+    Assert.True(oob);
+
+    // 嵌套结构体 InlineArray
+    var pb = new PairBuf3();
+    pb[0] = new PointRo(1, 2);
+    pb[1] = new PointRo(3, 4);
+    pb[2] = new PointRo(5, 6);
+    Assert.Equal(7, pb[1].Sum());
+    Assert.Equal(11, pb[2].Sum());
+
+    // 泛型 InlineArray
+    var gb = new GenBuf4<string>();
+    gb[0] = "a";
+    gb[1] = "b";
+    gb[2] = "c";
+    gb[3] = "d";
+    Assert.Equal("c", gb[2]);
+}
+
+void TestLoopLocalArrayReuseAndStackSlab() {
+    long total = 0;
+    for (int iter = 0; iter < 50; iter++) {
+        int[] buf = new int[256];
+        Assert.Equal(0, buf[0]);
+        Assert.Equal(0, buf[255]);
+        buf[0] = iter;
+        buf[255] = iter * 2;
+        total += buf[0] + buf[255];
+
+        byte[] bytes = new byte[1024];
+        Assert.Equal(0, (int)bytes[0]);
+        Assert.Equal(0, (int)bytes[1023]);
+        bytes[1023] = (byte)(iter & 0xFF);
+        total += (int)bytes[1023];
+    }
+    Assert.Equal(4900, total);
+}
+
+void Main() {
+    TestReadonlyAndDefensiveCopy();
+    TestInlineArrays();
+    TestLoopLocalArrayReuseAndStackSlab();
+}

@@ -24,7 +24,7 @@ impl GcRoots for CoreRoots {
 }
 impl GcRoots for VmContext {
     unsafe fn visit_roots(&self, visit: &mut dyn FnMut(&Value)) {
-        scan_roots(&self.core, false, &mut |value, _| visit(value));
+        scan_roots(self.core(), false, &mut |value, _| visit(value));
     }
 }
 fn scan_roots(
@@ -33,10 +33,10 @@ fn scan_roots(
     visit: &mut (impl FnMut(&Value, RootKind) + ?Sized),
 ) {
     // 1. Shared static fields.
-    c.runtime.statics.scan_roots(&mut |value| visit(value, RootKind::StaticField));
+    c.runtime().statics.scan_roots(&mut |value| visit(value, RootKind::StaticField));
     // Interned `ConstStr` literals: after their instruction they live only in
     // the VM's string table (`metadata::ids::str_table`), which keeps them alive.
-    c.runtime.strings.scan_roots(|s| visit(&Value::Str(s), RootKind::StaticField));
+    c.runtime().strings.scan_roots(|s| visit(&Value::Str(s), RootKind::StaticField));
     let mut visit_stack = |value: &Value| visit(value, RootKind::StackFrame);
     let collector_active = c.threads().collector_active.load(std::sync::atomic::Ordering::Acquire);
     let track_reclaim = allow_plan_reclaim && c.exec().has_pending_plan_reclaim();

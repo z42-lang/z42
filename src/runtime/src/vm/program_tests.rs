@@ -51,7 +51,7 @@ fn program(mode: ExecMode, throws: bool) -> LoadedProgram {
 
 use crate::loader::test_support::empty_zbc;
 const PACKED_FIXTURE: &[u8] =
-    include_bytes!("../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    include_bytes!("../../../compiler/z42.binary/tests/fixtures/zpkg-format/packed-minimal/source.zbin");
 
 #[test]
 fn file_and_bytes_share_preparation_and_preserve_input_errors() {
@@ -210,7 +210,7 @@ fn file_resolver_supplies_the_prelude_by_file_name() {
     struct Resolver(AtomicUsize);
     impl crate::loader::FileResolver for Resolver {
         fn resolve(&self, name: &str, kind: crate::loader::FileKind) -> anyhow::Result<Option<Vec<u8>>> {
-            assert_eq!(name, "z42.core.zpkg");
+            assert_eq!(name, "z42.core.zbin");
             assert_eq!(kind, crate::loader::FileKind::Zpkg);
             self.0.fetch_add(1, Ordering::Relaxed);
             Ok(Some(PACKED_FIXTURE.to_vec()))
@@ -248,7 +248,7 @@ fn startup_keeps_the_decoded_type_layout() {
     let descriptor = Arc::clone(descriptor);
 
     let prepared = crate::loader::prepare_startup(
-        decoded, None, Some("demo.minimal.zpkg"), &MemoryFs::new(),
+        decoded, None, Some("demo.minimal.zbin"), &MemoryFs::new(),
         PackageSearch::default(), None, false, None,
     ).unwrap();
 
@@ -258,10 +258,10 @@ fn startup_keeps_the_decoded_type_layout() {
 #[test]
 fn malformed_selected_eager_dependency_fails_during_load() {
     let fs = Arc::new(MemoryFs::new());
-    fs.mount(std::path::Path::new("/libs").join("broken.zpkg").to_str().unwrap(), b"broken dependency".to_vec());
+    fs.mount(std::path::Path::new("/libs").join("broken.zbin").to_str().unwrap(), b"broken dependency".to_vec());
     let mut decoded = crate::loader::decode_program_bytes(&empty_zbc()).unwrap();
     decoded.dependencies.push(zpkg::format::ZpkgDep {
-        file: "broken.zpkg".into(), symbols: Vec::new(),
+        file: "broken.zbin".into(), symbols: Vec::new(),
     });
     let error = crate::loader::prepare_startup(
         decoded, None, None, &*fs,
@@ -269,7 +269,7 @@ fn malformed_selected_eager_dependency_fails_during_load() {
     )
     .err()
     .expect("must reject a corrupt dependency");
-    assert!(format!("{error:#}").contains("broken.zpkg"));
+    assert!(format!("{error:#}").contains("broken.zbin"));
 }
 
 /// The session image cache shares decoded definitions across programs (the
@@ -483,7 +483,7 @@ fn no_eager_merge_unit_registration_lands_in_func_table() {
 fn file_app_probes_directories_only_when_the_startup_adapter_supplies_them() {
     let vfs = Arc::new(MemoryFs::new());
     vfs.mount("/virtual/app.zbc", empty_zbc());
-    let prelude = std::path::Path::new("/virtual").join("z42.core.zpkg");
+    let prelude = std::path::Path::new("/virtual").join("z42.core.zbin");
     let mut mismatched = PACKED_FIXTURE.to_vec();
     mismatched[4..6].copy_from_slice(&zpkg::format::ZPKG_VERSION_MAJOR.wrapping_add(1).to_le_bytes());
     vfs.mount(prelude.to_str().unwrap(), mismatched);
@@ -499,7 +499,7 @@ fn file_app_probes_directories_only_when_the_startup_adapter_supplies_them() {
         None,
         options(),
     ).err().expect("the desktop startup must load the prelude from the explicit directory");
-    assert!(format!("{error:#}").contains("z42.core.zpkg"), "{error:#}");
+    assert!(format!("{error:#}").contains("z42.core.zbin"), "{error:#}");
 }
 
 #[test]

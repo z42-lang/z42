@@ -144,9 +144,9 @@ string _droidMainActivity(string appId, bool launchArgs) {
         c = c + "                val encoded = intent.getStringExtra(\"z42Args\") ?: \"W10=\"\n";
         c = c + "                val json = org.json.JSONArray(String(android.util.Base64.decode(encoded, android.util.Base64.DEFAULT), Charsets.UTF_8))\n";
         c = c + "                val args = Array(json.length()) { json.getString(it) }\n";
-        c = c + "                Z42VM(fileResolver = resolver).use { it.runApp(\"app.zpkg\", args = args) }\n";
+        c = c + "                Z42VM(fileResolver = resolver).use { it.runApp(\"app.zbin\", args = args) }\n";
     } else {
-        c = c + "                Z42VM(fileResolver = resolver).use { it.runApp(\"app.zpkg\") }\n";
+        c = c + "                Z42VM(fileResolver = resolver).use { it.runApp(\"app.zbin\") }\n";
     }
     c = c + "            } catch (error: Z42VMException) {\n";
     c = c + "                Log.e(\"z42\", \"application failed\", error)\n";

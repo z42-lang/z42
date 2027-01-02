@@ -89,6 +89,10 @@ fn call_test_compiler() -> LazyCompiler {
         HelperSymbol::new("jit_call_direct", stub_call_direct as *const c_void),
         HelperSymbol::new("jit_direct_call_post_cold", stub_rc0 as *const c_void),
         HelperSymbol::new("jit_capture_direct_suspend", stub_rc0 as *const c_void),
+        HelperSymbol::new("jit_obj_new", stub_rc0 as *const c_void),
+        HelperSymbol::new("jit_obj_new_ctorless_fast", stub_rc0 as *const c_void),
+        HelperSymbol::new("jit_obj_new_plain_alloc_fast", stub_rc0 as *const c_void),
+        HelperSymbol::new("jit_obj_new_direct", stub_rc0 as *const c_void),
         HelperSymbol::new("jit_throw", stub_rc0 as *const c_void),
     ];
     LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap()
@@ -140,7 +144,8 @@ fn throw_block_calls_excluded_from_non_loop_direct_call_cap() {
         linear_offset: 0,
         str_intrinsic: IrStrIntrinsic::None,
         has_forwarded_mta: 0,
-        _pad: [0; 6],
+        guarded_exclude: 0,
+        _pad: [0; 5],
         direct_reader: IrDirectFieldReader::NONE,
     };
 
@@ -223,3 +228,149 @@ fn throw_block_calls_excluded_from_non_loop_direct_call_cap() {
     assert_eq!(DIRECT_CALLS.load(Ordering::Relaxed), 1);
     assert_eq!(GENERIC_CALLS.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn guarded_exclude_skips_dead_inline_guarded_ics_and_shrinks_codegen() {
+    use z42_rs::engine::ir::GUARDED_EXCLUDE_ALL;
+
+    let reg_types = [IrType::Ref, IrType::I32, IrType::Void, IrType::I32];
+    let args2 = [0u32, 1];
+    let build_and_compile = |exclude: u8| -> (usize, usize) {
+        let sites = [
+            IrCallSite {
+                func: AbiStr::from_str("Writer.PutInt"),
+                args: AbiU32Span { ptr: args2.as_ptr(), len: 2 },
+                mta: AbiOpaqueSpan::EMPTY,
+                token_ptr: core::ptr::null(),
+                direct_reader: IrDirectFieldReader::NONE,
+                method_id: 0,
+                linear_offset: 0,
+                has_forwarded_mta: 0,
+                str_intrinsic: IrStrIntrinsic::None,
+                guarded_exclude: exclude,
+                _pad: [0; 5],
+            },
+            IrCallSite {
+                func: AbiStr::from_str("Parser.SkipWs"),
+                args: AbiU32Span { ptr: args2.as_ptr(), len: 2 },
+                mta: AbiOpaqueSpan::EMPTY,
+                token_ptr: core::ptr::null(),
+                direct_reader: IrDirectFieldReader::NONE,
+                method_id: 0,
+                linear_offset: 1,
+                has_forwarded_mta: 0,
+                str_intrinsic: IrStrIntrinsic::None,
+                guarded_exclude: exclude,
+                _pad: [0; 5],
+            },
+        ];
+        let insns = [
+            IrInsn::Call { dst: 2, site: 0 },
+            IrInsn::Call { dst: 3, site: 1 },
+        ];
+        let blocks = [IrBlock {
+            insns_start: 0,
+            insns_len: insns.len() as u32,
+            terminator: IrTerm::RetVal { reg: 3 },
+        }];
+        let func = IrFunction {
+            abi_version: IR_VERSION,
+            struct_size: core::mem::size_of::<IrFunction>() as u32,
+            name: AbiStr::from_str("excluded_vs_unexcluded"),
+            param_count: 2,
+            max_reg: 3,
+            reg_types_ptr: reg_types.as_ptr(),
+            reg_types_len: reg_types.len(),
+            insns_ptr: insns.as_ptr(),
+            insns_len: insns.len(),
+            blocks_ptr: blocks.as_ptr(),
+            blocks_len: blocks.len(),
+            call_sites_ptr: sites.as_ptr(),
+            call_sites_len: sites.len(),
+            ..IrFunction::EMPTY
+        };
+        let mut compiler = call_test_compiler();
+        let _ = compiler.compile_fn(&func, None).unwrap();
+        let (append_ics, _, body_len) = compiler.test_ic_counts_and_last_body_len();
+        (append_ics, body_len)
+    };
+
+    let (unexcluded_ics, unexcluded_bytes) = build_and_compile(0);
+    let (excluded_ics, excluded_bytes) = build_and_compile(GUARDED_EXCLUDE_ALL);
+    assert_eq!(unexcluded_ics, 2);
+    assert_eq!(excluded_ics, 0);
+    assert!(
+        excluded_bytes + 1000 < unexcluded_bytes,
+        "expected >1 KiB smaller machine code across 2 calls when dead guarded ICs are excluded ({excluded_bytes} vs {unexcluded_bytes})"
+    );
+}
+
+#[test]
+fn ctorless_zero_arg_obj_new_skips_direct_ctor_ic_and_shrinks_codegen() {
+    use z42_rs::engine::ir::IrAuxSite;
+
+    let reg_types = [IrType::Ref, IrType::Ref];
+    let dummy_site: u64 = 0;
+    let site_ptr = (&dummy_site as *const u64).cast::<c_void>();
+    let build_and_compile = |ctor_known: u8| -> (usize, usize) {
+        let aux = [
+            IrAuxSite::ObjNew {
+                class_name: AbiStr::from_str("Std.Json.JsonValue"),
+                ctor_name: AbiStr::from_str("Std.Json.JsonValue..ctor$0"),
+                args: AbiU32Span { ptr: core::ptr::null(), len: 0 },
+                object_args_raw: core::ptr::null(),
+                site_ptr,
+                ctor_known,
+                stack_alloc: 0,
+            },
+            IrAuxSite::ObjNew {
+                class_name: AbiStr::from_str("Std.Json.JsonValue"),
+                ctor_name: AbiStr::from_str("Std.Json.JsonValue..ctor$0"),
+                args: AbiU32Span { ptr: core::ptr::null(), len: 0 },
+                object_args_raw: core::ptr::null(),
+                site_ptr,
+                ctor_known,
+                stack_alloc: 0,
+            },
+        ];
+        let insns = [
+            IrInsn::ObjNew { dst: 0, site: 0 },
+            IrInsn::ObjNew { dst: 1, site: 1 },
+        ];
+        let blocks = [IrBlock {
+            insns_start: 0,
+            insns_len: insns.len() as u32,
+            terminator: IrTerm::RetVal { reg: 1 },
+        }];
+        let func = IrFunction {
+            abi_version: IR_VERSION,
+            struct_size: core::mem::size_of::<IrFunction>() as u32,
+            name: AbiStr::from_str("ctorless_vs_ctor_known"),
+            param_count: 0,
+            max_reg: 1,
+            reg_types_ptr: reg_types.as_ptr(),
+            reg_types_len: reg_types.len(),
+            insns_ptr: insns.as_ptr(),
+            insns_len: insns.len(),
+            blocks_ptr: blocks.as_ptr(),
+            blocks_len: blocks.len(),
+            aux_sites_ptr: aux.as_ptr(),
+            aux_sites_len: aux.len(),
+            ..IrFunction::EMPTY
+        };
+        let mut compiler = call_test_compiler();
+        let _ = compiler.compile_fn(&func, None).unwrap();
+        let (_, direct_ics, body_len) = compiler.test_ic_counts_and_last_body_len();
+        (direct_ics, body_len)
+    };
+
+    let (known_ics, known_bytes) = build_and_compile(1);
+    let (ctorless_ics, ctorless_bytes) = build_and_compile(0);
+    assert_eq!(known_ics, 2);
+    assert_eq!(ctorless_ics, 0);
+    assert!(
+        ctorless_bytes + 800 < known_bytes,
+        "expected >800 B smaller machine code across 2 ctorless ObjNew sites ({ctorless_bytes} vs {known_bytes})"
+    );
+}
+

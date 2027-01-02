@@ -44,7 +44,8 @@ fn cross_target_emission_produces_zero_undefined_external_symbols() {
         linear_offset: 2,
         has_forwarded_mta: 0,
         str_intrinsic: IrStrIntrinsic::None,
-        _pad: [0; 6],
+        guarded_exclude: 0,
+        _pad: [0; 5],
     }];
     let aux_sites = [IrAuxSite::Builtin {
         name: AbiStr::from_str("__async_suspend"),

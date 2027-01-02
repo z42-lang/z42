@@ -1,8 +1,8 @@
 use super::*;
 
 use super::dispatch_helpers::{
-    eval_vcall_leaf_pic, flush_safepoint_batch, refill_or_poll_safepoint, report_non_bool_branch,
-    write_int_wrapped, COLD_RETURN, ExecEnv,
+    eval_bin_i64_noncmp, eval_unary_i64, eval_vcall_leaf_pic, flush_safepoint_batch,
+    refill_or_poll_safepoint, report_non_bool_branch, write_int_wrapped, COLD_RETURN, ExecEnv,
 };
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -639,26 +639,11 @@ impl Program {
                             pc = unsafe { pc.add(1) };
                             continue;
                         }
-                        let z = match kind {
-                            BinKind::BitAnd => x & y,
-                            BinKind::BitOr => x | y,
-                            BinKind::BitXor => x ^ y,
-                            BinKind::Shl => shift_left(x, y),
-                            BinKind::Shr => shift_right(x, y, false),
-                            BinKind::ShrU => shift_right(x, y, true),
-                            _ if y == 0 => {
-                                let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
-                                cold_step!(self.exec_ir_cold(&env, pc_idx));
-                            }
-                            BinKind::Div => int_div(x, y),
-                            BinKind::DivU => uint_div(x, y),
-                            BinKind::Rem => int_rem(x, y),
-                            BinKind::RemU => uint_rem(x, y),
-                            _ => unreachable!(),
-                        };
-                        unsafe { write_int_wrapped(regs, dst, wrap_i32, z) };
-                        pc = unsafe { pc.add(1) };
-                        continue;
+                        if let Some(z) = eval_bin_i64_noncmp(kind, x, y) {
+                            unsafe { write_int_wrapped(regs, dst, wrap_i32, z) };
+                            pc = unsafe { pc.add(1) };
+                            continue;
+                        }
                     }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     cold_step!(self.exec_ir_cold(&env, pc_idx));
@@ -769,40 +754,24 @@ impl Program {
                 } => {
                     let stag = unsafe { reg_tag(regs, src) };
                     let spayload = unsafe { reg_payload(regs, src) };
-                    match kind {
-                        UnaryKind::Neg if stag == value_tag::I64 => {
-                            unsafe {
-                                write_int_wrapped(
-                                    regs,
-                                    dst,
-                                    wrap_i32,
-                                    (spayload as i64).wrapping_neg(),
-                                )
-                            };
+                    if stag == value_tag::I64 {
+                        if let Some(res) = eval_unary_i64(kind, spayload as i64) {
+                            unsafe { write_int_wrapped(regs, dst, wrap_i32, res) };
                             pc = unsafe { pc.add(1) };
                             continue;
                         }
-                        UnaryKind::Neg if stag == value_tag::F64 => {
-                            let neg_bits = (-f64::from_bits(spayload)).to_bits();
-                            unsafe { write_reg_f64_bits(regs, dst, neg_bits) };
-                            pc = unsafe { pc.add(1) };
-                            continue;
-                        }
-                        UnaryKind::Not if stag == value_tag::BOOL => {
-                            unsafe { write_reg_bool(regs, dst, (spayload as u8) == 0) };
-                            pc = unsafe { pc.add(1) };
-                            continue;
-                        }
-                        UnaryKind::BitNot if stag == value_tag::I64 => {
-                            unsafe { write_int_wrapped(regs, dst, wrap_i32, !(spayload as i64)) };
-                            pc = unsafe { pc.add(1) };
-                            continue;
-                        }
-                        _ => {
-                            let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
-                            cold_step!(self.exec_ir_cold(&env, pc_idx));
-                        }
+                    } else if kind == UnaryKind::Neg && stag == value_tag::F64 {
+                        let neg_bits = (-f64::from_bits(spayload)).to_bits();
+                        unsafe { write_reg_f64_bits(regs, dst, neg_bits) };
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    } else if kind == UnaryKind::Not && stag == value_tag::BOOL {
+                        unsafe { write_reg_bool(regs, dst, (spayload as u8) == 0) };
+                        pc = unsafe { pc.add(1) };
+                        continue;
                     }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_ir_cold(&env, pc_idx));
                 }
 
                 BcOp::ConvertPrim { to_tag, dst, src } => {
@@ -1057,8 +1026,24 @@ impl Program {
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     cold_step!(self.exec_ir_cold(&env, pc_idx));
                 }
+                BcOp::BinPrimRead { kind, dst, arr, off } => {
+                    if unsafe { fast_mem::try_binprim_read_reg(layout, regs, kind, dst, arr, off) } {
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_ir_cold(&env, pc_idx));
+                }
+                BcOp::BinPrimWrite { kind, arr, off, val } => {
+                    if unsafe { fast_mem::try_binprim_write_reg(layout, regs, kind, arr, off, val) } {
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_ir_cold(&env, pc_idx));
+                }
                 BcOp::ArraySetGeneric { arr, idx, val } => {
-                    if unsafe { fast_mem::try_array_set_prim_reg(layout, ir, regs, arr, idx, val) } {
+                    if unsafe { fast_mem::try_array_set_fast_reg(&env.engine.services, env.thread, ir, regs, arr, idx, val) } {
                         pc = unsafe { pc.add(1) };
                         continue;
                     }

@@ -1,5 +1,7 @@
 namespace Std.Collections;
 
+using Std.Numerics;
+
 /// 在固定范围 `[0, Length)` 内记录成员，初始为空。用索引器读写单个位。
 /// 并、交、差原地更新当前集合，要求两个集合的 Length 相同。
 ///
@@ -12,8 +14,8 @@ namespace Std.Collections;
 /// Assert.False(live[64]);
 /// ```
 public sealed class BitSet {
-    private long[] _words;
-    private int _length;
+    private readonly long[] _words;
+    private readonly int _length;
 
     /// 创建可容纳 length 个位的空集合。负长度抛 ArgumentOutOfRangeException。
     public BitSet(int length) {
@@ -46,10 +48,21 @@ public sealed class BitSet {
     public int Count() {
         int count = 0;
         foreach (long word in this._words) {
-            if (word < 0L) { count++; word = word & ~(1L << 63); }
-            while (word != 0L) { word = word & (word - 1L); count++; }
+            count += BitOperations.PopCount((ulong)word);
         }
         return count;
+    }
+
+    /// 按升序枚举所有置位的索引。
+    public IEnumerable<int> SetBits() {
+        for (int w = 0; w < this._words.Length; w++) {
+            ulong bits = (ulong)this._words[w];
+            while (bits != (ulong)0) {
+                int tz = BitOperations.TrailingZeroCount(bits);
+                yield return (w << 6) + tz;
+                bits &= bits - (ulong)1;
+            }
+        }
     }
 
     /// 将所有有效位设为 value。尾字中超出 Length 的位始终为零。

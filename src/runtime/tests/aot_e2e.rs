@@ -492,14 +492,14 @@ mod full_fixtures {
 
     fn stage_v1_packages(dst: &Path) -> (PathBuf, PathBuf) {
         let v1 = fixture_v1_dir();
-        let dep_src = v1.join("aot.dep.zpkg");
-        let app_src = v1.join("aot.app.zpkg");
+        let dep_src = v1.join("aot.dep.zbin");
+        let app_src = v1.join("aot.app.zbin");
         assert!(dep_src.is_file(), "missing prebuilt fixture {}", dep_src.display());
         assert!(app_src.is_file(), "missing prebuilt fixture {}", app_src.display());
-        let dep_dst = dst.join("aot.dep.zpkg");
-        let app_dst = dst.join("aot.app.zpkg");
-        fs::copy(&dep_src, &dep_dst).expect("stage aot.dep.zpkg");
-        fs::copy(&app_src, &app_dst).expect("stage aot.app.zpkg");
+        let dep_dst = dst.join("aot.dep.zbin");
+        let app_dst = dst.join("aot.app.zbin");
+        fs::copy(&dep_src, &dep_dst).expect("stage aot.dep.zbin");
+        fs::copy(&app_src, &app_dst).expect("stage aot.app.zbin");
         (dep_dst, app_dst)
     }
 
@@ -592,18 +592,18 @@ mod full_fixtures {
             );
         }
 
-        // 2. Subprocess `z42vm --compile-aot` compiles both `aot.dep.zpkg` and `aot.app.zpkg`,
+        // 2. Subprocess `z42vm --compile-aot` compiles both `aot.dep.zbin` and `aot.app.zbin`,
         //    and `z42vm --mode {interp,jit,aot}` all produce identical output.
         let dir = TempDir::new("cli_subprocess");
         let (dep_zpkg, app_zpkg) = stage_v1_packages(dir.path());
 
         assert_vm_ok(
             &run_vm(&["--compile-aot", dep_zpkg.to_str().expect("utf8")]),
-            "z42vm --compile-aot aot.dep.zpkg",
+            "z42vm --compile-aot aot.dep.zbin",
         );
         assert_vm_ok(
             &run_vm(&["--compile-aot", app_zpkg.to_str().expect("utf8")]),
-            "z42vm --compile-aot aot.app.zpkg",
+            "z42vm --compile-aot aot.app.zbin",
         );
         assert!(dir.path().join(format!("aot.dep.aot.{}", sidecar_ext())).is_file());
         assert!(dir.path().join(format!("aot.app.aot.{}", sidecar_ext())).is_file());
@@ -750,8 +750,8 @@ mod full_fixtures {
             file_resolver: Some(c_multi_dir_resolve),
             file_resolver_user_data: ptr::from_mut(&mut c_ctx).cast(),
         };
-        let app_bytes = fs::read(&app_zpkg).expect("read aot.app.zpkg bytes");
-        let logical_name = CString::new("aot.app.zpkg").expect("cstring");
+        let app_bytes = fs::read(&app_zpkg).expect("read aot.app.zbin bytes");
+        let logical_name = CString::new("aot.app.zbin").expect("cstring");
         let step_fqn = CString::new("AotApp.Step").expect("cstring");
         let checks_fqn = CString::new("AotApp.RunAllChecks").expect("cstring");
 
@@ -816,13 +816,13 @@ mod full_fixtures {
         let (_dep_zpkg, app_zpkg) = stage_v1_packages(dir.path());
         assert_vm_ok(
             &run_vm(&["--compile-aot", app_zpkg.to_str().expect("utf8")]),
-            "compile v1 aot.app.zpkg",
+            "compile v1 aot.app.zbin",
         );
 
-        // Overwrite `aot.app.zpkg` with `v2/aot.app.zpkg` while leaving v1's `.aot` sidecar in place.
-        let v2_app = fixture_v2_dir().join("aot.app.zpkg");
+        // Overwrite `aot.app.zbin` with `v2/aot.app.zbin` while leaving v1's `.aot` sidecar in place.
+        let v2_app = fixture_v2_dir().join("aot.app.zbin");
         assert!(v2_app.is_file(), "missing prebuilt v2 fixture {}", v2_app.display());
-        fs::copy(&v2_app, &app_zpkg).expect("overwrite aot.app.zpkg with v2");
+        fs::copy(&v2_app, &app_zpkg).expect("overwrite aot.app.zbin with v2");
 
         // `--mode aot` MUST fail hard with a BLAKE3 content hash mismatch.
         let aot_out = run_vm(&["--mode", "aot", app_zpkg.to_str().expect("utf8")]);

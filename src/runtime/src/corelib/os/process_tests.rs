@@ -176,7 +176,7 @@ fn a_collection_completes_while_a_thread_waits_on_a_child() {
     for name in ["__process_wait", "__process_run_sync"] {
         let ctx = VmContext::new();
         let slot = start(&ctx, "sleep", &["1"], STDIO_NULL);
-        let core = std::sync::Arc::clone(&ctx.core);
+        let core = ctx.core_arc();
         let waiter = std::thread::spawn(move || {
             let w = VmContext::new_with_core(core);
             let r = if name == "__process_wait" {
@@ -266,7 +266,7 @@ fn signals_interrupt_hub_tracks_seq_and_wakes_waiters() {
     let timed_out = exec_builtin_value(&ctx, "__signal_wait_next", &[i(seq0), i(0)]).unwrap();
     assert_eq!(timed_out, Value::I64(0));
 
-    let core = std::sync::Arc::clone(&ctx.core);
+    let core = ctx.core_arc();
     let waiter = std::thread::spawn(move || {
         let w = VmContext::new_with_core(core);
         exec_builtin_value(&w, "__signal_wait_next", &[i(seq0), i(3000)]).unwrap()

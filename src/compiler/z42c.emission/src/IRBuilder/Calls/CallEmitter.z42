@@ -43,11 +43,18 @@ public sealed partial class CallEmitter {
 
     // 调用分派：free → call @f / static → call @Class.m / instance → vcall recv.m。
     internal TypedReg _emitCall(BoundCall c) {
+        if (c.Kind == "free" && c.MethodName == RefReturnOps.LoadBuiltin && c.ArgCount == 1) {
+            return this._ee._emitRefLoad(c.Args[0], c.Type(), false);
+        }
+        if (c.Kind == "free" && c.MethodName == RefReturnOps.StoreBuiltin && c.ArgCount == 2) {
+            return this._ee._emitRefStore(c.Args[0], c.Args[1]);
+        }
+        bool isRefRet = c.CalleeSig != null && c.CalleeSig.IsRefReturn;
         if (c.Kind == "witness") {
             TypedReg[] args = this._emitArgs(c.Args, c.ArgCount);
             TypedReg function = this._ctx.Alloc(IrType.Ref);
             this._ctx.Emit(new LoadMethodWitnessInsn(function, c.WitnessSlot));
-            return this._emitIndirectCall(function, args, c.ArgCount, c.Type());
+            return this._emitIndirectCall(function, args, c.ArgCount, c.Type(), isRefRet);
         }
         // 委托构造与基类构造都直接调用，接收者在组装调用指令时放到首位。
         if (c.Kind == "base_ctor") {
@@ -90,6 +97,7 @@ public sealed partial class CallEmitter {
     }
 
     internal TypedReg _emitNamedCall(BoundCall c, TypedReg destination = null) {
+        bool isRefRet = c.CalleeSig != null && c.CalleeSig.IsRefReturn;
         TypedReg[] args = this._emitArgs(c.Args, c.ArgCount);
         // 静态调用先查 DepIndex（stdlib；арity 键→bare 键，镜像 C# EmitStaticBoundCall）
         // path C：本包自有类（LocalClasses）恒走本地 emit，不查 DepIndex——否则当某依赖含**同短类名**
@@ -107,7 +115,7 @@ public sealed partial class CallEmitter {
                 // 只有静态这条漏了。改走同一个 sret-aware 发射器，顺带把 mta 一并交给它。
                 return this._emitCallSretAwareG(depFq, null, args, c.ArgCount, c.Type(),
                     c.MethodTypeArgCount > 0 ? this._methodTypeArgNames(c) : new string[0],
-                    c.MethodTypeArgCount, destination);
+                    c.MethodTypeArgCount, destination, isRefRet);
             }
         }
         // func-typed 局部/参数值调用：`f(x)` where f 是 Locals 中的 Func 值（含泛型
@@ -115,7 +123,7 @@ public sealed partial class CallEmitter {
         // Call @f 按名（后者 undefined）。镜像 C# 对 func-valued callee 的间接派发。
         if (c.Kind != "static" && this._ctx.Locals.ContainsKey(c.MethodName)) {
             TypedReg callee = this._ctx.Locals.Get(c.MethodName) as TypedReg;
-            return this._emitIndirectCall(callee, args, c.ArgCount, c.Type());
+            return this._emitIndirectCall(callee, args, c.ArgCount, c.Type(), isRefRet);
         }
         // 调用目标限定（BP-0）：静态类按绑定期记下的目标类类型对象的声明 ns（`_qualifyOwner`，fqn-tables 5d）
         // ——否则同包跨-ns 静态调用（如 Std.Archive.Zip → Std.Compression.Deflate.Compress）被误限定当前 ns。自由函数用绑定期解析出的 ns（`FreeNs`，
@@ -146,7 +154,7 @@ public sealed partial class CallEmitter {
                 if (host != null) { ret = TypeSubst.Apply(ret, new ClassArgsMap(host)); }
             }
         }
-        return this._emitCallSretAwareG(func, null, args, c.ArgCount, ret, payload, payload.Length, destination);
+        return this._emitCallSretAwareG(func, null, args, c.ArgCount, ret, payload, payload.Length, destination, isRefRet);
     }
 
     private bool _isObjectVirtualName(string callKey) {
@@ -174,7 +182,8 @@ public sealed partial class CallEmitter {
     // Local calls use the same owner as field access. Dependency calls resolve using DepIndex.
     internal TypedReg _emitStaticAccessor(BoundStaticGet st, string accessor, string key, TypedReg[] args, int argCount, Z42Type retType) {
         if (!this._ctx.IsLocalClass(st.OwnerCt)) {
-            string depFq = this._depStaticTarget(st.ClassName, accessor, argCount);
+            string ownerKey = st.OwnerCt != null && st.OwnerCt.HasArityMangle ? st.OwnerCt.IrName() : st.ClassName;
+            string depFq = this._depStaticTarget(ownerKey, accessor, argCount);
             if (depFq != "") {
                 // fix-crosspkg-static-sret：与上面的静态捷径同一个漏洞（跨包静态**属性** getter
                 // 返回 blob 值 struct 时少传 sret 槽）。本地分支走的就是 `_emitCallSretAware`，

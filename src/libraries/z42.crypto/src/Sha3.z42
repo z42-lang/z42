@@ -12,8 +12,8 @@ using Std.Encoding;
 /// （0x80）置位。注意本实现是 FIPS 202 SHA-3，不是以太坊用的 legacy Keccak（后者域分隔
 /// 字节为 0x01）。
 public static class Sha3 {
-    private static long[] _RC = Sha3._roundConstants();
-    private static int[] _RHO = Sha3._rotationOffsets();
+    private static readonly long[] _RC = Sha3._roundConstants();
+    private static readonly int[] _RHO = Sha3._rotationOffsets();
     // ── Public API ───────────────────────────────────────────────────────────
 
     /// 计算 SHA3-224 原始摘要（28 字节）。

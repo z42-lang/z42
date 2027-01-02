@@ -36,6 +36,7 @@ class Person {
   因此 `private get` 和 `private set` 都会阻止类外更新。静态数值属性也遵守这条规则。
 - **只读属性**：只写 `{ get; }`。**只能在本类构造函数内经 `this` 赋值**（对标 C# CS0200 的只读
   自动属性），其它位置赋值报 **E0452**；计算属性（`get { ... }`）无存储，**任何位置**都不可赋值。
+- **`init` 只初始化访问器**：写 `{ get; init; }` 或 `{ get { ... } init { ... } }`。允许在本类构造函数内经 `this` 赋值，以及在对象初始化器 `new T { Prop = v }` 中初始化；对象构造完成后在其它位置赋值报 **E0415**。跨包导入同样强制执行 `init` 限制。
 - **初始化器**：`T Name { get; set; } = expr;` 给后备字段一个初值。语义对标 C#：
   - **直写后备字段，不经 setter**（派生类 override 的 setter 不参与；get-only 也能初始化）；
   - 与字段初始化器**按声明序交错**执行，先于用户 ctor 体；无 ctor 的合成构造同样生效；
@@ -245,6 +246,25 @@ int v = b[0];                         // → b.get_Item(0)，虚派发到实现�
 子接口可以读写父接口声明的属性与索引器，仍须遵守访问器的读写限制。
 例如 `INames : ITable<string>` 继承 `ITable<T>` 的 `T this[int i]` 后，
 通过 `INames` 读取元素得到 `string`。返回类型中的 `Self` 取接收者的静态接口类型。
+
+### 按引用返回的索引器（`ref this[...]`）
+
+索引器声明为 `public ref T this[P...]` 时，只能提供 `get` 访问器（或表达式体 `=> ref expr;`），不得同时声明 `set`：
+
+```z42
+public class Ring<T> {
+    T[] _buf;
+    public Ring(int n) { _buf = new T[n]; }
+    public ref T this[int i] => ref _buf[i % _buf.Length];
+}
+
+var r = new Ring<int>(4);
+r[5] = 42;                    // 直接写入 _buf[1]
+ref var slot = ref r[1];
+slot += 8;                    // r[1] == 50
+```
+
+调用侧既可写 `ref r[i]` 取引用，也可直接读取 `var v = r[i];` 或原位写入 `r[i] = v;` / `r[i] += 1;`。返回目标遵守与 `ref T` 函数相同的[逃逸安全规则](parameter-modifiers.md#按引用返回ref-t)。
 
 ### 约束与边界
 

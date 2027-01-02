@@ -9,7 +9,7 @@ VM 求值 → 打印结果，维持跨输入的会话状态（已声明的变量
 launcher 命令分发：`z42 repl` → `z42i`。
 
 ```
-src/toolchain/interactive/src/*.z42  →  z42.interactive.zpkg  →  apphost z42i
+src/toolchain/interactive/src/*.z42  →  z42.interactive.zbin  →  apphost z42i
 ```
 
 ## 功能索引

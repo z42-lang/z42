@@ -1,6 +1,8 @@
 namespace Std.Crypto;
 
+using Std.Buffers;
 using Std.Encoding;
+using Std.Numerics;
 
 /// BLAKE3 哈希函数——BLAKE2 的 Merkle 树后继，默认 32 字节输出，XOF 模式任意长。
 ///
@@ -12,14 +14,14 @@ using Std.Encoding;
 public static class Blake3 {
     // ── Constants ────────────────────────────────────────────────────────────
 
-    static int CHUNK_SIZE  = 1024;   // bytes per leaf chunk
-    static int BLOCK_SIZE  = 64;     // bytes per compression block
-    static int OUT_LEN     = 32;     // default output bytes
+    private const int CHUNK_SIZE  = 1024;   // bytes per leaf chunk
+    private const int BLOCK_SIZE  = 64;     // bytes per compression block
+    private const int OUT_LEN     = 32;     // default output bytes
     // Domain-separation flags (BLAKE3 spec §2):
-    static int FLAG_CHUNK_START = 1;
-    static int FLAG_CHUNK_END   = 2;
-    static int FLAG_PARENT      = 4;
-    static int FLAG_ROOT        = 8;
+    private const int FLAG_CHUNK_START = 1;
+    private const int FLAG_CHUNK_END   = 2;
+    private const int FLAG_PARENT      = 4;
+    private const int FLAG_ROOT        = 8;
 
     // The continuation block and chaining key occupy disjoint ranges. Both
     // must remain intact when output extends beyond the initial 64 bytes.
@@ -363,27 +365,23 @@ public static class Blake3 {
 
     // G 混合器——旋转常量与 BLAKE2s 相同。
     static void _G(int[] v, int a, int b, int c, int d, int x, int y) {
-        int va = v[a]; int vb = v[b]; int vc = v[c]; int vd = v[d];
-        va = va + vb + x;
-        vd = vd ^ va;
-        vd = (vd >>> 16) | (vd << 16);
-        vc = vc + vd;
-        vb = vb ^ vc;
-        vb = (vb >>> 12) | (vb << 20);
-        va = va + vb + y;
-        vd = vd ^ va;
-        vd = (vd >>> 8) | (vd << 24);
-        vc = vc + vd;
-        vb = vb ^ vc;
-        vb = (vb >>> 7) | (vb << 25);
-        v[a] = va; v[b] = vb; v[c] = vc; v[d] = vd;
+        uint va = (uint)v[a]; uint vb = (uint)v[b]; uint vc = (uint)v[c]; uint vd = (uint)v[d];
+        va = (uint)(va + vb + (uint)x);
+        vd = BitOperations.RotateRight((uint)(vd ^ va), 16);
+        vc = (uint)(vc + vd);
+        vb = BitOperations.RotateRight((uint)(vb ^ vc), 12);
+        va = (uint)(va + vb + (uint)y);
+        vd = BitOperations.RotateRight((uint)(vd ^ va), 8);
+        vc = (uint)(vc + vd);
+        vb = BitOperations.RotateRight((uint)(vb ^ vc), 7);
+        v[a] = (int)va; v[b] = (int)vb; v[c] = (int)vc; v[d] = (int)vd;
     }
 
     // BLAKE3 SIGMA 置换表——7 轮。第 0 行是恒等置换；第 1~6 行由第 0 行反复施加 BLAKE3 置换 `P` 得到。
     // P = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
     // perf：SIGMA 置换是编译期常量——静态初始化时构建一次，之后每轮压缩读取共享数组
     // （此前每次 _compress 都重建，4KB 输入上约 64× 开销）。sigma 在轮循环中只读。
-    static int[] _SIGMA = Blake3._sigma();
+    private static readonly int[] _SIGMA = Blake3._sigma();
 
     internal static int[] _sigma() {
         int[] s = new int[7 * 16];
@@ -438,17 +436,10 @@ public static class Blake3 {
     }
 
     static int _readLE32(byte[] b, int o) {
-        int b0 = (int)b[o]     & 0xFF;
-        int b1 = (int)b[o + 1] & 0xFF;
-        int b2 = (int)b[o + 2] & 0xFF;
-        int b3 = (int)b[o + 3] & 0xFF;
-        return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+        return BinaryPrimitives.ReadInt32LittleEndian(b, o);
     }
 
     static void _writeLE32(byte[] b, int o, int v) {
-        b[o]     = (byte)(v & 0xFF);
-        b[o + 1] = (byte)((v >> 8)  & 0xFF);
-        b[o + 2] = (byte)((v >> 16) & 0xFF);
-        b[o + 3] = (byte)((v >> 24) & 0xFF);
+        BinaryPrimitives.WriteInt32LittleEndian(b, o, v);
     }
 }

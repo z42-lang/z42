@@ -1,6 +1,6 @@
 //! Run a packed application from an application-owned set of directories.
 //!
-//! Z42_LIBS=<libs> cargo run -p z42 --example run_app_smoke -- <app.zpkg> [args...]
+//! Z42_LIBS=<libs> cargo run -p z42 --example run_app_smoke -- <app.zbin> [args...]
 
 use std::{path::{Path, PathBuf}, sync::Arc};
 
@@ -24,10 +24,10 @@ impl FileResolver for AppFiles {
 fn main() -> anyhow::Result<()> {
     register()?;
     let mut args = std::env::args().skip(1);
-    let app = args.next().ok_or_else(|| anyhow::anyhow!("usage: run_app_smoke <app.zpkg> [args...]"))?;
+    let app = args.next().ok_or_else(|| anyhow::anyhow!("usage: run_app_smoke <app.zbin> [args...]"))?;
     let path = Path::new(&app);
     let name = path.file_name().and_then(std::ffi::OsStr::to_str)
-        .ok_or_else(|| anyhow::anyhow!("expected a .zpkg application path"))?;
+        .ok_or_else(|| anyhow::anyhow!("expected a .zbin application path"))?;
     let mut roots = vec![path.parent().unwrap_or(Path::new("")).to_owned()];
     if let Some(libs) = std::env::var_os("Z42_LIBS") { roots.push(PathBuf::from(libs)); }
     let host = Host::new(HostConfig {

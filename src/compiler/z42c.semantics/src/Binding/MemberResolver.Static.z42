@@ -74,7 +74,8 @@ public sealed partial class MemberResolver {
         if (owner == null) { return; }
         Z42Type member = access.Type();
         Z42Type value = member is Z42ArrayType ? (member as Z42ArrayType).Elem : member;
-        if (UnionCaseSymbol.UnionOf(value) != null && !IfaceSlotKeys.IsClosed(value)) {
+        if ((UnionCaseSymbol.UnionOf(value) != null && !IfaceSlotKeys.IsClosed(value))
+            || !(member is Z42GenericParamType)) {
             member = MemberResolver._substGeneric(member, owner);
         }
         access.BindOwnerInstance(owner, member);

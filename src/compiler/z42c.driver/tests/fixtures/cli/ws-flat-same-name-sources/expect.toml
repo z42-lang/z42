@@ -3,7 +3,7 @@ desc = "flat workspace（--workspace --output-dir，全部成员共用一个 dis
 # flat 布局只从 --output-dir 这一个目录解析依赖 ⇒ 预置 stdlib（同自举的用法）
 [[step]]
 tool = "copy"
-from = "{stdlib}/*.zpkg"
+from = "{stdlib}/*.zbin"
 to = "out/"
 
 # debug（不带 --release）：修前走 indexed，正是会撞的那条路
@@ -13,14 +13,14 @@ exit = 0
 
 [[step]]
 tool = "run"
-target = "out/wsfa.zpkg"
+target = "out/wsfa.zbin"
 libs = "out"
 exit = 0
 stdout_equals = "111"
 
 [[step]]
 tool = "run"
-target = "out/wsfb.zpkg"
+target = "out/wsfb.zbin"
 libs = "out"
 exit = 0
 stdout_equals = "222"

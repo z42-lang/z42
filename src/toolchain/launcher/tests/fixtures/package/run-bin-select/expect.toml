@@ -4,8 +4,8 @@ tags = ["launcher"]
 [[step]]
 args = ["build", "{case}/app", "--rid", "browser-wasm"]
 exit = 0
-exists = ["app/artifacts/debug/dist/greet.zpkg", "app/artifacts/debug/dist/farewell.zpkg"]
-absent = ["app/artifacts/debug/dist/multiexe.demo.zpkg"]
+exists = ["app/artifacts/debug/dist/greet.zbin", "app/artifacts/debug/dist/farewell.zbin"]
+absent = ["app/artifacts/debug/dist/multiexe.demo.zbin"]
 
 [[step]]
 args = ["run", "{case}/app", "--bin", "farewell", "--no-build"]

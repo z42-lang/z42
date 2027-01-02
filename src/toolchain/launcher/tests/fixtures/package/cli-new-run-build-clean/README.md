@@ -4,5 +4,5 @@
 不打绝对路径（`{case}` 是用例目录的绝对路径，工程在它下面），更不能出现 `/./`。
 
 `build` 一步只断言不变量：工程已被前面的 `z42 run` 建过，这次走增量，打的是
-`no changes; preserved -> ./dist/hello.zpkg` 而不是 `cache -> …`。`-> ./` 同时覆盖 `wrote ->` / `preserved ->` 两种形态，
+`no changes; preserved -> ./dist/hello.zbin` 而不是 `cache -> …`。`-> ./` 同时覆盖 `wrote ->` / `preserved ->` 两种形态，
 钉死某一行会随增量状态误报。

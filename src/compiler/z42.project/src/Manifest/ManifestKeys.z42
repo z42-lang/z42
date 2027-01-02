@@ -29,12 +29,12 @@ public static class ManifestKeys {
     // 各段合法键（`/` 分隔）。改这里 = 改清单契约：同步 docs/reference/src/toolchain/z42-toml.md。
     public static string RootKeys() {
         return "project/sources/build/run/dependencies/profile/exe/platform/tests/benches/examples/test/bench/example"
-            + "/optimize/syntax/plugins/lints/native/properties";
+            + "/optimize/syntax/plugins/lints/native/properties/package";
     }
     public static string ProjectKeys()   { return "name/version/kind/pack/description/authors/license"; }
     public static string SourcesKeys()   { return "include/exclude"; }
     public static string BuildKeys()     { return "output_dir/cache_dir/dist_dir/incremental/hooks/generated_dir"; }
-    public static string DepKeys()       { return "version/path/deploy"; }
+    public static string DepKeys()       { return "version/path/zpkg/source/zbin/deploy"; }
     // 插件条目（[plugins] 与 [plugins.export]）比依赖多 internal（plugin-internal-access 宿主授权）
     // 与源集键 include/exclude（plugins-include-form，对齐 [tests]；export 侧语义上不收、由消费方报）。
     public static string PluginDepKeys() { return "version/path/deploy/internal/include/exclude"; }
@@ -58,6 +58,7 @@ public static class ManifestKeys {
         ManifestKeys._project(a, root);
         a.CheckSub(root, "sources", ManifestKeys.SourcesKeys());
         ManifestKeys._run(a, root);
+        a.CheckSub(root, "package", "managed/native/resources/source");
         a.CheckSub(root, "build",   ManifestKeys.BuildKeys());
         ManifestKeys._deps(a, root, "dependencies", "dependencies");
         ManifestKeys._plugins(a, root);
@@ -197,7 +198,7 @@ public static class ManifestKeys {
         a.Check(p, "[project]", ManifestKeys.ProjectKeys() + "/entry");   // entry 上面已单独报过，不再重复成 unknown key
     }
 
-    // `[<key>.<name>]` 依赖子表：字符串简写不审计，表形式只认 version/path/deploy。
+    // 来源字段的互斥与路径类型由加载器校验。
     private static void _deps(KeyAudit a, TomlValue parent, string key, string label) {
         TomlValue d = null;
         if (!parent.TryGet(key, ref d) || !d.IsTable()) { return; }

@@ -80,9 +80,13 @@ public sealed partial class Parser {
             this._skipToSemicolon();
             return new ExprStmt(new NullLitExpr(st.Span), st.Span);
         }
-        if (k == TokenKind.Ref) { return this._stmtP._parseRefLocal(); }
+        if (k == TokenKind.Ref) {
+            return this._stmtP._isLocalFnStart() ? this._stmtP._parseLocalFn() : this._stmtP._parseRefLocal();
+        }
         Stmt concStmt = this._tryParseConcurrencyStmt(st);
         if (concStmt != null) { return concStmt; }
+        Stmt wave6Stmt = this._tryParseWave6Stmt(st);
+        if (wave6Stmt != null) { return wave6Stmt; }
         // ── 按 `_steps` 逐步试（顺序即数据，见 StmtStep 抬头）───────────────────────
         // 每步命中就返回；全不命中落到函数尾的表达式语句兜底（**没有 else** —— 语句位的
         // 未知 token 由表达式层报错，`:295-305` 那条拦截注释吐槽的级联就来自这里）。
@@ -212,5 +216,49 @@ public sealed partial class Parser {
         if (k == TokenKind.Char || k == TokenKind.Void || k == TokenKind.Object) { return true; }
         if (k == TokenKind.Uint || k == TokenKind.Ulong || k == TokenKind.Ushort || k == TokenKind.Sbyte) { return true; }
         return false;
+    }
+
+    private Stmt _tryParseWave6Stmt(Token st) {
+        int k1 = this._peekAt(1).Kind;
+        if (st.Kind == TokenKind.Pinned && k1 == TokenKind.LParen) {
+            this._advance();
+            this._expect(TokenKind.LParen, "(");
+            TypeExpr ty = this._typeP._parseType();
+            Token nt = this._peek();
+            string name = nt.Kind == TokenKind.Identifier ? nt.Text : this._badName("pointer variable name");
+            if (nt.Kind == TokenKind.Identifier) { this._advance(); }
+            this._expect(TokenKind.Eq, "=");
+            Expr init = this._exprP._parseExpr(0);
+            this._expect(TokenKind.RParen, ")");
+            Stmt body = this.ParseStatement();
+            UsingStmt pin = new UsingStmt(true, ty, name, init, false, body, st.Span);
+            pin.IsPinned = true;
+            return pin;
+        }
+        if (st.Kind != TokenKind.Identifier) { return null; }
+        if ((st.Text == "checked" || st.Text == "unchecked") && k1 == TokenKind.LBrace) {
+            this._advance();
+            BlockStmt blk = this._stmtP._parseBlock() as BlockStmt;
+            if (blk != null) { blk.CheckedMode = st.Text == "checked" ? 1 : 2; }
+            return blk;
+        }
+        if (st.Text == "yield" && k1 == TokenKind.Return) {
+            this._advance();
+            this._advance();
+            Expr val = this._exprP._parseExpr(0);
+            this._expectSemi();
+            ReturnStmt yr = new ReturnStmt(true, val, st.Span);
+            yr.YieldKind = 1;
+            return yr;
+        }
+        if (st.Text == "yield" && k1 == TokenKind.Break) {
+            this._advance();
+            this._advance();
+            this._expectSemi();
+            ReturnStmt yb = new ReturnStmt(false, new NullLitExpr(st.Span), st.Span);
+            yb.YieldKind = 2;
+            return yb;
+        }
+        return null;
     }
 }

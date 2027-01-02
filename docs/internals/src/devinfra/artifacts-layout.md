@@ -13,7 +13,7 @@
 |---|---|---|
 | `build/` | **只放编译产物**：各包的 `<profile>/{dist,cache}`、测试的编译产物（golden `.zbc`、z42b 测试 / bench 目标、编译器测试单元）、cargo 的 target 目录。子目录**逐路径镜像 `src/`**（见 §2、§3）| `xtask build *` / `xtask test *`、cargo |
 | `intermediate/` | **其余一切中间物**：夹具的暂存拷贝、harness 工作目录、设备测试的 bundle / 宿主工程副本、编译器自举快照、xtask 自检目录。同样**逐路径镜像 `src/`**（外加 `xtask/`），整个删掉都能重生（见 §3）| `xtask test *`、`xtask build *`、`xtask profile` |
-| `packages/` | 组装好的发行包（`z42-<...>-<rid>-<profile>/`），与之并排的发布归档（`z42-{sdk,runtime,workload}-<label>-….{tar.gz,zip}`，打包命令带 `--archive` 时出）及 `SHA256SUMS` / `release-index.json`（`package release`）| `xtask package *` |
+| `packages/` | 组装好的发行包（`z42-<...>-<rid>-<profile>/`）、SDK 归档（`.tar.gz` 或 `.zip`）、Runtime / Workload / 编辑器扩展归档（`.zpkg`）及 `SHA256SUMS` / `release-index.json`。详见[发行流程](release.md) | `xtask package *` |
 | `xtask/` | xtask 自己的 zpkg / zsym / cache —— **不在 `build/` 里面**（它的自检工作目录在 `intermediate/xtask/`）| `z42 publish scripts/xtask.z42.toml` |
 | `tools/` | 构建**下载**的第三方工具（`node`、`android-sdk`、`playwright-browsers`）| `xtask setup` 与按需自动安装 |
 | `reports/` | 给人与 CI 看的**结果**，按种类分子目录：`tests/<platform>/junit.xml`（平台测试）、`bench/`（`e2e.json` / `ab.json` / `micro-*.json`）、`profile/<script>/`（火焰图、dhat 报告、counter 摘要、`report.md`）| `xtask test app *` / z42b 设备驱动、`xtask bench`、`xtask profile` |
@@ -27,7 +27,7 @@
 > **`xtask/` 为什么是 `build/` 的兄弟而不是它的子目录**：xtask **先于**并且**驱动**所有构建。
 > 它的产物路径由 `scripts/xtask.z42.toml` 的 `[build]` 段决定
 > （`output_dir = "../artifacts/xtask"`、`dist_dir = "${output_dir}"`，所以是扁平的
-> `artifacts/xtask/xtask.zpkg` 而不是 `.../dist/...`；`publish_dir = ".."` 把 apphost 送到仓库根 `./xtask`）。
+> `artifacts/xtask/xtask.zbin` 而不是 `.../dist/...`；`publish_dir = ".."` 把 apphost 送到仓库根 `./xtask`）。
 
 > **没有 `deps/` 这个桶。** 第三方二进制的落点是 `artifacts/tools/`。
 
@@ -88,7 +88,7 @@ xtask 的函数）自己读 `[runtime.output].workspace`，它用到的其余路
 ### `intermediate/libraries/flat/<profile>` 为什么必须存在
 
 每个 stdlib 库私有地编进 `build/libraries/<lib>/<profile>/`，但 **z42vm 与打包不能依赖那些 per-lib
-子目录**——VM 的 `Z42_LIBS` 只能是一个目录。所以编完之后把每个库的 `.zpkg` / `.zsym` **hard-link**
+子目录**——VM 的 `Z42_LIBS` 只能是一个目录。所以编完之后把每个库的 `.zbin` / `.zsym` **hard-link**
 （零拷贝）汇聚到聚合目录。它是汇聚出来的视图、不是编译产物，所以在 `intermediate/` 而不在 `build/`。它是：
 
 - z42vm 的 dev-mode `Z42_LIBS` 回落点；
@@ -102,7 +102,7 @@ xtask 的函数）自己读 `[runtime.output].workspace`，它用到的其余路
 `links=2`）。而 `File.Copy` / `File.WriteAllBytes` 都是 **truncate 语义、保留 inode** ⇒
 往聚合目录里写一个同名文件，会把 per-lib 源**一起改掉**（实测：拷一份种子 zpkg 进聚合目录，
 per-lib 那份的内容当场变成种子字节）。可达路径就在供种里：`_ensureSeed` 把种子 stdlib
-拷进聚合目录，而且**只拷 `.zpkg` 不拷 `.zsym`** ⇒ 留下撕开的配对，症状是一条
+拷进聚合目录，而且**只拷 `.zbin` 不拷 `.zsym`** ⇒ 留下撕开的配对，症状是一条
 `build_id mismatch` WARN 污染全部 golden（relocate-compiler-domain-libs 第 6 轮吃过）。
 
 ⇒ **不变式：往可能有别名的目录写之前先 `File.Delete(dst)` 断链**（unlink 只断这一条链）。
@@ -143,7 +143,7 @@ z42c 写产物同样是就地写 ⇒ 穿透到 `libraries/z42.core/release/dist/
 
 | 位置 | 谁写 | 是什么 |
 |---|---|---|
-| `intermediate/libraries/flat/<profile>` | `build stdlib`（成员 dist 硬链汇聚）| 全部 stdlib `.zpkg` 的**扁平单目录视图** = 开发树的 `Z42_LIBS`（见 §2 末「为什么必须存在」）|
+| `intermediate/libraries/flat/<profile>` | `build stdlib`（成员 dist 硬链汇聚）| 全部 stdlib `.zbin` 的**扁平单目录视图** = 开发树的 `Z42_LIBS`（见 §2 末「为什么必须存在」）|
 | `intermediate/compiler/{selfhost-gen1,stdlib-run/<profile>,seed-driver/<profile>,seed-run-libs/<profile>,bootstrap-check}` | 编译器构建与自举、`test compiler bootstrap` | 不属于某个成员的 workspace 级自举中间物 |
 | `intermediate/compiler/z42c.pipeline/tests/fixtures/{cross-zpkg,multi-exe}` | `test e2e` | 夹具的**暂存拷贝**（`_stageFixtureTree`），每轮重建，在这里编 / 跑，源码树零写入 |
 | `intermediate/compiler/z42c.pipeline/incremental` | `test compiler incremental` | 增量与全量对账 |
@@ -161,7 +161,7 @@ z42c 写产物同样是就地写 ⇒ 穿透到 `libraries/z42.core/release/dist/
 ### 开发树里编译器包从哪来：没有 alllibs
 
 开发树的 `Z42_LIBS` 只是 **stdlib flat**（`intermediate/libraries/flat/release`）。编译器域的包（`z42c.*` / `z42.project` /
-`z42.build` / `z42.package` / `z42.scripting`）分两种场合：
+`z42.build` / `z42.binary` / `z42.scripting`）分两种场合：
 
 | 场合 | 从哪解析 |
 |---|---|

@@ -93,7 +93,7 @@
 刚才 `z42 run` 已经构建过一次了，源代码又没有改动，所以这次什么都不用做：
 
 - `cached: 2/2 files` 说明两个源文件全部命中缓存，一个都不必重新编译；
-- `no changes; preserved -> ./artifacts/debug/dist/greeter.zpkg` 说明**产物**原样保留。产物是一个 `.zpkg` 包，里面是编译好的字节码。
+- `no changes; preserved -> ./artifacts/debug/dist/greeter.zbin` 说明**产物**原样保留。这里的 `greeter.zbin` 是应用主文件，记录了程序入口和各个字节码文件的位置。
 
 改动任意一个源文件再构建，只有改过的那个（以及依赖它的部分）会重编——这就是构建越到后面越快的原因。
 
@@ -107,30 +107,27 @@ z42 build --release
 
 ## 运行构建产物
 
-`artifacts/debug/dist/` 下的 `.zpkg` 就是构建结果，可以直接交给 `z42 run`：
+`artifacts/debug/dist/` 下的 `.zbin` 就是构建结果，可以直接交给 `z42 run`：
 
 ```console
 {{#include ../../../../examples/getting-started/projects/greeter/run.console:run-artifact}}
 ```
 
-和在工程目录里跑 `z42 run` 的效果一样——区别只是**不需要源代码和清单**，把这个 `.zpkg`
-拷到别的机器上（装了 z42 的），照样能跑。
+运行这个构建结果不需要源码和工程清单。要在另一台装有配套 SDK 的机器上运行本例，请复制整个 `dist/` 目录，保留相对路径。
 
 debug 构建还会在 `artifacts/debug/dist/src/` 下留一份每个源文件单独编译出的 `.zbc`：
 
 ```
 dist/
-├── greeter.zpkg        ← 包：可直接运行
+├── greeter.zbin        ← 包：可直接运行
 └── src/
     ├── Main.zbc        ← 单个源文件的字节码
     └── Greeting.zbc
 ```
 
-**`.zbc` 不能单独运行**——程序入口（从哪个 `Main()` 开始）记录在 `.zpkg` 里，
-裸 `.zbc` 没有这个信息，直接跑会报 `no entry point`。日常只需要认准 `.zpkg`。
+这里的 `.zbc` 是 **Indexed（索引式）** 构建的组成部分。单独复制主文件会缺少字节码，直接运行这些 `.zbc` 又缺少入口。默认的 Release 构建把字节码打进应用主文件。
 
-> 想把程序交给**没装 z42** 的人，需要的是**原生可执行文件**，那要用 `z42 publish`，
-> 本手册后面的「发布应用」一章再讲。
+> `z42 package pack` 生成的[分发包](../practice/packages.md)使用 `.zpkg`，供包管理命令读取。要交付给没有安装 z42 的用户，请看[自包含发布](../practice/publishing.md#随应用交付运行时)。
 
 ## 输出目录
 
@@ -147,7 +144,7 @@ dist/
 
 | | debug（默认） | `--release` |
 |---|---|---|
-| `<工程名>.zpkg` | ✅ | ✅ |
+| `<工程名>.zbin` | ✅ | ✅ |
 | `dist/src/*.zbc` | ✅ 每个源文件一份 | — |
 | `<工程名>.zsym` | — | ✅ **调试符号**：程序崩溃时用它把地址还原成文件名与行号 |
 

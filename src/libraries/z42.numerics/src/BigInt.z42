@@ -119,36 +119,39 @@ public class BigInt {
         if (i >= s.Length) {
             throw new FormatException("BigInt.Parse: no digits after sign");
         }
-        // perf: accumulate up to 9 decimal digits into a machine-word `chunk`, then
-        // fold with ONE BigInt multiply+add per chunk (was: Multiply + Add + 2 new
-        // BigInt per digit → ~5-7 heap allocs/digit). 10^9 fits an i32; a 9-digit
-        // chunk fits a long. Symmetric to ToString's 10^9 chunking.
-        BigInt result = BigInt.Zero;
-        int j = i;
-        while (j < s.Length) {
-            long chunk = 0;
-            long mul = 1;
-            int cnt = 0;
-            while (j < s.Length && cnt < 9) {
-                int ch = (int)cs[j];
-                if (ch < 48 || ch > 57) {  // not '0'..'9'
-                    throw new FormatException("BigInt.Parse: non-digit character at index " + Int32.ToString(j));
+        while (i < cs.Length && cs[i] == '0') { i = i + 1; }
+        if (i == cs.Length) { return BigInt.Zero; }
+
+        // 首组取余下的 1–9 位，此后每组固定 9 位。10^9 < 2^31，
+        // 每组最多增加一个 limb，整个解析过程只写本次分配的幅值数组。
+        int digits = cs.Length - i;
+        int groups = (digits - 1) / 9 + 1;
+        int[] mag = new int[groups];
+        int used = 0;
+        int end = cs.Length - (groups - 1) * 9;
+        while (i < cs.Length) {
+            long carry = 0L;
+            while (i < end) {
+                int ch = (int)cs[i];
+                if (ch < 48 || ch > 57) {
+                    throw new FormatException("BigInt.Parse: non-digit character at index " + Int32.ToString(i));
                 }
-                chunk = chunk * 10 + (long)(ch - 48);
-                mul = mul * 10;
-                cnt = cnt + 1;
-                j = j + 1;
+                carry = carry * 10L + (long)(ch - 48);
+                i = i + 1;
             }
-            // result = result * (10^cnt) + chunk
-            result = result.Multiply(new BigInt(mul)).Add(new BigInt(chunk));
+            // carry 始终小于 10^9，乘加结果小于 2^31 × 10^9，放得进 long。
+            for (int k = 0; k < used; k++) {
+                long value = (long)mag[k] * 1000000000L + carry;
+                mag[k] = (int)(value & 0x7FFFFFFFL);
+                carry = value >> 31;
+            }
+            if (carry != 0L) {
+                mag[used] = (int)carry;
+                used = used + 1;
+            }
+            if (i < cs.Length) { end = i + 9; }
         }
-        if (result.IsZero()) {
-            return BigInt.Zero;   // -0 == 0
-        }
-        if (signFlag == -1) {
-            return result.Negate();
-        }
-        return result;
+        return BigInt._fromMagSign(mag, signFlag);
     }
 
     /// 解析十六进制（大小写不敏感），允许 `0x` 前缀与 `-`。非法输入抛 `FormatException`。
@@ -768,15 +771,18 @@ public class BigInt {
     public int BitLength() {
         if (this._sign == 0) return 0;
         int topIdx = this._mag.Length - 1;
-        int top    = this._mag[topIdx];
-        // floor(log2(top)) + 1
-        int topBits = 0;
-        int v = top;
-        while (v > 0) {
-            topBits = topBits + 1;
-            v = v >> 1;
-        }
+        int topBits = 32 - BitOperations.LeadingZeroCount((uint)this._mag[topIdx]);
         return topIdx * 31 + topBits;
+    }
+
+    private static int _trailingZeroBits(BigInt x) {
+        int[] mag = x._mag;
+        int i = 0;
+        while (i < mag.Length && mag[i] == 0) {
+            i = i + 1;
+        }
+        if (i >= mag.Length) return 0;
+        return i * 31 + BitOperations.TrailingZeroCount((uint)mag[i]);
     }
 
     // ── 模运算与数论 ───────────────────────────────────────────────────
@@ -812,47 +818,24 @@ public class BigInt {
     /// BPSW primality（强 MR 基 2 + 强 Lucas）。见 BigIntBpsw。
     public bool IsBpswPrime() { return BigIntBpsw.IsBpswPrime(this); }
 
-
-
-
-
-
-
     /// `|this|` 与 `|other|` 的最大公约数，结果非负（`gcd(0,0)==0`，`gcd(a,0)==|a|`）。
     ///
-    /// 用 Stein 二进制 GCD：每步是移位 + 比较 + 减法，而非完整 divmod，对加密规模
-    /// 操作数约快 3-5×（BigInt.Divide 是 O(n*m)，ShiftRight 是 O(n)，Subtract 是 O(max(n,m))）。
-    ///
-    /// 迭代形式（无递归）：
-    ///   1. 提出公共因子 2：两者同偶时 `a, b ← a/2, b/2`，记移位次数 k，最后乘回 2^k。
-    ///   2. 剥掉 a 剩余因子 2 直到 a 为奇。
-    ///   3. 主循环：b 剥 2 到奇，保证 `a ≤ b`，令 `b ← b - a`（奇-奇=偶，下一轮至少再剥一个 2），直到 `b == 0`。
-    ///   4. 返回 `a << k`。
+    /// 用 Stein 二进制 GCD：每步用 `BitOperations.TrailingZeroCount` 一次剥离全部尾随因子 2。
     public BigInt Gcd(BigInt other) {
         BigInt a = this.Abs();
         BigInt b = other.Abs();
         if (a.IsZero()) return b;
         if (b.IsZero()) return a;
 
-        // Step 1: factor out shared 2s.
-        int k = 0;
-        while (!a.TestBit(0) && !b.TestBit(0)) {
-            a = a.ShiftRight(1);
-            b = b.ShiftRight(1);
-            k = k + 1;
-        }
-        // Step 2: make `a` odd.
-        while (!a.TestBit(0)) {
-            a = a.ShiftRight(1);
-        }
-        // Step 3: main loop — invariant `a` odd.
+        int za = BigInt._trailingZeroBits(a);
+        int zb = BigInt._trailingZeroBits(b);
+        int k = za < zb ? za : zb;
+        if (za > 0) a = a.ShiftRight(za);
+        if (zb > 0) b = b.ShiftRight(zb);
+
         while (!b.IsZero()) {
-            while (!b.TestBit(0)) {
-                b = b.ShiftRight(1);
-            }
-            // Both a and b are now odd. Order them so a ≤ b, then
-            // b ← b - a. Resulting b is even (odd - odd) so the next
-            // iteration's inner loop reduces it.
+            int tz = BigInt._trailingZeroBits(b);
+            if (tz > 0) b = b.ShiftRight(tz);
             if (a.CompareTo(b) > 0) {
                 BigInt tmp = a;
                 a = b;
@@ -860,7 +843,6 @@ public class BigInt {
             }
             b = b.Subtract(a);
         }
-        // Step 4: re-multiply by 2^k.
         if (k == 0) return a;
         return a.ShiftLeft(k);
     }

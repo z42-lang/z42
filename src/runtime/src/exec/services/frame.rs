@@ -4,8 +4,8 @@ use core::ffi::c_void;
 use std::sync::atomic::Ordering;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
-use z42_rs::engine::services::{AbiRegBuffer, FrameService};
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
+use z42_rs::engine::services::{AbiCaptureSuspendReq, AbiRegBuffer, FrameService};
 
 use crate::exec::frames::VmFrame;
 use crate::exec::ops::object::OpError;
@@ -368,27 +368,33 @@ unsafe extern "C" fn locate_error(
     ctx.exec().set_exception(Value::Str(fatal.to_string().into()));
 }
 
-#[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn capture_suspend(
     thread: ThreadHandle,
     func: FuncHandle,
-    block: u32,
-    instr: u32,
-    dst: u32,
-    is_await_task: u8,
-    args_ptr: *const u32,
-    args_len: usize,
-    regs_ptr: *const AbiValue,
-    regs_len: usize,
-    mta: AbiOpaqueSpan,
-    refs: *const z42_abi::types::AbiRefWriteback,
-    refs_len: usize,
+    req: *const AbiCaptureSuspendReq,
 ) -> ComponentStatus {
     #[cfg(feature = "interp")]
     {
         let Some(ctx) = (unsafe { vm_ref(thread) }) else {
             return ComponentStatus::INVALID_ARGUMENT;
         };
+        let Some(req) = (unsafe { req.as_ref() }) else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        let AbiCaptureSuspendReq {
+            block,
+            instr,
+            dst,
+            is_await_task,
+            _pad: _,
+            args_ptr,
+            args_len,
+            regs_ptr,
+            regs_len,
+            mta,
+            refs,
+            refs_len,
+        } = *req;
         let func = if let Some(f) = unsafe { func.cast::<Function>().as_ref() } {
             f
         } else if let Some((func_ptr, _)) = ctx.exec().top_vm_frame_site() {
@@ -458,7 +464,7 @@ unsafe extern "C" fn capture_suspend(
     }
     #[cfg(not(feature = "interp"))]
     {
-        let _ = (thread, func, block, instr, dst, is_await_task, args_ptr, args_len, regs_ptr, regs_len, mta, refs, refs_len);
+        let _ = (thread, func, req);
         ComponentStatus::UNAVAILABLE
     }
 }

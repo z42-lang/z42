@@ -1,0 +1,152 @@
+namespace Z42.Package;
+
+using Std.Collections;
+using Std.IO;
+using Z42.Project;
+using Z42.Binary;
+
+/// Resolution is offline. Dependency names never become cache paths.
+public sealed class PackageRestore {
+    public string Name = "";
+    public List<PackageFile> Files = new List<PackageFile>();
+    private string _stage;
+    private PackageTarget _target;
+    private Dictionary<string, string> _chosen = new Dictionary<string, string>();
+    private Dictionary<string, string> _libs = new Dictionary<string, string>();
+    private Dictionary<string, string> _index = new Dictionary<string, string>();
+    private List<string> _pending = new List<string>();
+    private bool _indexed;
+    private HashSet<string> _provided = new HashSet<string>();
+    private Dictionary<string, string> _required = new Dictionary<string, string>();
+    public List<string> Warnings = new List<string>();
+
+    public PackageRestore(string stage, PackageTarget target) {
+        this._stage = stage;
+        this._target = target;
+    }
+
+    public void Resolve(string digest, string sdkLibs) {
+        var root = PackageCache.Open(digest);
+        this.Name = root.Manifest.Name;
+        this._visit(digest.ToLower(), root, this.Name);
+        // Register every sibling library before looking outside its archive.
+        for (int i = 0; i < this._pending.Count; i++) {
+            string file = this._pending[i];
+            if (this._provided.Contains(file) || File.Exists(Path.Join(sdkLibs, file))) { continue; }
+            if (!this._indexed) { this._indexCache(); }
+            string chain = this._required[file] + " -> " + file;
+            if (!this._index.ContainsKey(file)) { throw new Exception("missing managed dependency: " + chain); }
+            string id = this._index[file];
+            if (id == "") { throw new Exception("ambiguous cached dependency: " + chain); }
+            var archive = PackageCache.Open(id);
+            this._visit(id, archive, this._required[file] + " -> " + archive.Manifest.Name);
+        }
+    }
+
+    private void _indexCache() {
+        foreach (var id in PackageCache.Ids()) {
+            try {
+                var archive = PackageCache.Open(id);
+                foreach (var file in archive.Libraries) {
+                    if (this._index.ContainsKey(file) && this._index[file] != id) { this._index[file] = ""; }
+                    else { this._index[file] = id; }
+                }
+            } catch (Exception e) { this.Warnings.Add("skipping cached package " + id + ": " + e.Message); }
+        }
+        this._indexed = true;
+    }
+
+    private void _visit(string id, PackageArchive archive, string chain) {
+        var m = archive.Manifest;
+        if (this._chosen.ContainsKey(m.Name)) {
+            if (this._chosen[m.Name] != id) { throw new Exception("conflicting package versions: " + m.Name); }
+            return;
+        }
+        this._chosen[m.Name] = id;
+        string dir = Path.Join(this._stage, id);
+        archive.Extract(dir);
+        foreach (var file in m.Managed) {
+            if (file.EndsWith(".zbin")) { this._library(dir, file, m, chain); }
+        }
+        if (this._target == null) { return; }
+        var native = this._target.Select(m);
+        if (native != null) {
+            foreach (var file in native.Files) { this._add(dir, file, "native", ""); }
+        }
+        foreach (var group in m.Resources) { this._resources(dir, group); }
+    }
+
+    // Resolve by logical identity, even when the publisher renamed binaries or symbols.
+    private void _library(string dir, string path, DistributionManifest m, string chain) {
+        string source = Path.Join(dir, path);
+        var info = ZpkgReader.Open(File.ReadAllBytes(source), source);
+        if (info == null || info.IsExe || Path.GetFileName(info.Name) != info.Name) {
+            throw new Exception("expected a managed library: " + path);
+        }
+        string key = info.Name.ToLower();
+        if (this._libs.ContainsKey(key)) {
+            if (this._libs[key] == source) { return; }
+            throw new Exception("conflicting managed library: " + info.Name);
+        }
+        this._libs[key] = source;
+        string library = info.Name + ".zbin";
+        this._provided.Add(library);
+        foreach (var file in ZpkgReader.ReadDependencies(info)) {
+            PackageArchive.CheckPath(file);
+            if (file.Contains("/") || !file.EndsWith(".zbin")) { throw new Exception("invalid managed dependency: " + file); }
+            if (!this._required.ContainsKey(file)) {
+                this._required[file] = chain + " -> " + library;
+                this._pending.Add(file);
+            }
+        }
+        this.Files.Add(new PackageFile(source, library, "managed", ""));
+        if (!info.Packed) {
+            foreach (var rel in ZpkgReader.ReadIndexedZbcRels(info)) {
+                string member = Path.Join(Path.GetDirectoryName(source), rel);
+                this.Files.Add(new PackageFile(member, rel, "managed", ""));
+            }
+        }
+        foreach (var file in m.Managed) {
+            if (!file.EndsWith(".zsym")) { continue; }
+            string symbol = Path.Join(dir, file);
+            if (PackageArchive.SymbolsMatch(info, File.ReadAllBytes(symbol))) {
+                this.Files.Add(new PackageFile(symbol, info.Name + ".zsym", "managed", ""));
+            }
+        }
+    }
+
+    private void _resources(string dir, DistributionResource group) {
+        string name = group.Name;
+        if (name == "." || name.EndsWith(".") || name.Contains("/") || name.Contains("\\") || name.Trim() != name) {
+            throw new Exception("invalid resource group: " + name);
+        }
+        foreach (string p in group.Paths) {
+            if (!p.EndsWith("/")) { this._add(dir, p, "resource", name); continue; }
+            string root = Path.Join(dir, p);
+            string prefix = p == "resources/" + name + "/" ? "" : p;
+            foreach (string sub in Directory.EnumerateRecursive(root)) {
+                if (!Directory.Exists(Path.Join(root, sub))) {
+                    this.Files.Add(new PackageFile(Path.Join(root, sub), prefix + sub.Replace("\\", "/"), "resource", name));
+                }
+            }
+        }
+    }
+
+    private void _add(string dir, string path, string kind, string group) {
+        this.Files.Add(new PackageFile(Path.Join(dir, path), path, kind, group));
+    }
+}
+
+public sealed class PackageFile {
+    public string Source;
+    public string Path;
+    public string Kind;
+    public string Group;
+
+    internal PackageFile(string source, string path, string kind, string group) {
+        this.Source = source;
+        this.Path = path;
+        this.Kind = kind;
+        this.Group = group;
+    }
+}

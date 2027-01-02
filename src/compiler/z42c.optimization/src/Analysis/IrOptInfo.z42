@@ -2,13 +2,13 @@
 // 引入 change：optimization-pipeline（编译期 IR 优化，interp-first）。
 //
 // 设计（见 docs/internals/src/runtime/optimization-pipeline.md）：
-//   - pass 放 compiler 源码（非 stdlib z42.package）；**读/写寄存器枚举走 z42.package 的统一操作数接口**
+//   - pass 放 compiler 源码（非 stdlib z42.binary）；**读/写寄存器枚举走 z42.binary 的统一操作数接口**
 //     （unify-ir-operand-access：`IrInstr.DefReg / ReadCount / ReadAt / SetReadAt`、
 //     `IrTerminator.ReadReg / SetReadReg`）——每条指令自己回答操作数，本文件不再逐 opcode 镜像
 //     ZbcWriter 的枚举；新增指令实现接口即自动被 DCE / copy-prop / CSE 正确计入（漏枚举的
 //     miscompile 类别性消除）。
 //   - 可删性同样是指令自己回答：`IrInstr.IsPure()`（白名单，未覆写的指令一律当有副作用保留；
-//     判据见 z42.package IrInstr.z42 文件头）。
+//     判据见 z42.binary IrInstr.z42 文件头）。
 //   - 留在本文件的是**优化策略**：CseKey 值编号、TryConstFold 折叠规则。
 namespace Z42.Optimization;
 
@@ -201,7 +201,8 @@ public sealed class IrOptInfo {
             CallInstr c = ins as CallInstr;
             if (Opt.Has(optSet, Opt.PureCall) && pureTable != null && pureTable.IsPure(c.Func)
                 && IrOptInfo._dstOk(c.Dst, defs, paramCount) && IrOptInfo._argsStable(c.Args, c.ArgCount, defs, paramCount)) {
-                return "call|" + c.Func + IrOptInfo._argIds(c.Args, c.ArgCount);
+                return "call|" + c.Func + IrOptInfo._typeArgsKey(c.MethodTypeArgs, c.MethodTypeArgCount)
+                    + "|t" + c.Dst.Type.ToString() + IrOptInfo._argIds(c.Args, c.ArgCount);
             }
             return null;
         }
@@ -292,6 +293,16 @@ public sealed class IrOptInfo {
         int i = 0;
         while (i < argCount) { s = s + "|" + args[i].Id.ToString(); i = i + 1; }
         return s;
+    }
+    private static string _typeArgsKey(string[] mta, int count) {
+        if (count <= 0 || mta == null) { return ""; }
+        string s = "<";
+        for (int i = 0; i < count; i++) {
+            if (i > 0) { s = s + ","; }
+            string a = mta[i] != null ? mta[i] : "";
+            s = s + a.Length.ToString() + ":" + a;
+        }
+        return s + ">";
     }
 
     // 写计数：counts[DstId] += 1（copy-prop 需 defs[t]==1 判 t 单赋值）。

@@ -2,7 +2,7 @@ namespace HostIncrementalTests;
 
 using Std.Harness;
 using Std.IO;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Project;
 using Z42.Pipeline;
 
@@ -25,16 +25,16 @@ void _writeCarrier(string dir, string name, string[] files) {
         z.Carried = new CarriedPlugin[] { new CarriedPlugin("missing.leaf.lint", "1.0.0") };
         z.CarriedCount = 1;
     }
-    File.WriteAllBytes(Path.Join(dir, name + ".zpkg"), ZpkgWriter.WritePacked(z, false).ToBytes());
+    File.WriteAllBytes(Path.Join(dir, name + ".zbin"), ZpkgWriter.WritePacked(z, false).ToBytes());
 }
 
 [Test]
 void declared_dependencies_remain_strict_past_queue_boundaries() {
     var o = _options("carry", "int N(){ return 1; }");
     try {
-        _writeCarrier(o.ProjectDir, "root", new string[] { "left.zpkg", "right.zpkg" });
-        _writeCarrier(o.ProjectDir, "left", new string[] { "root.zpkg", "leaf.zpkg" });
-        _writeCarrier(o.ProjectDir, "right", new string[] { "leaf.zpkg" });
+        _writeCarrier(o.ProjectDir, "root", new string[] { "left.zbin", "right.zbin" });
+        _writeCarrier(o.ProjectDir, "left", new string[] { "root.zbin", "leaf.zbin" });
+        _writeCarrier(o.ProjectDir, "right", new string[] { "leaf.zbin" });
         _writeCarrier(o.ProjectDir, "leaf", new string[0]);
         var pm = o.Manifest;
         pm.Deps = new DepEntry[193];
@@ -69,6 +69,6 @@ void runtime_dependencies_exclude_routed_plugins_and_extend_sdk_once() {
         var deps = RuntimeDependencies.Resolve(o.Manifest, dirs, 1, new string[] { "tool" }, sdk, rep);
         Assert.Equal("normal,extra", String.Join(",", deps));
         Assert.True(RuntimeDependencies.Resolve(o.Manifest, dirs, 1, null, sdk, rep) == null);
-        Assert.True(rep.ErrorsText().Contains("tool.zpkg"));
+        Assert.True(rep.ErrorsText().Contains("tool.zbin"));
     } finally { Directory.Delete(o.ProjectDir, true); }
 }

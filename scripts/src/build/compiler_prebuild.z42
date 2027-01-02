@@ -67,7 +67,7 @@ void _bootstrapNameOnlyDeps(TomlValue root, string compileLibs) {
     foreach (var name in deps.Keys()) {
         TomlValue entry = deps.Get(name);
         if (!entry.IsTable() || !entry.ContainsKey("path")) { continue; }
-        if (!File.Exists(Path.Join(compileLibs, name + ".zpkg"))) {
+        if (!File.Exists(Path.Join(compileLibs, name + ".zbin"))) {
             throw new Exception("bootstrap prerequisite was not prebuilt: " + name);
         }
         TomlValue named = TomlValue.OfTable();

@@ -49,7 +49,7 @@ public sealed class IrLoopAllocReuse {
             if (isHeader[h]) {
                 bool[] inLoop = IrLoopUtil.LoopBody(cfg, h);
                 int ph = IrLoopUtil.CleanPreheader(f, cfg, h, inLoop);
-                if (ph >= 0) { IrLoopAllocReuse._processLoop(m, f, inLoop, ph, defs, constText, rc, noSuspend); }
+                if (ph >= 0) { IrLoopAllocReuse._processLoop(m, f, cfg, inLoop, ph, defs, constText, rc, noSuspend); }
             }
             h = h + 1;
         }
@@ -84,7 +84,7 @@ public sealed class IrLoopAllocReuse {
     }
 
     // 处理一个「自然循环 + 干净 pre-header」：判资格 → 变换。
-    private static void _processLoop(IrModule m, IrFunction f, bool[] inLoop, int ph,
+    private static void _processLoop(IrModule m, IrFunction f, LoopCfg cfg, bool[] inLoop, int ph,
                                      int[] defs, string[] constText, int rc, NoSuspendTable noSuspend) {
         if (IrSuspendLiveness.LoopHasSuspend(f, inLoop, noSuspend, null)) { return; }
         int n = f.BlockCount;
@@ -107,6 +107,13 @@ public sealed class IrLoopAllocReuse {
                 } else if (ins is ArrayNewInstr
                     && LoopReuseSafety.CanReuseArray(f, ins as ArrayNewInstr, inLoop, b, ii, defInLoop, defs, constText, rc)) {
                     hoist = IrLoopAllocReuse._push(hoist, hc, ins); hc = hc + 1;
+                    changed = true;
+                } else if (ins is ArrayNewInstr
+                    && LoopReuseSafety.CanReuseArrayWithZero(f, cfg, ins as ArrayNewInstr, inLoop, b, ii, defInLoop, defs, constText, rc)) {
+                    ArrayNewInstr za = ins as ArrayNewInstr;
+                    za.StackAlloc = false;
+                    hoist = IrLoopAllocReuse._push(hoist, hc, za); hc = hc + 1;
+                    nw = IrLoopAllocReuse._push(nw, j, IrLoopAllocReuse._arrayZeroBuiltin(f, za)); j = j + 1;
                     changed = true;
                 } else if (ins is ArrayNewLitInstr && LoopReuseSafety.CanReuseArrayLit(f, ins as ArrayNewLitInstr, defs, rc)) {
                     ArrayNewLitInstr lit = ins as ArrayNewLitInstr;
@@ -132,6 +139,21 @@ public sealed class IrLoopAllocReuse {
             phb.Instrs = merged;
             phb.InstrCount = phb.InstrCount + hc;
         }
+    }
+
+    private static IrInstr _arrayZeroBuiltin(IrFunction f, ArrayNewInstr a) {
+        f.MaxReg = f.MaxReg + 1;
+        int id = f.MaxReg;
+        if (f.RegTypeCount > 0 && id >= f.RegTypeCount) {
+            int[] nrt = new int[id + 1];
+            for (int i = 0; i < f.RegTypeCount; i++) { nrt[i] = f.RegTypes[i]; }
+            nrt[id] = IrType.Void;
+            f.RegTypes = nrt;
+            f.RegTypeCount = id + 1;
+        }
+        BuiltinInstr z = new BuiltinInstr(new TypedReg(id, IrType.Void), "__array_zero", new TypedReg[] { a.Dst }, 1);
+        z.LineRef = a.LineRef;
+        return z;
     }
 
     private static TypedReg _allocTempI32(IrFunction f) {

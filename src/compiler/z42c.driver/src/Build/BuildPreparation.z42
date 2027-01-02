@@ -106,10 +106,10 @@ BuildProbe _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispS
     bool incrOff = noIncremental || !pm.Build.Incremental;
     if ((outputDirOverride.Length == 0 || cacheDirOverride.Length > 0) && !incrOff) {
         string probeCache = effCacheDir;
-        string lastZpkg = Path.Join(distDir, pm.Project.Name + ".zpkg");
+        string lastZpkg = Path.Join(distDir, pm.Project.Name + ".zbin");
         // preserved 跳过要求 dist 主文件的 pack 模式与本次决议一致（packed↔indexed 切换
         // 时布局必须重投影，不能拿旧模式的 dist 当"未变"——add-indexed-zpkg-min-patch）。
-        // 多目标（ExeCount>0）不走 preserved：其产物是 dist/<exe>.zpkg（非 <Name>.zpkg），
+        // 多目标（ExeCount>0）不走 preserved：其产物是 dist/<exe>.zbin（非 <Name>.zbin），
         // 增量 preserved 尚未建模多产物（unify-run-modes P3）。
         // fix-incr-allcached-cache-drop：这三个条件必须**在 probe 之前**就算好并交给 Prepare——
         // 它据此决定「全命中」时是走廉价早退（调用方马上要 preserved，不需要 IrModule），还是照常

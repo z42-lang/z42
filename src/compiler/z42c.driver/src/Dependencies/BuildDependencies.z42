@@ -85,7 +85,7 @@ LibsDomainOut _resolveLibsDomain(ProjectManifest pm, string tomlPath, string pro
 }
 
 // vendored zpkg 引用目录并入解析域（`_resolveLibsDomain` 的内层）。null = 失败（诊断已打印）。
-// `path` 指向 `.zpkg` 文件 ⇒ 不代建，把它**所在目录**并入解析域（helper 在 ExeDeps.z42）。
+// `path` 指向 `.zbin` 文件 ⇒ 不代建，把它**所在目录**并入解析域（helper 在 ExeDeps.z42）。
 // 放在 path 闭包之后、编译器域解析域之前：vendored 产物优先级与 path 闭包同级，都排在
 // 框架（Z42_LIBS）之前——「我显式指定的那一份」应当压过「碰巧同名的框架包」。
 DirsOut _appendZpkgRefDirs(ProjectManifest pm, string projectDir, string[] libsDirs, int libsDirsN) {

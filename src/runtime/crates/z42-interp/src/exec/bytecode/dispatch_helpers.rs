@@ -11,6 +11,53 @@ pub(super) unsafe fn write_int_wrapped(regs: *mut AbiValue, dst: u16, wrap_i32: 
     value
 }
 
+#[inline(always)]
+pub(super) fn eval_bin_i64_noncmp(kind: BinKind, x: i64, y: i64) -> Option<i64> {
+    match kind {
+        BinKind::BitAnd => Some(x & y),
+        BinKind::BitOr => Some(x | y),
+        BinKind::BitXor => Some(x ^ y),
+        BinKind::Shl => Some(shift_left(x, y)),
+        BinKind::Shr => Some(shift_right(x, y, false)),
+        BinKind::ShrU => Some(shift_right(x, y, true)),
+        BinKind::Rotl32 => Some(i64::from((x as u32).rotate_left((y as u32) & 31))),
+        BinKind::Rotl64 => Some((x as u64).rotate_left((y as u32) & 63) as i64),
+        BinKind::Rotr32 => Some(i64::from((x as u32).rotate_right((y as u32) & 31))),
+        BinKind::Rotr64 => Some((x as u64).rotate_right((y as u32) & 63) as i64),
+        BinKind::Umulh => Some((((x as u64 as u128) * (y as u64 as u128)) >> 64) as u64 as i64),
+        BinKind::Smulh => Some((((x as i128) * (y as i128)) >> 64) as i64),
+        BinKind::BigMulI32 => Some(i64::from(x as i32) * i64::from(y as i32)),
+        _ if y == 0 => None,
+        BinKind::Div => Some(int_div(x, y)),
+        BinKind::DivU => Some(uint_div(x, y)),
+        BinKind::Rem => Some(int_rem(x, y)),
+        BinKind::RemU => Some(uint_rem(x, y)),
+        _ => None,
+    }
+}
+
+#[inline(always)]
+pub(super) fn eval_unary_i64(kind: UnaryKind, x: i64) -> Option<i64> {
+    Some(match kind {
+        UnaryKind::Neg => x.wrapping_neg(),
+        UnaryKind::BitNot => !x,
+        UnaryKind::Lzcnt32 => i64::from((x as u32).leading_zeros()),
+        UnaryKind::Lzcnt64 => i64::from((x as u64).leading_zeros()),
+        UnaryKind::Tzcnt32 => i64::from((x as u32).trailing_zeros()),
+        UnaryKind::Tzcnt64 => i64::from((x as u64).trailing_zeros()),
+        UnaryKind::Popcnt32 => i64::from((x as u32).count_ones()),
+        UnaryKind::Popcnt64 => i64::from((x as u64).count_ones()),
+        UnaryKind::Bswap8s => i64::from(x as i8),
+        UnaryKind::Bswap8u => i64::from(x as u8),
+        UnaryKind::Bswap16s => i64::from((x as i16).swap_bytes()),
+        UnaryKind::Bswap16u => i64::from((x as u16).swap_bytes()),
+        UnaryKind::Bswap32s => i64::from((x as i32).swap_bytes()),
+        UnaryKind::Bswap32u => i64::from((x as u32).swap_bytes()),
+        UnaryKind::Bswap64 => (x as u64).swap_bytes() as i64,
+        UnaryKind::Not => return None,
+    })
+}
+
 pub(super) const COLD_RETURN: usize = usize::MAX;
 
 #[inline(always)]

@@ -12,7 +12,7 @@ namespace Z42cPipelineDepScanCacheTests;
 
 using Std.IO;
 using Z42.Pipeline;
-using Z42.Package;   // ZpkgWriter / ZpkgReader / ZpkgInfo / ExportedModule（converge：类型都在此 ns）
+using Z42.Binary;   // ZpkgWriter / ZpkgReader / ZpkgInfo / ExportedModule（converge：类型都在此 ns）
 using Z42.IR;
 using Std.Harness;
 
@@ -32,7 +32,7 @@ byte[] _header(int major, int minor, int pad) {
 [Test]
 void test_overwritten_zpkg_is_reopened_not_served_from_cache() {
     string dir = File.CreateTempDir("depscan-guard");
-    string p = Path.Join(dir, "stale.zpkg");
+    string p = Path.Join(dir, "stale.zbin");
 
     // ① 旧 minor：strict-pin 拒读 ⇒ Z == null，且这个 null 被缓存下来。
     File.WriteAllBytes(p, _header(ZpkgWriter.Major, ZpkgWriter.Minor - 1, 0));
@@ -52,7 +52,7 @@ void test_overwritten_zpkg_is_reopened_not_served_from_cache() {
 [Test]
 void test_untouched_zpkg_still_hits_the_cache() {
     string dir = File.CreateTempDir("depscan-guard");
-    string p = Path.Join(dir, "steady.zpkg");
+    string p = Path.Join(dir, "steady.zbin");
     File.WriteAllBytes(p, _header(ZpkgWriter.Major, ZpkgWriter.Minor, 0));
 
     CachedZpkg a = DepScanCache.Get(p);
@@ -69,7 +69,7 @@ void test_untouched_zpkg_still_hits_the_cache() {
 void test_timestamp_change_alone_discards_decoded_metadata() {
     string dir = File.CreateTempDir("depscan-mtime");
     try {
-        string path = Path.Join(dir, "steady-size.zpkg");
+        string path = Path.Join(dir, "steady-size.zbin");
         File.WriteAllBytes(path, _header(ZpkgWriter.Major, ZpkgWriter.Minor, 0));
         CachedZpkg old = DepScanCache.Get(path);
         old.Tsig = new ExportedModule[0];
@@ -84,7 +84,7 @@ void test_timestamp_change_alone_discards_decoded_metadata() {
 [Test]
 void test_deleted_dependency_does_not_return_cached_types() {
     string dir = File.CreateTempDir("depscan-delete");
-    string path = Path.Join(dir, "gone.zpkg");
+    string path = Path.Join(dir, "gone.zbin");
     File.WriteAllBytes(path, _header(ZpkgWriter.Major, ZpkgWriter.Minor, 0));
     CachedZpkg cached = DepScanCache.Get(path);
     cached.Identity = "obsolete";
@@ -107,7 +107,7 @@ void test_deleted_dependency_does_not_return_cached_types() {
 [Test]
 void test_directory_replacing_dependency_is_not_a_cache_hit() {
     string dir = File.CreateTempDir("depscan-directory");
-    string path = Path.Join(dir, "replaced.zpkg");
+    string path = Path.Join(dir, "replaced.zbin");
     File.WriteAllBytes(path, _header(ZpkgWriter.Major, ZpkgWriter.Minor, 0));
     DepScanCache.Get(path);
     File.Delete(path);
@@ -122,9 +122,9 @@ void test_directory_replacing_dependency_is_not_a_cache_hit() {
 void test_packed_writer_evicts_all_lexical_paths_for_same_size_output() {
     string dir = File.CreateTempDir("depscan-rewrite");
     try {
-        string output = Path.Join(dir, "out.zpkg");
-        string other = Path.Join(dir, "other.zpkg");
-        string alias = Path.Join(dir, "./out.zpkg");
+        string output = Path.Join(dir, "out.zbin");
+        string other = Path.Join(dir, "other.zbin");
+        string alias = Path.Join(dir, "./out.zbin");
         byte[] bytes = _header(ZpkgWriter.Major, ZpkgWriter.Minor, 0);
         File.WriteAllBytes(output, _header(ZpkgWriter.Major, ZpkgWriter.Minor - 1, 0));
         File.WriteAllBytes(other, bytes);
@@ -149,10 +149,10 @@ void test_output_suffix_filter_preserves_unrelated_names_and_evicts_normalized_a
     try {
         string child = Path.Join(dir, "sub");
         Directory.Create(child);
-        string output = Path.Join(dir, "包.zpkg");
-        string alias = Path.Join(child, "../包.zpkg");
-        string other = Path.Join(child, "包.zpkg");
-        string suffix = Path.Join(dir, "另一个包.zpkg");
+        string output = Path.Join(dir, "包.zbin");
+        string alias = Path.Join(child, "../包.zbin");
+        string other = Path.Join(child, "包.zbin");
+        string suffix = Path.Join(dir, "另一个包.zbin");
         byte[] bytes = _header(ZpkgWriter.Major, ZpkgWriter.Minor, 0);
         File.WriteAllBytes(output, bytes);
         File.WriteAllBytes(other, bytes);
@@ -161,7 +161,7 @@ void test_output_suffix_filter_preserves_unrelated_names_and_evicts_normalized_a
         CachedZpkg second = DepScanCache.Get(alias);
         CachedZpkg keep = DepScanCache.Get(other);
         CachedZpkg longer = DepScanCache.Get(suffix);
-        DepScanCache.InvalidateOutput(Path.Join(dir, "app.zpkg"));
+        DepScanCache.InvalidateOutput(Path.Join(dir, "app.zbin"));
         Assert.True(DepScanCache.Get(output) == first);
         DepScanCache.InvalidateOutput(output);
         Assert.True(DepScanCache.Get(output) != first);

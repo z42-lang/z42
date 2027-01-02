@@ -1,8 +1,8 @@
 namespace Std;
 using Std.Buffers;
 
-/// 内置 `sbyte` 类型（8 位有符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
-public struct SByte : IComparable, IEquatable, INumber {
+/// 内置 `sbyte` 类型（8 位有符号整数）的包装结构体，实现 IComparable / IEquatable / IBinaryInteger。
+public struct SByte : IComparable, IEquatable, IBinaryInteger {
     /// 最大值：127。
     public static sbyte MaxValue = 127;
     /// 最小值：-128。
@@ -32,15 +32,31 @@ public struct SByte : IComparable, IEquatable, INumber {
     }
 
     /// 加法。
-    public static sbyte op_Add(sbyte a, sbyte b)      { return (sbyte)(a + b); }
+    public static sbyte op_Add(sbyte a, sbyte b)           { return (sbyte)(a + b); }
     /// 减法。
-    public static sbyte op_Subtract(sbyte a, sbyte b) { return (sbyte)(a - b); }
+    public static sbyte op_Subtract(sbyte a, sbyte b)      { return (sbyte)(a - b); }
     /// 乘法。
-    public static sbyte op_Multiply(sbyte a, sbyte b) { return (sbyte)(a * b); }
+    public static sbyte op_Multiply(sbyte a, sbyte b)      { return (sbyte)(a * b); }
     /// 除法。
-    public static sbyte op_Divide(sbyte a, sbyte b)   { return (sbyte)(a / b); }
+    public static sbyte op_Divide(sbyte a, sbyte b)        { return (sbyte)(a / b); }
     /// 取模。
-    public static sbyte op_Modulo(sbyte a, sbyte b)   { return (sbyte)(a % b); }
+    public static sbyte op_Modulo(sbyte a, sbyte b)        { return (sbyte)(a % b); }
+    /// 加法单位元（0）。
+    public static sbyte Zero()                             { return (sbyte)0; }
+    /// 乘法单位元（1）。
+    public static sbyte One()                              { return (sbyte)1; }
+    /// 按位与。
+    public static sbyte op_BitwiseAnd(sbyte a, sbyte b)    { return (sbyte)(a & b); }
+    /// 按位或。
+    public static sbyte op_BitwiseOr(sbyte a, sbyte b)     { return (sbyte)(a | b); }
+    /// 按位异或。
+    public static sbyte op_ExclusiveOr(sbyte a, sbyte b)   { return (sbyte)(a ^ b); }
+    /// 按位取反。
+    public static sbyte op_OnesComplement(sbyte a)         { return (sbyte)(~a); }
+    /// 左移。
+    public static sbyte op_LeftShift(sbyte a, int shift)   { return (sbyte)(a << shift); }
+    /// 右移。
+    public static sbyte op_RightShift(sbyte a, int shift)  { return (sbyte)(a >> shift); }
 
     /// 将只读字符视图解析为 SByte，解析失败时抛出异常。
     public static sbyte ParseSpan(ReadOnlySpan<char> s) {

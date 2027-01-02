@@ -24,7 +24,7 @@ use super::services::ServiceBundle;
 
 const SLOT_UNTRIED: u8 = 0;
 const SLOT_REJECTED: u8 = 1;
-const DEFAULT_TIER2_MULTIPLIER: u32 = 32;
+const DEFAULT_TIER2_MULTIPLIER: u32 = 48;
 
 pub(crate) struct JitSlot {
     pub(super) entry: OnceLock<FnEntry>,
@@ -658,7 +658,7 @@ impl JitRuntime {
             state.frame_id,
             state.method_type_args,
             |osr_frame| unsafe {
-                enter_compiled(&self.services, ctx, entry.code_ptr(), entry.func, osr_frame, false)
+                enter_compiled(&self.services, self.module, ctx, entry.code_ptr(), entry.func, osr_frame, false)
             },
         );
         *out_outcome = unsafe { outcome.into_abi_outcome(&self.services, ctx) };

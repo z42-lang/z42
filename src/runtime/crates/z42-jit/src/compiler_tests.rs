@@ -51,7 +51,7 @@ fn guarded_key_loop_compiles_both_direct_and_virtual_probes() {
         args: AbiU32Span { ptr: args.as_ptr(), len: 2 },
         mta: AbiOpaqueSpan::EMPTY, token_ptr: core::ptr::null(),
         direct_reader: IrDirectFieldReader::NONE, method_id: 0, linear_offset: 0,
-        has_forwarded_mta: 0, str_intrinsic: IrStrIntrinsic::None, _pad: [0; 6],
+        has_forwarded_mta: 0, str_intrinsic: IrStrIntrinsic::None, guarded_exclude: 0, _pad: [0; 5],
     };
     let ic = AtomicU64::new(0);
     let vcall = IrVCallSite {

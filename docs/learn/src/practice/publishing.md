@@ -1,6 +1,6 @@
 # 发布到别人的机器上
 
-`z42 run` 在开发机器上运行工程。`z42 publish` 把工程打成可交付的应用目录。先做一次桌面发布，再看如何随应用一起提供运行时。
+`z42 run` 在开发机器上运行工程。本章对可执行工程使用 `z42 publish`，先做一次桌面发布，再看如何随应用一起提供运行时。要发布供其他工程引用的 `.zbin`，见[发布和使用类库](packages.md)。
 
 `z42 export` 生成可编辑的宿主工程。`z42 publish` 生成桌面应用目录、移动平台安装包或归档、静态网站。
 
@@ -51,7 +51,7 @@ z42 workload install desktop --version nightly
 z42 publish --output publish
 ```
 
-把整个 `publish/` 目录交给使用者。目录中包含可执行文件、`greet.zpkg` 和应用需要的其他文件。目标 RID 默认与当前机器一致，运行它的机器需要配套 SDK 提供的 `z42vm` 和标准库。
+把整个 `publish/` 目录交给使用者。目录中包含可执行文件、`greet.zbin` 和应用需要的其他文件。目标 RID 默认与当前机器一致，运行它的机器需要配套 SDK 提供的 `z42vm` 和标准库。
 
 在 macOS 或 Linux 上运行 `./publish/greet`，在 Windows PowerShell 里运行 `.\publish\greet.exe`。这个示例输出「你好，世界！」。
 

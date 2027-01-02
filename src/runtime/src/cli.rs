@@ -38,7 +38,7 @@ struct Cli {
     output: Option<PathBuf>,
     target: Option<String>,
     emit: Option<crate::host::AotEmitKind>,
-    /// 要执行的字节码：`.zbc`（单文件）或 `.zpkg`（工程包）。自省命令下可省。
+    /// 要执行的字节码：`.zbc`（单文件）或 `.zbin`（工程包）。自省命令下可省。
     file: Option<String>,
     /// 入口函数名，覆盖 zpkg 里烤好的 `Entry`。
     entry: Option<String>,
@@ -88,8 +88,8 @@ impl Cli {
 Usage: z42vm [OPTIONS] [FILE] [ENTRY] [-- <ARGS>...]\n\
 \n\
 Arguments:\n\
-  [FILE]        要执行或离线编译的字节码：`.zbc`（单文件）或 `.zpkg`（工程包）；自省命令下可省\n\
-  [ENTRY]       入口函数名，覆盖 zpkg 里烤好的 `Entry`\n\
+  [FILE]        要执行或离线编译的字节码：`.zbc`（单文件）或 `.zbin`（工程包）；自省命令下可省\n\
+  [ENTRY]       入口函数名，覆盖 zbin 里烤好的 `Entry`\n\
   [ARGS]...     传给被运行程序的参数（`--` 之后的一切）\n\
 \n\
 执行:\n\
@@ -97,7 +97,7 @@ Arguments:\n\
 {debug}  -v, --verbose            详细日志（等价于 `--set log=z42=info`）\n\
 \n\
 AOT 离线编译:\n\
-      --compile-aot        将输入 `.zpkg` / `.zbc` 离线编译为原生机器码产物并退出\n\
+      --compile-aot        将输入 `.zbin` / `.zbc` 离线编译为原生机器码产物并退出\n\
   -o, --output <PATH>      AOT 产物输出路径（默认同目录侧车或静态库）\n\
       --target <TARGET>    目标平台 RID 或 target triple（默认宿主平台）\n\
       --emit <KIND>        产物形态 [possible values: shared, staticlib, obj]\n\
@@ -632,7 +632,7 @@ fn log_libs(libs_dir: &Path) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                    if ext == "zpkg" || ext == "zbc" {
+                    if matches!(ext, "zbin" | "zbc") {
                         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                             found.push(name.to_owned());
                         }
@@ -644,7 +644,7 @@ fn log_libs(libs_dir: &Path) {
                 tracing::info!("  stdlib module: {name}");
             }
             if found.is_empty() {
-                tracing::info!("  (no .zbc/.zpkg files found — stdlib not yet compiled)");
+                tracing::info!("  (no .zbc/.zbin files found — stdlib not yet compiled)");
             }
         }
         Err(e) => tracing::warn!("cannot read libs dir: {e}"),
@@ -816,13 +816,13 @@ mod tests {
     #[test]
     #[cfg(feature = "debugger-hooks")]
     fn debug_flags_require_explicit_opt_in_and_preserve_app_args() {
-        let cli = Cli::try_parse_from(["z42vm", "app.zpkg", "--debug", "--debug-port", "5012",
+        let cli = Cli::try_parse_from(["z42vm", "app.zbin", "--debug", "--debug-port", "5012",
             "--debug-transport", "tcp", "--debug-timeout-ms", "4000", "--", "--debug"]).unwrap();
         assert_eq!(cli.debug_port, Some(5012));
         assert_eq!(cli.debug_timeout_ms, Some(4000));
         assert!(matches!(cli.mode, Some(ExecMode::Interp)));
         assert_eq!(cli.args, ["--debug"]);
-        let session = Cli::try_parse_from(["z42vm", "app.zpkg", "--debug-session", "--debug-port", "5013", "--", "arg1"]).unwrap();
+        let session = Cli::try_parse_from(["z42vm", "app.zbin", "--debug-session", "--debug-port", "5013", "--", "arg1"]).unwrap();
         assert!(session.debug_session);
         assert_eq!(session.debug_port, Some(5013));
         assert!(matches!(session.mode, Some(ExecMode::Interp)));
@@ -841,9 +841,9 @@ mod tests {
     #[test]
     fn cli_parser_handles_flags_stats_equals_passthrough_and_errors() {
         // Bare --stats followed by positional file must keep file as positional, not stats value.
-        let cli = Cli::try_parse_from(["z42vm", "--stats", "app.zpkg", "Main", "--", "--flag", "x"]).unwrap();
+        let cli = Cli::try_parse_from(["z42vm", "--stats", "app.zbin", "Main", "--", "--flag", "x"]).unwrap();
         assert_eq!(cli.stats, Some(StatsFormat::Text));
-        assert_eq!(cli.file.as_deref(), Some("app.zpkg"));
+        assert_eq!(cli.file.as_deref(), Some("app.zbin"));
         assert_eq!(cli.entry.as_deref(), Some("Main"));
         assert_eq!(cli.args, vec!["--flag", "x"]);
 
@@ -910,7 +910,7 @@ mod tests {
 
     #[test]
     fn jit_and_aot_mode_requests_survive_parsing_independently_of_static_linkage() {
-        let parsed = Cli::try_parse_from(["z42vm", "app.zpkg", "--mode", "jit"]).unwrap();
+        let parsed = Cli::try_parse_from(["z42vm", "app.zbin", "--mode", "jit"]).unwrap();
         assert!(matches!(parsed.mode, Some(ExecMode::Jit)));
         assert_eq!(resolve_config_mode(Some("jit")), Some(z42::host::ExecMode::Jit));
         let aot = Cli::try_parse_from(["z42vm", "app.zpkg", "--mode", "aot"]).unwrap();

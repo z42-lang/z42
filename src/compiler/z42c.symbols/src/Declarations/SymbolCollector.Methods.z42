@@ -85,6 +85,14 @@ public sealed partial class SymbolCollector {
         while (nk < md.ParamCount) { nulls[nk] = (md.Params[nk].Type is NullableType); nk = nk + 1; }
         sig.ParamIsNullable = nulls;
         sig.RetIsNullable = (md.RetType is NullableType);
+        if (md.IsRefReturn) {
+            if (md.IsCtor || (ret is Z42VoidType)) {
+                this.Diags.Error(DiagnosticCodes.RefArgModifierMissing,
+                    "`ref` return cannot be `void` or declared on a constructor", md.Span);
+            } else {
+                sig.IsRefReturn = true;
+            }
+        }
         // add-params-varargs：末参标记 params → 记录变长起点（parser 已保证仅末参合法）。
         if (md.ParamCount > 0 && md.Params[md.ParamCount - 1].IsParams) { sig.ParamsFrom = md.ParamCount - 1; }
         var ms = new MethodSymbol(md.Name, this._vis(md.ModFlags, (containing == "" ? "internal" : "private")), sig, Mod.Has(md.ModFlags, Mod.Static), containing, true, md);

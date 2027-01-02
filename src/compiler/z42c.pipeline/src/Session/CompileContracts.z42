@@ -6,7 +6,7 @@ using Z42.Symbols;
 using Z42.Generators;   // CompileInputs 的测试注入面（Generator / ModuleGenerator）
 using Z42.Analyzers;   // CompileInputs.Lints（LintConfig）
 using Z42.IR;
-using Z42.Package;
+using Z42.Binary;
 using Z42.Emission;
 
 // Request-local wall times. The package stage includes parallel CU work, never a sum of worker times.
@@ -148,7 +148,7 @@ public sealed class CompileInputs {
     // 静态 scan（+ ExtendWithPackage 增量并入前轮 Vars）→ 消除 ~98% 的每轮开销。null = 现状（磁盘扫描）。
     public DepScanResult CachedScan;
     // attribute-handler-registry PR3a-load：外部 analyzer zpkg 路径（[plugins] 段解析后由调用方
-    // 按名在 LibsDirs 解析到 `<name>.zpkg`）。非空 → 编译期加载并驱动，诊断合入 per-file Cms；
+    // 按名在 LibsDirs 解析到 `<name>.zbin`）。非空 → 编译期加载并驱动，诊断合入 per-file Cms；
     // 空（z42c 自建）→ 分支不进 → 逐字节不动。D9：加载进编译器、不链入目标程序。
     public string[] AnalyzerZpkgs; public int AnalyzerZpkgCount;
     // 携带的插件表（1c）：[plugins.export] 解析结果（名 + 精确版本，PluginCarry.Resolve），组装时写进

@@ -284,6 +284,15 @@ impl LazyCompiler {
         self.compile_fn_with_mask(func, osr_entry).map(|(ptr, _)| ptr)
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_ic_counts_and_last_body_len(&self) -> (usize, usize, usize) {
+        (
+            self.ics.append_ics.len(),
+            self.ics.direct_call_ics.len(),
+            self.finalized.last().map_or(0, |b| b.len),
+        )
+    }
+
     pub(crate) fn compile_fn_with_mask(
         &mut self,
         func: &IrFunction,
@@ -332,10 +341,8 @@ impl LazyCompiler {
             self.emit_compiled_fn(sym_name, &sig)
                 .map(|(code_ptr, body_len)| (code_ptr, body_len, mask))
         });
-        let large_body = emit_res.as_ref().is_ok_and(|&(_, body_len, _)| body_len > 8192);
-        if large_body {
-            self.codegen_ctx = Context::new();
-            self.fb_ctx = FunctionBuilderContext::new();
+        if emit_res.as_ref().is_ok_and(|&(_, body_len, _)| body_len > 1536) {
+            self.trim_scratch();
         } else {
             self.jit.clear_context(&mut self.codegen_ctx);
         }
@@ -350,6 +357,13 @@ impl LazyCompiler {
         #[cfg(not(test))]
         let _ = body_len;
         Ok((code_ptr, gc_root_mask))
+    }
+
+    /// Release high-water Cranelift `Context` and `FunctionBuilderContext` scratch allocations
+    /// so peak egraph/regalloc vectors do not remain pinned across idle periods.
+    pub(crate) fn trim_scratch(&mut self) {
+        self.codegen_ctx = Context::new();
+        self.fb_ctx = FunctionBuilderContext::new();
     }
 
     pub(crate) fn compile_resume_fn(
@@ -386,7 +400,11 @@ impl LazyCompiler {
             self.emit_compiled_fn(&sym_name, &sig)
                 .map(|(code_ptr, body_len)| (code_ptr, body_len, sites))
         });
-        self.jit.clear_context(&mut self.codegen_ctx);
+        if emit_res.as_ref().is_ok_and(|&(_, body_len, _)| body_len > 1536) {
+            self.trim_scratch();
+        } else {
+            self.jit.clear_context(&mut self.codegen_ctx);
+        }
         let (code_ptr, body_len, sites) = emit_res?;
 
         #[cfg(test)]

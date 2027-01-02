@@ -98,5 +98,5 @@ TSIG 导出面提取：用户类/函数按 **CU 声明序**（hashed StrMap 不�
 **设计模型**：静态类变体——spoke 与 hub 均 `static class`，用限定静态调（`ClassExtractor._extractClass` / `ExportedTypeExtractor._unwrap`）单向委回，无实例 `_ref` 字段。唯一 spoke→spoke 边 = ClassExtractor / FuncImplExtractor → `TypeNameResolver`（单向进纯叶子工具，干净分层）；其余全经 hub。跨类方法 `private→internal`。
 
 ## 依赖关系
-`z42c.core`（诊断与位置）、`z42c.syntax`（AST）、`z42c.symbols`（声明、符号表、类型模型与导入）、`z42.package`（导出签名与依赖索引）。
+`z42c.core`（诊断与位置）、`z42c.syntax`（AST）、`z42c.symbols`（声明、符号表、类型模型与导入）、`z42.binary`（导出签名与依赖索引）。
 被依赖：`z42c.emission`（代码生成）、`z42c.pipeline`、`z42c.driver`。

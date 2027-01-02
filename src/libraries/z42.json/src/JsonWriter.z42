@@ -1,8 +1,9 @@
 namespace Std.Json;
+using Std.Buffers;
 
 /// JSON 序列化器（紧凑或缩进）。
 public sealed class JsonWriter {
-    private bool _pretty;
+    private readonly bool _pretty;
 
     /// `pretty=true` 输出换行 + 两空格缩进，否则单行紧凑格式。
     public JsonWriter(bool pretty) {
@@ -17,12 +18,15 @@ public sealed class JsonWriter {
 }
 
 internal sealed class JsonKeyShape {
-    internal string[] _keys;
-    internal byte[] _bytes;
-    internal int[] _off;
-    internal int[] _len;
-    internal JsonKeyShape(string[] keys, byte[] bytes, int[] off, int[] len) {
+    internal readonly string[] _keys;
+    internal readonly byte[] _bytes;
+    internal readonly int[] _off;
+    internal readonly int[] _len;
+    internal readonly long[] _w0;
+    internal readonly long[] _w1;
+    internal JsonKeyShape(string[] keys, byte[] bytes, int[] off, int[] len, long[] w0, long[] w1) {
         this._keys = keys; this._bytes = bytes; this._off = off; this._len = len;
+        this._w0 = w0; this._w1 = w1;
     }
 }
 
@@ -33,7 +37,7 @@ internal sealed class JsonWriteBuffer {
     private byte[] _buf;
     private int _pos;
     private byte[] _tmp;
-    private bool _pretty;
+    private readonly bool _pretty;
     private int _depth;
     private bool _deferNullQuoted;
     private bool _sawNullQuoted;
@@ -75,11 +79,29 @@ internal sealed class JsonWriteBuffer {
         this._depth = 0;
     }
 
+    internal void Reset(int initialCap) {
+        int want = initialCap < 256 ? 256 : initialCap;
+        if (this._buf == null || this._buf.Length < want) {
+            this._buf = new byte[want];
+        }
+        this._pos = 0;
+        this._depth = 0;
+        this._deferNullQuoted = false;
+        this._sawNullQuoted = false;
+    }
+
+    internal bool CanPool() {
+        return this._buf != null && this._buf.Length <= 65536
+            && (this._tmp == null || this._tmp.Length <= 8192);
+    }
+
     internal static int EstimateCap(JsonValue v, bool pretty) {
         int cap = 1024;
         if (v != null) {
             int k = v._kind;
-            if (k == 5 && v._count > 8) {
+            if (k == 4 && v._str != null) {
+                cap = v._str.ByteLength + 64;
+            } else if (k == 5 && v._count > 8) {
                 cap = v._count * (pretty ? 128 : 80);
             } else if (k == 6 && v._count > 8) {
                 cap = v._count * (pretty ? 48 : 32);
@@ -373,10 +395,10 @@ internal sealed class JsonWriteBuffer {
                 else { int q100 = iv / 100; int rem = iv - q100 * 100; int q10 = rem / 10; buf[p] = (byte)(48 + q100); buf[p + 1] = (byte)(48 + q10); buf[p + 2] = (byte)(48 + (rem - q10 * 10)); p = p + 3; }
                 continue;
             }
-            if (k == 0) { buf[p] = (byte)110; buf[p + 1] = (byte)117; buf[p + 2] = (byte)108; buf[p + 3] = (byte)108; p = p + 4; continue; }
+            if (k == 0) { BinaryPrimitives.WriteInt32LittleEndian(buf, p, 0x6C6C756E); p = p + 4; continue; }
             if (k == 1) {
-                if (it._count != 0) { buf[p] = (byte)116; buf[p + 1] = (byte)114; buf[p + 2] = (byte)117; buf[p + 3] = (byte)101; p = p + 4; }
-                else { buf[p] = (byte)102; buf[p + 1] = (byte)97; buf[p + 2] = (byte)108; buf[p + 3] = (byte)115; buf[p + 4] = (byte)101; p = p + 5; }
+                if (it._count != 0) { BinaryPrimitives.WriteInt32LittleEndian(buf, p, 0x65757274); p = p + 4; }
+                else { BinaryPrimitives.WriteInt32LittleEndian(buf, p, 0x736C6166); buf[p + 4] = (byte)101; p = p + 5; }
                 continue;
             }
             if (k == 6) {
@@ -454,13 +476,25 @@ internal sealed class JsonWriteBuffer {
         this._pos = pe + 1;
     }
 
+    private int WriteShapedFallback(JsonValue v, int k, int p) {
+        this._pos = p;
+        if (k == 4) { this.PutQuoted(v._str); }
+        else if (k == 6) { this.WriteObject(v); }
+        else if (k == 2) { this.PutLong(v._long); }
+        else if (k == 3) { this.PutDouble(v._double); }
+        else { this.WriteValue(v); }
+        return this._pos;
+    }
+
     private int WriteShapedObject(JsonValue[] values, int n, JsonKeyShape sh, int p) {
         byte[] buf = this._buf;
-        byte[] kb = sh._bytes; int[] ko = sh._off; int[] kl = sh._len;
+        int[] kl = sh._len; long[] kw0 = sh._w0; long[] kw1 = sh._w1;
         for (int i = 0; i < n; i++) {
-            int len = kl[i]; int off = ko[i];
+            int len = kl[i];
             if (p + len + 8 > buf.Length) { this._pos = p; this.GrowFor(len + 8); buf = this._buf; }
-            for (int j = 0; j < len; j++) { buf[p + j] = kb[off + j]; }
+            if (len <= 8) { BinaryPrimitives.WriteInt64LittleEndian(buf, p, kw0[i]); }
+            else if (len <= 16) { BinaryPrimitives.WriteInt64LittleEndian(buf, p, kw0[i]); BinaryPrimitives.WriteInt64LittleEndian(buf, p + 8, kw1[i]); }
+            else { Array.CopyRange(sh._bytes, sh._off[i], buf, p, len); }
             p = p + len;
             JsonValue v = values[i]; int k = v._kind;
             if (k == 2 && v._long > -1000L && v._long < 1000L) {
@@ -472,14 +506,13 @@ internal sealed class JsonWriteBuffer {
                 continue;
             }
             if (k == 4 && v._str != null) {
-                string s = v._str;
-                int blen = s.ByteLength;
+                string s = v._str; int blen = s.ByteLength;
                 if (blen <= 32 && s.Length == blen) {
                     int worst = blen * 6 + 2;
                     if (p + worst > buf.Length) { this._pos = p; this.GrowFor(worst); buf = this._buf; }
                     buf[p] = (byte)34; p = p + 1;
                     for (int sj = 0; sj < blen; sj++) {
-                        int c = (int)s[sj];
+                        int c = (int)s.ByteAt(sj);
                         if (c >= 32 && c != 34 && c != 92) { buf[p] = (byte)c; p = p + 1; }
                         else if (c == 10) { buf[p] = (byte)92; buf[p + 1] = (byte)110; p = p + 2; }
                         else { p = JsonWriteBuffer.WriteEscapeChar(buf, p, c); }
@@ -489,11 +522,11 @@ internal sealed class JsonWriteBuffer {
                 }
             }
             if (k == 1) {
-                if (v._count != 0) { buf[p] = (byte)116; buf[p + 1] = (byte)114; buf[p + 2] = (byte)117; buf[p + 3] = (byte)101; p = p + 4; }
-                else { buf[p] = (byte)102; buf[p + 1] = (byte)97; buf[p + 2] = (byte)108; buf[p + 3] = (byte)115; buf[p + 4] = (byte)101; p = p + 5; }
+                if (v._count != 0) { BinaryPrimitives.WriteInt32LittleEndian(buf, p, 0x65757274); p = p + 4; }
+                else { BinaryPrimitives.WriteInt32LittleEndian(buf, p, 0x736C6166); buf[p + 4] = (byte)101; p = p + 5; }
                 continue;
             }
-            if (k == 0) { buf[p] = (byte)110; buf[p + 1] = (byte)117; buf[p + 2] = (byte)108; buf[p + 3] = (byte)108; p = p + 4; continue; }
+            if (k == 0) { BinaryPrimitives.WriteInt32LittleEndian(buf, p, 0x6C6C756E); p = p + 4; continue; }
             if (k == 6 && v._keys != null) {
                 JsonKeyShape sub = this._s0;
                 if (sub != null && sub._keys == v._keys) { p = this.WriteShapedObject(v._items, v._count, sub, p); buf = this._buf; continue; }
@@ -505,13 +538,7 @@ internal sealed class JsonWriteBuffer {
                 if (ac == 0) { buf[p] = (byte)91; buf[p + 1] = (byte)93; p = p + 2; continue; }
                 p = this.WriteCompactArray(v._items, ac, p); buf = this._buf; continue;
             }
-            this._pos = p;
-            if (k == 4) { this.PutQuoted(v._str); }
-            else if (k == 6) { this.WriteObject(v); }
-            else if (k == 2) { this.PutLong(v._long); }
-            else if (k == 3) { this.PutDouble(v._double); }
-            else { this.WriteValue(v); }
-            p = this._pos; buf = this._buf;
+            p = this.WriteShapedFallback(v, k, p); buf = this._buf;
         }
         if (p == buf.Length) { this._pos = p; this.GrowFor(1); buf = this._buf; }
         buf[p] = (byte)125; return p + 1;
@@ -547,7 +574,8 @@ internal sealed class JsonWriteBuffer {
             if (k == null || k.IndexOfAnyAscii(JsonWriteBuffer._escapeChars) >= 0) { return null; }
             total = total + k.ByteLength + 4;
         }
-        byte[] kb = new byte[total]; int[] ko = new int[n]; int[] kl = new int[n];
+        byte[] kb = new byte[total + 16]; int[] ko = new int[n]; int[] kl = new int[n];
+        long[] kw0 = new long[n]; long[] kw1 = new long[n];
         int off = 0;
         for (int i = 0; i < n; i++) {
             string k = keys[i]; int blen = k.ByteLength;
@@ -558,7 +586,12 @@ internal sealed class JsonWriteBuffer {
             kb[off + 2 + blen] = (byte)34; kb[off + 3 + blen] = (byte)58;
             int flen = blen + 4; kl[i] = flen; off = off + flen;
         }
-        sh = new JsonKeyShape(keys, kb, ko, kl);
+        for (int i = 0; i < n; i++) {
+            int start = ko[i];
+            kw0[i] = BinaryPrimitives.ReadInt64LittleEndian(kb, start);
+            kw1[i] = BinaryPrimitives.ReadInt64LittleEndian(kb, start + 8);
+        }
+        sh = new JsonKeyShape(keys, kb, ko, kl, kw0, kw1);
         this._s1 = this._s0; this._s0 = sh;
         JsonWriteBuffer._shared1 = JsonWriteBuffer._shared0;
         JsonWriteBuffer._shared0 = sh;
@@ -602,7 +635,7 @@ internal sealed class JsonWriteBuffer {
             }
             return;
         }
-        this.PutQuotedEscaped(s);
+        this.PutQuotedEscaped(s, s.ByteLength, firstEscape);
         int p = this._pos;
         if (pretty) {
             if (p + 2 > this._buf.Length) { this.GrowFor(2); }
@@ -635,7 +668,7 @@ internal sealed class JsonWriteBuffer {
             return;
         }
         if (blen == 1) {
-            int c = (int)s[0];
+            int c = (int)s.ByteAt(0);
             if (c >= 32 && c != 34 && c != 92 && c < 128) {
                 int p1 = this._pos;
                 if (p1 + 3 > this._buf.Length) { this.GrowFor(3); }
@@ -646,7 +679,7 @@ internal sealed class JsonWriteBuffer {
                 this._pos = p1 + 3;
                 return;
             }
-            this.PutQuotedEscaped(s);
+            this.PutQuotedEscaped(s, 1, 0);
             return;
         }
         if (blen <= 32 && s.Length == blen) {
@@ -657,7 +690,7 @@ internal sealed class JsonWriteBuffer {
             buf[pos] = (byte)34;
             pos = pos + 1;
             for (int i = 0; i < blen; i++) {
-                int c = (int)s[i];
+                int c = (int)s.ByteAt(i);
                 if (c >= 32 && c != 34 && c != 92) { buf[pos] = (byte)c; pos = pos + 1; }
                 else if (c == 10) { buf[pos] = (byte)92; buf[pos + 1] = (byte)110; pos = pos + 2; }
                 else { pos = JsonWriteBuffer.WriteEscapeChar(buf, pos, c); }
@@ -677,50 +710,58 @@ internal sealed class JsonWriteBuffer {
             this._pos = pos + blen + 2;
             return;
         }
-        this.PutQuotedEscaped(s);
+        this.PutQuotedEscaped(s, blen, firstEscape);
     }
 
-    private void PutQuotedEscaped(string s) {
-        int blen = s.ByteLength;
+    private void PutQuotedEscaped(string s, int blen, int firstEscape) {
+        int rem = blen - firstEscape;
         byte[] tmp = this._tmp;
-        if (tmp == null || tmp.Length < blen) {
+        if (tmp == null || tmp.Length < rem) {
             int cap = 128;
-            while (cap < blen) { cap = cap * 2; }
+            while (cap < rem) { cap = cap * 2; }
             tmp = new byte[cap];
             this._tmp = tmp;
         }
-        s.CopyUtf8To(0, tmp, 0, blen);
-        // 含转义的最坏膨胀为每字节 6 字节（\u00XX），一次性预留免循环内扩容检查。
-        int worst = blen * 6 + 2;
+        s.CopyUtf8To(firstEscape, tmp, 0, rem);
+        int worst = firstEscape + rem * 6 + 2;
         if (this._pos + worst > this._buf.Length) { this.GrowFor(worst); }
         byte[] buf = this._buf;
         byte[] hex = JsonWriteBuffer._hexDigits;
         int pos = this._pos;
         buf[pos] = 34;
-        pos++;
-        for (int i = 0; i < blen; i++) {
+        pos = pos + 1;
+        if (firstEscape > 0) {
+            s.CopyUtf8To(0, buf, pos, firstEscape);
+            pos = pos + firstEscape;
+        }
+        long m80 = (0x80808080L << 32) | 0x80808080L;
+        for (int i = 0; i < rem; i++) {
             byte b = tmp[i];
             if (b >= 32 && b != 34 && b != 92) {
                 buf[pos] = b;
-                pos++;
-            } else if (b == 34) {
-                buf[pos] = 92; buf[pos + 1] = 34; pos = pos + 2;
-            } else if (b == 92) {
-                buf[pos] = 92; buf[pos + 1] = 92; pos = pos + 2;
-            } else if (b == 10) {
-                buf[pos] = 92; buf[pos + 1] = 110; pos = pos + 2;
-            } else if (b == 13) {
-                buf[pos] = 92; buf[pos + 1] = 114; pos = pos + 2;
-            } else if (b == 9) {
-                buf[pos] = 92; buf[pos + 1] = 116; pos = pos + 2;
-            } else if (b == 8) {
-                buf[pos] = 92; buf[pos + 1] = 98; pos = pos + 2;
-            } else if (b == 12) {
-                buf[pos] = 92; buf[pos + 1] = 102; pos = pos + 2;
-            } else {
+                pos = pos + 1;
+                while (i + 9 <= rem) {
+                    long w = BinaryPrimitives.ReadInt64LittleEndian(tmp, i + 1);
+                    long q = w ^ 0x2222222222222222L;
+                    long sl = w ^ 0x5C5C5C5C5C5C5C5CL;
+                    long hits = (((w - 0x2020202020202020L) & ~w)
+                        | ((q - 0x0101010101010101L) & ~q)
+                        | ((sl - 0x0101010101010101L) & ~sl)) & m80;
+                    if (hits != 0L) { break; }
+                    BinaryPrimitives.WriteInt64LittleEndian(buf, pos, w);
+                    pos = pos + 8;
+                    i = i + 8;
+                }
+            } else if (b == 34) { buf[pos] = 92; buf[pos + 1] = 34; pos = pos + 2; }
+            else if (b == 92) { buf[pos] = 92; buf[pos + 1] = 92; pos = pos + 2; }
+            else if (b == 10) { buf[pos] = 92; buf[pos + 1] = 110; pos = pos + 2; }
+            else if (b == 13) { buf[pos] = 92; buf[pos + 1] = 114; pos = pos + 2; }
+            else if (b == 9)  { buf[pos] = 92; buf[pos + 1] = 116; pos = pos + 2; }
+            else if (b == 8)  { buf[pos] = 92; buf[pos + 1] = 98; pos = pos + 2; }
+            else if (b == 12) { buf[pos] = 92; buf[pos + 1] = 102; pos = pos + 2; }
+            else {
                 buf[pos] = 92; buf[pos + 1] = 117; buf[pos + 2] = 48; buf[pos + 3] = 48;
-                buf[pos + 4] = hex[b >> 4];
-                buf[pos + 5] = hex[b & 15];
+                buf[pos + 4] = hex[b >> 4]; buf[pos + 5] = hex[b & 15];
                 pos = pos + 6;
             }
         }

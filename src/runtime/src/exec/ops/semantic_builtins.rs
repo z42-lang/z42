@@ -381,6 +381,129 @@ pub(crate) mod typed {
             ))
         }
     }
+
+    /// Dereference a `Value::Ref` produced by a `ref`-returning call or `ref` local.
+    #[builtin(name = "__ref_load")]
+    pub(crate) fn ref_load(ctx: &VmContext, ref_val: &Value) -> Result<Value, BuiltinError> {
+        let Value::Ref { idx, frame_id } = ref_val else {
+            return Err(BuiltinError::Internal(format!(
+                "__ref_load: expected Value::Ref, got {ref_val:?}"
+            )));
+        };
+        let kind = ctx
+            .exec()
+            .ref_kind(*idx, *frame_id)
+            .map_err(|e| BuiltinError::Internal(e.to_string()))?;
+        crate::exec::ops::references::deref_ref(&kind, ctx)
+            .map_err(|e| BuiltinError::Internal(e.to_string()))
+    }
+
+    /// Load a value-struct through a `Value::Ref` as either a live writable handle (`live_view`)
+    /// or an independent current-frame `StructRef` snapshot (`!live_view`).
+    #[builtin(name = "__ref_load_struct")]
+    pub(crate) fn ref_load_struct(
+        ctx: &VmContext,
+        ref_val: &Value,
+        layout: &Str,
+        live_view: bool,
+    ) -> Result<Value, BuiltinError> {
+        let Value::Ref { idx, frame_id } = ref_val else {
+            return Err(BuiltinError::Internal(format!(
+                "__ref_load_struct: expected Value::Ref, got {ref_val:?}"
+            )));
+        };
+        let kind = ctx
+            .exec()
+            .ref_kind(*idx, *frame_id)
+            .map_err(|e| BuiltinError::Internal(e.to_string()))?;
+        crate::exec::ops::references::deref_ref_struct(&kind, &layout.to_string(), live_view, ctx)
+            .map_err(|e| BuiltinError::Internal(e.to_string()))
+    }
+
+    /// Store `val` through a `Value::Ref` produced by a `ref`-returning call or `ref` local.
+    #[builtin(name = "__ref_store")]
+    pub(crate) fn ref_store(
+        ctx: &VmContext,
+        ref_val: &Value,
+        val: &Value,
+    ) -> Result<(), BuiltinError> {
+        let Value::Ref { idx, frame_id } = ref_val else {
+            return Err(BuiltinError::Internal(format!(
+                "__ref_store: expected Value::Ref, got {ref_val:?}"
+            )));
+        };
+        let kind = ctx
+            .exec()
+            .ref_kind(*idx, *frame_id)
+            .map_err(|e| BuiltinError::Internal(e.to_string()))?;
+        crate::exec::ops::references::store_thru_ref(&kind, *val, ctx)
+            .map_err(|e| BuiltinError::Internal(e.to_string()))
+    }
+
+    /// Dynamic element read on an `[InlineArray(N)]` struct.
+    #[builtin(name = "__inline_array_get")]
+    pub(crate) fn inline_array_get(
+        ctx: &VmContext,
+        base: &Value,
+        root: &Str,
+        path: &Str,
+        index: i64,
+    ) -> Result<Value, BuiltinError> {
+        crate::exec::ops::inline_array_get(ctx, base, &root.to_string(), &path.to_string(), index)
+            .map_err(BuiltinError::from)
+    }
+
+    /// Dynamic element write on an `[InlineArray(N)]` struct.
+    #[builtin(name = "__inline_array_set")]
+    pub(crate) fn inline_array_set(
+        ctx: &VmContext,
+        base: &Value,
+        root: &Str,
+        path: &Str,
+        index: i64,
+        val: &Value,
+    ) -> Result<(), BuiltinError> {
+        crate::exec::ops::inline_array_set(
+            ctx,
+            base,
+            &root.to_string(),
+            &path.to_string(),
+            index,
+            val,
+        )
+        .map_err(BuiltinError::from)
+    }
+
+    /// Dynamic element address (`Value::Ref`) on an `[InlineArray(N)]` struct.
+    #[builtin(name = "__inline_array_addr")]
+    pub(crate) fn inline_array_addr(
+        ctx: &VmContext,
+        base: &Value,
+        root: &Str,
+        path: &Str,
+        index: i64,
+    ) -> Result<Value, BuiltinError> {
+        crate::exec::ops::inline_array_addr(ctx, base, &root.to_string(), &path.to_string(), index)
+            .map_err(BuiltinError::from)
+    }
+
+    /// Zero-fill a loop-hoisted packed primitive array in place before each iteration.
+    #[builtin(name = "__array_zero")]
+    pub(crate) fn array_zero(arr: &Value) -> Result<(), BuiltinError> {
+        let Value::Array(arr_ref) = arr else {
+            return Err(BuiltinError::Internal(format!(
+                "__array_zero: expected heap Value::Array, got {arr:?}"
+            )));
+        };
+        let a = arr_ref.borrow();
+        let len = a.len();
+        if len == 0 {
+            return Ok(());
+        }
+        a.try_clear_elems(0, len)
+            .map(|_| ())
+            .map_err(|e| BuiltinError::Internal(e.to_string()))
+    }
 }
 
 #[cfg(test)]
