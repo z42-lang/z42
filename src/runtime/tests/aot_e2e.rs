@@ -666,8 +666,8 @@ mod full_fixtures {
         assert_vm_ok(&trimmed, "compile selected AOT functions");
         assert!(String::from_utf8_lossy(&trimmed.stderr).contains("selected"));
         assert_eq!(fs::read(&app).unwrap(), original);
-        for fallback in ["aot-fallback=interp", "aot-fallback=jit"] {
-            let run = run_vm(&["--mode", "aot", "--set", fallback, path]);
+        for mode in ["aot-interp", "aot-jit"] {
+            let run = run_vm(&["--mode", mode, path]);
             assert_eq!(assert_vm_ok(&run, "run trimmed AOT image"), EXPECTED_APP_STDOUT);
         }
     }
