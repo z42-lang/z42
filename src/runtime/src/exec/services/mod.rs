@@ -215,24 +215,36 @@ pub(super) fn invoke_from_jit_or_baseline(
     args: CallArgs<'_>,
     mta: &[std::sync::Arc<str>],
 ) -> anyhow::Result<ExecOutcome> {
-    if let Some(res) = try_invoke_optimizing(ctx, id, &args, mta) {
+    if let Some(res) = try_invoke_optimizing(ctx, module, id, &args, mta) {
         return res;
     }
     crate::exec::invoke_args(ctx, module, func, args, mta)
 }
 
 /// The native-tier half of [`invoke_from_jit_or_baseline`]: `None` when `id` is unknown,
-/// no native tier is installed, or the tier declines the call.
+/// no matching native tier is installed, or the tier declines the call.
 #[inline]
 pub(super) fn try_invoke_optimizing(
     ctx: &VmContext,
+    module: &Module,
     id: Option<usize>,
     args: &CallArgs<'_>,
     mta: &[std::sync::Arc<str>],
 ) -> Option<anyhow::Result<ExecOutcome>> {
     let fn_id = id?;
     let tier = crate::exec::current_tier(ctx)?;
-    tier.invoke_from_native(ctx, fn_id, args, mta)
+    if std::ptr::eq(tier.module_ptr(), module) {
+        return tier.invoke_from_native(ctx, fn_id, args, mta);
+    }
+    // A private caller can resolve a host constructor or virtual method.
+    // Its row is local to the host, as are callbacks from the compiled body.
+    let root = ctx.core().exec().engines.tier()?;
+    if !std::ptr::eq(root.module_ptr(), module) {
+        return None;
+    }
+    ctx.exec().with_execution_context(None, Some(root), || {
+        root.invoke_from_native(ctx, fn_id, args, mta)
+    })
 }
 
 /// Whether an active native tier (`OptimizingTier`, `AotTier`, or `CompositeTier`) is installed.
