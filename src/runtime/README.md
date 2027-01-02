@@ -10,7 +10,7 @@ Tier 1 核心运行时（`z42` / `libz42`）与 Rust workspace 组合根，执�
 
 | 能力域 | 入口 / 子目录 |
 |---|---|
-| 进程启动与 CLI | `src/main.rs`（唯一 `z42vm` 动态加载入口）、`src/cli.rs`（Core `cli` feature 私有入口 `z42_main_v1`，含 `--mode interp\|jit\|aot` 与 `--compile-aot`） |
+| 进程启动与 CLI | `src/main.rs`（唯一 `z42vm` 动态加载入口）、`src/cli.rs`（Core `cli` feature 私有入口 `z42_main_v1`）、`src/cli/aot.rs`（离线编译选项与函数筛选） |
 | VM 组合根与宿主嵌入 | `src/lib.rs`、[`src/vm/`](src/vm/README.md)（含 `aot_compile.rs`）、[`src/host/`](src/host/README.md)、[`include/`](include/README.md)（C ABI 聚合头 `z42.h`） |
 | 组件门面与独立 crate | [`src/components/`](src/components/README.md)、[`crates/`](crates/README.md)（纯 C ABI 组件 `z42-interp` / `z42-jit` / `z42-aot` / `z42-profiler` / `z42-debugger`；配套 `z42-zpkg` / `z42-abi` / `z42-rs`（含内嵌 `macros/` 与 `native-rt`）；独立原生库 `z42-compression` / `z42-crypto` / `z42-repl`） |
 | 共享执行、对象、元数据与加载 | [`src/exec/`](src/exec/README.md)（`ir_lower/`、`services/`、`ops/`、`call/`）、[`src/object/`](src/object/README.md)、[`src/metadata/`](src/metadata/README.md)、[`src/loader/`](src/loader/README.md) |

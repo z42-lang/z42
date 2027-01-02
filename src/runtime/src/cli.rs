@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use crate::config::KNOWN_KNOBS;
 use crate::tracing;
 
+mod aot;
+use aot::parse_aot_emit_kind;
+
 /// Reads the original OS argument vector and returns the process exit code.
 /// No Rust values or allocations cross the launcher boundary.
 #[unsafe(no_mangle)]
@@ -225,28 +228,7 @@ Options:\n\
                 "error: unexpected argument '{extra}' found\n\nUsage: z42vm [OPTIONS] [FILE] [ENTRY] [-- <ARGS>...]\n\nFor more information, try '--help'."
             )));
         }
-        if (!cli.aot_roots.is_empty() || !cli.aot_consumers.is_empty()) && !cli.aot_trim {
-            return Err(ParseExit::Error("--aot-root and --aot-consumer require --aot-trim".into()));
-        }
-        if cli.aot_trim && cli.aot_require_native {
-            return Err(ParseExit::Error("--aot-trim requires a fallback tier".into()));
-        }
-        if !cli.compile_aot && (cli.aot_trim || cli.aot_require_native) {
-            return Err(ParseExit::Error("AOT selection requires --compile-aot".into()));
-        }
-        if cli.compile_aot {
-            if cli.file.is_none() {
-                return Err(ParseExit::Error("error: --compile-aot requires an input <FILE> (.zpkg or .zbc)".into()));
-            }
-            if cli.entry.is_some() || !cli.args.is_empty() {
-                return Err(ParseExit::Error("error: --compile-aot does not accept [ENTRY] or program arguments".into()));
-            }
-            if cli.mode.is_some() || cli.debug || cli.debug_session || cli.info || cli.list_knobs || cli.show_config || cli.stats.is_some() {
-                return Err(ParseExit::Error("error: --compile-aot cannot be combined with execution or introspection flags".into()));
-            }
-        } else if cli.output.is_some() || cli.target.is_some() || cli.emit.is_some() {
-            return Err(ParseExit::Error("error: -o/--output, --target, and --emit require --compile-aot".into()));
-        }
+        aot::validate(&cli)?;
         if cli.debug && cli.debug_session {
             return Err(ParseExit::Error("--debug and --debug-session cannot be combined".into()));
         }
@@ -297,17 +279,6 @@ impl StatsFormat {
                 "error: invalid value '{other}' for '--stats[=<FORMAT>]' [possible values: text, json]"
             ))),
         }
-    }
-}
-
-fn parse_aot_emit_kind(s: &str) -> std::result::Result<crate::host::AotEmitKind, ParseExit> {
-    match s {
-        "shared" => Ok(crate::host::AotEmitKind::Shared),
-        "staticlib" => Ok(crate::host::AotEmitKind::StaticLib),
-        "obj" => Ok(crate::host::AotEmitKind::Obj),
-        other => Err(ParseExit::Error(format!(
-            "error: invalid value '{other}' for '--emit <KIND>' [possible values: shared, staticlib, obj]"
-        ))),
     }
 }
 
@@ -516,17 +487,7 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
             "missing required argument <FILE> (or pass --info / --list-knobs / --show-config)"))?;
 
     if cli.compile_aot {
-        let opts = crate::host::AotCompileOptions {
-            input: PathBuf::from(file),
-            output: cli.output,
-            target: cli.target,
-            emit: cli.emit.unwrap_or_default(),
-        };
-        let out = crate::vm::aot_compile::compile_selected(
-            &opts, cli.aot_trim.then_some(cli.aot_roots.as_slice()), &cli.aot_consumers, cli.aot_require_native,
-        )?;
-        tracing::info!("compiled AOT artifact: {}", out.display());
-        return Ok(());
+        return aot::compile(&cli, file);
     }
     tracing::debug!("z42vm loading {}", file);
 
