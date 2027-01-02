@@ -721,5 +721,145 @@ fn tier0_exception_table_catches_local_and_callee_throws_and_reclaims_slab() {
     }
 }
 
+#[test]
+fn tier0_invoke_entry_f64_nan_and_shift_semantics() {
+    use super::test_support::call_fn;
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
+
+    // f64_ops(a: double, b: double) -> -((a + b) * (a - b) / 2.0)
+    let mut f64_ops = empty_fn("f64_ops");
+    f64_ops.param_count = 2;
+    f64_ops.min_arg = 2;
+    f64_ops.max_reg = 7;
+    f64_ops.ret_type = "double".to_string();
+    f64_ops.param_types = Box::new(["double".into(), "double".into()]);
+    f64_ops.blocks[0].instructions = vec![
+        Instruction::Add { dst: 2, a: 0, b: 1 },
+        Instruction::Sub { dst: 3, a: 0, b: 1 },
+        Instruction::Mul { dst: 4, a: 2, b: 3 },
+        Instruction::ConstF64 { dst: 5, val: 2.0 },
+        Instruction::Div { dst: 6, a: 4, b: 5 },
+        Instruction::Neg { dst: 7, src: 6 },
+    ];
+    f64_ops.blocks[0].terminator = Terminator::Ret { reg: Some(7) };
+
+    // f64_cmp_mask(a: double, b: double) -> bitmask of (eq, ne, lt, le, gt, ge)
+    let mut f64_cmp = empty_fn("f64_cmp");
+    f64_cmp.param_count = 2;
+    f64_cmp.min_arg = 2;
+    f64_cmp.max_reg = 9;
+    f64_cmp.ret_type = "bool".to_string();
+    f64_cmp.param_types = Box::new(["double".into(), "double".into()]);
+    f64_cmp.blocks[0].instructions = vec![
+        Instruction::Eq { dst: 2, a: 0, b: 1 },
+        Instruction::Ne { dst: 3, a: 0, b: 1 },
+        Instruction::Lt { dst: 4, a: 0, b: 1 },
+        Instruction::Le { dst: 5, a: 0, b: 1 },
+        Instruction::Gt { dst: 6, a: 0, b: 1 },
+        Instruction::Ge { dst: 7, a: 0, b: 1 },
+        // For NaN: only `ne` (reg 3) must be true; all others false.
+        // Combine: (eq || lt || le || gt || ge) == false && ne == true -> return `ne && !(eq || lt || le || gt || ge)`.
+        Instruction::Or { dst: 8, a: 2, b: 4 },
+        Instruction::Or { dst: 8, a: 8, b: 5 },
+        Instruction::Or { dst: 8, a: 8, b: 6 },
+        Instruction::Or { dst: 8, a: 8, b: 7 },
+        Instruction::Not { dst: 8, src: 8 },
+        Instruction::And { dst: 9, a: 3, b: 8 },
+    ];
+    f64_cmp.blocks[0].terminator = Terminator::Ret { reg: Some(9) };
+
+    // shift_ops(x: long, s: long) -> ((x << s) >> 2)
+    let mut shift_ops = empty_fn("shift_ops");
+    shift_ops.param_count = 2;
+    shift_ops.min_arg = 2;
+    shift_ops.max_reg = 4;
+    shift_ops.ret_type = "long".to_string();
+    shift_ops.param_types = Box::new(["long".into(), "long".into()]);
+    shift_ops.blocks[0].instructions = vec![
+        Instruction::Shl { dst: 2, a: 0, b: 1 },
+        Instruction::ConstI64 { dst: 3, val: 2 },
+        Instruction::Shr { dst: 4, a: 2, b: 3 },
+    ];
+    shift_ops.blocks[0].terminator = Terminator::Ret { reg: Some(4) };
+
+    let module = module_of("M", vec![f64_ops, f64_cmp, shift_ops]);
+    let vm = VmContext::new();
+    install_with_threshold(&vm, &module, 1);
+    let eng = engine_handle(&vm);
+
+    // Direct `invoke_entry` on `f64_ops`: -((5+3)*(5-3)/2) = -8.0, compiled at Tier 0!
+    let out_f = call_fn(
+        &vm,
+        &module,
+        &module.functions[0],
+        &[Value::F64(5.0), Value::F64(3.0)],
+    )
+    .expect("f64_ops");
+    assert!(
+        matches!(out_f, ExecOutcome::Returned(Some(Value::F64(v))) if (v - (-8.0)).abs() < 1e-12),
+        "{out_f:?}"
+    );
+    #[cfg(any(
+        all(
+            target_arch = "x86_64",
+            any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "android",
+                target_os = "windows"
+            )
+        ),
+        all(
+            target_arch = "aarch64",
+            any(target_os = "linux", target_os = "macos", target_os = "android")
+        )
+    ))]
+    assert_eq!(
+        unsafe { z42_jit::test_hooks::entry_tier(eng, 0) },
+        0,
+        "invoke_entry must compile at Tier 0 when jit_threshold > 0"
+    );
+
+    // NaN comparisons: `ne` is true and `eq/lt/le/gt/ge` are all false.
+    let out_nan = call_fn(
+        &vm,
+        &module,
+        &module.functions[1],
+        &[Value::F64(f64::NAN), Value::F64(1.0)],
+    )
+    .expect("f64_cmp nan");
+    assert!(
+        matches!(out_nan, ExecOutcome::Returned(Some(Value::Bool(true)))),
+        "{out_nan:?}"
+    );
+    // Ordered unequal (1.0 vs 2.0): `lt` and `le` are true so combined mask is false.
+    let out_ord = call_fn(
+        &vm,
+        &module,
+        &module.functions[1],
+        &[Value::F64(1.0), Value::F64(2.0)],
+    )
+    .expect("f64_cmp ord");
+    assert!(
+        matches!(out_ord, ExecOutcome::Returned(Some(Value::Bool(false)))),
+        "{out_ord:?}"
+    );
+
+    // Signed shifts with negative value and shift count > 63 (masked by 63).
+    let out_sh = call_fn(
+        &vm,
+        &module,
+        &module.functions[2],
+        &[Value::I64(-16), Value::I64(67)], // 67 & 63 == 3 -> (-16 << 3) >> 2 == -32
+    )
+    .expect("shift_ops");
+    assert!(
+        matches!(out_sh, ExecOutcome::Returned(Some(Value::I64(-32)))),
+        "{out_sh:?}"
+    );
+}
+
+
 
 
