@@ -68,7 +68,9 @@ class TestE2eCommand : Command {
     [Option("extract shared golden .zbc bundle (.tar) into artifacts/build before running")] public string GoldensArchive = "";
     [Option("run only src/tests/<cat> (e.g. classes, cross-zpkg)")] public string Dir = "";
     [Option("golden name or source-path substring; exact fixture name with --dir cross-zpkg or multi-exe")] public string File = "";
-    [Option("execution mode (default: both)", choices: new string[]{ "interp", "jit" })] public string Mode = "";
+    [Option("execution mode (default: interp + jit)",
+            choices: new string[]{ "interp", "jit", "aot", "full-interp", "full-jit", "full-aot", "aot-jit", "aot-interp" })]
+    public string Mode = "";
     [Option("parallel jobs")] public string Jobs = "";
     [Option("k/n: run shard k of n golden cases (for parallel CI)")] public string Shard = "";
 
@@ -95,7 +97,8 @@ class LibUnitsCommand : Command {
     [Option("select package owners from a validated flow plan")] public string Plan = "";
     [Option("comma-separated exact package owners")] public string Owners = "";
     [Option("parallel unit batch width")] public string Jobs = "";
-    [Option("execution mode (default: interp; both runs interp and jit for tests)", choices: new string[]{ "interp", "jit", "both" })]
+    [Option("execution mode (default: interp; both runs interp and jit for tests)",
+            choices: new string[]{ "interp", "jit", "aot", "full-interp", "full-jit", "full-aot", "aot-jit", "aot-interp", "both" })]
     public string Mode = "";
     [Option("k/n: run shard k of n libs (balanced; for parallel CI)")] public string Shard = "";
     [Option("override: prebuilt z42vm (with --driver/--libs → skip in-tree build)")] public string Vm = "";

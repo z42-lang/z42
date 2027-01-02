@@ -22,6 +22,9 @@
 // overflow-checks coverage); the caller _testE2eCore builds it first.
 namespace Z42Xtask;
 
+using Std.Crypto;
+using Std.Encoding;
+
 // Returns 0 if every case in every mode passes, 1 on any failure (or setup error).
 // shardK/shardN (both > 0) split the golden set across parallel CI machines: a
 // shard keeps cases whose stable enumeration index ≡ shardK-1 (mod shardN). 0/0 =
@@ -93,7 +96,13 @@ int _runVmGoldensF(string[] modes, int jobs, int shardK, int shardN, string dirF
                 + ": " + cases.Length.ToString() + " cases");
         }
 
-        int[] pf = _runVmCases(cases, vmBin, goldenLibs, mode, jobs);
+        string modeLibs = goldenLibs;
+        if (_isAotExecMode(mode)) {
+            modeLibs = _prepareAotGoldenLibs(root, vmBin, goldenLibs, mode);
+            if (modeLibs.Length == 0) { return 1; }
+        }
+
+        int[] pf = _runVmCases(cases, vmBin, modeLibs, mode, jobs);
         Console.WriteLine("");
         Console.WriteLine("  Result: " + pf[0].ToString() + " passed, "
             + pf[1].ToString() + " failed");
@@ -114,21 +123,91 @@ int _runVmGoldensF(string[] modes, int jobs, int shardK, int shardN, string dirF
     return 0;
 }
 
+bool _isAotExecMode(string mode) {
+    return mode == "aot" || mode == "full-aot" || mode == "aot-jit" || mode == "aot-interp";
+}
+
+bool _isStrictAotMode(string mode) {
+    return mode == "aot" || mode == "full-aot";
+}
+
+string _aotSidecarExt() {
+    if (Platform.IsWindows()) { return "dll"; }
+    if (Platform.IsMacOS()) { return "dylib"; }
+    return "so";
+}
+
+string _aotSidecarPath(string artifact) {
+    string stem = artifact;
+    if (stem.EndsWith(".zbc")) { stem = stem.Substring(0, stem.Length - 4); }
+    else if (stem.EndsWith(".zbin") || stem.EndsWith(".zpkg")) { stem = stem.Substring(0, stem.Length - 5); }
+    return stem + ".aot." + _aotSidecarExt();
+}
+
+string _ensureAotSidecar(string vmBin, string libs, string artifact) {
+    string sidecar = _aotSidecarPath(artifact);
+    string stamp = sidecar + ".blake3";
+    string digest = Hex.Encode(Blake3.HashLen(File.ReadAllBytes(artifact), 16));
+    if (File.Exists(sidecar) && File.Exists(stamp) && File.ReadAllText(stamp) == digest) {
+        return "";
+    }
+    ProcessResult r = _z42Proc(vmBin, libs).Arg("--compile-aot").Arg(artifact).Run();
+    if (r.ExitCode != 0) {
+        string err = r.Stderr.Length > 0 ? r.Stderr : r.Stdout;
+        return "AOT compile failed (exit " + r.ExitCode.ToString() + "): " + err;
+    }
+    File.WriteAllText(stamp, digest);
+    return "";
+}
+
+string _prepareAotGoldenLibs(string root, string vmBin, string goldenLibs, string mode) {
+    string cacheDir = Path.Join(_intermediateDir(root), "xtask/aot-goldens-libs");
+    Directory.Create(cacheDir);
+    bool strict = _isStrictAotMode(mode);
+    foreach (var name in Directory.Enumerate(goldenLibs)) {
+        if (!name.EndsWith(".zbin")) { continue; }
+        string entry = Path.Join(goldenLibs, name);
+        string dst = Path.Join(cacheDir, name);
+        byte[] srcBytes = File.ReadAllBytes(entry);
+        if (!File.Exists(dst) || Hex.Encode(Blake3.HashLen(File.ReadAllBytes(dst), 16)) != Hex.Encode(Blake3.HashLen(srcBytes, 16))) {
+            File.WriteAllBytes(dst, srcBytes);
+        }
+        if (strict || name == "z42.core.zbin") {
+            string err = _ensureAotSidecar(vmBin, cacheDir, dst);
+            if (err.Length > 0) {
+                ConsoleError.WriteLine("❌ AOT stdlib precompile failed for " + name + ": " + err);
+                return "";
+            }
+        }
+    }
+    return cacheDir;
+}
+
 // Run all cases for one mode — sequential (jobs<=1) or parallel batches.
 // Returns [pass, fail].
 int[] _runVmCases(_Case[] cases, string vmBin, string libs, string mode, int jobs) {
     var runnable = new List<_Case>();
     int fail = 0;
+    bool aotMode = _isAotExecMode(mode);
     foreach (var c in cases) {
-        if (File.Exists(c.artifact)) {
-            runnable.Add(c);
-        } else {
+        if (!File.Exists(c.artifact)) {
             Console.WriteLine("  FAIL: " + c.name + " (missing bytecode)");
             Console.WriteLine("    " + c.artifact);
             fail = fail + 1;
+            continue;
         }
+        if (aotMode) {
+            string aotErr = _ensureAotSidecar(vmBin, libs, c.artifact);
+            if (aotErr.Length > 0) {
+                Console.WriteLine("  FAIL: " + c.name);
+                Console.WriteLine("    " + aotErr);
+                fail = fail + 1;
+                continue;
+            }
+        }
+        runnable.Add(c);
     }
-    if (fail > 0) { Console.WriteLine("    Hint: run `xtask build test` to regenerate golden bytecode."); }
+    if (fail > 0 && !aotMode) { Console.WriteLine("    Hint: run `xtask build test` to regenerate golden bytecode."); }
     if (jobs > 1) {
         int[] result = _runVmBatch(runnable.ToArray(), vmBin, libs, mode, jobs);
         result[1] = result[1] + fail;
@@ -253,7 +332,7 @@ _Case[] _enumerateCasesF(string root, string mode, string dirFilter, string file
     List<_Case> cases = new List<_Case>();
     foreach (var e in _walkGoldenCorpus(root)) {
         if (e.seg == "lib-file" || !e.hasSource) { continue; }
-        if (mode == "jit" && e.interpOnly) { continue; }
+        if (mode != "interp" && mode != "full-interp" && e.interpOnly) { continue; }
         if (e.isLib) {
             // Library golden tests are not a src/tests category, so a --dir <cat>
             // filter excludes them entirely.

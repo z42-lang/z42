@@ -30,13 +30,19 @@ int _cmdBench(DevTargetRequest r) { return _runModule(r, "bench"); }
 //                                 injected in-process compiler (_buildProject,
 //                                 wire-z42b-host-build), then run its dist zpkg.
 //                                 Empty target → nearest z42.toml upward (_locateManifest).
+bool _isValidExecMode(string raw) {
+    return raw == "interp" || raw == "jit" || raw == "aot"
+        || raw == "full-interp" || raw == "full-jit" || raw == "full-aot"
+        || raw == "aot-jit" || raw == "aot-interp";
+}
+
 string[] _resolveExecModes(DevTargetRequest r, string verb, string format) {
     string raw = r.Mode;
     if (raw.Length == 0) {
         string? inherited = RuntimeConfig.Get("mode");
         return new string[] { inherited != null && inherited.Length > 0 ? inherited : "" };
     }
-    if (raw == "interp" || raw == "jit") { return new string[] { raw }; }
+    if (_isValidExecMode(raw)) { return new string[] { raw }; }
     if (raw == "both" && verb == "test") {
         if (format == "json") {
             ConsoleError.WriteLine("z42b " + verb + ": --mode both cannot be combined with --format json");
@@ -45,7 +51,9 @@ string[] _resolveExecModes(DevTargetRequest r, string verb, string format) {
         return new string[] { "interp", "jit" };
     }
     ConsoleError.WriteLine("z42b " + verb + ": invalid --mode '" + raw + "' (expected "
-        + (verb == "test" ? "interp|jit|both" : "interp|jit") + ")");
+        + (verb == "test"
+            ? "full-interp|full-jit|full-aot|aot-jit|aot-interp|interp|jit|aot|both"
+            : "full-interp|full-jit|full-aot|aot-jit|aot-interp|interp|jit|aot") + ")");
     return null;
 }
 

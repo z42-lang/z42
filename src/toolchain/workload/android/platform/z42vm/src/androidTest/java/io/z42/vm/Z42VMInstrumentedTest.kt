@@ -100,6 +100,41 @@ class Z42VMInstrumentedTest {
         assertEquals("hello, world\n", coll.text)
     }
 
+    @Test
+    fun testAotHybridModesExecuteHelloWorld() {
+        for (mode in listOf(Z42VM.ExecMode.AOT_INTERP, Z42VM.ExecMode.AOT_JIT)) {
+            val coll = Collector()
+            Z42VM(
+                fileResolver = AssetZpkgResolver(ctx.assets, "stdlib"),
+                stdoutHandler = { bytes -> coll.append(bytes) },
+                execMode = mode,
+            ).use { vm ->
+                val module = vm.loadBytes(fixture("hello"), "hello.zbin")
+                vm.invoke(vm.resolveEntry(module, "Hello.Main"))
+            }
+            assertEquals("hello, world\n", coll.text)
+        }
+    }
+
+    @Test
+    fun testStrictAotWithoutImageFails() {
+        Z42VM(
+            fileResolver = AssetZpkgResolver(ctx.assets, "stdlib"),
+            stdoutHandler = { _ -> },
+            execMode = Z42VM.ExecMode.AOT,
+        ).use { vm ->
+            try {
+                vm.loadBytes(fixture("hello"), "hello.zbin")
+                fail("expected Z42VMException for strict full-aot without AOT image")
+            } catch (e: Z42VMException) {
+                assertTrue(
+                    "expected strict full-aot diagnostic, got: ${e.message}",
+                    (e.message ?: "").contains("full-aot"),
+                )
+            }
+        }
+    }
+
     // ── R2 ─ Bad zbc → status 10 ────────────────────────────────────────
 
     @Test
