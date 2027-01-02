@@ -129,11 +129,6 @@ impl JitRuntime {
         })
     }
 
-    #[inline(always)]
-    pub(crate) fn enter_tier0_exec(&self) -> crate::baseline::Tier0ExecGuard<'_> {
-        self.tier0_pool.enter_exec()
-    }
-
     #[inline]
     pub(crate) fn fn_of(&self, ctx: ThreadHandle, id: usize) -> Option<FuncHandle> {
         let id_u32 = u32::try_from(id).ok()?;

@@ -463,6 +463,12 @@ impl Asm {
             .extend_from_slice(&[0x66, 0x0F, 0x2E, 0xC0 | (lhs << 3) | rhs]);
     }
 
+    /// `cvtsi2sd xmm0, src` (64-bit signed integer to f64).
+    pub(super) fn cvtsi2sd_xmm0_r64(&mut self, src: Reg) {
+        self.buf
+            .extend_from_slice(&[0xF2, 0x48 | src.hi(), 0x0F, 0x2A, 0xC0 | src.low3()]);
+    }
+
     /// `jmp label` (32-bit relative).
     pub(super) fn jmp(&mut self, label: Label) {
         self.buf.push(0xE9);

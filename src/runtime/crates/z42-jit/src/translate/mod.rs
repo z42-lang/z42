@@ -771,7 +771,6 @@ pub fn translate_function<M: CraneliftModule>(
                 hr_check_safepoint_slow: helpers.hr_check_safepoint_slow,
                 hr_fatal_pending: helpers.hr_fatal_pending,
                 bool_mem_needed: &bool_mem_needed,
-                addr_taken_regs: &addr_taken_regs,
                 may_hold_ref: &may_hold_ref,
                 dom_int_consts: &dom_int_consts,
                 block_int_consts: &mut block_int_consts,
