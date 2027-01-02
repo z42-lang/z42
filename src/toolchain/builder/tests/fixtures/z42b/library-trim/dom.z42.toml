@@ -1,0 +1,17 @@
+[project]
+name = "trim.dom"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[sources]
+include = ["dom.z42"]
+
+[platform.desktop]
+link = "static"
+
+[publish.trim]
+mode = "safe"
+closed_world = true
+members = true
+keep = ["z42.toml"]

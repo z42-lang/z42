@@ -10,6 +10,10 @@ public static partial class ZbcReader {
         if (s == null || s.Size < 4) { return null; }
         ZpkgCursor c = new ZpkgCursor(data, s.Offset);
         int n = c.U32();
+        return ZbcReader.ReadSignatures(c, pool, n);
+    }
+
+    internal static SignatureEntry[] ReadSignatures(ZpkgCursor c, string[] pool, int n) {
         SignatureEntry[] r = new SignatureEntry[n];
         int i = 0;
         while (i < n) {

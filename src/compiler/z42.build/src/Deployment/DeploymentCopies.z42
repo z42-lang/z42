@@ -6,6 +6,7 @@ using Std.Encoding;
 using Std.Collections;
 
 sealed class DeploymentCopy {
+    public string OriginalHash = "";
     public string Source;
     public string Hash;
     public byte[] Snapshot;
@@ -44,6 +45,18 @@ public sealed class DeploymentCopies {
             this._snapshotBytesLeft = this._snapshotBytesLeft - bytes.Length;
         }
         this._planned[rel] = new DeploymentCopy(source, this._hash(snapshot == null ? bytes : snapshot), snapshot);
+    }
+
+    // Receipt and conflicts refer to the output, drift checks to the SDK input.
+    public void AddRewrite(string rel, string source, byte[] original, byte[] rewritten) {
+        if (!DeploymentCopies.IsRelativePath(rel) || this._protected.ContainsKey(rel) || this._planned.ContainsKey(rel)) {
+            throw new Exception("invalid deployment rewrite: " + rel);
+        }
+        byte[] snapshot = new byte[rewritten.Length];
+        Array.Copy(rewritten, snapshot, rewritten.Length);
+        var copy = new DeploymentCopy(source, this._hash(snapshot), snapshot);
+        copy.OriginalHash = this._hash(original);
+        this._planned[rel] = copy;
     }
 
     public static bool IsRelativePath(string rel) {
@@ -158,7 +171,8 @@ public sealed class DeploymentCopies {
         if (Directory.Exists(this._dist)) { this._otherOwners(); }
         foreach (var rel in this._planned.Keys()) {
             DeploymentCopy copy = this._planned[rel];
-            if (this._observedHash(copy.Source, copy) != copy.Hash) {
+            string expected = copy.OriginalHash.Length > 0 ? copy.OriginalHash : copy.Hash;
+            if (this._observedHash(copy.Source, copy) != expected) {
                 throw new Exception("dependency changed while deploying: " + copy.Source);
             }
         }
@@ -221,7 +235,9 @@ public sealed class DeploymentCopies {
         foreach (var rel in writes.Keys()) {
             DeploymentCopy copy = writes[rel];
             byte[] bytes = File.ReadAllBytes(copy.Source);
-            if (this._observedBytesHash(copy, bytes) != copy.Hash) { throw new Exception("dependency changed while deploying: " + copy.Source); }
+            string expected = copy.OriginalHash.Length > 0 ? copy.OriginalHash : copy.Hash;
+            if (this._observedBytesHash(copy, bytes) != expected) { throw new Exception("dependency changed while deploying: " + copy.Source); }
+            if (copy.OriginalHash.Length > 0) { bytes = copy.Snapshot; }
             string target = Path.Join(this._dist, rel);
             Directory.Create(Path.GetDirectoryName(target));
             File.WriteAllBytesAtomic(target, bytes);

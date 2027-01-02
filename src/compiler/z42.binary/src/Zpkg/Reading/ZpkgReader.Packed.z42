@@ -1,0 +1,71 @@
+namespace Z42.Binary;
+
+using Z42.Zbc;
+
+// The compiler cache and packed files use identical per-module token spaces.
+// Share decoding; only the string pool and signature cursor span modules.
+public static partial class ZpkgReader {
+    private static ZpkgDep[] _packedDependencies(ZpkgInfo z) {
+        var section = z.Section("DEPS");
+        var c = new ZpkgCursor(z.Data, section.Offset);
+        int count = c.U32();
+        var deps = new ZpkgDep[count];
+        for (int i = 0; i < count; i++) {
+            var dep = new ZpkgDep(z.Pool[c.U32()], new string[0], 0);
+            dep.SymCount = c.U32();
+            dep.Symbols = new string[dep.SymCount];
+            for (int k = 0; k < dep.SymCount; k++) { dep.Symbols[k] = z.Pool[c.U32()]; }
+            deps[i] = dep;
+        }
+        if (c.Pos != section.Offset + section.Size) { throw new Exception("invalid packed DEPS length"); }
+        return deps;
+    }
+
+    private static ZpkgSection[] _packedDirectory(ZpkgCursor c, int end) {
+        var dir = new ZpkgSection[4];
+        string[] tags = new string[]{ "FUNC", "TYPE", "DBUG", "REGT" };
+        for (int i = 0; i < tags.Length; i++) {
+            int size = c.U32();
+            if (size < 0 || size > end - c.Pos) { throw new Exception("invalid packed module length"); }
+            dir[i] = new ZpkgSection(tags[i], c.Pos, size);
+            c.Pos = c.Pos + size;
+        }
+        return dir;
+    }
+
+    // Only SDK-pinned release libraries are eligible. Require lossless re-encoding
+    // before exposing IR for transformation, including metadata and build identity.
+    public static ZpkgFile ReadRewriteableLibrary(ZpkgInfo z) {
+        if (!z.Packed || z.IsExe || z.PluginCaps != 0 || z.CarriedCount != 0 || z.HasSection("IMPL")
+            || !z.HasSection("BLID") || !z.HasSection("DEPS") || !z.HasSection("RMET")) { return null; }
+        var mods = z.Section("MODS");
+        var sigs = z.Section("SIGS");
+        if (mods == null || sigs == null) { return null; }
+        var m = new ZpkgCursor(z.Data, mods.Offset);
+        var s = new ZpkgCursor(z.Data, sigs.Offset);
+        int remaining = s.U32();
+        int count = m.U32();
+        var files = new ZbcFile[count];
+        for (int i = 0; i < count; i++) {
+            string ns = z.Pool[m.U32()];
+            int n = m.U16();
+            if (n > remaining) { return null; }
+            remaining = remaining - n;
+            var dir = ZpkgReader._packedDirectory(m, mods.Offset + mods.Size);
+            if (dir[2].Size != 0) { return null; }
+            var entries = ZbcReader.ReadSignatures(s, z.Pool, n);
+            var ir = ZbcReader.DecodeModule(z.Data, dir, ns, z.Pool, entries, true);
+            if (ir == null) { return null; }
+            files[i] = new ZbcFile("", "", ns, new string[0], 0, ir);
+        }
+        if (remaining != 0 || m.Pos != mods.Offset + mods.Size || s.Pos != sigs.Offset + sigs.Size) { return null; }
+        var deps = ZpkgReader._packedDependencies(z);
+        var pkg = ZpkgBuilder.BuildPackedD(z.Name, z.Version, false, false, "", files, count, deps, deps.Length);
+        var check = ZpkgWriter.WritePackedWithSidecar(pkg, true).Main;
+        if (check.Length != z.Data.Length) { return null; }
+        for (int i = 0; i < check.Length; i++) {
+            if (check[i] != z.Data[i]) { return null; }
+        }
+        return pkg;
+    }
+}

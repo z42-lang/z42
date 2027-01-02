@@ -1,0 +1,96 @@
+namespace Z42Builder;
+
+using Std.Collections;
+using Std.Crypto;
+using Std.Encoding;
+using Std.Toml;
+using Z42.Binary;
+
+// The unit of removal is one audited static type and all of its methods.
+// Cross-module references use names (only local tokens are numeric). Even a
+// string literal containing the short name is treated as a potential root.
+sealed class MemberTrim {
+    public TomlValue Pins = TomlValue.OfTable();
+    public Dictionary<string, ZpkgInfo> Packages = new Dictionary<string, ZpkgInfo>();
+    public List<string> Keep = new List<string>();
+    public string Reason = "";
+    public string Removed = "";
+    public int Methods = 0;
+
+    private static string _target(string file) {
+        if (file == "z42.json.zbin") { return "JsonSerializer"; }
+        if (file == "z42.toml.zbin") { return "TomlSerializer"; }
+        if (file == "z42.yaml.zbin") { return "YamlSerializer"; }
+        return "";
+    }
+
+    private static bool _mentions(ZpkgInfo info, string name) {
+        foreach (var value in info.Pool) {
+            if (value.Contains(name)) { return true; }
+        }
+        return false;
+    }
+
+    private int _find(ZpkgFile pkg, string name) {
+        int index = -1;
+        for (int i = 0; i < pkg.ModuleCount; i++) {
+            var file = pkg.Modules[i];
+            var ir = file.Module;
+            string owner = file.Namespace + "." + name;
+            if (ir.ClassCount != 1 || ir.Classes[0].Name != owner) { continue; }
+            var type = ir.Classes[0];
+            if (index >= 0 || ir.FuncCount == 0 || type.StaticFieldCount != 0 || type.FieldCount != 0
+                || type.InterfaceCount != 0 || (type.HasBase && type.BaseName != "Std.Object")) { return -1; }
+            foreach (var f in ir.Functions) {
+                if (!f.IsStatic || !f.Name.StartsWith(owner + ".") || f.Name.StartsWith(owner + ".$")) { return -1; }
+            }
+            index = i;
+        }
+        return index;
+    }
+
+    // A failed proof blocks the entire plan before a single deployment is staged.
+    public byte[] Select(string file) {
+        this.Reason = "";
+        this.Removed = "";
+        this.Methods = 0;
+        string name = MemberTrim._target(file);
+        if (name.Length == 0) { return null; }
+        if (this.Keep.Contains(file)) { this.Reason = "explicit"; return null; }
+        var info = this.Packages[file];
+        TomlValue pin = null;
+        if (!this.Pins.TryGet(info.Name, ref pin)) { this.Reason = "uncertified"; return null; }
+        if (pin.AsString() != Hex.Encode(Blake3.HashLen(info.Data, 16))) {
+            throw new Exception("SDK member hash mismatch: " + file);
+        }
+        foreach (var caller in this.Packages.Keys()) {
+            if (caller != file && MemberTrim._mentions(this.Packages[caller], name)) {
+                this.Reason = "referenced by " + caller;
+                return null;
+            }
+        }
+        var pkg = ZpkgReader.ReadRewriteableLibrary(info);
+        if (pkg == null) { throw new Exception("lossless member rewrite unavailable: " + file); }
+        int index = this._find(pkg, name);
+        if (index < 0) { throw new Exception("unexpected member group: " + file); }
+        var removed = pkg.Modules[index];
+        var files = new ZbcFile[pkg.ModuleCount - 1];
+        int dest = 0;
+        for (int i = 0; i < pkg.ModuleCount; i++) {
+            if (i != index) { files[dest] = pkg.Modules[i]; dest++; }
+        }
+        var output = ZpkgBuilder.BuildPackedD(pkg.Name, pkg.Version, false, false, "",
+            files, files.Length, pkg.Deps, pkg.DepCount);
+        var bytes = ZpkgWriter.WritePackedWithSidecar(output, true).Main;
+        var check = ZpkgReader.Open(bytes);
+        if (check == null || ZpkgReader.ReadRewriteableLibrary(check) == null) {
+            throw new Exception("invalid rewritten library: " + file);
+        }
+        if (MemberTrim._mentions(check, name)) { this.Reason = "internal reference"; return null; }
+        if (bytes.Length >= info.Data.Length) { this.Reason = "no saving"; return null; }
+        this.Removed = removed.Module.Classes[0].Name;
+        this.Methods = removed.Module.FuncCount;
+        this.Reason = "unreferenced";
+        return bytes;
+    }
+}
