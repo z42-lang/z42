@@ -7,7 +7,7 @@ use z42_rs::engine::ir::{IrAuxSite, IrInsn};
 
 use super::aarch64_asm::{Cond, Reg};
 use super::aarch64_emit::Emitter;
-use crate::runtime::frame::JIT_STATUS_SUSPEND;
+use z42_rs::engine::native::frame::JIT_STATUS_SUSPEND;
 
 /// AAPCS64 integer argument registers (arguments 1..8; args 9..12 go to `[sp + 0, 8, 16, 24]`).
 const ARG_REGS: [Reg; 8] = [
