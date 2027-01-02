@@ -25,7 +25,13 @@ class Z42VM(
     /** Execution backend to select; unavailable components report a host error. */
     execMode: ExecMode = ExecMode.INTERP,
 ) : AutoCloseable {
-    enum class ExecMode(internal val nativeValue: Int) { INTERP(1), JIT(2) }
+    enum class ExecMode(internal val nativeValue: Int) {
+        INTERP(1),
+        JIT(2),
+        AOT(3),
+        AOT_JIT(4),
+        AOT_INTERP(5),
+    }
 
     private var nativeHandle: Long = 0L
     private val resolverRef = fileResolver  // kept alive for JNI callback duration

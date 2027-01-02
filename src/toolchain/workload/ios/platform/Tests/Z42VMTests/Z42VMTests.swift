@@ -84,6 +84,28 @@ final class Z42VMTests: XCTestCase {
     }
     #endif
 
+    func testAotInterpComponentExecutesHelloWorld() throws {
+        let collector = Collector()
+        let vm = try Z42VM(fileResolver: bundleResolver(), stdoutHandler: { collector.append($0) }, execMode: .aotInterp)
+        let module = try vm.loadBytes(fixture("hello"), fileName: "hello.zbin")
+        _ = try vm.invoke(vm.resolveEntry(module, fqn: "Hello.Main"))
+        XCTAssertEqual(String(data: collector.bytes, encoding: .utf8), "hello, world\n")
+    }
+
+    func testStrictAotWithoutImageFails() throws {
+        let vm = try Z42VM(fileResolver: bundleResolver(), stdoutHandler: { _ in }, execMode: .aot)
+        XCTAssertThrowsError(try vm.loadBytes(fixture("hello"), fileName: "hello.zbin")) { error in
+            guard let err = error as? Z42VMError else {
+                XCTFail("expected Z42VMError, got \(type(of: error))")
+                return
+            }
+            XCTAssertTrue(
+                err.message.contains("full-aot"),
+                "expected strict full-aot diagnostic, got: \(err.message)"
+            )
+        }
+    }
+
     // ── R2 — Bad zbc → badZbc (status 10) ───────────────────────────────
 
     func testBadZbcThrowsBadZbc() throws {

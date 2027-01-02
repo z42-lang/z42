@@ -63,7 +63,7 @@ void _printRunHelp() {
     Console.WriteLine("  -- [args...]             replace all configured program arguments (even with none)");
     Console.WriteLine("  --set run.port=<port>    override [run].port for the Web host");
     Console.WriteLine("  --release                build with release profile (default: debug)");
-    Console.WriteLine("  --mode <interp|jit>      execution mode");
+    Console.WriteLine("  --mode <mode>            full-interp|full-jit|full-aot|aot-jit|aot-interp");
     Console.WriteLine("  --config <file>          runtime config file");
     Console.WriteLine("  --set <key>=<value>      runtime override (Web/mobile: gc-mode; repeatable)");
     Console.WriteLine("  -h, --help               show this help");
