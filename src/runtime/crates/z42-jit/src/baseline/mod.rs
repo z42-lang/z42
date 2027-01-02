@@ -11,24 +11,44 @@ pub(crate) mod pool;
 
 #[cfg(all(
     target_arch = "x86_64",
-    any(target_os = "linux", target_os = "macos", target_os = "android")
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )
 ))]
 mod x86_64_asm;
 #[cfg(all(
     target_arch = "x86_64",
-    any(target_os = "linux", target_os = "macos", target_os = "android")
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )
 ))]
 mod x86_64_emit;
 #[cfg(all(
     target_arch = "x86_64",
-    any(target_os = "linux", target_os = "macos", target_os = "android")
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )
 ))]
 mod x86_64_helpers;
 
 #[cfg(all(
     test,
     target_arch = "x86_64",
-    any(target_os = "linux", target_os = "macos", target_os = "android")
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )
 ))]
 mod baseline_tests;
 
@@ -45,7 +65,12 @@ use crate::runtime::services::ServiceBundle;
 #[cfg_attr(
     not(all(
         target_arch = "x86_64",
-        any(target_os = "linux", target_os = "macos", target_os = "android")
+        any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "android",
+            target_os = "windows"
+        )
     )),
     allow(dead_code)
 )]
@@ -56,6 +81,10 @@ pub(crate) struct BaselineHelpers {
     pub to_str: usize,
     pub get_bool: usize,
     pub throw: usize,
+    pub install_catch: usize,
+    pub install_local_catch: usize,
+    pub match_catch_type: usize,
+    pub fatal_pending: usize,
     pub check_safepoint_slow: usize,
     pub stack_overflow: usize,
     pub null_locals: usize,
@@ -143,6 +172,10 @@ impl BaselineHelpers {
             to_str: helpers::value::jit_to_str as *const () as usize,
             get_bool: helpers::value::jit_get_bool as *const () as usize,
             throw: helpers::control::jit_throw as *const () as usize,
+            install_catch: helpers::control::jit_install_catch as *const () as usize,
+            install_local_catch: helpers::control::jit_install_local_catch as *const () as usize,
+            match_catch_type: helpers::control::jit_match_catch_type as *const () as usize,
+            fatal_pending: helpers::control::jit_fatal_pending as *const () as usize,
             check_safepoint_slow: helpers::control::jit_check_safepoint_slow as *const () as usize,
             stack_overflow: helpers::control::jit_stack_overflow as *const () as usize,
             null_locals,
@@ -214,21 +247,25 @@ impl BaselineHelpers {
 
 /// Returns `true` when `func` is eligible for single-pass Tier 0 baseline emission.
 ///
-/// Phase 1 handles exception-free, non-async functions (the vast majority of functions
-/// in real programs, including compiler passes). Functions with exception tables,
-/// legacy async-suspend builtins, or `CallNativeVtable` fall back to Cranelift.
+/// Handles regular functions including `try`/`catch`/`finally` exception tables.
+/// Functions with legacy async-suspend builtins, `IrType::U64`, or `CallNativeVtable`
+/// fall back to Cranelift.
 #[cfg_attr(
     not(all(
         target_arch = "x86_64",
-        any(target_os = "linux", target_os = "macos", target_os = "android")
+        any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "android",
+            target_os = "windows"
+        )
     )),
     allow(dead_code)
 )]
 pub(crate) fn is_tier0_eligible(func: &IrFunction) -> bool {
     // SAFETY: slices live inside Core's immutable `IrFunction` arena for this call.
-    let exceptions = unsafe { func.exceptions() };
     let blocks = unsafe { func.blocks() };
-    if !exceptions.is_empty() || blocks.is_empty() {
+    if blocks.is_empty() {
         return false;
     }
     // `IrType::U64` shares `value_tag::I64` at runtime and relies on static signedness
@@ -262,7 +299,12 @@ pub(crate) fn is_tier0_eligible(func: &IrFunction) -> bool {
 /// or the host target has no Tier 0 backend yet (caller falls back to Cranelift).
 #[cfg(all(
     target_arch = "x86_64",
-    any(target_os = "linux", target_os = "macos", target_os = "android")
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )
 ))]
 pub(crate) fn compile_tier0(
     pool: &Tier0CodePool,
@@ -279,7 +321,12 @@ pub(crate) fn compile_tier0(
 
 #[cfg(not(all(
     target_arch = "x86_64",
-    any(target_os = "linux", target_os = "macos", target_os = "android")
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )
 )))]
 pub(crate) fn compile_tier0(
     _pool: &Tier0CodePool,
