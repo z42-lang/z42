@@ -31,6 +31,7 @@ pub(crate) const TIER2_DONE: u8 = 2;
 
 pub(crate) struct Tier2Job {
     pub(crate) code_slot: Arc<FnCodeSlot>,
+    pub(crate) func: z42_abi::types::FuncHandle,
     pub(crate) slot_state: *const AtomicU8,
     pub(crate) lowered: AbiLoweredIr,
 }
@@ -49,6 +50,8 @@ struct SharedQueue {
     state: Mutex<QueueState>,
     cv: Condvar,
     drop_lowered_ir: unsafe extern "C" fn(*mut c_void),
+    set_jit_gc_root_mask: unsafe extern "C" fn(z42_abi::types::FuncHandle, u64, u64),
+    tier0_pool: Arc<crate::baseline::Tier0CodePool>,
     completed: AtomicUsize,
 }
 
@@ -76,6 +79,7 @@ impl Tier2Worker {
         services: &ServiceBundle,
         layout: VmLayout,
         config: IrCompilerConfig,
+        tier0_pool: Arc<crate::baseline::Tier0CodePool>,
     ) -> Option<Self> {
         let symbols = SendSymbols(helpers::helper_symbols(services));
         let queue = Arc::new(SharedQueue {
@@ -85,6 +89,8 @@ impl Tier2Worker {
             }),
             cv: Condvar::new(),
             drop_lowered_ir: services.dispatch.drop_lowered_ir,
+            set_jit_gc_root_mask: services.frame.set_jit_gc_root_mask,
+            tier0_pool,
             completed: AtomicUsize::new(0),
         });
         let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<bool>(1);
@@ -207,8 +213,19 @@ fn worker_loop(compiler: &mut LazyCompiler, queue: &SharedQueue) {
         dirty_scratch = true;
         queue.free_lowered(job.lowered.handle);
         match res {
-            Ok((rx_ptr, _mask)) if !rx_ptr.is_null() => {
-                unsafe { job.code_slot.upgrade_tier2(rx_ptr) };
+            Ok((rx_ptr, gc_root_mask)) if !rx_ptr.is_null() => {
+                // Publish Tier 2's tight selective-nulling GC root mask BEFORE exposing the
+                // Tier 2 code pointer: the mask still covers every slot that can ever hold a
+                // GC reference in either Tier 0 or Tier 2, and prevents GC from visiting
+                // uninitialized non-GC RegSlab slots left by Tier 2's selective prologue.
+                if !job.func.is_null() {
+                    unsafe {
+                        (queue.set_jit_gc_root_mask)(job.func, gc_root_mask[0], gc_root_mask[1]);
+                    }
+                }
+                if let Some(t0_handle) = unsafe { job.code_slot.upgrade_tier2(rx_ptr) } {
+                    queue.tier0_pool.release(t0_handle);
+                }
                 if !job.slot_state.is_null() {
                     unsafe { (*job.slot_state).store(TIER2_DONE, Ordering::Release) };
                 }
@@ -244,7 +261,7 @@ impl super::state::JitRuntime {
         let Some(entry) = slot.entry.get() else {
             return;
         };
-        if entry.tier() != 1 || entry.is_rejected() {
+        if entry.tier() >= 2 || entry.is_rejected() {
             return;
         }
         let hot = slot
@@ -268,7 +285,7 @@ impl super::state::JitRuntime {
         let Some(entry) = slot.entry.get() else {
             return;
         };
-        if entry.tier() != 1 || entry.is_rejected() {
+        if entry.tier() >= 2 || entry.is_rejected() {
             return;
         }
         if slot
@@ -279,7 +296,12 @@ impl super::state::JitRuntime {
             return;
         }
         let worker = self.tier2.get_or_init(|| {
-            Tier2Worker::spawn(&self.services, self.services.layout, self.compiler_cfg)
+            Tier2Worker::spawn(
+                &self.services,
+                self.services.layout,
+                self.compiler_cfg,
+                Arc::clone(&self.tier0_pool),
+            )
         });
         let Some(worker) = worker.as_ref() else {
             slot.tier2_state.store(TIER2_DONE, Ordering::Release);
@@ -301,6 +323,7 @@ impl super::state::JitRuntime {
         }
         let job = Tier2Job {
             code_slot: Arc::clone(&entry.code),
+            func: entry.func,
             slot_state: &slot.tier2_state as *const AtomicU8,
             lowered,
         };

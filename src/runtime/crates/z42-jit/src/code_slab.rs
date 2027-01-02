@@ -95,11 +95,11 @@ mod win32 {
 
 /// RAII guard toggling per-thread W^X write protection on macOS Apple Silicon (`MAP_JIT`).
 /// No-op on all other platforms where the slab exposes a separate writable alias.
-struct JitWriteGuard;
+pub(crate) struct JitWriteGuard;
 
 impl JitWriteGuard {
     #[inline]
-    fn enter() -> Self {
+    pub(crate) fn enter() -> Self {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         unsafe {
             libc::pthread_jit_write_protect_np(0);
@@ -118,16 +118,16 @@ impl Drop for JitWriteGuard {
     }
 }
 
-struct DualSlab {
+pub(crate) struct DualSlab {
     rw_ptr: *mut u8,
     rx_ptr: *mut u8,
     len: usize,
     pos: usize,
 }
 
-// SAFETY: `DualSlab` is exclusively owned by `LazyCompiler` (serialized under
-// `JitRuntime`'s compile mutex). The RX view is only ever read/executed after
-// writes to disjoint tail slices complete and publish via release/icache sync.
+// SAFETY: `DualSlab` is exclusively owned by `LazyCompiler` or `Tier0CodePool` (serialized under
+// a mutex). The RX view is only ever read/executed after writes to disjoint tail slices complete
+// and publish via release/icache sync.
 unsafe impl Send for DualSlab {}
 
 impl Drop for DualSlab {
@@ -151,11 +151,23 @@ impl Drop for DualSlab {
 }
 
 impl DualSlab {
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(crate) fn alloc(min_bytes: usize, use_bti: bool) -> Option<Self> {
+        Self::alloc_with_default(min_bytes, DEFAULT_SLAB_BYTES, use_bti)
+    }
+
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn alloc(min_bytes: usize, use_bti: bool) -> Option<Self> {
+    pub(crate) fn alloc_with_default(
+        min_bytes: usize,
+        default_bytes: usize,
+        use_bti: bool,
+    ) -> Option<Self> {
         let page_size = host_page_size();
         let slab_len = min_bytes
-            .max(DEFAULT_SLAB_BYTES)
+            .max(default_bytes)
             .checked_next_multiple_of(page_size)?;
         let off_len = libc::off_t::try_from(slab_len).ok()?;
 
@@ -234,11 +246,15 @@ impl DualSlab {
     }
 
     #[cfg(target_os = "macos")]
-    fn alloc(min_bytes: usize, use_bti: bool) -> Option<Self> {
+    pub(crate) fn alloc_with_default(
+        min_bytes: usize,
+        default_bytes: usize,
+        use_bti: bool,
+    ) -> Option<Self> {
         let _ = use_bti;
         let page_size = host_page_size();
         let slab_len = min_bytes
-            .max(DEFAULT_SLAB_BYTES)
+            .max(default_bytes)
             .checked_next_multiple_of(page_size)?;
 
         let map = unsafe {
@@ -264,11 +280,15 @@ impl DualSlab {
     }
 
     #[cfg(target_os = "windows")]
-    fn alloc(min_bytes: usize, use_bti: bool) -> Option<Self> {
+    pub(crate) fn alloc_with_default(
+        min_bytes: usize,
+        default_bytes: usize,
+        use_bti: bool,
+    ) -> Option<Self> {
         let _ = use_bti;
         let page_size = host_page_size();
         let slab_len = min_bytes
-            .max(DEFAULT_SLAB_BYTES)
+            .max(default_bytes)
             .checked_next_multiple_of(page_size)?;
         let len_u64 = u64::try_from(slab_len).ok()?;
         let max_size_high = (len_u64 >> 32) as u32;
@@ -317,7 +337,7 @@ impl DualSlab {
         })
     }
 
-    fn try_reserve(&mut self, size: usize, align: usize) -> Option<(*mut u8, *mut u8)> {
+    pub(crate) fn try_reserve(&mut self, size: usize, align: usize) -> Option<(*mut u8, *mut u8)> {
         let aligned = self.pos.checked_next_multiple_of(align)?;
         let end = aligned.checked_add(size)?;
         if end > self.len {
@@ -717,7 +737,7 @@ fn apply_relocations(
 }
 
 #[cfg(target_os = "macos")]
-fn sync_code_range(_rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
+pub(crate) fn sync_code_range(_rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
     extern "C" {
         fn sys_icache_invalidate(start: *mut c_void, len: usize);
     }
@@ -727,7 +747,7 @@ fn sync_code_range(_rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn sync_code_range(_rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
+pub(crate) fn sync_code_range(_rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
     let ok = unsafe {
         win32::FlushInstructionCache(win32::GetCurrentProcess(), rx_base.cast::<c_void>(), len)
     } != 0;
@@ -736,13 +756,13 @@ fn sync_code_range(_rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
-fn sync_code_range(_rw_base: *mut u8, _rx_base: *mut u8, _len: usize) -> bool {
+pub(crate) fn sync_code_range(_rw_base: *mut u8, _rx_base: *mut u8, _len: usize) -> bool {
     core::sync::atomic::fence(Ordering::Release);
     true
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))]
-fn sync_code_range(rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
+pub(crate) fn sync_code_range(rw_base: *mut u8, rx_base: *mut u8, len: usize) -> bool {
     use core::arch::asm;
     use core::sync::atomic::AtomicU64;
 
