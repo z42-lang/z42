@@ -293,10 +293,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .band_imm_u(raw_ref, self.layout.ref_word_kind_mask as i64);
-        let table = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+        let table = self.kind_to_value_tag_table();
         let tag_addr = self.builder.ins().iadd(table, kind);
         let tag_i8 = self.builder.ins().load(types::I8, flags, tag_addr, 0);
         let is_slow = self.builder.ins().icmp_imm_u(
@@ -457,10 +454,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .builder
                 .ins()
                 .band_imm_u(raw, self.layout.ref_word_kind_mask as i64);
-            let table = self
-                .builder
-                .ins()
-                .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+            let table = self.kind_to_value_tag_table();
             let tag_addr = self.builder.ins().iadd(table, kind);
             let tag_i8 = self
                 .builder
@@ -532,10 +526,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     .builder
                     .ins()
                     .band_imm_u(ref_raw, self.layout.ref_word_kind_mask as i64);
-                let ref_table = self
-                    .builder
-                    .ins()
-                    .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+                let ref_table = self.kind_to_value_tag_table();
                 let ref_tag_addr = self.builder.ins().iadd(ref_table, ref_kind);
                 let ref_tag_i8 = self
                     .builder
@@ -647,10 +638,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .band_imm_u(ref_raw, self.layout.ref_word_kind_mask as i64);
-        let ref_table = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+        let ref_table = self.kind_to_value_tag_table();
         let ref_tag_addr = self.builder.ins().iadd(ref_table, ref_kind);
         let ref_tag_i8 = self
             .builder
@@ -698,10 +686,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .brif(is_word, mixed_ref_blk, &[], marker_blk, &[]);
 
         self.builder.switch_to_block(mixed_ref_blk);
-        let table = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+        let table = self.kind_to_value_tag_table();
         let tag_addr = self.builder.ins().iadd(table, kind);
         let tag_i8 = self
             .builder
@@ -733,10 +718,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         self.builder.switch_to_block(marker_blk);
         let mixed_dst_addr = reg_addr(self.builder, self.regs_base, dst);
-        let ptable = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.prim_kind_to_value_tag_ptr as i64);
+        let ptable = self.prim_kind_to_value_tag_table();
         let is_zero = self.builder.ins().icmp_imm_u(IntCC::Equal, raw, 0);
         self.builder
             .ins()

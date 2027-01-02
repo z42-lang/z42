@@ -40,7 +40,10 @@ public struct Vec2 {
 
 public class DepFormat {
     public static string Tag(string label, long val) {
-        return DepConfig.Prefix + label + ":" + (val * DepConfig.Multiplier).ToString() + DepConfig.Suffix;
+        // Compile and load in separate processes. Decoding a reference array
+        // element must use the sidecar's own tag table.
+        string[] parts = new string[]{ DepConfig.Prefix, label, DepConfig.Suffix };
+        return parts[0] + parts[1] + ":" + (val * DepConfig.Multiplier).ToString() + parts[2];
     }
 
     public static Vec2 MakeVec(long x, long y) {
