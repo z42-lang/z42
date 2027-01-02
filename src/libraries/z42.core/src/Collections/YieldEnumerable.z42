@@ -1,0 +1,55 @@
+namespace Std.Collections;
+
+/// 编译器为 `yield` 迭代器方法生成的惰性 `IEnumerable<T>` 包装。
+public sealed class YieldEnumerable<T> : IEnumerable<T> {
+    private readonly Func<IEnumerator<T>> _factory;
+
+    /// 使用枚举器工厂闭包构造惰性序列。
+    public YieldEnumerable(Func<IEnumerator<T>> factory) {
+        this._factory = factory;
+    }
+
+    /// 每次调用创建一个独立状态的惰性枚举器。
+    public IEnumerator<T> GetEnumerator() {
+        return this._factory();
+    }
+}
+
+/// 编译器为 `yield` 迭代器方法生成的惰性 `IEnumerator<T>` 状态机驱动。
+public sealed class YieldEnumerator<T> : IEnumerator<T> {
+    private readonly Func<bool, bool> _fn;
+    private readonly T[] _cur;
+    private bool _disposed;
+
+    /// 使用单闭包状态机回调与单元素结果槽构造枚举器。
+    public YieldEnumerator(Func<bool, bool> fn, T[] cur) {
+        this._fn = fn;
+        this._cur = cur;
+        this._disposed = false;
+    }
+
+    /// 当前产出元素；仅在最近一次 MoveNext 返回 true 后有效。
+    public T Current {
+        get { return this._cur[0]; }
+    }
+
+    /// 推进状态机至下一元素；出错时自动触发清理并重抛异常。
+    public bool MoveNext() {
+        if (this._disposed) { return false; }
+        try {
+            bool more = this._fn(false);
+            if (!more) { this.Dispose(); }
+            return more;
+        } catch (Exception ex) {
+            this.Dispose();
+            throw ex;
+        }
+    }
+
+    /// 释放活动中的状态机清理块（幂等）。
+    public void Dispose() {
+        if (this._disposed) { return; }
+        this._disposed = true;
+        this._fn(true);
+    }
+}

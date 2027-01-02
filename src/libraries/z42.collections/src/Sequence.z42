@@ -121,6 +121,86 @@ public sealed class Sequence<T> : IEnumerable<T> {
         foreach (T item in this) items.Add(item);
         return items.ToArray();
     }
+
+    /// 跳过前 count 项并惰性产出剩余元素。负数抛 ArgumentOutOfRangeException。
+    public Sequence<T> Skip(int count) {
+        if (count < 0) throw new ArgumentOutOfRangeException("count");
+        return new Sequence<T>(this._skipIter(count));
+    }
+
+    private IEnumerable<T> _skipIter(int count) {
+        int remaining = count;
+        foreach (T item in this) {
+            if (remaining > 0) {
+                remaining--;
+                continue;
+            }
+            yield return item;
+        }
+    }
+
+    /// 在 predicate 返回 true 期间持续产出元素，首次为 false 时立即停止。
+    public Sequence<T> TakeWhile(Predicate<T> predicate) {
+        if (predicate == null) throw new ArgumentNullException("predicate");
+        return new Sequence<T>(this._takeWhileIter(predicate));
+    }
+
+    private IEnumerable<T> _takeWhileIter(Predicate<T> predicate) {
+        foreach (T item in this) {
+            if (!predicate(item)) { yield break; }
+            yield return item;
+        }
+    }
+
+    /// 跳过满足 predicate 的前缀元素，之后惰性产出剩余全部元素。
+    public Sequence<T> SkipWhile(Predicate<T> predicate) {
+        if (predicate == null) throw new ArgumentNullException("predicate");
+        return new Sequence<T>(this._skipWhileIter(predicate));
+    }
+
+    private IEnumerable<T> _skipWhileIter(Predicate<T> predicate) {
+        bool skipping = true;
+        foreach (T item in this) {
+            if (skipping && predicate(item)) { continue; }
+            skipping = false;
+            yield return item;
+        }
+    }
+
+    /// 惰性拼接当前序列与 second。second 不可为 null。
+    public Sequence<T> Concat(IEnumerable<T> second) {
+        if (second == null) throw new ArgumentNullException("second");
+        return new Sequence<T>(this._concatIter(second));
+    }
+
+    private IEnumerable<T> _concatIter(IEnumerable<T> second) {
+        foreach (T item in this) { yield return item; }
+        foreach (T item in second) { yield return item; }
+    }
+
+    /// 将每个元素映射为子序列并惰性扁平化展开。selector 不可为 null。
+    public Sequence<TResult> SelectMany<TResult>(Func<T, IEnumerable<TResult>> selector) {
+        if (selector == null) throw new ArgumentNullException("selector");
+        return new Sequence<TResult>(this._selectManyIter<TResult>(selector));
+    }
+
+    private IEnumerable<TResult> _selectManyIter<TResult>(Func<T, IEnumerable<TResult>> selector) {
+        foreach (T item in this) {
+            IEnumerable<TResult> inner = selector(item);
+            if (inner == null) { continue; }
+            foreach (TResult sub in inner) { yield return sub; }
+        }
+    }
+
+    /// 惰性重复产出 value 共 count 次。负数抛 ArgumentOutOfRangeException。
+    public static Sequence<T> Repeat(T value, int count) {
+        if (count < 0) throw new ArgumentOutOfRangeException("count");
+        return new Sequence<T>(Sequence<T>._repeatIter(value, count));
+    }
+
+    private static IEnumerable<T> _repeatIter(T value, int count) {
+        for (int i = 0; i < count; i++) { yield return value; }
+    }
 }
 
 internal sealed class _ArrayIterator<T> : IEnumerator<T> {

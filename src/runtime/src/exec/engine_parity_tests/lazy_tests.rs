@@ -479,13 +479,14 @@ fn tier2_background_worker_promotes_hot_callee_and_patches_direct_ic() {
     let eng = engine_handle(&vm);
     unsafe { z42_jit::test_hooks::set_tier2_threshold(eng, 4) };
 
-    // First invocation compiles both `caller` (id 0) and `callee` (id 1) at Tier 1 and binds
-    // `caller`'s inline `JitDirectCallIc` to `callee`'s Tier-1 code pointer.
+    // First invocation compiles both `caller` (id 0) and `callee` (id 1) at Tier 0 (x86_64 SysV)
+    // or Tier 1 (other targets) and registers `caller`'s inline `JitDirectCallIc` for live patch.
     let out1 = call_fn(&vm, &module, &module.functions[0], &[Value::I64(10)]).expect("run 1");
     assert!(matches!(out1, ExecOutcome::Returned(Some(Value::I64(38)))), "{out1:?}");
-    assert_eq!(unsafe { z42_jit::test_hooks::entry_tier(eng, 1) }, 1);
-    let tier1_callee_addr = compiled_code_addr(&vm, 1);
-    assert_ne!(tier1_callee_addr, 0);
+    let initial_tier = unsafe { z42_jit::test_hooks::entry_tier(eng, 1) };
+    assert!(initial_tier <= 1, "expected initial tier 0 or 1, got {initial_tier}");
+    let initial_callee_addr = compiled_code_addr(&vm, 1);
+    assert_ne!(initial_callee_addr, 0);
 
     // Drive `callee` past `tier2_threshold = 4`.
     for x in 1..=5i64 {
@@ -510,17 +511,36 @@ fn tier2_background_worker_promotes_hot_callee_and_patches_direct_ic() {
     let tier2_callee_addr = compiled_code_addr(&vm, 1);
     assert_ne!(tier2_callee_addr, 0);
     assert_ne!(
-        tier2_callee_addr, tier1_callee_addr,
+        tier2_callee_addr, initial_callee_addr,
         "Tier-2 recompilation must publish a distinct opt_level=speed RX code address"
     );
 
-    // Invoke `caller` again through its already-bound inline `JitDirectCallIc` to verify the
-    // patched Tier-2 code pointer executes cleanly and returns the exact result.
-    let out_after =
-        call_fn(&vm, &module, &module.functions[0], &[Value::I64(20)]).expect("post-tier2 caller");
-    assert!(
-        matches!(out_after, ExecOutcome::Returned(Some(Value::I64(68)))),
-        "{out_after:?}"
-    );
+    // Drive `caller` past `tier2_threshold = 4` as well; once both Tier-0 functions on the
+    // slab have upgraded to Tier 2, the Tier-0 slab must be reclaimed (unmapped).
+    for x in 20..=25i64 {
+        let out_after =
+            call_fn(&vm, &module, &module.functions[0], &[Value::I64(x)]).expect("post-tier2 caller");
+        let expected = x * 3 + 8;
+        assert!(
+            matches!(out_after, ExecOutcome::Returned(Some(Value::I64(v))) if v == expected),
+            "{out_after:?}"
+        );
+    }
+    if initial_tier == 0 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while unsafe { z42_jit::test_hooks::entry_tier(eng, 0) } < 2
+            || unsafe { z42_jit::test_hooks::tier0_reclaimed_slabs(eng) } == 0
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for Tier-0 slab reclamation after Tier-2 upgrade"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(
+            unsafe { z42_jit::test_hooks::tier0_reclaimed_slabs(eng) } >= 1,
+            "Tier-0 slab must be unmapped once all functions on it upgrade to Tier 2"
+        );
+    }
 }
 
