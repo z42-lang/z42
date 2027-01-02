@@ -93,20 +93,22 @@ fn tier0_pool_keeps_slab_live_until_all_functions_upgraded() {
 
 #[test]
 fn x86_64_asm_branch_and_arith_loop() {
+    use super::x86_64_helpers::ARG_REGS;
+
     let pool = Tier0CodePool::new();
-    // Compute sum(1..=n) in x86_64 SysV ABI: `extern "C" fn(n: i64) -> i64`
-    // rdi = n, rax = acc (0), rcx = 1
+    // Compute sum(1..=n) in native C ABI (`extern "C" fn(n: i64) -> i64`):
+    // ARG_REGS[0] = n (Rdi on SysV, Rcx on Win64), Rax = acc (0), R8 = i (1).
     let mut asm = Asm::with_capacity(64);
     let loop_lbl = asm.new_label();
     let done_lbl = asm.new_label();
     asm.xor_zero(Reg::Rax);
-    asm.mov_r32_imm(Reg::Rcx, 1);
+    asm.mov_r32_imm(Reg::R8, 1);
     asm.bind(loop_lbl);
-    asm.cmp_r64(Reg::Rcx, Reg::Rdi);
+    asm.cmp_r64(Reg::R8, ARG_REGS[0]);
     asm.jcc(Cond::G, done_lbl);
-    asm.add_r64(Reg::Rax, Reg::Rcx);
-    asm.mov_r32_imm(Reg::Rdx, 1);
-    asm.add_r64(Reg::Rcx, Reg::Rdx);
+    asm.add_r64(Reg::Rax, Reg::R8);
+    asm.mov_r32_imm(Reg::R9, 1);
+    asm.add_r64(Reg::R8, Reg::R9);
     asm.jmp(loop_lbl);
     asm.bind(done_lbl);
     asm.ret();

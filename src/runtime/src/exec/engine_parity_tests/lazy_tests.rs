@@ -544,3 +544,170 @@ fn tier2_background_worker_promotes_hot_callee_and_patches_direct_ic() {
     }
 }
 
+#[test]
+fn tier0_exception_table_catches_local_and_callee_throws_and_reclaims_slab() {
+    use super::test_support::call_fn;
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
+    use crate::zpkg::ir::{BasicBlock, ExceptionEntry, FunctionCold};
+
+    let blk = |label: &str, instructions: Vec<Instruction>, terminator: Terminator| BasicBlock {
+        label: label.to_owned().into(),
+        instructions,
+        terminator,
+    };
+
+    // `boom(x)`: throws `x` directly.
+    let mut boom = empty_fn("boom");
+    boom.param_count = 1;
+    boom.min_arg = 1;
+    boom.max_reg = 1;
+    boom.blocks[0].terminator = Terminator::Throw { reg: 0 };
+
+    // `runner(mode)`:
+    // - entry (in try 0..handler): if mode == 0 -> local_throw, else call_throw
+    // - local_throw (in try): local Throw(100)
+    // - call_throw (in try): Call boom(200) -> Ret
+    // - handler (catch wildcard -> reg 3): return reg 3 + 1
+    let mut runner = empty_fn("runner");
+    runner.param_count = 1;
+    runner.min_arg = 1;
+    runner.max_reg = 5;
+    runner.blocks = vec![
+        blk(
+            "entry",
+            vec![
+                Instruction::ConstI64 { dst: 1, val: 0 },
+                Instruction::Eq { dst: 2, a: 0, b: 1 },
+            ],
+            Terminator::BrCond {
+                cond: 2,
+                true_label: "local_throw".into(),
+                false_label: "call_throw".into(),
+            },
+        ),
+        blk(
+            "local_throw",
+            vec![Instruction::ConstI64 { dst: 4, val: 100 }],
+            Terminator::Throw { reg: 4 },
+        ),
+        blk(
+            "call_throw",
+            vec![
+                Instruction::ConstI64 { dst: 4, val: 200 },
+                Instruction::Call(Box::new(CallInsn {
+                    dst: 5,
+                    func: "boom".into(),
+                    args: vec![4].into_boxed_slice(),
+                    method_type_args: Box::default(),
+                })),
+            ],
+            Terminator::Ret { reg: Some(5) },
+        ),
+        blk(
+            "handler",
+            vec![
+                Instruction::ConstI64 { dst: 4, val: 1 },
+                Instruction::Add { dst: 5, a: 3, b: 4 },
+            ],
+            Terminator::Ret { reg: Some(5) },
+        ),
+    ];
+    runner.cold = Some(Box::new(FunctionCold {
+        exception_table: Box::new([ExceptionEntry {
+            try_start: "entry".into(),
+            try_end: "handler".into(),
+            catch_label: "handler".into(),
+            catch_type: None,
+            catch_reg: 3,
+        }]),
+        ..Default::default()
+    }));
+
+    // `entry(mode)`: calls `runner(mode)` so `runner` compiles via `resolve_fn_by_id_tiered` (Tier 0).
+    let mut entry = empty_fn("entry");
+    entry.param_count = 1;
+    entry.min_arg = 1;
+    entry.max_reg = 2;
+    entry.blocks[0].instructions = vec![Instruction::Call(Box::new(CallInsn {
+        dst: 1,
+        func: "runner".into(),
+        args: vec![0].into_boxed_slice(),
+        method_type_args: Box::default(),
+    }))];
+    entry.blocks[0].terminator = Terminator::Ret { reg: Some(1) };
+
+    let mut module = module_of("M", vec![entry, runner, boom]);
+    crate::loader::build_block_indices(&mut module);
+    let vm = VmContext::new();
+    install_with_threshold(&vm, &module, 1);
+    let eng = engine_handle(&vm);
+    unsafe { z42_jit::test_hooks::set_tier2_threshold(eng, 4) };
+
+    // Local throw inside try region -> caught via `install_local_catch` -> 100 + 1 = 101.
+    let out_local = call_fn(&vm, &module, &module.functions[0], &[Value::I64(0)]).expect("local");
+    assert!(
+        matches!(out_local, ExecOutcome::Returned(Some(Value::I64(101)))),
+        "{out_local:?}"
+    );
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "android",
+            target_os = "windows"
+        )
+    ))]
+    assert_eq!(
+        unsafe { z42_jit::test_hooks::entry_tier(eng, 1) },
+        0,
+        "exception-bearing function must compile at Tier 0 on x86_64"
+    );
+
+    // Callee throw inside try region -> caught via `install_catch` -> 200 + 1 = 201.
+    let out_callee = call_fn(&vm, &module, &module.functions[0], &[Value::I64(1)]).expect("callee");
+    assert!(
+        matches!(out_callee, ExecOutcome::Returned(Some(Value::I64(201)))),
+        "{out_callee:?}"
+    );
+
+    // Drive both `runner` (id 1) and `boom` (id 2) past `tier2_threshold = 4` and verify
+    // the Tier 0 slab is reclaimed once both upgrade to Tier 2.
+    for _ in 0..6 {
+        let out = call_fn(&vm, &module, &module.functions[0], &[Value::I64(1)]).expect("hot");
+        assert!(
+            matches!(out, ExecOutcome::Returned(Some(Value::I64(201)))),
+            "{out:?}"
+        );
+    }
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "android",
+            target_os = "windows"
+        )
+    ))]
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while unsafe { z42_jit::test_hooks::entry_tier(eng, 1) } < 2
+            || unsafe { z42_jit::test_hooks::entry_tier(eng, 2) } < 2
+            || unsafe { z42_jit::test_hooks::tier0_reclaimed_slabs(eng) } == 0
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for Tier-0 exception function slab reclamation"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(
+            unsafe { z42_jit::test_hooks::tier0_reclaimed_slabs(eng) } >= 1,
+            "Tier-0 slab must be unmapped once exception-bearing functions upgrade to Tier 2"
+        );
+    }
+}
+
+
+
