@@ -1,0 +1,165 @@
+using Std;
+using Std.Collections;
+
+class TrackedResource : IDisposable {
+    public int DisposeCount;
+    public void Dispose() { this.DisposeCount++; }
+}
+
+IEnumerable<int> Naturals(int[] stepCounter) {
+    int n = 0;
+    while (true) {
+        stepCounter[0]++;
+        yield return n;
+        n++;
+    }
+}
+
+IEnumerable<int> Fibonacci() {
+    int a = 0;
+    int b = 1;
+    while (true) {
+        yield return a;
+        int next = a + b;
+        a = b;
+        b = next;
+    }
+}
+
+IEnumerable<int> WithUsingCleanup(TrackedResource res, bool earlyYieldBreak) {
+    using (res) {
+        yield return 10;
+        if (earlyYieldBreak) { yield break; }
+        yield return 20;
+        yield return 30;
+    }
+}
+
+IEnumerable<int> WithTryFinally(int[] finCounter, bool shouldThrow) {
+    try {
+        yield return 1;
+        if (shouldThrow) { throw new Exception("boom"); }
+        yield return 2;
+    } finally {
+        finCounter[0]++;
+    }
+}
+
+IEnumerable<int> LoopWithContinueAndBreak(int limit) {
+    for (int i = 0; i < 100; i++) {
+        if ((i % 2) == 1) { continue; }
+        if (i >= limit) { break; }
+        yield return i;
+    }
+}
+
+IEnumerable<int> NestedForeach(IEnumerable<int> outer, int[] finCounter) {
+    try {
+        foreach (int x in outer) {
+            yield return x * 10;
+        }
+    } finally {
+        finCounter[0]++;
+    }
+}
+
+IEnumerator<string> DirectLazyEnumerator(int[] steps) {
+    steps[0]++;
+    yield return "first";
+    steps[0]++;
+    yield return "second";
+}
+
+void TestInfiniteAndDeferred() {
+    int[] steps = new int[] { 0 };
+    IEnumerable<int> nats = Naturals(steps);
+    // Deferred: calling generator does not execute body until MoveNext.
+    if (steps[0] != 0) { throw new Exception("generator was not deferred"); }
+
+    int sum = 0;
+    foreach (int x in nats) {
+        sum += x;
+        if (x == 4) { break; }
+    }
+    if (sum != 10) { throw new Exception("infinite sum failed"); }
+    if (steps[0] != 5) { throw new Exception("lazy step count mismatch"); }
+
+    // Re-enumeration starts fresh.
+    int sum2 = 0;
+    foreach (int x in nats) {
+        sum2 += x;
+        if (x == 2) { break; }
+    }
+    if (sum2 != 3) { throw new Exception("re-enumeration failed"); }
+    if (steps[0] != 8) { throw new Exception("re-enumeration step count mismatch"); }
+
+    // Infinite Fibonacci.
+    int last = 0;
+    int count = 0;
+    foreach (int f in Fibonacci()) {
+        last = f;
+        count++;
+        if (count == 8) { break; }
+    }
+    if (last != 13) { throw new Exception("fibonacci failed"); }
+}
+
+void TestCleanupPaths() {
+    // 1. Early break triggers using Dispose exactly once.
+    var r1 = new TrackedResource();
+    foreach (int v in WithUsingCleanup(r1, false)) {
+        if (v == 10) { break; }
+    }
+    if (r1.DisposeCount != 1) { throw new Exception("early break dispose count: " + r1.DisposeCount.ToString()); }
+
+    // 2. Normal completion triggers using Dispose exactly once.
+    var r2 = new TrackedResource();
+    int total = 0;
+    foreach (int v in WithUsingCleanup(r2, false)) { total += v; }
+    if (total != 60 || r2.DisposeCount != 1) { throw new Exception("normal dispose failed"); }
+
+    // 3. yield break triggers using Dispose exactly once.
+    var r3 = new TrackedResource();
+    int total3 = 0;
+    foreach (int v in WithUsingCleanup(r3, true)) { total3 += v; }
+    if (total3 != 10 || r3.DisposeCount != 1) { throw new Exception("yield break dispose failed"); }
+
+    // 4. Exception during MoveNext triggers finally exactly once.
+    int[] fin = new int[] { 0 };
+    bool caught = false;
+    try {
+        foreach (int v in WithTryFinally(fin, true)) {
+            if (v < 0) { break; }
+        }
+    } catch (Exception) {
+        caught = true;
+    }
+    if (!caught || fin[0] != 1) { throw new Exception("exception finally failed"); }
+}
+
+void TestLoopsNestedAndEnumerator() {
+    int sum = 0;
+    foreach (int v in LoopWithContinueAndBreak(10)) { sum += v; }
+    if (sum != 0 + 2 + 4 + 6 + 8) { throw new Exception("loop continue/break failed"); }
+
+    int[] innerFin = new int[] { 0 };
+    int[] outerFin = new int[] { 0 };
+    foreach (int v in NestedForeach(WithTryFinally(innerFin, false), outerFin)) {
+        if (v == 10) { break; }
+    }
+    if (innerFin[0] != 1 || outerFin[0] != 1) { throw new Exception("nested dispose failed"); }
+
+    int[] steps = new int[] { 0 };
+    using (var e = DirectLazyEnumerator(steps)) {
+        if (steps[0] != 0) { throw new Exception("direct enumerator not deferred"); }
+        if (!e.MoveNext() || e.Current != "first" || steps[0] != 1) { throw new Exception("direct step 1 failed"); }
+        if (!e.MoveNext() || e.Current != "second" || steps[0] != 2) { throw new Exception("direct step 2 failed"); }
+        if (e.MoveNext()) { throw new Exception("direct end failed"); }
+    }
+}
+
+void Main() {
+    TestInfiniteAndDeferred();
+    TestCleanupPaths();
+    TestLoopsNestedAndEnumerator();
+}

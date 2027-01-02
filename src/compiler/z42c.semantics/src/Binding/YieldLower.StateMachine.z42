@@ -1,0 +1,217 @@
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.IR;
+using Z42.Symbols;
+using Z42.Syntax;
+
+internal sealed class YieldStateBlock {
+    public Stmt[] Stmts;
+    public int Count;
+    public YieldStateBlock() { this.Stmts = new Stmt[8]; this.Count = 0; }
+    public void Add(Stmt s) {
+        if (this.Count == this.Stmts.Length) {
+            Stmt[] b = new Stmt[this.Stmts.Length * 2];
+            Array.Copy(this.Stmts, b, this.Count);
+            this.Stmts = b;
+        }
+        this.Stmts[this.Count] = s;
+        this.Count = this.Count + 1;
+    }
+}
+
+internal sealed class YieldFinallyEntry {
+    public int StartState;
+    public int EndState;
+    public int LoopDepth;
+    public Stmt Body;
+    public YieldFinallyEntry(int start, int loopDepth, Stmt body) {
+        this.StartState = start; this.EndState = -1; this.LoopDepth = loopDepth; this.Body = body;
+    }
+}
+
+internal sealed partial class YieldStateMachine {
+    private TypeChecker _tc;
+    private TypeEnv _probeEnv;
+    private Z42Type _elemType;
+    private Span _sp;
+    private YieldStateBlock[] _states;
+    private int _stateCount;
+    private int _cur;
+    private Stmt[] _hoisted;
+    private int _hoistedCount;
+    private StrMap _hoistedNames;
+    private int[] _breakStack;
+    private int[] _contStack;
+    private int _loopDepth;
+    private YieldFinallyEntry[] _finStack;
+    private int _finDepth;
+    private YieldFinallyEntry[] _allFin;
+    private int _allFinCount;
+    private int _tmpSeq;
+
+    internal YieldStateMachine(TypeChecker tc, TypeEnv env, Z42Type elemType, Span sp) {
+        this._tc = tc;
+        this._probeEnv = env.PushScope();
+        this._elemType = elemType;
+        this._sp = sp;
+        this._states = new YieldStateBlock[8];
+        this._stateCount = 0;
+        this._cur = this._allocState();
+        this._hoisted = new Stmt[8];
+        this._hoistedCount = 0;
+        this._hoistedNames = new StrMap();
+        this._breakStack = new int[8];
+        this._contStack = new int[8];
+        this._loopDepth = 0;
+        this._finStack = new YieldFinallyEntry[8];
+        this._finDepth = 0;
+        this._allFin = new YieldFinallyEntry[8];
+        this._allFinCount = 0;
+        this._tmpSeq = 0;
+    }
+
+    internal Stmt Build(Stmt rawBody, bool isEnumerator) {
+        this._lowerStmt(rawBody);
+        this._emitEnd(this._sp);
+        Stmt factoryBody = this._buildFactoryBody();
+        if (isEnumerator) { return factoryBody; }
+        Span sp = this._sp;
+        TypeExpr elemTe = new ResolvedTypeExpr(this._elemType, sp);
+        TypeExpr enumTe = new NamedType("Std.Collections.YieldEnumerable", new TypeExpr[] { elemTe }, 1, sp);
+        TypeExpr iEnumrTe = new NamedType("Std.IEnumerator", new TypeExpr[] { elemTe }, 1, sp);
+        TypeExpr facTe = new NamedType("Std.Func", new TypeExpr[] { iEnumrTe }, 1, sp);
+        Expr factoryLam = new LambdaExpr(new LambdaParam[0], 0, true, new NullLitExpr(sp), factoryBody, sp);
+        Stmt declFac = new VarDeclStmt(facTe, "$__yfac", factoryLam, sp);
+        Expr makeEnum = new ObjNewExpr(enumTe, new Expr[] { new IdentExpr("$__yfac", sp) }, 1, sp);
+        return new BlockStmt(new Stmt[] { declFac, new ReturnStmt(true, makeEnum, sp) }, 2, sp);
+    }
+
+    private Stmt _buildFactoryBody() {
+        Span sp = this._sp;
+        TypeExpr elemTe = new ResolvedTypeExpr(this._elemType, sp);
+        TypeExpr iterTe = new NamedType("Std.Collections.YieldEnumerator", new TypeExpr[] { elemTe }, 1, sp);
+        TypeExpr curArrTe = new ArrayType(elemTe, sp);
+        TypeExpr boolTe = new NamedType("bool", new TypeExpr[0], 0, sp);
+        TypeExpr fnTe = new NamedType("Std.Func", new TypeExpr[] { boolTe, boolTe }, 2, sp);
+        Stmt declState = new VarDeclStmt(new NamedType("int", new TypeExpr[0], 0, sp), "$__state", new IntLitExpr("0", sp), sp);
+        Stmt declCur = new VarDeclStmt(curArrTe, "$__cur", new ArrayNewExpr(elemTe, new IntLitExpr("1", sp), sp), sp);
+        LambdaParam dispParam = new LambdaParam(true, boolTe, "$__disp", sp);
+        Expr fnLam = new LambdaExpr(new LambdaParam[] { dispParam }, 1, true, new NullLitExpr(sp), this._buildStepBody(), sp);
+        Stmt declFn = new VarDeclStmt(fnTe, "$__yfn", fnLam, sp);
+        Expr makeIter = new ObjNewExpr(iterTe,
+            new Expr[] { new IdentExpr("$__yfn", sp), new IdentExpr("$__cur", sp) }, 2, sp);
+        Stmt[] stmts = new Stmt[this._hoistedCount + 4];
+        stmts[0] = declState;
+        stmts[1] = declCur;
+        for (int i = 0; i < this._hoistedCount; i++) { stmts[i + 2] = this._hoisted[i]; }
+        stmts[this._hoistedCount + 2] = declFn;
+        stmts[this._hoistedCount + 3] = new ReturnStmt(true, makeIter, sp);
+        return new BlockStmt(stmts, stmts.Length, sp);
+    }
+
+    private Stmt _buildStepBody() {
+        Span sp = this._sp;
+        Stmt dispBranch = new IfStmt(new IdentExpr("$__disp", sp), this._buildDisposeBody(), false, new BlockStmt(new Stmt[0], 0, sp), sp);
+        SwitchCase[] cases = new SwitchCase[this._stateCount + 1];
+        for (int i = 0; i < this._stateCount; i++) {
+            YieldStateBlock sb = this._states[i];
+            Stmt[] body = new Stmt[sb.Count];
+            Array.Copy(sb.Stmts, body, sb.Count);
+            Pattern pat = new ConstantPattern(new IntLitExpr(i.ToString(), sp), sp);
+            cases[i] = new SwitchCase(true, pat, null, body, sb.Count, sp);
+        }
+        Stmt[] defBody = new Stmt[] { new ReturnStmt(true, new BoolLitExpr(false, sp), sp) };
+        cases[this._stateCount] = new SwitchCase(false, null, null, defBody, 1, sp);
+        Stmt sw = new SwitchStmt(new IdentExpr("$__state", sp), cases, cases.Length, sp);
+        Stmt loop = new WhileStmt(new BoolLitExpr(true, sp), new BlockStmt(new Stmt[] { sw }, 1, sp), sp);
+        Stmt fall = new ReturnStmt(true, new BoolLitExpr(false, sp), sp);
+        return new BlockStmt(new Stmt[] { dispBranch, loop, fall }, 3, sp);
+    }
+
+    private Stmt _buildDisposeBody() {
+        Span sp = this._sp;
+        Stmt[] stmts = new Stmt[this._allFinCount + 2];
+        int k = 0;
+        for (int i = this._allFinCount - 1; i >= 0; i--) {
+            YieldFinallyEntry fe = this._allFin[i];
+            Expr ge = new BinaryExpr(">=", new IdentExpr("$__state", sp), new IntLitExpr(fe.StartState.ToString(), sp), sp);
+            Expr le = new BinaryExpr("<=", new IdentExpr("$__state", sp), new IntLitExpr(fe.EndState.ToString(), sp), sp);
+            Expr cond = new BinaryExpr("&&", ge, le, sp);
+            stmts[k++] = new IfStmt(cond, fe.Body, false, new BlockStmt(new Stmt[0], 0, sp), sp);
+        }
+        stmts[k++] = this._setStateStmt(-1, sp);
+        stmts[k++] = new ReturnStmt(true, new BoolLitExpr(false, sp), sp);
+        return new BlockStmt(stmts, k, sp);
+    }
+
+    private int _allocState() {
+        if (this._stateCount == this._states.Length) {
+            YieldStateBlock[] b = new YieldStateBlock[this._states.Length * 2];
+            Array.Copy(this._states, b, this._stateCount);
+            this._states = b;
+        }
+        int id = this._stateCount;
+        this._states[id] = new YieldStateBlock();
+        this._stateCount = id + 1;
+        return id;
+    }
+
+    private void _emit(Stmt s) { this._states[this._cur].Add(s); }
+
+    private Stmt _setStateStmt(int target, Span sp) {
+        Expr val = target < 0
+            ? new UnaryExpr("-", new IntLitExpr((-target).ToString(), sp), sp)
+            : new IntLitExpr(target.ToString(), sp);
+        return new ExprStmt(new AssignExpr("=", new IdentExpr("$__state", sp), val, sp), sp);
+    }
+
+    private void _emitGoto(int target, Span sp) {
+        this._emit(this._setStateStmt(target, sp));
+        this._emit(new ContinueStmt(sp));
+    }
+
+    private void _emitEnd(Span sp) {
+        this._emit(this._setStateStmt(-1, sp));
+        this._emit(new ReturnStmt(true, new BoolLitExpr(false, sp), sp));
+    }
+
+    private void _pushLoop(int breakS, int contS) {
+        if (this._loopDepth == this._breakStack.Length) {
+            int[] nb = new int[this._breakStack.Length * 2];
+            int[] nc = new int[this._contStack.Length * 2];
+            Array.Copy(this._breakStack, nb, this._loopDepth);
+            Array.Copy(this._contStack, nc, this._loopDepth);
+            this._breakStack = nb; this._contStack = nc;
+        }
+        this._breakStack[this._loopDepth] = breakS;
+        this._contStack[this._loopDepth] = contS;
+        this._loopDepth = this._loopDepth + 1;
+    }
+
+    private void _popLoop() { this._loopDepth = this._loopDepth - 1; }
+
+    private YieldFinallyEntry _pushFinally(int startState, Stmt body) {
+        if (this._finDepth == this._finStack.Length) {
+            YieldFinallyEntry[] nf = new YieldFinallyEntry[this._finStack.Length * 2];
+            Array.Copy(this._finStack, nf, this._finDepth);
+            this._finStack = nf;
+        }
+        YieldFinallyEntry e = new YieldFinallyEntry(startState, this._loopDepth, body);
+        this._finStack[this._finDepth] = e;
+        this._finDepth = this._finDepth + 1;
+        return e;
+    }
+
+    private void _popFinally(YieldFinallyEntry e, int endState) {
+        this._finDepth = this._finDepth - 1;
+        e.EndState = endState;
+        if (this._allFinCount == this._allFin.Length) {
+            YieldFinallyEntry[] nf = new YieldFinallyEntry[this._allFin.Length * 2];
+            Array.Copy(this._allFin, nf, this._allFinCount);
+            this._allFin = nf;
+        }
+        this._allFin[this._allFinCount] = e;
+        this._allFinCount = this._allFinCount + 1;
+    }
+}
