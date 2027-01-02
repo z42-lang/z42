@@ -10,7 +10,7 @@
 use core::ffi::c_void;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, TryLockError};
 use std::thread::JoinHandle;
 
 use z42_rs::engine::ir::IrCompilerConfig;
@@ -22,7 +22,7 @@ use z42_rs::engine::native::frame::FnCodeSlot;
 use z42_rs::engine::native::helpers;
 
 use super::services::ServiceBundle;
-use super::state::JitRuntime;
+use super::state::{JitRuntime, JitSlot};
 
 const MAX_QUEUE_LEN: usize = 64;
 
@@ -59,6 +59,23 @@ struct SharedQueue {
 struct QueueState {
     jobs: VecDeque<Tier2Job>,
     closed: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum EnqueueError {
+    Busy,
+    FullOrClosed,
+}
+
+impl JitSlot {
+    fn defer_tier2(&self, reason: EnqueueError) {
+        // Retry transient contention on the next sample. A full queue
+        // still imposes a full hotness window of backoff.
+        if reason == EnqueueError::FullOrClosed {
+            self.tier2_hotness.store(0, Ordering::Relaxed);
+        }
+        self.tier2_state.store(TIER2_IDLE, Ordering::Release);
+    }
 }
 
 impl SharedQueue {
@@ -123,23 +140,26 @@ impl Tier2Worker {
         }
     }
 
-    /// Non-blocking enqueue from a mutator thread. Returns `false` and frees `job.lowered`
-    /// immediately if the bounded queue is full or shutting down.
-    pub(crate) fn try_enqueue(&self, job: Tier2Job) -> bool {
-        let mut guard = match self.queue.state.lock() {
+    /// Never wait on the queue from a mutator. Failed submissions retain no IR.
+    fn try_enqueue(&self, job: Tier2Job) -> Result<(), EnqueueError> {
+        let mut guard = match self.queue.state.try_lock() {
             Ok(g) => g,
-            Err(p) => p.into_inner(),
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                self.queue.free_lowered(job.lowered.handle);
+                return Err(EnqueueError::Busy);
+            }
         };
         if guard.closed || guard.jobs.len() >= MAX_QUEUE_LEN {
             let handle = job.lowered.handle;
             drop(guard);
             self.queue.free_lowered(handle);
-            return false;
+            return Err(EnqueueError::FullOrClosed);
         }
         guard.jobs.push_back(job);
         drop(guard);
         self.queue.cv.notify_one();
-        true
+        Ok(())
     }
 
     #[cfg(feature = "test-hooks")]
@@ -330,9 +350,8 @@ impl super::state::JitRuntime {
             slot_state: &slot.tier2_state as *const AtomicU8,
             lowered,
         };
-        if !worker.try_enqueue(job) {
-            slot.tier2_hotness.store(0, Ordering::Relaxed);
-            slot.tier2_state.store(TIER2_IDLE, Ordering::Release);
+        if let Err(reason) = worker.try_enqueue(job) {
+            slot.defer_tier2(reason);
         }
     }
 
@@ -360,3 +379,6 @@ impl super::state::JitRuntime {
     }
 }
 
+#[cfg(test)]
+#[path = "tier2_tests.rs"]
+mod tier2_tests;
