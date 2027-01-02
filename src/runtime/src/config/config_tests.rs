@@ -595,7 +595,10 @@ fn enum_value_kinds_list_every_parser_arm() {
     let ValueKind::Enum(exec) = spec_named("Z42_MODE").value else {
         panic!("Z42_MODE must be an Enum knob")
     };
-    assert_eq!(exec, &["interp", "jit", "aot"]);
+    assert_eq!(exec, &[
+        "full-interp", "full-jit", "full-aot", "aot-jit", "aot-interp",
+        "interp", "jit", "aot",
+    ]);
 }
 
 #[test]

@@ -396,6 +396,8 @@ pub(super) fn exec_mode_from_byte(b: u8) -> ExecMode {
     match b {
         1 => ExecMode::Jit,
         2 => ExecMode::Aot,
+        3 => ExecMode::AotJit,
+        4 => ExecMode::AotInterp,
         _ => ExecMode::Interp,
     }
 }

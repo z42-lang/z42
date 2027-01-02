@@ -298,19 +298,23 @@ fn pack_i64x2(
     b.ins().insertlane(v0, hi, 1)
 }
 
+fn simd_bitcast_flags() -> MemFlagsData {
+    MemFlagsData::new().with_endianness(cranelift_codegen::ir::Endianness::Little)
+}
+
 fn half_to_i8x16(
     b: &mut FunctionBuilder,
     half: cranelift_codegen::ir::Value,
 ) -> cranelift_codegen::ir::Value {
     let v64 = b.ins().scalar_to_vector(types::I64X2, half);
-    b.ins().bitcast(types::I8X16, MemFlagsData::new(), v64)
+    b.ins().bitcast(types::I8X16, simd_bitcast_flags(), v64)
 }
 
 fn i8x16_to_half(
     b: &mut FunctionBuilder,
     vec: cranelift_codegen::ir::Value,
 ) -> cranelift_codegen::ir::Value {
-    let v64 = b.ins().bitcast(types::I64X2, MemFlagsData::new(), vec);
+    let v64 = b.ins().bitcast(types::I64X2, simd_bitcast_flags(), vec);
     b.ins().extractlane(v64, 0)
 }
 
@@ -319,14 +323,14 @@ fn half_to_i32x4(
     half: cranelift_codegen::ir::Value,
 ) -> cranelift_codegen::ir::Value {
     let v64 = b.ins().scalar_to_vector(types::I64X2, half);
-    b.ins().bitcast(types::I32X4, MemFlagsData::new(), v64)
+    b.ins().bitcast(types::I32X4, simd_bitcast_flags(), v64)
 }
 
 fn i32x4_to_half(
     b: &mut FunctionBuilder,
     vec: cranelift_codegen::ir::Value,
 ) -> cranelift_codegen::ir::Value {
-    let v64 = b.ins().bitcast(types::I64X2, MemFlagsData::new(), vec);
+    let v64 = b.ins().bitcast(types::I64X2, simd_bitcast_flags(), vec);
     b.ins().extractlane(v64, 0)
 }
 
@@ -356,6 +360,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let Some(op) = NumOp::of_builtin(name_str) else {
             return false;
         };
+        if matches!(op, NumOp::MathFma) && self.is_aot() {
+            return false;
+        }
         if args_slice.len() != op.expected_argc() {
             return false;
         }
@@ -389,6 +396,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let Some(op) = NumOp::of_call(func_str) else {
             return false;
         };
+        if matches!(op, NumOp::MathFma) && self.is_aot() {
+            return false;
+        }
         if args_slice.len() != op.expected_argc() {
             return false;
         }
@@ -555,7 +565,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let lo = self.read_num_i64(args[0]);
                 let hi = self.read_num_i64(args[1]);
                 let v64 = pack_i64x2(self.builder, lo, hi);
-                let v8 = self.builder.ins().bitcast(types::I8X16, MemFlagsData::new(), v64);
+                let v8 = self.builder.ins().bitcast(types::I8X16, simd_bitcast_flags(), v64);
                 let res = self.builder.ins().vhigh_bits(types::I64, v8);
                 self.store_promoted_or_i64(dst, res);
             }
@@ -628,7 +638,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let a2 = self.read_num_i64(args[2]);
                 let idx = half_to_i8x16(self.builder, a2);
                 let v64 = pack_i64x2(self.builder, lo, hi);
-                let tbl = self.builder.ins().bitcast(types::I8X16, MemFlagsData::new(), v64);
+                let tbl = self.builder.ins().bitcast(types::I8X16, simd_bitcast_flags(), v64);
                 let vr = self.builder.ins().swizzle(tbl, idx);
                 let res = i8x16_to_half(self.builder, vr);
                 self.store_promoted_or_i64(dst, res);

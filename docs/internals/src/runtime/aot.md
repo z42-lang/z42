@@ -10,7 +10,7 @@ AOT（Ahead-of-Time）机制将 `.zbin` 或 `.zbc` 包在离线阶段预编译�
 1. **零运行时代码生成目标的原生执行**：iOS 真机等禁止运行时 `mmap(PROT_EXEC)` 的平台无法启用 JIT；离线交叉编译产出的静态 AOT 归档与解释器组合，使无 JIT 平台仍具备原生机器码吞吐。
 2. **桌面与 Android 零预热启动**：离线产出的侧车动态库随 `.zbin` 部署，启动期直接完成指针表绑定而无需逐函数 Cranelift 编译，且不急切解码 `.zbin` 中惰性存储的 ZBC 函数体字节。
 3. **单一翻译真相源**：AOT 与 JIT 共享同一套 `IrFunction → Cranelift CLIF` 翻译器与原生运行时辅助函数实现，避免维护两套语义容易漂移的后端。
-4. **严格产物一致性与显式激活**：仅在显式请求 `aot` 模式时探测并装载 AOT 镜像；一旦发现镜像，必须严格校验魔数、ABI 版本、VM 内存布局版本、目标架构/OS 以及包文件的 128-bit BLAKE3 内容哈希——任何失配或损坏立即报错终止，绝不静默回退执行过期机器码；仅当包或函数**未生成** AOT 机器码时，按 `aot-fallback` 旋钮交由 `jit` 或 `interp` 回退执行。
+4. **严格产物一致性与显式运行模式**：仅在显式请求 AOT 相关模式（`full-aot` / `aot`、`aot-jit`、`aot-interp`）时探测并装载 AOT 镜像；一旦发现镜像，必须严格校验魔数、ABI 版本、VM 内存布局版本、目标架构/OS 以及包文件的 128-bit BLAKE3 内容哈希——任何失配或损坏立即报错终止，绝不静默回退执行过期机器码；`full-aot` 完全严格禁止回退，缺失镜像或未编译函数直接报错；`aot-jit` 与 `aot-interp` 分别显式允许未编译代码回退到 JIT 或解释器。
 
 ---
 
@@ -78,7 +78,7 @@ JIT 在线降级（`exec::ir_lower`）运行于活的 `VmContext` 内，可直�
 | Android（`android-arm64`, `android-x64`） | Linux / macOS / Windows 全宿主 | Android NDK `clang`（`-Wl,-z,max-page-size=16384`）→ `clang --target=... -fuse-ld=lld -nostdlib` → `ld.lld` → `rust-lld` | Android NDK `llvm-ar` → `llvm-ar` → `ar` |
 | iOS（`ios-arm64`, `iossim-arm64`） | `macos-arm64`（非 macOS 宿主仅支持 `--emit obj`） | `xcrun --sdk iphoneos\|iphonesimulator clang -dynamiclib` | `xcrun ar crs` |
 
-### 5. `Z42AotImageDescriptor` 校验契约与 `aot-fallback` 分层执行
+### 5. `Z42AotImageDescriptor` 校验契约与五种运行模式
 
 每个 AOT 镜像导出的 `Z42AotImageDescriptor`（定义于 `crates/z42-abi/src/component.rs` 与 `include/z42_components.h`）携带：
 - `magic = *b"ZAOT"`、`abi_version = Z42_AOT_IMAGE_ABI_VERSION`、`vm_layout_version = VM_LAYOUT_VERSION`；
@@ -86,12 +86,14 @@ JIT 在线降级（`exec::ir_lower`）运行于活的 `VmContext` 内，可直�
 - `pkg_hash: [u8; 16]`（源 `.zbin` 或 `.zbc` 原始字节的 128-bit BLAKE3 摘要）；
 - `funcs_ptr` / `funcs_len`（每个条目记录 `local_fn_idx`、UTF-8 函数全名、`FnEntry` 与可选 `ResumeEntry` 指针）。
 
-运行时行为遵循两条铁律：
+运行时支持五种显式执行模式（CLI `--mode` / `Z42_MODE` / `ExecMode` / `Z42_EXEC_MODE_*`）：
 
-1. **模式隔离**：默认模式、`--mode interp` 与 `--mode jit` **绝不**扫描或打开磁盘上的 `.aot.{so,dylib,dll}` 侧车，也忽略静态登记的 AOT 镜像。
-2. **找到即严验，缺失才回退**：在 `--mode aot`（或 `Z42_MODE=aot`、`ExecMode::Aot`、`Z42_EXEC_MODE_AOT`）下，每当入口包或依赖包注册进 VM 时，`components::api` 先按包源路径查找同目录 `<stem>.aot.{so,dylib,dll}` 侧车，未命中再查进程静态 AOT 注册表：
-   - **找到镜像**：在解引用 `funcs_ptr` 前先核对魔数、ABI 版本、`VM_LAYOUT_VERSION`、架构/OS 与 16 字节 BLAKE3 `pkg_hash`，随后逐函数核对 `local_fn_idx` 与函数名。任一字段失配或侧车损坏均立即返回明确错误，**禁止回退执行**。
-   - **未找到镜像，或包内个别函数未编入镜像**（如含 `CallNativeVtable` / 带类型 `CallNative` 等基线专属指令的函数、显式异步 `ref` 调用，或含加载期 `available!(...)` 宏折叠剪枝的函数）：交由 `aot-fallback`（`Z42_AOT_FALLBACK = auto | jit | interp`）配置的回退层执行。`auto` 在当前构建与目标支持 JIT 时装配 `CompositeTier`（AOT 优先，未命中函数交由 `OptimizingTier` 即时编译执行，仍不支持的函数落回基线解释器）；在无 JIT 目标（如 iOS 真机）或显式 `aot-fallback=interp` 时仅装配 `AotTier` + 基线解释器。
+1. **非 AOT 模式隔离**：默认模式、`full-interp`（别名 `interp`）与 `full-jit`（别名 `jit`）**绝不**扫描或打开磁盘上的 `.aot.{so,dylib,dll}` 侧车，也忽略静态登记的 AOT 镜像。
+2. **找到即严验**：在 `full-aot`（别名 `aot`）、`aot-jit`、`aot-interp` 下，每当入口包或依赖包注册进 VM 时，`components::api` 先按包源路径查找同目录 `<stem>.aot.{so,dylib,dll}` 侧车，未命中再查进程静态 AOT 注册表。一旦找到镜像，先核对魔数、ABI 版本、`VM_LAYOUT_VERSION`、架构/OS 与 16 字节 BLAKE3 `pkg_hash`，随后逐函数核对 `local_fn_idx` 与函数名；任一字段失配或侧车损坏均立即返回明确错误，**禁止回退执行**。
+3. **三类 AOT 模式的回退边界**：
+   - **`full-aot`**（`ExecMode::Aot` / `Z42_EXEC_MODE_AOT`）：**完全严格**。不加载 JIT，入口包缺失 AOT 镜像或运行期任意被调用函数/异步续体未命中 AOT 机器码均立即报错终止，绝不回退到 JIT 或解释器（亦支持不含 `interp` 特征的极简静态构建）。
+   - **`aot-jit`**（`ExecMode::AotJit` / `Z42_EXEC_MODE_AOT_JIT`）：装配 `CompositeTier`（`AotTier` + `OptimizingTier`），AOT 优先，缺失 AOT 镜像的包或未编译函数交由 JIT 即时编译执行（仍不支持的冷路径落回基线解释器）。
+   - **`aot-interp`**（`ExecMode::AotInterp` / `Z42_EXEC_MODE_AOT_INTERP`）：仅装配非严格 `AotTier` + 基线解释器，**不加载 JIT**；缺失 AOT 镜像的包或未编译函数回退到解释器执行（适用于 iOS 或禁用 JIT 但允许动态加载 `.zbin` 的场景）。
 
 ---
 

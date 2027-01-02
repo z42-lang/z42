@@ -54,6 +54,8 @@ pub enum HostExecMode {
     Interp,
     Jit,
     Aot,
+    AotJit,
+    AotInterp,
 }
 
 impl HostExecMode {
@@ -63,6 +65,8 @@ impl HostExecMode {
             Self::Interp => Some(super::ExecMode::Interp),
             Self::Jit => Some(super::ExecMode::Jit),
             Self::Aot => Some(super::ExecMode::Aot),
+            Self::AotJit => Some(super::ExecMode::AotJit),
+            Self::AotInterp => Some(super::ExecMode::AotInterp),
         }
     }
 }
