@@ -989,6 +989,87 @@ fn tier0_osr_credits_the_vm_safepoint_interval() {
 }
 
 #[test]
+#[cfg(any(
+    all(target_arch = "x86_64", any(target_os = "linux", target_os = "macos", target_os = "windows")),
+    all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))
+))]
+fn tier0_dual_backedge_osr_resumes_at_the_selected_target() {
+    use super::test_support::call_fn;
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
+
+    let block = |label: &str, instructions, terminator| BasicBlock {
+        label: label.to_owned().into(),
+        instructions,
+        terminator,
+    };
+    let check = || Terminator::Br { label: "check".into() };
+    let mut entries = Vec::new();
+    // Only dispatch has backward edges. A wrong OSR target changes the sum,
+    // and polling both edges would promote even the 300-iteration loop.
+    for (a, b, step) in [(3, 4, 1), (4, 3, 2)] {
+        let mut f = empty_fn("dual");
+        f.param_count = 1;
+        f.min_arg = 1;
+        f.max_reg = 6;
+        f.ret_type = "long".to_string();
+        f.param_types = Box::new(["long".into()]);
+        f.blocks = vec![
+            block(
+                "entry",
+                vec![
+                    Instruction::ConstI64 { dst: 1, val: 0 },
+                    Instruction::ConstI64 { dst: 2, val: 0 },
+                    Instruction::ConstI64 { dst: 3, val: 1 },
+                    Instruction::ConstI64 { dst: 4, val: 2 },
+                    Instruction::Le { dst: 5, a, b },
+                ],
+                check(),
+            ),
+            block("left", vec![Instruction::Add { dst: 1, a: 1, b: 3 }], check()),
+            block("right", vec![Instruction::Add { dst: 1, a: 1, b: 4 }], check()),
+            block(
+                "check",
+                vec![
+                    Instruction::Add { dst: 2, a: 2, b: 3 },
+                    Instruction::Le { dst: 6, a: 2, b: 0 },
+                ],
+                Terminator::BrCond {
+                    cond: 6,
+                    true_label: "dispatch".into(),
+                    false_label: "done".into(),
+                },
+            ),
+            block(
+                "dispatch",
+                vec![],
+                Terminator::BrCond {
+                    cond: 5,
+                    true_label: "left".into(),
+                    false_label: "right".into(),
+                },
+            ),
+            block("done", vec![], Terminator::Ret { reg: Some(1) }),
+        ];
+        let mut module = module_of("M", vec![f]);
+        crate::loader::build_block_indices(&mut module);
+        for n in [300, 5000] {
+            let mut settings = crate::config::RuntimeConfig::from_getter(|_| None);
+            settings.safepoint_throttle = 64;
+            let vm = crate::vm::jit_test_context(settings);
+            install_with_thresholds(&vm, &module, 1, 0, 512);
+            let eng = engine_handle(&vm);
+            unsafe { z42_jit::test_hooks::set_tier2_threshold(eng, 0) };
+            let out = call_fn(&vm, &module, &module.functions[0], &[Value::I64(n)]).expect("dual");
+            assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == n * step), "{out:?}");
+            assert_eq!(unsafe { z42_jit::test_hooks::entry_tier(eng, 0) }, 0);
+            entries.push(unsafe { z42_jit::test_hooks::osr_entry_count(eng) });
+        }
+    }
+    assert_eq!(entries, [0, 1, 0, 1]);
+}
+
+#[test]
 #[ignore = "manual OSR cache hit microbenchmark"]
 fn osr_cache_hit_profile() {
     use super::test_support::resolve_osr;

@@ -840,9 +840,6 @@ impl<'a> Emitter<'a> {
                 })?;
                 let true_back = tt <= self.block_idx;
                 let false_back = et <= self.block_idx;
-                if true_back && false_back {
-                    self.emit_safepoint((self.block_idx as u32) + 1);
-                }
                 if self.reg_type(cond) == IrType::Bool {
                     self.asm.movzx_r32_mem8(
                         Reg::Rax,
@@ -855,7 +852,17 @@ impl<'a> Emitter<'a> {
                     self.asm.test_al();
                 }
                 match (true_back, false_back) {
-                    (false, false) | (true, true) => {
+                    (true, true) => {
+                        // Select the OSR target before polling, once per taken edge.
+                        let on_false = self.asm.new_label();
+                        self.asm.jcc(Cond::E, on_false);
+                        self.emit_backedge_safepoint((self.block_idx as u32) + 1, true_target);
+                        self.asm.jmp(then_lbl);
+                        self.asm.bind(on_false);
+                        self.emit_backedge_safepoint((self.block_idx as u32) + 1, false_target);
+                        self.asm.jmp(else_lbl);
+                    }
+                    (false, false) => {
                         self.asm.jcc(Cond::Ne, then_lbl);
                         self.asm.jmp(else_lbl);
                     }

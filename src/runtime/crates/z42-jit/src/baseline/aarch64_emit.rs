@@ -801,9 +801,6 @@ impl<'a> Emitter<'a> {
                 })?;
                 let true_back = tt <= self.block_idx;
                 let false_back = et <= self.block_idx;
-                if true_back && false_back {
-                    self.emit_safepoint((self.block_idx as u32) + 1);
-                }
                 if self.reg_type(cond) == IrType::Bool {
                     self.asm
                         .ldrb(Reg::X9, Reg::X21, Self::reg_disp(cond) + PAYLOAD_OFFSET);
@@ -814,7 +811,17 @@ impl<'a> Emitter<'a> {
                     self.asm.cmp_w_imm12(Reg::X0, 0);
                 }
                 match (true_back, false_back) {
-                    (false, false) | (true, true) => {
+                    (true, true) => {
+                        // Select the OSR target before polling, once per taken edge.
+                        let on_false = self.asm.new_label();
+                        self.asm.b_cond(Cond::Eq, on_false);
+                        self.emit_backedge_safepoint((self.block_idx as u32) + 1, true_target);
+                        self.asm.b(then_lbl);
+                        self.asm.bind(on_false);
+                        self.emit_backedge_safepoint((self.block_idx as u32) + 1, false_target);
+                        self.asm.b(else_lbl);
+                    }
+                    (false, false) => {
                         self.asm.b_cond(Cond::Ne, then_lbl);
                         self.asm.b(else_lbl);
                     }
