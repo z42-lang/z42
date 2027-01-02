@@ -128,8 +128,9 @@ flowchart TD
   字节不变**——专用入口块只在 `Some` 时创建。
 - **非阻塞编译锁退让**：与普通分层调用一致，`resolve_osr_entry` 以 `try_lock` 获取编译器互斥锁；若其他线程正在编译，当前 mutator 不在未 park 状态下阻塞等锁（避免拖慢 STW GC），直接退回解释器继续执行，且不写入永久拒绝标记。
 - **引用写回**：原生帧直接返回会跳过解释器的写回步骤，因此带有待写回引用参数的帧必须保留在解释器中。对应测试为 `osr/ref_param_writeback`。
-- **缓存**：`JitRuntime.osr_entries: Mutex<HashMap<(id, K), FnEntry>>`——按 `(JIT id, 循环头 K)`
+- **缓存**：`JitRuntime.osr_entries: Mutex<HashMap<(id, K), Option<OsrEntry>>>`——按 `(JIT id, 循环头 K)`
   键（一函数两循环可在不同 K OSR）。入口函数与惰性函数都能 OSR（id 由 `id_of_func` 取得）。OSR 是稀有事件，用普通 Mutex（非热路径 lock-free 槽表）够。
+  缓存命中只复制机器码地址、函数句柄和最大寄存器编号。OSR 代码由 VM 内的 Cranelift 编译器持有，不需要更新常规调用入口。编译完成后，先在编译锁内写入缓存再解锁。缺少键表示尚未尝试，值为 `None` 表示该入口已拒绝。
 - **v1 简化**：交接时解释器自身的 VmFrame 仍在栈上，OSR 原生帧再 push 一个——GC 双扫（interp regs
   是 OSR regs 的克隆，同一批 heap 引用，保守正确）；崩溃 trace 该函数出现两次（仅美观）。
 
@@ -145,6 +146,8 @@ flowchart TD
 四者合起来：分层真正按「热度 = 实际执行工作量」决策，短生命周期代码不付重度优化税，长稳态热点获得完整 Cranelift 优化。
 
 `Z42_OSR_THRESHOLD` 默认为 10000，最小值为 1。验证状态交接时可用 `Z42_OSR_THRESHOLD=1` 触发尽可能多的 OSR 路径，并将输出与解释器对照。
+
+Tier 0 仅在带 OSR 检查的循环回边进入安全点慢路径时采样。每次按 Core 刚重置的线程倒计时增加函数热度，通常等于 `Z42_SAFEPOINT_THROTTLE`（默认 1024）。函数入口和其他循环也消耗同一倒计时，强制轮询也可能改变间隔，所以这是近似值。
 
 ## JIT 引擎内二级后台优化（Tier 1 → Tier 2）
 
