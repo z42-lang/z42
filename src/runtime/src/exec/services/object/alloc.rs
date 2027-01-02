@@ -370,9 +370,10 @@ unsafe fn shared_obj_new(
 ) -> u8 {
     // Copy before reentry. The destination may alias an argument register.
     let regs = unsafe { native_regs(frame) };
-    let Some(args) = indices.iter().map(|&i| regs.get(i as usize).copied()).collect::<Option<Vec<_>>>()
-        else { return 4 };
-    match crate::exec::ops::shared_call::construct(ctx, caller, class, ctor, known, &args) {
+    let Ok(result) = crate::exec::services::with_shared_args(regs, indices, Some(Value::Null), |args| {
+        crate::exec::ops::shared_call::construct(ctx, caller, class, ctor, known, args)
+    }) else { return 4 };
+    match result {
         Ok(ExecOutcome::Returned(Some(obj))) => unsafe { obj_new_store(ctx, frame, dst, obj) },
         other => ctor_outcome_rc(ctx, caller, other),
     }

@@ -186,15 +186,10 @@ unsafe fn dispatch_vcall_common(
         let result = (|| {
             anyhow::ensure!(mta.is_empty(), "Unsupported generic plugin call {method_str}");
             reg_ref(regs, dst)?;
-            let mut args = Vec::with_capacity(arg_regs.len() + 1);
-            args.push(obj_val);
-            for &reg in arg_regs {
-                args.push(*reg_ref(regs, reg)?);
-            }
-            match imported {
-                Some(target) => crate::exec::ops::shared_call::invoke_virtual(ctx, module, &target, method_str, &args),
-                None => shared_interface::invoke(ctx, module, method_str, &args),
-            }
+            crate::exec::services::with_shared_args(regs, arg_regs, Some(obj_val), |args| match imported {
+                Some(target) => crate::exec::ops::shared_call::invoke_virtual(ctx, module, &target, method_str, args),
+                None => shared_interface::invoke(ctx, module, method_str, args),
+            }).map_err(|reg| anyhow::anyhow!("undefined register %{reg}"))?
         })();
         match result {
             Ok(ExecOutcome::Returned(value)) => {
