@@ -643,6 +643,15 @@ fn link_shared_lib(
 /// Compile a `.zbin`, `.zpkg`, or `.zbc` file ahead-of-time into a native `.o`, `.a`/`.lib`,
 /// or `.aot.{so,dylib,dll}` artifact and return the written output path.
 pub fn compile_aot_package(opts: &AotCompileOptions) -> Result<PathBuf> {
+    compile_selected(opts, None, &[], false)
+}
+
+pub(crate) fn compile_selected(
+    opts: &AotCompileOptions,
+    roots: Option<&[String]>,
+    consumers: &[String],
+    require_native: bool,
+) -> Result<PathBuf> {
     let input_str = opts
         .input
         .to_str()
@@ -672,14 +681,28 @@ pub fn compile_aot_package(opts: &AotCompileOptions) -> Result<PathBuf> {
         .unwrap_or(stem);
     let pkg_slug = sanitize_symbol_slug(pkg_name);
 
+    let selected = roots.map(|names| {
+        super::aot_trim::select(&decoded.module.functions, decoded.entry_hint.as_deref(), names, consumers)
+    }).transpose()?;
     let mut lowered_funcs: Vec<(u32, bool, LoweredFunction)> =
         Vec::with_capacity(decoded.module.functions.len());
     for (idx, func) in decoded.module.functions.iter().enumerate() {
+        // Site cookies and runtime dispatch use the original, possibly sparse, indices.
+        if selected.as_ref().is_some_and(|live| !live[idx]) {
+            continue;
+        }
         if let Some((lf, is_async)) = crate::exec::ir_lower::offline::lower_function_for_aot(func)
             .with_context(|| format!("lowering function `{}` for AOT", func.name))?
         {
             lowered_funcs.push((idx as u32, is_async, lf));
+        } else if require_native {
+            bail!("AOT function '{}' requires interpreter or JIT fallback", func.name);
         }
+    }
+    if let Some(live) = selected {
+        let reachable = live.iter().filter(|&&v| v).count();
+        eprintln!("AOT {pkg_name}: {} functions, {reachable} selected, {} native, {} selected requiring fallback",
+            live.len(), lowered_funcs.len(), reachable - lowered_funcs.len());
     }
 
     let ir_headers: Vec<z42_rs::engine::ir::IrFunction> = lowered_funcs

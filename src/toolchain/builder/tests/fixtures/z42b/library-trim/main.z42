@@ -1,0 +1,11 @@
+using Std.IO;
+using Std.Json;
+
+class Order {
+    public int Id { get; set; }
+}
+
+void Main() {
+    var order = JsonSerializer.Deserialize<Order>("{\"Id\":42}");
+    Console.WriteLine(order.Id);
+}

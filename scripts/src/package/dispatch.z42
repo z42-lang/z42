@@ -172,6 +172,8 @@ int _pkgCopyLibsOf(string root, string libsDir, string pkgDir) {
         string zs = Path.Join(libsDir, m + ".zsym");
         if (File.Exists(zs)) { File.Copy(zs, Path.Join(pkgDir, "libs/" + m + ".zsym")); }
     }
+    string catalog = Path.Join(libsDir, "z42-trim-v1.toml");
+    if (File.Exists(catalog)) { File.Copy(catalog, Path.Join(pkgDir, "libs/z42-trim-v1.toml")); }
     _vDetailed("  stdlib: staged " + members.Length.ToString() + " member(s) by default_members");
     return 0;
 }

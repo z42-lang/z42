@@ -110,6 +110,7 @@ sealed class ReplCommand : Command {
 }
 
 sealed class DeploymentRequest {
+    public string Trim = "";
     public string Project = "";
     public string Rid = "";
     public string Ide = "";
@@ -131,6 +132,8 @@ sealed class DeploymentRequest {
 }
 
 sealed class PublishCommand : Command {
+    [Option(description: "self-contained library trimming: off, report, safe or strict")]
+    public string Trim = "";
     [Argument(name: "project", description: "<manifest> (default: the nearest z42.toml)")]
     public string Project = "";
     [Option(description: "target RID (default: host; e.g. macos-arm64 / ios-arm64)")] public string Rid = "";
@@ -159,6 +162,7 @@ sealed class PublishCommand : Command {
         r.Format = this.Format; r.BundleId = this.BundleId; r.AppId = this.AppId;
         r.Entry = this.Entry; r.Bin = this.Bin; r.ProjectDir = this.ProjectDir;
         r.Output = this.Output; r.NoBuild = this.NoBuild; r.SelfContained = this.SelfContained;
+        r.Trim = this.Trim;
         if (!_deploymentValues(r, "publish")) { return 2; }
         _cmdPublish(r);
         return 0;

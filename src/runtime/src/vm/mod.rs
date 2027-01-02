@@ -73,6 +73,7 @@ pub use extensions::{ExtensionState, VmExtensions};
 
 
 pub(crate) mod aot_compile;
+mod aot_trim;
 pub(crate) mod app_state;
 pub(crate) mod assembly;
 mod builder;
