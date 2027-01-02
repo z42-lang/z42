@@ -49,6 +49,7 @@ struct SharedQueue {
     state: Mutex<QueueState>,
     cv: Condvar,
     drop_lowered_ir: unsafe extern "C" fn(*mut c_void),
+    tier0_pool: Arc<crate::baseline::Tier0CodePool>,
     completed: AtomicUsize,
 }
 
@@ -76,6 +77,7 @@ impl Tier2Worker {
         services: &ServiceBundle,
         layout: VmLayout,
         config: IrCompilerConfig,
+        tier0_pool: Arc<crate::baseline::Tier0CodePool>,
     ) -> Option<Self> {
         let symbols = SendSymbols(helpers::helper_symbols(services));
         let queue = Arc::new(SharedQueue {
@@ -85,6 +87,7 @@ impl Tier2Worker {
             }),
             cv: Condvar::new(),
             drop_lowered_ir: services.dispatch.drop_lowered_ir,
+            tier0_pool,
             completed: AtomicUsize::new(0),
         });
         let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<bool>(1);
@@ -208,7 +211,9 @@ fn worker_loop(compiler: &mut LazyCompiler, queue: &SharedQueue) {
         queue.free_lowered(job.lowered.handle);
         match res {
             Ok((rx_ptr, _mask)) if !rx_ptr.is_null() => {
-                unsafe { job.code_slot.upgrade_tier2(rx_ptr) };
+                if let Some(t0_handle) = unsafe { job.code_slot.upgrade_tier2(rx_ptr) } {
+                    queue.tier0_pool.release(t0_handle);
+                }
                 if !job.slot_state.is_null() {
                     unsafe { (*job.slot_state).store(TIER2_DONE, Ordering::Release) };
                 }
@@ -244,7 +249,7 @@ impl super::state::JitRuntime {
         let Some(entry) = slot.entry.get() else {
             return;
         };
-        if entry.tier() != 1 || entry.is_rejected() {
+        if entry.tier() >= 2 || entry.is_rejected() {
             return;
         }
         let hot = slot
@@ -268,7 +273,7 @@ impl super::state::JitRuntime {
         let Some(entry) = slot.entry.get() else {
             return;
         };
-        if entry.tier() != 1 || entry.is_rejected() {
+        if entry.tier() >= 2 || entry.is_rejected() {
             return;
         }
         if slot
@@ -279,7 +284,12 @@ impl super::state::JitRuntime {
             return;
         }
         let worker = self.tier2.get_or_init(|| {
-            Tier2Worker::spawn(&self.services, self.services.layout, self.compiler_cfg)
+            Tier2Worker::spawn(
+                &self.services,
+                self.services.layout,
+                self.compiler_cfg,
+                Arc::clone(&self.tier0_pool),
+            )
         });
         let Some(worker) = worker.as_ref() else {
             slot.tier2_state.store(TIER2_DONE, Ordering::Release);

@@ -1,0 +1,599 @@
+//! Single-pass x86_64 System V AMD64 Tier 0 baseline emitter.
+//!
+//! Translates an eligible [`IrFunction`] directly into native machine code in one
+//! linear pass over blocks and instructions, with zero Cranelift overhead.
+//!
+//! Register convention (callee-saved, pinned for the entire function):
+//! - `Rbx` = `frame: *mut NativeFrame`
+//! - `R12` = `ctx: ThreadHandle`
+//! - `R13` = `regs_base: *mut AbiValue` (`frame.regs.as_mut_ptr()`)
+//!
+//! Stack frame:
+//! - 4 callee-saved pushes (`Rbp, Rbx, R12, R13`) + return address = 40 bytes
+//! - `sub rsp, 56` -> total 96 bytes (16-byte aligned before every `call`)
+//! - `[rsp + 0..48]` holds SysV stack arguments 7..12 for C helper calls.
+
+use z42_abi::types::value_tag;
+use z42_rs::engine::ir::{
+    AbiStr, IrAuxSite, IrBlock, IrCallSite, IrFunction, IrInsn, IrTerm, IrType, IrVCallSite,
+    IR_METHOD_FLAG_SRET,
+};
+use z42_rs::engine::layout::VmLayout;
+
+use super::x86_64_asm::{Asm, Cond, Label, Reg};
+use super::BaselineHelpers;
+
+/// Stack scratch size reserved after pushing 4 callee-saved registers (keeps 16B alignment
+/// and provides 7 qword slots at `[rsp + 0..48]` for SysV stack arguments 7..12).
+const STACK_SCRATCH_BYTES: i32 = 56;
+/// Byte stride of one `AbiValue` slot in `frame.regs`.
+const VALUE_STRIDE: i32 = 16;
+/// Payload offset within one `AbiValue` slot.
+const PAYLOAD_OFFSET: i32 = 8;
+/// Maximum number of locals initialized inline before calling `jit_null_locals`.
+const INLINE_NULL_LOCALS_MAX: u32 = 8;
+
+/// Single-pass Tier 0 x86_64 emitter state.
+pub(super) struct Emitter<'a> {
+    pub(super) asm: Asm,
+    pub(super) func_name: &'a str,
+    pub(super) reg_types: &'a [IrType],
+    pub(super) call_sites: &'a [IrCallSite],
+    pub(super) vcall_sites: &'a [IrVCallSite],
+    pub(super) aux_sites: &'a [IrAuxSite],
+    pub(super) strs: &'a [AbiStr],
+    pub(super) layout: &'a VmLayout,
+    pub(super) helpers: &'a BaselineHelpers,
+    pub(super) max_reg: u32,
+    pub(super) epilogue_lbl: Label,
+    pub(super) stack_overflow_lbl: Label,
+    pub(super) block_idx: usize,
+    pub(super) local_i: usize,
+}
+
+/// Emit x86_64 System V AMD64 machine code for `func` in a single pass.
+pub(super) fn emit_function(
+    func: &IrFunction,
+    layout: &VmLayout,
+    helpers: &BaselineHelpers,
+) -> Result<Vec<u8>, String> {
+    // SAFETY: slices live inside Core's immutable `IrFunction` arena for this call.
+    let blocks = unsafe { func.blocks() };
+    let insns = unsafe { func.insns() };
+    let reg_types = unsafe { func.reg_types() };
+    let call_sites = unsafe { func.call_sites() };
+    let vcall_sites = unsafe { func.vcall_sites() };
+    let aux_sites = unsafe { func.aux_sites() };
+    let strs = unsafe { func.strs() };
+    let func_name = unsafe { func.name.as_str() };
+
+    if blocks.is_empty() {
+        return Err(format!("Tier0: empty CFG in `{func_name}`"));
+    }
+    let max_offset = (func.max_reg as usize)
+        .checked_mul(VALUE_STRIDE as usize)
+        .and_then(|v| v.checked_add(PAYLOAD_OFFSET as usize))
+        .ok_or_else(|| format!("Tier0: frame size overflow in `{func_name}`"))?;
+    if max_offset > i32::MAX as usize {
+        return Err(format!("Tier0: frame displacement overflow in `{func_name}`"));
+    }
+
+    let mut asm = Asm::with_capacity(insns.len().saturating_mul(28).saturating_add(192));
+    let epilogue_lbl = asm.new_label();
+    let stack_overflow_lbl = asm.new_label();
+    let block_labels: Vec<Label> = (0..blocks.len()).map(|_| asm.new_label()).collect();
+
+    let mut em = Emitter {
+        asm,
+        func_name,
+        reg_types,
+        call_sites,
+        vcall_sites,
+        aux_sites,
+        strs,
+        layout,
+        helpers,
+        max_reg: func.max_reg,
+        epilogue_lbl,
+        stack_overflow_lbl,
+        block_idx: 0,
+        local_i: 0,
+    };
+
+    let first_local = func
+        .param_count
+        .saturating_add(u32::from((func.method_flags & IR_METHOD_FLAG_SRET) != 0));
+    let frame_len = (func.max_reg + 1).max(first_local);
+    em.emit_prologue(first_local, frame_len);
+
+    for (bi, blk) in blocks.iter().enumerate() {
+        em.block_idx = bi;
+        em.asm.bind(block_labels[bi]);
+        let start = blk.insns_start as usize;
+        let end = start + blk.insns_len as usize;
+        if end > insns.len() {
+            return Err(format!("Tier0: block {bi} insn range out of bounds in `{func_name}`"));
+        }
+        for (li, insn) in insns[start..end].iter().enumerate() {
+            em.local_i = li;
+            em.emit_insn(insn)?;
+        }
+        em.emit_terminator(blk, &block_labels)?;
+    }
+
+    em.emit_cold_and_epilogue();
+    em.asm.finish()
+}
+
+impl<'a> Emitter<'a> {
+    #[inline]
+    pub(super) fn reg_disp(reg: u32) -> i32 {
+        (reg as i32) * VALUE_STRIDE
+    }
+
+    #[inline]
+    pub(super) fn current_linear_offset(&self) -> u32 {
+        ((self.block_idx as u32) << 16) | ((self.local_i as u32) & 0xffff)
+    }
+
+    #[inline]
+    fn reg_type(&self, reg: u32) -> IrType {
+        self.reg_types
+            .get(reg as usize)
+            .copied()
+            .unwrap_or(IrType::Unknown)
+    }
+
+    fn emit_prologue(&mut self, first_local: u32, frame_len: u32) {
+        self.asm.push(Reg::Rbp);
+        self.asm.push(Reg::Rbx);
+        self.asm.push(Reg::R12);
+        self.asm.push(Reg::R13);
+        self.asm.sub_rsp_imm32(STACK_SCRATCH_BYTES);
+
+        // Pin `frame` in Rbx, `ctx` in R12.
+        self.asm.mov_rr(Reg::Rbx, Reg::Rdi);
+        self.asm.mov_rr(Reg::R12, Reg::Rsi);
+
+        // Stack overflow guard: if rsp <= ctx.stack_limit, jump to cold overflow handler.
+        self.asm
+            .cmp_r64_mem(Reg::Rsp, Reg::R12, self.layout.vm_stack_limit_offset);
+        self.asm.jcc(Cond::Be, self.stack_overflow_lbl);
+
+        // Pin `regs_base` in R13.
+        self.asm
+            .mov_r64_mem(Reg::R13, Reg::Rbx, self.layout.jit_frame_regs_ptr_offset);
+
+        // Null-initialize local register slots `[first_local..frame_len)`.
+        if first_local < frame_len {
+            let count = frame_len - first_local;
+            if count <= INLINE_NULL_LOCALS_MAX {
+                for r in first_local..frame_len {
+                    self.asm
+                        .mov_mem64_imm32(Reg::R13, Self::reg_disp(r), value_tag::NULL as i32);
+                }
+            } else {
+                self.asm.mov_rr(Reg::Rdi, Reg::R13);
+                self.asm.mov_r32_imm(Reg::Rsi, first_local);
+                self.asm.mov_r32_imm(Reg::Rdx, frame_len);
+                self.asm.call_abs(self.helpers.null_locals);
+            }
+        }
+
+        // Entry safepoint check (also drives Tier 2 hotness sampling on cold->warm loops).
+        self.emit_safepoint(0);
+    }
+
+    fn emit_cold_and_epilogue(&mut self) {
+        // Cold stack-overflow handler.
+        self.asm.bind(self.stack_overflow_lbl);
+        self.asm.mov_rr(Reg::Rdi, Reg::Rbx);
+        self.asm.mov_rr(Reg::Rsi, Reg::R12);
+        self.asm.call_abs(self.helpers.stack_overflow);
+        self.asm.mov_r32_imm(Reg::Rax, 1);
+
+        // Shared epilogue: `al` holds return status (0 ok, 1 thrown, 2 suspend, 4 internal).
+        self.asm.bind(self.epilogue_lbl);
+        self.asm.add_rsp_imm32(STACK_SCRATCH_BYTES);
+        self.asm.pop(Reg::R13);
+        self.asm.pop(Reg::R12);
+        self.asm.pop(Reg::Rbx);
+        self.asm.pop(Reg::Rbp);
+        self.asm.ret();
+    }
+
+    /// Emit a lightweight safepoint countdown check; calls `jit_check_safepoint_slow`
+    /// when `ctx.safepoint_skip <= 0`.
+    fn emit_safepoint(&mut self, pc: u32) {
+        let off = self.layout.vm_safepoint_skip_offset;
+        let skip_lbl = self.asm.new_label();
+        self.asm.mov_r32_mem(Reg::Rax, Reg::R12, off);
+        self.asm.sub_r32_imm8(Reg::Rax, 1);
+        self.asm.mov_mem_r32(Reg::R12, off, Reg::Rax);
+        self.asm.cmp_r32_imm8(Reg::Rax, 0);
+        self.asm.jcc(Cond::G, skip_lbl);
+        self.asm.mov_rr(Reg::Rdi, Reg::Rbx);
+        self.asm.mov_rr(Reg::Rsi, Reg::R12);
+        self.asm.mov_r32_imm(Reg::Rdx, pc);
+        self.asm.call_abs(self.helpers.check_safepoint_slow);
+        self.asm.bind(skip_lbl);
+    }
+
+    /// Store `(tag, payload_reg)` into `regs[dst]`.
+    #[inline]
+    fn store_slot_reg(&mut self, dst: u32, tag: u8, payload: Reg) {
+        let disp = Self::reg_disp(dst);
+        self.asm.mov_mem64_imm32(Reg::R13, disp, tag as i32);
+        self.asm
+            .mov_mem_r64(Reg::R13, disp + PAYLOAD_OFFSET, payload);
+    }
+
+    /// Store `(tag, imm64)` into `regs[dst]`.
+    #[inline]
+    fn store_slot_imm(&mut self, dst: u32, tag: u8, payload: u64) {
+        let disp = Self::reg_disp(dst);
+        self.asm.mov_mem64_imm32(Reg::R13, disp, tag as i32);
+        if (payload as i64) >= i32::MIN as i64 && (payload as i64) <= i32::MAX as i64 {
+            self.asm
+                .mov_mem64_imm32(Reg::R13, disp + PAYLOAD_OFFSET, payload as i32);
+        } else {
+            self.asm.mov_r64_imm(Reg::Rax, payload);
+            self.asm
+                .mov_mem_r64(Reg::R13, disp + PAYLOAD_OFFSET, Reg::Rax);
+        }
+    }
+
+    fn emit_insn(&mut self, insn: &IrInsn) -> Result<(), String> {
+        match *insn {
+            IrInsn::Copy { src, .. } | IrInsn::ToStr { src, .. } if src > self.max_reg => {
+                Err(format!(
+                    "JIT: source register %{src} outside frame of `{}`",
+                    self.func_name
+                ))
+            }
+
+            // ── Constants & Copy (inline) ─────────────────────────────────────
+            IrInsn::ConstI32 { dst, val } => {
+                self.store_slot_imm(dst, value_tag::I64, (val as i64) as u64);
+                Ok(())
+            }
+            IrInsn::ConstI64 { dst, val } => {
+                self.store_slot_imm(dst, value_tag::I64, val as u64);
+                Ok(())
+            }
+            IrInsn::ConstF64 { dst, val } => {
+                self.store_slot_imm(dst, value_tag::F64, val.to_bits());
+                Ok(())
+            }
+            IrInsn::ConstBool { dst, val } => {
+                self.store_slot_imm(dst, value_tag::BOOL, u64::from(val));
+                Ok(())
+            }
+            IrInsn::ConstChar { dst, val } => {
+                self.store_slot_imm(dst, value_tag::CHAR, u64::from(val));
+                Ok(())
+            }
+            IrInsn::ConstNull { dst } => {
+                let disp = Self::reg_disp(dst);
+                self.asm
+                    .mov_mem64_imm32(Reg::R13, disp, value_tag::NULL as i32);
+                self.asm.mov_mem64_imm32(Reg::R13, disp + PAYLOAD_OFFSET, 0);
+                Ok(())
+            }
+            IrInsn::ConstStr { dst, idx } => {
+                self.call_helper_2u32(self.helpers.const_str, dst, idx);
+                self.check_rc();
+                Ok(())
+            }
+            IrInsn::Copy { dst, src } => {
+                if dst != src {
+                    let s = Self::reg_disp(src);
+                    let d = Self::reg_disp(dst);
+                    self.asm.mov_r64_mem(Reg::Rax, Reg::R13, s);
+                    self.asm.mov_r64_mem(Reg::Rdx, Reg::R13, s + PAYLOAD_OFFSET);
+                    self.asm.mov_mem_r64(Reg::R13, d, Reg::Rax);
+                    self.asm.mov_mem_r64(Reg::R13, d + PAYLOAD_OFFSET, Reg::Rdx);
+                }
+                Ok(())
+            }
+            IrInsn::StrConcat { dst, a, b } => {
+                self.call_helper_3u32(self.helpers.str_concat, dst, a, b);
+                self.check_rc();
+                Ok(())
+            }
+            IrInsn::ToStr { dst, src } => {
+                self.call_helper_2u32(self.helpers.to_str, dst, src);
+                self.check_rc();
+                Ok(())
+            }
+
+            // ── Arithmetic (inline for typed I32/I64, helper fallback) ────────
+            IrInsn::Add { dst, a, b } => {
+                self.emit_int_binop(dst, a, b, IntBinOp::Add, self.helpers.add);
+                Ok(())
+            }
+            IrInsn::Sub { dst, a, b } => {
+                self.emit_int_binop(dst, a, b, IntBinOp::Sub, self.helpers.sub);
+                Ok(())
+            }
+            IrInsn::Mul { dst, a, b } => {
+                self.emit_int_binop(dst, a, b, IntBinOp::Mul, self.helpers.mul);
+                Ok(())
+            }
+            IrInsn::BitAnd { dst, a, b } => {
+                self.emit_int_binop(dst, a, b, IntBinOp::BitAnd, self.helpers.bit_and);
+                Ok(())
+            }
+            IrInsn::BitOr { dst, a, b } => {
+                self.emit_int_binop(dst, a, b, IntBinOp::BitOr, self.helpers.bit_or);
+                Ok(())
+            }
+            IrInsn::BitXor { dst, a, b } => {
+                self.emit_int_binop(dst, a, b, IntBinOp::BitXor, self.helpers.bit_xor);
+                Ok(())
+            }
+            IrInsn::Div { dst, a, b } => {
+                self.call_helper_3u32(self.helpers.div, dst, a, b);
+                self.check_rc();
+                Ok(())
+            }
+            IrInsn::Rem { dst, a, b } => {
+                self.call_helper_3u32(self.helpers.rem, dst, a, b);
+                self.check_rc();
+                Ok(())
+            }
+            IrInsn::And { dst, a, b } => {
+                self.call_helper_3u32(self.helpers.and, dst, a, b);
+                self.check_rc();
+                Ok(())
+            }
+            IrInsn::Or { dst, a, b } => {
+                self.call_helper_3u32(self.helpers.or, dst, a, b);
+                self.check_rc();
+                Ok(())
+            }
+            IrInsn::Shl { dst, a, b } => {
+                self.call_helper_3u32(self.helpers.shl, dst, a, b);
+                self.check_rc();
+                Ok(())
+            }
+            IrInsn::Shr { dst, a, b } => {
+                self.call_helper_3u32(self.helpers.shr, dst, a, b);
+                self.check_rc();
+                Ok(())
+            }
+            IrInsn::Not { dst, src } => {
+                if self.reg_type(src) == IrType::Bool {
+                    self.asm
+                        .mov_r64_mem(Reg::Rax, Reg::R13, Self::reg_disp(src) + PAYLOAD_OFFSET);
+                    self.asm.xor_r64_imm8(Reg::Rax, 1);
+                    self.store_slot_reg(dst, value_tag::BOOL, Reg::Rax);
+                } else {
+                    self.call_helper_2u32(self.helpers.not, dst, src);
+                    self.check_rc();
+                }
+                Ok(())
+            }
+            IrInsn::Neg { dst, src } => {
+                let ty = self.reg_type(src);
+                if matches!(ty, IrType::I32 | IrType::I64) && self.reg_type(dst) == ty {
+                    self.asm
+                        .mov_r64_mem(Reg::Rax, Reg::R13, Self::reg_disp(src) + PAYLOAD_OFFSET);
+                    self.asm.neg_r64(Reg::Rax);
+                    if ty == IrType::I32 {
+                        self.asm.movsxd(Reg::Rax, Reg::Rax);
+                    }
+                    self.store_slot_reg(dst, value_tag::I64, Reg::Rax);
+                } else {
+                    self.call_helper_2u32(self.helpers.neg, dst, src);
+                    self.check_rc();
+                }
+                Ok(())
+            }
+            IrInsn::BitNot { dst, src } => {
+                let ty = self.reg_type(src);
+                if matches!(ty, IrType::I32 | IrType::I64) && self.reg_type(dst) == ty {
+                    self.asm
+                        .mov_r64_mem(Reg::Rax, Reg::R13, Self::reg_disp(src) + PAYLOAD_OFFSET);
+                    self.asm.not_r64(Reg::Rax);
+                    if ty == IrType::I32 {
+                        self.asm.movsxd(Reg::Rax, Reg::Rax);
+                    }
+                    self.store_slot_reg(dst, value_tag::I64, Reg::Rax);
+                } else {
+                    self.call_helper_2u32(self.helpers.bit_not, dst, src);
+                    self.check_rc();
+                }
+                Ok(())
+            }
+
+            // ── Comparisons (inline for typed I32/I64, helper fallback) ───────
+            IrInsn::Eq { dst, a, b } => {
+                self.emit_int_cmp(dst, a, b, Cond::E, self.helpers.eq, false);
+                Ok(())
+            }
+            IrInsn::Ne { dst, a, b } => {
+                self.emit_int_cmp(dst, a, b, Cond::Ne, self.helpers.ne, false);
+                Ok(())
+            }
+            IrInsn::Lt { dst, a, b } => {
+                self.emit_int_cmp(dst, a, b, Cond::L, self.helpers.lt, true);
+                Ok(())
+            }
+            IrInsn::Le { dst, a, b } => {
+                self.emit_int_cmp(dst, a, b, Cond::Le, self.helpers.le, true);
+                Ok(())
+            }
+            IrInsn::Gt { dst, a, b } => {
+                self.emit_int_cmp(dst, a, b, Cond::G, self.helpers.gt, true);
+                Ok(())
+            }
+            IrInsn::Ge { dst, a, b } => {
+                self.emit_int_cmp(dst, a, b, Cond::Ge, self.helpers.ge, true);
+                Ok(())
+            }
+
+            // ── Convert ───────────────────────────────────────────────────────
+            IrInsn::Convert { dst, src, to_tag } => {
+                self.call_helper_3u32(self.helpers.convert, dst, src, u32::from(to_tag));
+                self.check_rc();
+                Ok(())
+            }
+
+            // ── Helper-backed VM operations (calls, arrays, objects, structs) ─
+            _ => self.emit_vm_insn(insn),
+        }
+    }
+
+    fn emit_int_binop(&mut self, dst: u32, a: u32, b: u32, op: IntBinOp, helper: usize) {
+        let ta = self.reg_type(a);
+        let tb = self.reg_type(b);
+        let td = self.reg_type(dst);
+        if matches!(ta, IrType::I32 | IrType::I64) && ta == tb && ta == td {
+            self.asm
+                .mov_r64_mem(Reg::Rax, Reg::R13, Self::reg_disp(a) + PAYLOAD_OFFSET);
+            self.asm
+                .mov_r64_mem(Reg::Rcx, Reg::R13, Self::reg_disp(b) + PAYLOAD_OFFSET);
+            match op {
+                IntBinOp::Add => self.asm.add_r64(Reg::Rax, Reg::Rcx),
+                IntBinOp::Sub => self.asm.sub_r64(Reg::Rax, Reg::Rcx),
+                IntBinOp::Mul => self.asm.imul_r64(Reg::Rax, Reg::Rcx),
+                IntBinOp::BitAnd => self.asm.and_r64(Reg::Rax, Reg::Rcx),
+                IntBinOp::BitOr => self.asm.or_r64(Reg::Rax, Reg::Rcx),
+                IntBinOp::BitXor => self.asm.xor_r64(Reg::Rax, Reg::Rcx),
+            }
+            if ta == IrType::I32 {
+                self.asm.movsxd(Reg::Rax, Reg::Rax);
+            }
+            self.store_slot_reg(dst, value_tag::I64, Reg::Rax);
+        } else {
+            self.call_helper_3u32(helper, dst, a, b);
+            self.check_rc();
+        }
+    }
+
+    fn emit_int_cmp(
+        &mut self,
+        dst: u32,
+        a: u32,
+        b: u32,
+        cc: Cond,
+        helper: usize,
+        has_rc: bool,
+    ) {
+        let ta = self.reg_type(a);
+        let tb = self.reg_type(b);
+        if matches!(ta, IrType::I32 | IrType::I64) && matches!(tb, IrType::I32 | IrType::I64) {
+            self.asm
+                .mov_r64_mem(Reg::Rax, Reg::R13, Self::reg_disp(a) + PAYLOAD_OFFSET);
+            self.asm
+                .mov_r64_mem(Reg::Rcx, Reg::R13, Self::reg_disp(b) + PAYLOAD_OFFSET);
+            self.asm.cmp_r64(Reg::Rax, Reg::Rcx);
+            self.asm.setcc_eax(cc);
+            self.store_slot_reg(dst, value_tag::BOOL, Reg::Rax);
+        } else {
+            self.call_helper_3u32(helper, dst, a, b);
+            if has_rc {
+                self.check_rc();
+            }
+        }
+    }
+
+    fn emit_terminator(&mut self, blk: &IrBlock, block_labels: &[Label]) -> Result<(), String> {
+        match blk.terminator {
+            IrTerm::RetVoid => {
+                self.asm
+                    .mov_mem8_imm8(Reg::Rbx, self.layout.jit_frame_has_ret_offset, 0);
+                self.asm.xor_zero(Reg::Rax);
+                self.asm.jmp(self.epilogue_lbl);
+            }
+            IrTerm::RetVal { reg } => {
+                let s = Self::reg_disp(reg);
+                let ret_off = self.layout.jit_frame_ret_offset;
+                self.asm.mov_r64_mem(Reg::Rax, Reg::R13, s);
+                self.asm.mov_r64_mem(Reg::Rdx, Reg::R13, s + PAYLOAD_OFFSET);
+                self.asm.mov_mem_r64(Reg::Rbx, ret_off, Reg::Rax);
+                self.asm
+                    .mov_mem_r64(Reg::Rbx, ret_off + PAYLOAD_OFFSET, Reg::Rdx);
+                self.asm
+                    .mov_mem8_imm8(Reg::Rbx, self.layout.jit_frame_has_ret_offset, 1);
+                self.asm.xor_zero(Reg::Rax);
+                self.asm.jmp(self.epilogue_lbl);
+            }
+            IrTerm::Br { target } => {
+                let t = target as usize;
+                let lbl = *block_labels
+                    .get(t)
+                    .ok_or_else(|| format!("Tier0: invalid Br target {t} in `{}`", self.func_name))?;
+                if t <= self.block_idx {
+                    self.emit_safepoint((self.block_idx as u32) + 1);
+                }
+                self.asm.jmp(lbl);
+            }
+            IrTerm::BrCond {
+                cond,
+                true_target,
+                false_target,
+            } => {
+                let tt = true_target as usize;
+                let et = false_target as usize;
+                let then_lbl = *block_labels.get(tt).ok_or_else(|| {
+                    format!("Tier0: invalid BrCond then {tt} in `{}`", self.func_name)
+                })?;
+                let else_lbl = *block_labels.get(et).ok_or_else(|| {
+                    format!("Tier0: invalid BrCond else {et} in `{}`", self.func_name)
+                })?;
+                let true_back = tt <= self.block_idx;
+                let false_back = et <= self.block_idx;
+                if self.reg_type(cond) == IrType::Bool {
+                    self.asm
+                        .mov_r64_mem(Reg::Rax, Reg::R13, Self::reg_disp(cond) + PAYLOAD_OFFSET);
+                    self.asm.test_r64(Reg::Rax);
+                } else {
+                    self.asm.mov_rr(Reg::Rdi, Reg::Rbx);
+                    self.asm.mov_rr(Reg::Rsi, Reg::R12);
+                    self.asm.mov_r32_imm(Reg::Rdx, cond);
+                    self.asm.call_abs(self.helpers.get_bool);
+                    self.asm.test_al();
+                }
+                match (true_back, false_back) {
+                    (false, false) => {
+                        self.asm.jcc(Cond::Ne, then_lbl);
+                        self.asm.jmp(else_lbl);
+                    }
+                    (true, false) => {
+                        self.asm.jcc(Cond::E, else_lbl);
+                        self.emit_safepoint((self.block_idx as u32) + 1);
+                        self.asm.jmp(then_lbl);
+                    }
+                    (false, true) => {
+                        self.asm.jcc(Cond::Ne, then_lbl);
+                        self.emit_safepoint((self.block_idx as u32) + 1);
+                        self.asm.jmp(else_lbl);
+                    }
+                    (true, true) => {
+                        self.emit_safepoint((self.block_idx as u32) + 1);
+                        self.asm.jcc(Cond::Ne, then_lbl);
+                        self.asm.jmp(else_lbl);
+                    }
+                }
+            }
+            IrTerm::Throw { reg, linear_offset } => {
+                self.call_helper_2u32(self.helpers.throw, reg, linear_offset);
+                self.asm.mov_r32_imm(Reg::Rax, 1);
+                self.asm.jmp(self.epilogue_lbl);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum IntBinOp {
+    Add,
+    Sub,
+    Mul,
+    BitAnd,
+    BitOr,
+    BitXor,
+}
