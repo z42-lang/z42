@@ -360,6 +360,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let Some(op) = NumOp::of_builtin(name_str) else {
             return false;
         };
+        if matches!(op, NumOp::MathFma) && self.is_aot() {
+            return false;
+        }
         if args_slice.len() != op.expected_argc() {
             return false;
         }
@@ -393,6 +396,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let Some(op) = NumOp::of_call(func_str) else {
             return false;
         };
+        if matches!(op, NumOp::MathFma) && self.is_aot() {
+            return false;
+        }
         if args_slice.len() != op.expected_argc() {
             return false;
         }

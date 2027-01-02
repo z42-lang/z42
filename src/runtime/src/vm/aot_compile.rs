@@ -637,9 +637,6 @@ fn link_shared_lib(
         TargetOs::Windows | TargetOs::Android | TargetOs::Ios => unreachable!(),
     }
     cmd.arg("-o").arg(out_path).arg(obj_path);
-    if target_os == TargetOs::Linux {
-        cmd.arg("-lm");
-    }
     run_tool(cmd, "AOT shared linker")
 }
 
