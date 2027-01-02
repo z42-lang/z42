@@ -21,6 +21,27 @@ absent = ["out/libs/z42.yaml.zbin"]
 same_bytes = [["artifacts/release/dist/trim.app.zbin", "out/app.zbin"]]
 
 [[step]]
+tool = "run"
+target = "out/app.zbin"
+libs = "out/libs"
+exit = 0
+stdout_equals = "42"
+
+[[step]]
+args = ["publish", "open.z42.toml", "--no-build", "--rid", "{rid}", "--self-contained", "--trim", "strict", "-o", "{case}/out"]
+env = { Z42_EMBED_APPHOST = "{vm}", Z42_EMBED_LIBS = "{stdlib}" }
+exit = 1
+stderr_contains = ["dynamic roots unknown"]
+absent = ["out/libs/z42.yaml.zbin"]
+
+[[step]]
+args = ["publish", "open.z42.toml", "--no-build", "--rid", "{rid}", "--self-contained", "--trim", "safe", "-o", "{case}/open"]
+env = { Z42_EMBED_APPHOST = "{vm}", Z42_EMBED_LIBS = "{stdlib}" }
+exit = 0
+stdout_contains = ["dynamic roots unknown", '"omitted_bytes":0']
+exists = ["open/libs/z42.yaml.zbin"]
+
+[[step]]
 args = ["publish", "z42.toml", "--no-build", "--rid", "{rid}", "--self-contained", "--trim", "off", "-o", "{case}/out"]
 env = { Z42_EMBED_APPHOST = "{vm}", Z42_EMBED_LIBS = "{stdlib}" }
 exit = 0

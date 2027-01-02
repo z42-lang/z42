@@ -636,6 +636,12 @@ mod full_fixtures {
         assert!(!no_entry.status.success());
         let library = run_vm(&["--compile-aot", "--aot-trim", "--aot-consumer", path, dep.to_str().unwrap()]);
         assert_vm_ok(&library, "select library methods from application");
+        // Retain one static entry and its initializer. All other library
+        // methods, including generic and virtual calls, must still execute.
+        let pinned = run_vm(&["--compile-aot", "--aot-trim", "--aot-root",
+            "AotDep.DepFormat.Tag$2$string$long", dep.to_str().unwrap()]);
+        assert_vm_ok(&pinned, "pin one library function");
+        assert!(String::from_utf8_lossy(&pinned.stderr).contains("2 selected, 2 native"));
         let trimmed = run_vm(&["--compile-aot", "--aot-trim", path]);
         assert_vm_ok(&trimmed, "compile selected AOT functions");
         assert!(String::from_utf8_lossy(&trimmed.stderr).contains("selected"));

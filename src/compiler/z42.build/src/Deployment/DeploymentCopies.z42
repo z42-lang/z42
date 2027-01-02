@@ -135,6 +135,23 @@ public sealed class DeploymentCopies {
         return owners;
     }
 
+    /// A trimmed output must be absent after Apply. Never treat an edited,
+    /// unowned or shared file as removable just because it matches an SDK name.
+    public void ValidateRetirement(string[] omitted) {
+        if (omitted.Length == 0 || !Directory.Exists(this._dist)) { return; }
+        var previous = this._read(this._readText(Path.Join(this._dist, this._receipt)));
+        var others = this._otherOwners();
+        foreach (var rel in omitted) {
+            if (!DeploymentCopies.IsRelativePath(rel) || this._planned.ContainsKey(rel) || this._protected.ContainsKey(rel)) {
+                throw new Exception("invalid deployment omission: " + rel);
+            }
+            string path = Path.Join(this._dist, rel);
+            if (others.ContainsKey(rel) || (File.Exists(path) && !this._owns(previous, rel, this._fileHash(path)))) {
+                throw new Exception("cannot retire shared, edited or unowned file: " + path + "; use a clean output directory");
+            }
+        }
+    }
+
     /// Read-only preflight of source identity and other projects' ownership.
     /// Apply rechecks at write time; this check does not lock the filesystem.
     public void Validate() {

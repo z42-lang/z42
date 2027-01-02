@@ -32,6 +32,15 @@ void test_retire_owned_files_keeps_modified_unowned_and_other_owners() {
         b.Apply();
         File.WriteAllText(Path.Join(dir, "modified.zbin"), "user");
         File.WriteAllText(Path.Join(dir, "unowned.zbin"), "user");
+        DeploymentCopies trimming = _plan(dir, "a");
+        trimming.ValidateRetirement(new string[]{ "retire.zbin", "missing.zbin" });
+        foreach (var name in new string[]{ "modified.zbin", "unowned.zbin", "shared.zbin" }) {
+            bool rejected = false;
+            try { trimming.ValidateRetirement(new string[]{ name }); }
+            catch (Exception e) { rejected = e.Message.Contains("cannot retire"); }
+            Assert.True(rejected);
+        }
+        Assert.True(File.Exists(Path.Join(dir, "retire.zbin")));
         _plan(dir, "a").Apply();
         Assert.False(File.Exists(Path.Join(dir, "retire.zbin")));
         Assert.Equal("user", File.ReadAllText(Path.Join(dir, "modified.zbin")));

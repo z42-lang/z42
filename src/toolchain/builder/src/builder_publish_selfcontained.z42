@@ -66,7 +66,7 @@ int _pubEmbedPayload(PublishCommand r, TomlValue toml, string tomlPath, string p
     LibraryTrim trim = null;
     try {
         trim = new LibraryTrim(toml, r.Trim);
-        if (Path.Normalize(libsSrc) == Path.Normalize(libsOut)) {
+        if (BuildLayout.Absolute(libsSrc) == BuildLayout.Absolute(libsOut)) {
             throw new Exception("publish output cannot use the SDK library directory");
         }
         depsPlan = _pubPlanDistDeps(distDir, projName, libsOut, "", true, trim);

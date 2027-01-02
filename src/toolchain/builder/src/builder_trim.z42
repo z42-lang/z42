@@ -54,7 +54,10 @@ sealed class LibraryTrim {
     }
 
     public void Observe(string file, ZpkgInfo info) {
-        if (this.Mode == "off") { return; }
+        if (this.Mode == "off") {
+            this._edges[file] = new string[0];
+            return;
+        }
         if (!info.HasSection("DEPS")) { throw new Exception("missing DEPS: " + file); }
         this._checkProbes(file, info);
         this._edges[file] = ZpkgReader.ReadDependencies(info);
@@ -136,7 +139,11 @@ sealed class LibraryTrim {
         string[] files = Path.Glob(dir, "*.zbin");
         Array.Sort(files);
         if (this.Mode == "off") {
-            foreach (var path in files) { copies.Add(Path.GetFileName(path), path, File.ReadAllBytes(path)); }
+            foreach (var path in files) {
+                string file = Path.GetFileName(path);
+                // The untrimmed layout resolves deployed private packages first.
+                if (!this._edges.ContainsKey(file)) { copies.Add(file, path, File.ReadAllBytes(path)); }
+            }
             return "";
         }
         TomlValue catalog = this._catalog(dir);
@@ -164,6 +171,7 @@ sealed class LibraryTrim {
             item.Set("omitted", JsonValue.OfBool(drop));
             packages.Add(item);
         }
+        copies.ValidateRetirement(this._omitted.ToArray());
         report.Set("mode", JsonValue.OfString(this.Mode));
         report.Set("blocked", JsonValue.OfString(this._blocked));
         report.Set("stdlib_bytes", JsonValue.OfLong(total));
