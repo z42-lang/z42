@@ -46,6 +46,9 @@ pub(crate) struct AotTier {
     api: AotEngineApi,
     handle: EngineHandle,
     module: *const Module,
+    /// When `true` (`ExecMode::Aot` / `full-aot`), any function lacking compiled AOT code
+    /// fails explicitly instead of falling back to JIT or the baseline interpreter.
+    strict: bool,
 }
 
 // SAFETY: `AotEngineApi` contract guarantees thread-safe concurrent access on `handle`;
@@ -68,6 +71,7 @@ impl AotTier {
         instance: InstanceHandle,
         ctx: &VmContext,
         module: &Module,
+        strict: bool,
     ) -> Result<Self> {
         let mut handle: EngineHandle = core::ptr::null_mut();
         let st = unsafe {
@@ -90,12 +94,18 @@ impl AotTier {
             } else {
                 module_ptr
             },
+            strict,
         })
     }
 
     #[inline(always)]
     pub(crate) fn module_ptr(&self) -> *const Module {
         self.module
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_strict(&self) -> bool {
+        self.strict
     }
 
     fn attach_raw(
@@ -285,7 +295,16 @@ impl TierBackend for AotTier {
             )
         };
         match status {
-            AbiTryStatus::Fallthrough => None,
+            AbiTryStatus::Fallthrough => {
+                if self.strict {
+                    Some(Err(anyhow::anyhow!(
+                        "full-aot: callee site #{site_id} has no compiled AOT code \
+                         (fallback to JIT/interpreter is disabled)"
+                    )))
+                } else {
+                    None
+                }
+            }
             AbiTryStatus::Handled => Some(crate::exec::services::decode_outcome(ctx, out)),
         }
     }
@@ -321,7 +340,17 @@ impl TierBackend for AotTier {
             )
         };
         match status {
-            AbiTryStatus::Fallthrough => None,
+            AbiTryStatus::Fallthrough => {
+                if self.strict {
+                    Some(Err(anyhow::anyhow!(
+                        "full-aot: async resume for `{}` has no compiled AOT entry \
+                         (fallback to JIT/interpreter is disabled)",
+                        func.name
+                    )))
+                } else {
+                    None
+                }
+            }
             AbiTryStatus::Handled => Some(crate::exec::services::decode_outcome(ctx, out)),
         }
     }
@@ -333,12 +362,13 @@ impl TierBackend for AotTier {
         args: CallArgs<'_>,
         method_type_args: &[Arc<str>],
     ) -> Option<Result<ExecOutcome>> {
-        let (target_kind, site_id, func_ptr) = match target {
-            TierTarget::Site(id) => (AbiTierTargetKind::SiteId, id, core::ptr::null()),
+        let (target_kind, site_id, func_ptr, target_name) = match target {
+            TierTarget::Site(id) => (AbiTierTargetKind::SiteId, id, core::ptr::null(), None),
             TierTarget::Existing(func) => (
                 AbiTierTargetKind::ExistingFunc,
                 0,
                 (func as *const Function).cast::<c_void>(),
+                Some(func.name.as_str()),
             ),
         };
         let abi_args = crate::exec::services::encode_call_args(args);
@@ -360,7 +390,20 @@ impl TierBackend for AotTier {
             )
         };
         match status {
-            AbiTryStatus::Fallthrough => None,
+            AbiTryStatus::Fallthrough => {
+                if self.strict {
+                    let what = match target_name {
+                        Some(name) => format!("function `{name}`"),
+                        None => format!("callee site #{site_id}"),
+                    };
+                    Some(Err(anyhow::anyhow!(
+                        "full-aot: {what} has no compiled AOT code \
+                         (fallback to JIT/interpreter is disabled)"
+                    )))
+                } else {
+                    None
+                }
+            }
             AbiTryStatus::Handled => Some(crate::exec::services::decode_outcome(ctx, out)),
         }
     }
@@ -377,7 +420,7 @@ impl TierBackend for AotTier {
 }
 
 /// Composite tier combining primary AOT native execution with online JIT fallback
-/// (`--mode aot` with `aot-fallback = jit` or `auto` on JIT-capable targets).
+/// (`--mode aot-jit` / `ExecMode::AotJit`).
 pub(crate) struct CompositeTier {
     pub(crate) aot: AotTier,
     pub(crate) jit: OptimizingTier,
@@ -492,6 +535,13 @@ impl Engine for AotEngine {
             );
             if let Some(res) = aot.try_invoke_entry(ctx, module, func, values) {
                 return res;
+            }
+            if aot.is_strict() {
+                bail!(
+                    "full-aot: entry function `{}` has no compiled AOT code \
+                     (fallback to JIT/interpreter is disabled)",
+                    func.name
+                );
             }
             return crate::exec::invoke_args(ctx, module, func, CallArgs::Values(values), &[]);
         }

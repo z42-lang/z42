@@ -39,10 +39,12 @@ typedef struct Z42Entry*  Z42EntryRef;
 /* ── Execution mode ──────────────────────────────────────────────────────── */
 
 typedef enum Z42ExecMode {
-    Z42_EXEC_MODE_DEFAULT = 0,  /* runtime build default */
-    Z42_EXEC_MODE_INTERP  = 1,
-    Z42_EXEC_MODE_JIT     = 2,  /* feature=jit must be enabled */
-    Z42_EXEC_MODE_AOT     = 3   /* feature=aot must be enabled */
+    Z42_EXEC_MODE_DEFAULT    = 0,  /* runtime build default */
+    Z42_EXEC_MODE_INTERP     = 1,  /* full-interp: bytecode interpreter only */
+    Z42_EXEC_MODE_JIT        = 2,  /* full-jit: feature=jit must be enabled */
+    Z42_EXEC_MODE_AOT        = 3,  /* full-aot: strict AOT only, no fallback; feature=aot */
+    Z42_EXEC_MODE_AOT_JIT    = 4,  /* aot-jit: AOT primary + JIT fallback; feature=aot+jit */
+    Z42_EXEC_MODE_AOT_INTERP = 5   /* aot-interp: AOT primary + interp fallback; feature=aot+interp */
 } Z42ExecMode;
 
 /* ── Output sink ─────────────────────────────────────────────────────────── */

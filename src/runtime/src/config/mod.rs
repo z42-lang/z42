@@ -307,8 +307,6 @@ pub struct RuntimeConfig {
     pub aot_ar: Option<String>,
     /// `Z42_AOT_CC` — `--compile-aot --emit shared` C 编译器/链接器驱动覆盖。
     pub aot_cc: Option<String>,
-    /// `Z42_AOT_FALLBACK` — AOT 模式下缺失 AOT 镜像或函数的回退引擎（`auto` | `jit` | `interp`）。
-    pub aot_fallback: Option<String>,
 
     // ── complete-runtime-settings P1: provenance ─────────────────────────
     /// 每个旋钮的生效值 + 来源层 + 被丢弃的值。由 [`RuntimeConfig::resolve_with`]
@@ -366,7 +364,6 @@ impl Default for RuntimeConfig {
             debug_symbols: None,
             aot_ar: None,
             aot_cc: None,
-            aot_fallback: None,
             resolved: Vec::new(),
         }
     }
@@ -561,7 +558,6 @@ impl RuntimeConfig {
             debug_symbols:       get("Z42_DEBUG_SYMBOLS"),
             aot_ar:              get("Z42_AOT_AR"),
             aot_cc:              get("Z42_AOT_CC"),
-            aot_fallback:        get("Z42_AOT_FALLBACK"),
 
             resolved: res.knobs.clone(),
         }

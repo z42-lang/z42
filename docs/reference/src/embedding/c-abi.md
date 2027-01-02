@@ -67,7 +67,7 @@ typedef struct Z42HostConfig {
 |---|---|
 | `abi_version` | 不等于 `Z42_HOST_ABI_VERSION` → `ERR_BAD_CONFIG` |
 | `struct_size` | 调用方编译时的 `sizeof(Z42HostConfig)`。小于要求的前缀 `Z42_HOST_CONFIG_MIN_SIZE` 时返回 `ERR_BAD_CONFIG` |
-| `exec_mode` | 值不在 0–3 → `ERR_BAD_CONFIG`；`JIT` 或 `AOT` 未开启构建能力或目标平台不支持 → `ERR_FEATURE_OFF`；组件来源与 AOT 镜像一致性在加载程序时校验，组件缺失、AOT 侧车损坏或包 BLAKE3 哈希失配返回 `ERR_BAD_ZBC`。`Default` 使用构建默认后端，`Interp` 使用解释器，`JIT` 使用 JIT，`AOT` 启用预编译原生镜像执行（缺失镜像的包或基线专属函数按 `aot-fallback` 旋钮回退） |
+| `exec_mode` | 值不在 0–5 → `ERR_BAD_CONFIG`；对应模式所需构建能力（`jit` / `aot` / `interp`）未开启或目标平台不支持 → `ERR_FEATURE_OFF`；组件来源与 AOT 镜像一致性在加载程序时校验，组件缺失、AOT 侧车损坏、包 BLAKE3 哈希失配或 `AOT` 严格模式下缺失入口镜像返回 `ERR_BAD_ZBC`。`Default`(0) 使用构建默认后端，`Interp`(1) 纯解释器，`Jit`(2) 在线 JIT，`Aot`(3) 严格全 AOT（禁止回退），`AotJit`(4) AOT 优先 + JIT 回退，`AotInterp`(5) AOT 优先 + 解释器回退（禁用 JIT） |
 | `stdout_sink` / `stderr_sink` | 见 [stdout / stderr 重定向](#stdout--stderr-重定向) |
 | `sink_user_data` | 原样透传给上面两个回调。一份 config 只有一个，两个 sink 共用；要分开就 init 之后用 `z42_host_set_*_sink` 各设各的 |
 | `file_resolver` / `file_resolver_user_data` | 可选的[文件 resolver 回调](#文件-resolver-回调)及其宿主数据 |

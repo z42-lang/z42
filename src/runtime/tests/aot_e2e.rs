@@ -1,8 +1,8 @@
 //! End-to-end tests for offline AOT compilation (`--compile-aot` / `compile_aot_package`)
-//! and runtime AOT execution (`--mode aot` / `ExecMode::Aot` / `Z42_EXEC_MODE_AOT`),
+//! and runtime AOT execution across `full-aot`, `aot-jit`, and `aot-interp`,
 //! covering dynamic `.aot.{so,dylib,dll}` sidecars, static `Z42AotImageDescriptor`
-//! registration, strict BLAKE3 package hash verification, mode isolation, and the
-//! `aot-fallback` (`auto` | `jit` | `interp`) tiered fallback matrix.
+//! registration, strict BLAKE3 package hash verification, strict `full-aot` enforcement,
+//! and the hybrid fallback matrix.
 
 #![cfg(all(feature = "aot-compiler", z42_aot_supported))]
 
@@ -485,6 +485,23 @@ mod full_fixtures {
         PathBuf::from(env!("Z42_EMBEDDING_TEST_LIBS"))
     }
 
+    fn aot_stdlib_dir() -> &'static Path {
+        static DIR: std::sync::OnceLock<TempDir> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| {
+            let dir = TempDir::new("aot_stdlib");
+            let core_src = stdlib_dir().join("z42.core.zbin");
+            assert!(core_src.is_file(), "missing stdlib {}", core_src.display());
+            let core_dst = dir.path().join("z42.core.zbin");
+            fs::copy(&core_src, &core_dst).expect("stage z42.core.zbin");
+            assert_vm_ok(
+                &run_vm_with_libs(&["--compile-aot", core_dst.to_str().expect("utf8")], dir.path()),
+                "z42vm --compile-aot z42.core.zbin",
+            );
+            dir
+        })
+        .path()
+    }
+
     fn fixture_v1_dir() -> PathBuf {
         PathBuf::from(env!("Z42_TEST_FIXTURE_DIR")).join("aot_e2e/v1")
     }
@@ -506,14 +523,17 @@ mod full_fixtures {
         (dep_dst, app_dst)
     }
 
-    fn run_vm(args: &[&str]) -> Output {
+    fn run_vm_with_libs(args: &[&str], libs: &Path) -> Output {
         Command::new(env!("CARGO_BIN_EXE_z42vm"))
             .args(args)
-            .env("Z42_LIBS", stdlib_dir())
+            .env("Z42_LIBS", libs)
             .env_remove("Z42_MODE")
-            .env_remove("Z42_AOT_FALLBACK")
             .output()
             .expect("spawn z42vm")
+    }
+
+    fn run_vm(args: &[&str]) -> Output {
+        run_vm_with_libs(args, aot_stdlib_dir())
     }
 
     fn assert_vm_ok(out: &Output, context: &str) -> String {
@@ -614,7 +634,7 @@ mod full_fixtures {
         assert!(dir.path().join(format!("aot.dep.aot.{}", sidecar_ext())).is_file());
         assert!(dir.path().join(format!("aot.app.aot.{}", sidecar_ext())).is_file());
 
-        for mode in ["interp", "jit", "aot"] {
+        for mode in ["full-interp", "full-jit", "full-aot", "aot-jit", "aot-interp", "interp", "jit", "aot"] {
             let stdout = assert_vm_ok(
                 &run_vm(&["--mode", mode, app_zpkg.to_str().expect("utf8")]),
                 &format!("z42vm --mode {mode}"),
@@ -654,12 +674,12 @@ mod full_fixtures {
 
     #[test]
     fn full_language_multi_package_aot_execution_and_fallback_matrix() {
-        // Matrix of (compile_app_aot, compile_dep_aot) × aot-fallback={interp, jit, auto}.
+        // Matrix of (compile_app_aot, compile_dep_aot) across `full-aot` (strict), `aot-jit`, and `aot-interp`.
         // Exercises recursion, cross-package strings (`str_base > 0` in `aot.dep`), classes,
         // inheritance, virtual & interface VCall, generics (`typeof`, `is`, `as`, forwarded mta),
         // value-type structs (sret, by-value, fields), arrays, closures, typed exceptions across
         // frames, `Task.Yield()` async continuation resumption + GC across yield, native `ref`
-        // parameter `CopyIn`/`WriteBack`, and mixed AOT/non-AOT package fallback.
+        // parameter `CopyIn`/`WriteBack`, strict `full-aot` rejection, and hybrid AOT fallback.
         for (aot_app, aot_dep) in [(true, true), (true, false), (false, true), (false, false)] {
             let dir = TempDir::new(&format!("matrix_{aot_app}_{aot_dep}"));
             let (dep_zpkg, app_zpkg) = stage_v1_packages(dir.path());
@@ -676,21 +696,50 @@ mod full_fixtures {
                 );
             }
 
-            for fallback in ["interp", "jit", "auto"] {
-                let set_arg = format!("aot-fallback={fallback}");
+            // Hybrid modes (`aot-interp`, `aot-jit`) succeed for all 4 combinations.
+            for mode in ["aot-interp", "aot-jit"] {
                 let stdout = assert_vm_ok(
-                    &run_vm(&[
-                        "--mode",
-                        "aot",
-                        "--set",
-                        &set_arg,
-                        app_zpkg.to_str().expect("utf8"),
-                    ]),
-                    &format!("matrix app={aot_app} dep={aot_dep} fallback={fallback}"),
+                    &run_vm(&["--mode", mode, app_zpkg.to_str().expect("utf8")]),
+                    &format!("matrix app={aot_app} dep={aot_dep} mode={mode}"),
                 );
                 assert_eq!(
                     stdout, EXPECTED_APP_STDOUT,
-                    "parity mismatch for app={aot_app} dep={aot_dep} fallback={fallback}"
+                    "parity mismatch for app={aot_app} dep={aot_dep} mode={mode}"
+                );
+            }
+
+            // Strict `full-aot` succeeds ONLY when both app and dep have AOT images;
+            // any missing entry or dependency AOT image must fail explicitly with zero fallback.
+            let strict_out = run_vm(&["--mode", "full-aot", app_zpkg.to_str().expect("utf8")]);
+            if aot_app && aot_dep {
+                let stdout = assert_vm_ok(&strict_out, "matrix app=true dep=true mode=full-aot");
+                assert_eq!(stdout, EXPECTED_APP_STDOUT, "parity mismatch for full-aot");
+
+                // Even when app & dep both have AOT images, running against uncompiled stdlib
+                // in strict `full-aot` must fail explicitly with zero fallback.
+                let no_std_out = run_vm_with_libs(
+                    &["--mode", "full-aot", app_zpkg.to_str().expect("utf8")],
+                    &stdlib_dir(),
+                );
+                assert!(
+                    !no_std_out.status.success(),
+                    "full-aot must fail when stdlib lacks AOT image"
+                );
+                let no_std_err = String::from_utf8_lossy(&no_std_out.stderr);
+                assert!(
+                    no_std_err.contains("full-aot"),
+                    "expected strict full-aot diagnostic for uncompiled stdlib, got: {no_std_err}"
+                );
+            } else {
+                assert!(
+                    !strict_out.status.success(),
+                    "full-aot must fail when app={aot_app} dep={aot_dep}, got stdout: {}",
+                    String::from_utf8_lossy(&strict_out.stdout)
+                );
+                let stderr = String::from_utf8_lossy(&strict_out.stderr);
+                assert!(
+                    stderr.contains("full-aot"),
+                    "expected strict full-aot diagnostic for app={aot_app} dep={aot_dep}, got: {stderr}"
                 );
             }
         }
@@ -719,8 +768,13 @@ mod full_fixtures {
         })
         .expect("compile app AOT sidecar");
 
-        // 1. Two independent VMs concurrently executing the same dynamic AOT images
-        //    keep completely isolated static state (`AppState.Counter`).
+        // 1. Two independent VMs concurrently executing the same dynamic AOT image (`aot.app`)
+        //    with `FileResolver`-resolved dependencies in `aot-interp` hybrid mode keep
+        //    completely isolated static state (`AppState.Counter`).
+        let core_aot_name = format!("z42.core.aot.{}", sidecar_ext());
+        let core_aot_copy = dir.path().join(&core_aot_name);
+        fs::copy(aot_stdlib_dir().join(&core_aot_name), &core_aot_copy)
+            .expect("stage z42.core AOT sidecar for static mapping");
         let resolver = Arc::new(MultiDirResolver(vec![
             dir.path().to_path_buf(),
             stdlib_dir(),
@@ -729,7 +783,7 @@ mod full_fixtures {
             LoadedProgram::load_file(
                 app_zpkg.to_str().expect("utf8"),
                 LoadOptions {
-                    mode: ExecMode::Aot,
+                    mode: ExecMode::AotInterp,
                     file_resolver: Some(Arc::clone(&resolver) as Arc<dyn FileResolver>),
                     ..Default::default()
                 },
@@ -750,9 +804,11 @@ mod full_fixtures {
 
         // 2. Embedded C Host ABI (`Z42_EXEC_MODE_AOT` + `z42_aot_register_static` + `FileResolver`,
         //    mirroring iOS static-linked multi-package AOT execution with zero local paths).
+        let core_desc = detach_and_map_static_image(&core_aot_copy, "z42_aot_image_v1");
         let dep_desc = detach_and_map_static_image(&dep_aot, "z42_aot_image_aot_dep_v1");
         let app_desc = detach_and_map_static_image(&app_aot, "z42_aot_image_aot_app_v1");
 
+        assert_eq!(unsafe { z42_aot_register_static(core_desc) }, ComponentStatus::OK);
         assert_eq!(unsafe { z42_aot_register_static(dep_desc) }, ComponentStatus::OK);
         assert_eq!(unsafe { z42_aot_register_static(app_desc) }, ComponentStatus::OK);
 

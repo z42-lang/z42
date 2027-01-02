@@ -167,7 +167,7 @@ pub unsafe fn test_bind_execution(
     }
     components.install_bound(ctx, ExecutionBindings::new(roles)?)?;
     super::api::attach_execution(
-        ctx, mode, &crate::vm::app_state::runtime_config(ctx).jit_config(), false,
+        ctx, mode, &crate::vm::app_state::runtime_config(ctx).jit_config(),
     )
 }
 
@@ -197,7 +197,7 @@ pub unsafe fn test_bind_baseline(
     };
     components.install_bound(ctx, ExecutionBindings::new(vec![(ExecutionRole::Baseline, Z42_COMPONENT_ID_INTERP)])?)?;
     super::api::attach_execution(
-        ctx, ExecMode::Interp, &crate::vm::app_state::runtime_config(ctx).jit_config(), false,
+        ctx, ExecMode::Interp, &crate::vm::app_state::runtime_config(ctx).jit_config(),
     )
 }
 

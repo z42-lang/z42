@@ -74,6 +74,8 @@ fn session_mode(mode: Z42ExecMode) -> Option<ExecMode> {
         Z42ExecMode::Interp => Some(ExecMode::Interp),
         Z42ExecMode::Jit => Some(ExecMode::Jit),
         Z42ExecMode::Aot => Some(ExecMode::Aot),
+        Z42ExecMode::AotJit => Some(ExecMode::AotJit),
+        Z42ExecMode::AotInterp => Some(ExecMode::AotInterp),
     }
 }
 

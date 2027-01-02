@@ -103,7 +103,7 @@ impl ServiceBundle {
     }
 
     /// True iff an online optimizing engine (`z42-jit`) is installed on `thread`
-    /// (e.g. `CompositeTier` under `--mode aot` with `aot-fallback = jit`).
+    /// (e.g. `CompositeTier` under `--mode aot-jit`).
     ///
     /// # Safety
     /// `thread` must be null or a live Core `VmContext` matching `self.layout`.

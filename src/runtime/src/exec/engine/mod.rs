@@ -195,7 +195,8 @@ impl EngineRegistry {
         match mode {
             ExecMode::Interp => self.baseline.get().is_some(),
             ExecMode::Jit => self.jit_engine.get().is_some(),
-            ExecMode::Aot => self.aot_engine.get().is_some(),
+            ExecMode::Aot | ExecMode::AotInterp => self.aot_engine.get().is_some(),
+            ExecMode::AotJit => self.aot_engine.get().is_some() && self.jit_engine.get().is_some(),
         }
     }
     pub fn jit_config(&self) -> Result<JitConfig> {
@@ -218,7 +219,10 @@ impl EngineRegistry {
             ExecMode::Interp => self.invoke(ctx, module, func, CallArgs::Values(args), &[]),
             ExecMode::Jit => self.jit_engine.get().ok_or_else(|| anyhow::anyhow!("JIT backend unavailable on this VM"))?
                 .invoke(ctx, module, func, CallArgs::Values(args), &[]),
-            ExecMode::Aot => self.aot_engine.get().ok_or_else(|| anyhow::anyhow!("AOT backend unavailable on this VM"))?
+            ExecMode::Aot | ExecMode::AotJit | ExecMode::AotInterp => self
+                .aot_engine
+                .get()
+                .ok_or_else(|| anyhow::anyhow!("AOT backend unavailable on this VM"))?
                 .invoke(ctx, module, func, CallArgs::Values(args), &[]),
         }
     }

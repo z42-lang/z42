@@ -107,13 +107,15 @@ pub(super) fn select(options: ComponentOptions, source: &BackendSource, id: Comp
 }
 impl BackendOptions {
     pub(crate) fn components(&self, mode: ExecMode, user: &ComponentOptions, policy: &crate::loader::NativeLoading) -> Result<ComponentOptions> {
-        if mode == ExecMode::Aot && !aot_supported() { bail!("AOT backend is unsupported on this target"); }
-        if mode == ExecMode::Jit && !jit_supported() { bail!("JIT backend is unsupported on this target"); }
-        let extra = match mode {
-            ExecMode::Jit => select(ComponentOptions::default(), &self.jit, Z42_COMPONENT_ID_JIT, "JIT", policy)?,
-            ExecMode::Aot => select(ComponentOptions::default(), &self.aot, Z42_COMPONENT_ID_AOT, "AOT", policy)?,
-            ExecMode::Interp => ComponentOptions::default(),
-        };
+        if mode.uses_aot() && !aot_supported() { bail!("AOT backend is unsupported on this target"); }
+        if mode.uses_jit() && !jit_supported() { bail!("JIT backend is unsupported on this target"); }
+        let mut extra = ComponentOptions::default();
+        if mode.uses_jit() {
+            extra = select(extra, &self.jit, Z42_COMPONENT_ID_JIT, "JIT", policy)?;
+        }
+        if mode.uses_aot() {
+            extra = select(extra, &self.aot, Z42_COMPONENT_ID_AOT, "AOT", policy)?;
+        }
         Ok(user.merged(&extra))
     }
 }
