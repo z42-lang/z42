@@ -3,20 +3,21 @@ namespace Z42.Package;
 using Std.Collections;
 using Std.Toml;
 using Std.IO;
+using Z42.Binary;
 
 /// Only the pack input may name build-tree files. Archive readers accept plain paths.
 sealed class PackageLayout {
     private Dictionary<string, string> _sources = new Dictionary<string, string>();
     private bool _mapped;
 
-    public string Normalize(string text, string directory) {
+    public string Normalize(string text, string directory, bool project) {
         var root = TomlValue.Parse(text);
         TomlValue row = null;
         if (!root.TryGet("package", ref row) || !row.IsTable()) { return text; }
         if (row.ContainsKey("role") && row.Get("role").AsString() != "library") { return text; }
         var pkg = row;
-        if (directory != "") { this._defaults(directory, pkg); }
-        if (pkg.TryGet("managed", ref row)) { this._files(row, "files"); }
+        if (!project) { this._defaults(directory, pkg); }
+        this._managed(directory, pkg);
         if (pkg.TryGet("resources", ref row)) {
             foreach (var group in row.Keys()) { this._files(row, group); }
         }
@@ -31,12 +32,76 @@ sealed class PackageLayout {
         return this._mapped ? TomlValue.Stringify(root) : text;
     }
 
+    public static string DirectoryOption(TomlValue row, string key) {
+        string path = row.Get(key).AsString();
+        if (!path.EndsWith("/") || path.Contains("*") || path.Contains("?")) {
+            throw new Exception("package.managed." + key + " requires a directory ending in /");
+        }
+        PackageArchive.CheckPath(path.Substring(0, path.Length - 1));
+        return path;
+    }
+
+    private void _managed(string dir, TomlValue pkg) {
+        TomlValue row = null;
+        bool configured = pkg.TryGet("managed", ref row);
+        string from = "lib/";
+        string to = from;
+        if (configured) {
+            if (!row.IsTable() || row.Count() == 0) { throw new Exception("expected package.managed files or directory options"); }
+            if (row.ContainsKey("files")) {
+                if (row.Count() != 1) { throw new Exception("package.managed.files cannot be combined with directory options"); }
+                this._files(row, "files");
+                return;
+            }
+            foreach (var key in row.Keys()) {
+                if (key != "from" && key != "to") { throw new Exception("unknown package.managed key: " + key); }
+            }
+            if (row.ContainsKey("from")) { from = DirectoryOption(row, "from"); }
+            to = row.ContainsKey("to") ? DirectoryOption(row, "to") : from;
+        }
+        string path = Path.Join(dir, from);
+        var paths = TomlValue.OfArray();
+        if (Directory.Exists(path)) {
+            foreach (var name in _managedNames(path)) {
+                PackageLayout.Record(this._sources, to + name, from + name);
+                paths.Add(TomlValue.OfString(to + name));
+            }
+        }
+        if (paths.Length() == 0) {
+            if (configured) { throw new Exception("no managed files in " + from); }
+            return;
+        }
+        var managed = TomlValue.OfTable();
+        managed.Set("files", paths);
+        pkg.Set("managed", managed);
+        this._mapped = true;
+    }
+
+    // Follow only indexed members below the selected directory.
+    private static string[] _managedNames(string path) {
+        var names = new List<string>();
+        var seen = new HashSet<string>();
+        foreach (var name in _sorted(path)) {
+            string file = Path.Join(path, name);
+            if (name.StartsWith(".") || Directory.Exists(file)) { continue; }
+            if (!name.EndsWith(".zbin") && !name.EndsWith(".zbc") && !name.EndsWith(".zsym")) { continue; }
+            if (!seen.Contains(name)) { names.Add(name); seen.Add(name); }
+            if (!name.EndsWith(".zbin")) { continue; }
+            if (File.GetSize(file) > 268435456) { throw new Exception("package exceeds 256 MiB"); }
+            var info = ZpkgReader.Open(File.ReadAllBytes(file), file);
+            if (info == null || info.Packed) { continue; }
+            foreach (var rel in ZpkgReader.ReadIndexedZbcRels(info)) {
+                PackageArchive.CheckPath(rel);
+                if (!rel.EndsWith(".zbc")) { throw new Exception("invalid indexed member: " + rel); }
+                if (!seen.Contains(rel)) { names.Add(rel); seen.Add(rel); }
+            }
+        }
+        names.Sort();
+        return names.ToArray();
+    }
+
     // Only a dedicated package tree opts into discovery. Never crawl a project.
     private void _defaults(string dir, TomlValue pkg) {
-        if (!pkg.ContainsKey("managed")) {
-            var managed = _discoverFiles(dir, "lib", true);
-            if (managed != null) { pkg.Set("managed", managed); this._mapped = true; }
-        }
         foreach (string section in new string[] { "native", "resources" }) {
             string path = Path.Join(dir, section);
             if (pkg.ContainsKey(section) || !Directory.Exists(path)) { continue; }
@@ -45,7 +110,7 @@ sealed class PackageLayout {
                 if (name.StartsWith(".") || !Directory.Exists(Path.Join(path, name))) { continue; }
                 string rel = section + "/" + name;
                 if (section == "native") {
-                    var target = _discoverFiles(dir, rel, false);
+                    var target = _discoverNative(dir, rel);
                     if (target != null) { rows.Set(name, target); }
                 } else {
                     var list = TomlValue.OfArray();
@@ -64,13 +129,12 @@ sealed class PackageLayout {
         return names.ToArray();
     }
 
-    private static TomlValue _discoverFiles(string dir, string rel, bool managed) {
+    private static TomlValue _discoverNative(string dir, string rel) {
         string path = Path.Join(dir, rel);
         if (!Directory.Exists(path)) { return null; }
         var list = TomlValue.OfArray();
         foreach (var name in _sorted(path)) {
             if (name.StartsWith(".") || Directory.Exists(Path.Join(path, name))) { continue; }
-            if (managed && !name.EndsWith(".zbin") && !name.EndsWith(".zbc") && !name.EndsWith(".zsym")) { continue; }
             list.Add(TomlValue.OfString(rel + "/" + name));
         }
         if (list.Length() == 0) { return null; }

@@ -689,7 +689,18 @@ z42 package inspect graphics.zpkg
 to = "lib/"
 ```
 
-`to` 必须以 `/` 结束。若要自己选择文件，用 `files` 替换 `to`。
+已有专用产物目录时，可以在工程或独立打包目录中指定来源。下面的配置将 `dist/` 中的托管文件放到包内的 `lib/`。
+
+```toml
+[package.managed]
+from = "dist/"
+to = "lib/"
+```
+
+`from` 相对清单所在目录，省略 `to` 时保留来源目录。两个目录都必须以 `/` 结束。
+目录选择会收录第一层的所有非隐藏 `.zbin`、`.zsym` 和 `.zbc`，以及 Indexed 库引用的子目录成员。
+显式指定的目录不存在或没有托管文件时会报错。多个工程共用输出目录时，建议省略 `from` 以免收录其他库。
+若要逐项选择，用 `files` 替换目录选项，不能混用。
 `files` 里的字符串相对工程清单所在目录，默认沿用原路径。
 工程不自动扫描其他目录，含构建用 `[native.<名称>]` 的工程需明确指定分发的原生文件。
 
@@ -767,7 +778,7 @@ images = [{ from = "assets/icons/", to = "icons/" }]
 
 | 省略的区段 | 默认目录 | 选取规则 |
 |---|---|---|
-| `package.managed` | `lib/` | 直接子文件中的 `.zbin`、`.zbc`、`.zsym` |
+| `package.managed` | `lib/` | 直接子文件中的 `.zbin`、`.zbc`、`.zsym` 和索引引用的子目录成员 |
 | `package.native` | `native/<os-arch>/` | 各平台目录中的直接子文件 |
 | `package.resources` | `resources/<组>/` | 每个组递归收录，部署时只保留一层 `resources/<组>/` |
 

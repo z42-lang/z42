@@ -127,7 +127,8 @@ include = ["src/farewell.z42"]
 ### 库分发配置
 
 `z42 package pack` 使用工程的名称与版本。默认选择本库的 Release 文件，可用
-`[package.managed]` 的 `to = "lib/"` 设置整组文件的包内目录，或用 `files` 替换默认文件列表。分发时另选的原生文件写在
+`[package.managed]` 的 `to = "lib/"` 设置整组文件的包内目录。用 `from = "dist/"` 可以改为收集指定目录的托管文件。
+逐项选择时用 `files` 替换这两个目录选项。分发时另选的原生文件写在
 `[package.native.<os-arch>]`，资源组写在 `[package.resources]`，源码地址写在 `[package.source]`。
 工程的 `[dependencies]` 和构建用的 `[native.<名称>]` 留在工程中。
 路径配置参见[打包与解包](cli-z42.md#z42-package-packinspectunpack)。
